@@ -1346,6 +1346,9 @@ export function createPieceConnector(
           identityScopeKeys: mapping.piece.identity_scope.keys,
           identityScopePinKeys: mapping.piece.identity_scope.pinnable,
         }),
+    // A stored Postgres password belongs to one server and database. Use the
+    // engine's locked scope check for merge and replace, before vault edits.
+    ...(mapping.id === 'postgres' ? { identityScopeKeys: ['host', 'port', 'database'] } : {}),
     ...(mapping.id === 'typeform' ? { identityScopeKeys: ['form_mode'] } : {}),
     source: 'generic',
     configSchema: pieceConfigSchema(mapping),

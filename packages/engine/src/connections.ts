@@ -526,6 +526,9 @@ function preparedSettings(
   return validated;
 }
 
+const postHogOrigin = (host: unknown) =>
+  typeof host === 'string' ? (URL.parse(host)?.origin ?? host) : undefined;
+
 /**
  * Merge (or replace) one connection's config and store the result.
  *
@@ -662,7 +665,7 @@ export async function updateConnection(
         !(pinnable.has(key) && (previousConfig[key] ?? null) === null) &&
         !sameInstanceValue(connectorName, key, previousConfig[key], parsed[key]),
     );
-    if (changedScope) throw new ConnectionScopeChangeError(changedScope);
+    if (changedScope) throw new ConnectionScopeChangeError(changedScope, connectorName);
     // The same instance, but no longer over TLS: refused on an existing
     // connection, whose credentials were being sent over https.
     const downgraded = instanceKeysOf(connectorName).find((key) =>
@@ -670,6 +673,17 @@ export async function updateConnection(
     );
     if (downgraded) throw new ConnectionSchemeDowngradeError(downgraded);
   }
+  // As for a moved enrichment source: a key given for one server is typed again
+  // for another. A us/eu change stays on PostHog's own hosts and keeps the keys.
+  if (
+    connectorName === 'posthog-analytics' &&
+    postHogOrigin(before.host) !== postHogOrigin(parsed.host) &&
+    !(input.credentials?.projectApiKey && input.credentials.personalApiKey)
+  )
+    throw new RequestRefusedError(
+      'USAGE',
+      'Changing the PostHog host requires both API keys again. Create a new connection for the new host, or send projectApiKey and personalApiKey with this change.',
+    );
   if (connectorName === 'commonroom' && parsed.sourceWorkspace !== before.sourceWorkspace) {
     const [bound] = await tx
       .select({ id: schema.migrationRuns.id })

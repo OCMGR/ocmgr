@@ -1386,8 +1386,15 @@ export class UnknownConnectorError extends Error {
 
 /** Provider account IDs must never be reassigned to another community. */
 export class ConnectionScopeChangeError extends Error {
-  constructor(readonly key: string) {
-    super('Create a new connection to change the provider community or identity scope.');
+  constructor(
+    readonly key: string,
+    connectorName?: string,
+  ) {
+    super(
+      connectorName === 'piece:postgres'
+        ? 'Create a new Postgres connection to change the host, port or database.'
+        : 'Create a new connection to change the provider community or identity scope.',
+    );
     this.name = 'ConnectionScopeChangeError';
   }
 }

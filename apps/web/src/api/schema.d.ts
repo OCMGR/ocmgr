@@ -2883,7 +2883,7 @@ export interface paths {
     };
     /**
      * Busiest threads
-     * @description Threads ranked by observed replies, then distinct participants. Replies are contributions after the earliest stored contribution in each connection/thread; passive events never count as replies. Set initiated_by_member=false to include passive participants and threads. Staff are excluded by default. No message text is read or returned. The activity filters narrow the contributions counted; incomplete source history can undercount replies.
+     * @description Threads ranked by observed replies, then distinct participants. Replies are contributions after the earliest stored contribution in each connection/thread; passive events never count as replies, and event registrations and attendance are not part of a thread. Set initiated_by_member=false to include passive participants and threads. Staff are excluded by default. No message text is read or returned. The activity filters narrow the contributions counted; incomplete source history can undercount replies.
      *
      *     Needs the `read` scope. The same capability is `list_busy_threads` over MCP and `ocmgr activity threads` at a terminal.
      */
@@ -17657,6 +17657,7 @@ export interface operations {
           /** @description Read source pages and return real counts, rolling back imported data. Defaults to one page; no job is queued. */
           dryRun?: boolean;
           pages?: number;
+          /** @description Leave out to resume from the saved position. Pass null to discard that position and start a new import; records already imported are not added twice. After a completed import, some sources read only what is new. */
           cursor?: unknown;
         };
       };
@@ -18208,6 +18209,8 @@ export interface operations {
                 /** Format: date-time */
                 checkedAt: string;
               };
+              /** @description Why the import cannot resume: its saved position no longer fits this source, so a retry fails again. Restart with run_backfill and cursor: null. */
+              restartRequired?: string;
               lastRun?: {
                 kind: string;
                 status: string;
@@ -19839,7 +19842,7 @@ export interface operations {
               title?: string;
               /** @description The conversation this belongs to, when the connector recorded one. */
               threadRef?: string;
-              /** @description Only with include:["actor"]. */
+              /** @description Only with include:["actor"]. The handle when no name is known. */
               actorName?: string;
               /** @description Only with include:["actor"]. Personal data. */
               actorTitle?: string;
@@ -20142,7 +20145,7 @@ export interface operations {
               title?: string;
               /** @description The conversation this belongs to, when the connector recorded one. */
               threadRef?: string;
-              /** @description Only with include:["actor"]. */
+              /** @description Only with include:["actor"]. The handle when no name is known. */
               actorName?: string;
               /** @description Only with include:["actor"]. Personal data. */
               actorTitle?: string;
@@ -25057,7 +25060,8 @@ export interface operations {
               error?:
                 | 'The import failed. Verify the connection and retry the import.'
                 | "The server import file or folder is missing. Import the file again for an upload source, or correct the path in the connection's settings and verify the connection."
-                | "The import path is outside this workspace's import directory, which queued and browser-started imports are limited to. Move the file into $OCMGR_IMPORT_DIR/<workspaceId> on the server (by default /data/imports/<workspaceId>), set its new path in the connection's settings, and verify the connection.";
+                | "The import path is outside this workspace's import directory, which queued and browser-started imports are limited to. Move the file into $OCMGR_IMPORT_DIR/<workspaceId> on the server (by default /data/imports/<workspaceId>), set its new path in the connection's settings, and verify the connection."
+                | "The import cannot continue from its saved position because this source's settings, access or files changed. Restart the import to read the source again from the beginning. Records already imported are not added twice.";
               pages: number;
               counts: {
                 identitiesRead?: number;
@@ -25234,7 +25238,7 @@ export interface operations {
                 title?: string;
                 /** @description The conversation this belongs to, when the connector recorded one. */
                 threadRef?: string;
-                /** @description Only with include:["actor"]. */
+                /** @description Only with include:["actor"]. The handle when no name is known. */
                 actorName?: string;
                 /** @description Only with include:["actor"]. Personal data. */
                 actorTitle?: string;
@@ -25521,7 +25525,7 @@ export interface operations {
                   title?: string;
                   /** @description The conversation this belongs to, when the connector recorded one. */
                   threadRef?: string;
-                  /** @description Only with include:["actor"]. */
+                  /** @description Only with include:["actor"]. The handle when no name is known. */
                   actorName?: string;
                   /** @description Only with include:["actor"]. Personal data. */
                   actorTitle?: string;

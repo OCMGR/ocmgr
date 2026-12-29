@@ -96,6 +96,28 @@ it('counts pending plus unpublished, uses oldest waiting and shows seven-day pai
   );
   expect(screen.getByRole('link', { name: /View delivery history in Outbox/ })).toBeVisible();
 });
+it('reads On when a hosted instance reports no delivery health', async () => {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, hosted: true, destinations: [destination] }),
+    ),
+    http.get('/v1/ops', () =>
+      HttpResponse.json({
+        events: {
+          pending: 0,
+          unpublished: 0,
+          oldestWaitingSeconds: null,
+          oldestWaitingOccurredAt: null,
+          oldestPendingSeconds: null,
+          delivery: null,
+        },
+      }),
+    ),
+  );
+  mountAt('/settings?section=destinations');
+  expect(await screen.findByText('On')).toBeVisible();
+  expect(screen.queryByText('Off')).toBeNull();
+});
 it('starts delivery only after confirming and calls the start endpoint', async () => {
   status(false);
   let called = false;

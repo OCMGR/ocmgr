@@ -6,6 +6,7 @@ import {
   type ActivityEvent,
   type BackfillPage,
   type Connector,
+  ConnectorCheckpointError,
   type ConnectorContext,
   ConnectorRateLimitError,
   ConnectorRequestError,
@@ -691,7 +692,9 @@ export function createGainsightCcConnector(
             pending: [],
           });
       if (cur.scope !== scopeKey(ctx))
-        throw new Error('Gainsight cursor configuration changed; restart with a null cursor.');
+        throw new ConnectorCheckpointError(
+          'Gainsight cursor configuration changed; restart with a null cursor.',
+        );
       const ref = cur.pending[0];
       if (ref) {
         let topic: Awaited<ReturnType<typeof detail>>;

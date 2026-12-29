@@ -11,6 +11,7 @@ import {
   type ActivityEvent,
   type BackfillPage,
   type Connector,
+  ConnectorCheckpointError,
   type ConnectorContext,
   ConnectorRateLimitError,
   ConnectorSetupError,
@@ -575,7 +576,9 @@ export function createFlarumConnector(
         ? FlarumCursor.parse(input)
         : FlarumCursor.parse({ scope: key, stream: 'users', offset: 0 });
       if (cursor.scope !== key)
-        throw new Error('Flarum page scope changed; explicitly restart the cursor');
+        throw new ConnectorCheckpointError(
+          'Flarum page scope changed; explicitly restart with a null cursor.',
+        );
       const counter = { requests: 0 };
       if (cursor.stream === 'users' && cursor.offset === 0)
         validateForum(ctx, await request(ctx, '', { include: 'actor' }, counter));
@@ -653,7 +656,7 @@ export function createFlarumConnector(
       if (new Set(ids).size !== ids.length)
         throw new Error('Flarum returned duplicate resource IDs within a page');
       if (ids.some((id) => cursor.previousIds.includes(id)))
-        throw new Error(
+        throw new ConnectorCheckpointError(
           'Flarum pagination overlaps the previous page; source ordering changed. Explicitly restart with a null cursor and reconcile counts against an export.',
         );
       const boundaryAt =

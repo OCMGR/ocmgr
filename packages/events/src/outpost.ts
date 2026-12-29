@@ -186,6 +186,8 @@ export interface EventsClient {
     decidedAt: string | null,
     ownedFences?: readonly string[],
   ): Promise<void>;
+  /** Rejects when enabling would be refused. Call it before saving a held decision. */
+  assertDestinationEnableable?(workspaceId: string, id: string): Promise<void>;
   setDestinationEnabled(
     workspaceId: string,
     id: string,
@@ -234,7 +236,7 @@ export interface EventsClient {
    */
   boundary?(
     workspaceId: string,
-    options: { disable: boolean },
+    options: { disable: boolean; queuesAllowed?: boolean },
   ): Promise<{ tenant: boolean; uncovered: { id: string; type: string }[] }>;
 }
 
@@ -421,14 +423,6 @@ export function errorClasses(err: unknown): string {
   }
   return names.join(': ') || typeof err;
 }
-/**
- * Workspaces whose destinations were last found inside the delivery boundary,
- * by delivery-service origin, with timestamps. Module-level because a client
- * is built per job; a TTL rather than forever so that a destination an
- * operator created behind the app's back is caught within minutes.
- */
-const boundaryChecked = new Map<string, number>();
-const BOUNDARY_RECHECK_MS = 5 * 60_000;
 
 /** Unless queue destinations are allowed, only the transports the delivery boundary covers. */
 function assertBoundaryKind(type: string): void {
@@ -437,6 +431,36 @@ function assertBoundaryKind(type: string): void {
     !(BOUNDARY_DESTINATION_KINDS as readonly string[]).includes(type)
   )
     throw new DestinationEgressError('type');
+}
+
+// Private network access never implies permission to send webhook data in cleartext.
+function insecureWebhook(d: Destination) {
+  return d.type === 'webhook' && URL.parse(d.config.url)?.protocol !== 'https:';
+}
+
+function requireHttpsWebhook(value: string) {
+  const url = URL.parse(value);
+  if (url?.protocol !== 'https:')
+    throw new DestinationConfigError(
+      'A webhook destination must use HTTPS.',
+      'Set the destination URL to the final https:// endpoint before sending events.',
+    );
+  return url;
+}
+
+function assertEnableable(d: Destination): void {
+  assertBoundaryKind(d.type);
+  if (d.type === 'webhook') requireHttpsWebhook(d.config.url);
+}
+
+function outsideBoundary(
+  d: Pick<PublicationDestination, 'type' | 'insecureWebhook'>,
+  queuesAllowed: boolean,
+) {
+  return (
+    d.insecureWebhook ||
+    (!queuesAllowed && !(BOUNDARY_DESTINATION_KINDS as readonly string[]).includes(d.type))
+  );
 }
 
 // The pinned SDK serializes config.custom_headers only. Never advertise or
@@ -714,35 +738,11 @@ function createOutpostClientImpl(
             topics: d.topics,
             disabledAt: d.disabledAt,
             metadata: d.metadata,
+            insecureWebhook: insecureWebhook(d),
           }),
         ),
       fresh,
     );
-
-  /**
-   * Under deny, a publish reaches every enabled destination of the workspace,
-   * and a queue destination left over from before deny opens its own
-   * connection wherever it points — the egress proxy never sees it. Nothing in
-   * the delivery service can refuse one, so before a workspace's first publish
-   * (and every few minutes after) its enabled destinations of any other
-   * transport are disabled. Disabling keeps the destination and its history; it
-   * is the same call an operator makes, and enabling it again needs `allow`.
-   * A failure to check fails the publish, which is retried.
-   */
-  const enforceBoundary = async (workspaceId: string): Promise<void> => {
-    if (queueDestinationsAllowed()) return;
-    const key = `${config.url}\u0000${workspaceId}`;
-    const checkedAt = boundaryChecked.get(key);
-    if (checkedAt !== undefined && Date.now() - checkedAt < BOUNDARY_RECHECK_MS) return;
-    for (const d of await sdk.destinations.list(workspaceId)) {
-      if (
-        d.disabledAt == null &&
-        !(BOUNDARY_DESTINATION_KINDS as readonly string[]).includes(d.type)
-      )
-        await sdk.destinations.disable(workspaceId, d.id);
-    }
-    boundaryChecked.set(key, Date.now());
-  };
 
   const destinationTypes = async (signal?: AbortSignal): Promise<DestinationTypeView[]> =>
     safe(async () => {
@@ -867,22 +867,12 @@ function createOutpostClientImpl(
     }
     // Only the empty string clears the map; the service refuses whitespace.
     if (type === 'webhook' && config?.custom_headers) assertWebhookHeaders(config.custom_headers);
-    if (type === 'webhook' && config?.url) {
-      let url: URL | undefined;
-      try {
-        url = new URL(config.url);
-      } catch {
-        url = undefined;
-      }
-      if (
-        url === undefined ||
-        !['http:', 'https:'].includes(url.protocol) ||
-        url.username ||
-        url.password
-      )
+    if (type === 'webhook' && config?.url !== undefined) {
+      const url = requireHttpsWebhook(config.url);
+      if (url.username || url.password)
         throw new DestinationConfigError(
-          'A webhook destination’s url is an http(s) URL with no user name or password in it.',
-          'Send the endpoint as https://host/path; put a credential in custom_headers instead.',
+          'A webhook URL cannot contain a user name or password.',
+          'Put credentials in custom_headers instead.',
         );
       // Early feedback only: the boundary re-checks every delivery and every
       // redirect hop when it is sent. This is a tenant path, so it names no
@@ -1052,7 +1042,6 @@ function createOutpostClientImpl(
         if (!(await serviceNotFound(error))) throw error;
       }
       ensured.delete(tenant);
-      boundaryChecked.delete(`${config.url}\u0000${tenant}`);
     },
     async assertMcpDelivery() {
       if (!deliveryEgressDenied())
@@ -1069,6 +1058,7 @@ function createOutpostClientImpl(
       await client.assertMcpDelivery?.();
       if (!workspaceId.startsWith('mcp_'))
         throw new McpEventError(-32602, 'Agent destinations require a principal tenant');
+      requireHttpsWebhook(input.url);
       await assertPublicDestination(input.url, 'deny');
       await ensureTenant(workspaceId);
       try {
@@ -1180,16 +1170,20 @@ function createOutpostClientImpl(
     },
     async publishCurrent(workspaceId, read, options) {
       workspaceId = tenantId(workspaceId);
-      await publishRequest(async () => {
+      const destinations = await publishRequest(async () => {
         await ensureTenant(workspaceId);
-        await enforceBoundary(workspaceId);
+        // Check the same list used for wildcard updates. The cache retains only
+        // a transport verdict, never URLs, headers or credential values.
+        const list = await publishDestinations(workspaceId, options?.freshDestinations);
+        const queuesAllowed = queueDestinationsAllowed();
+        for (const d of list)
+          if (d.disabledAt == null && outsideBoundary(d, queuesAllowed))
+            await sdk.destinations.disable(workspaceId, d.id);
         // Outpost's * includes compatibility topics. Store the native catalogue and
         // refresh it before publishing so future native topics remain subscribed.
         if (!workspaceId.startsWith('mcp_') && !workspaceId.startsWith('signal_')) {
-          for (const destination of await publishDestinations(
-            workspaceId,
-            options?.freshDestinations,
-          )) {
+          for (const destination of list) {
+            if (outsideBoundary(destination, queuesAllowed)) continue;
             if (
               destination.topics !== '*' &&
               destination.metadata?.[NATIVE_WILDCARD_KEY] !== 'true'
@@ -1212,9 +1206,20 @@ function createOutpostClientImpl(
             );
           }
         }
+        return list;
       });
       const input = await read();
       if (!input) return null;
+      // Targeted replay can retry an existing delivery even after disablement.
+      // This refusal is final, so confirm it against a fresh list: another
+      // process may have repaired the URL since this one was cached.
+      const insecureTarget = (list: PublicationDestination[]) =>
+        list.some((d) => d.id === input.destinationId && d.insecureWebhook);
+      if (
+        insecureTarget(destinations) &&
+        insecureTarget(await publishRequest(() => publishDestinations(workspaceId, true)))
+      )
+        throw new OutpostPublishError('A webhook destination must use HTTPS.', false);
       if (
         tenantId(input.workspaceId) !== workspaceId ||
         (workspaceId.startsWith('signal_')
@@ -1385,6 +1390,8 @@ function createOutpostClientImpl(
       return safe(async () => {
         const current = requireOrdinary(await sdk.destinations.get(workspaceId, id));
         assertBoundaryKind(current.type);
+        if (current.type === 'webhook' && patch.config?.url === undefined)
+          requireHttpsWebhook(current.config.url);
         const { mergesHeaders } = await validateFields(
           current.type,
           patch.config,
@@ -1466,13 +1473,19 @@ function createOutpostClientImpl(
         );
       });
     },
+    async assertDestinationEnableable(workspaceId, id) {
+      workspaceId = tenantId(workspaceId);
+      await safe(async () =>
+        assertEnableable(requireOrdinary(await sdk.destinations.get(workspaceId, id))),
+      );
+    },
     async setDestinationEnabled(workspaceId, id, enabled) {
       workspaceId = tenantId(workspaceId);
       return safe(async () => {
         const current = requireOrdinary(await sdk.destinations.get(workspaceId, id));
         // Disabling is always allowed: it is how an operator stops a queue
         // destination the boundary does not cover. Enabling one is not.
-        if (enabled && !queueDestinationsAllowed()) assertBoundaryKind(current.type);
+        if (enabled) assertEnableable(current);
         beforeDestinationWrite();
         // Enabling an archived destination brings it back as a live one.
         if (enabled && current.metadata?.[ARCHIVED_KEY])
@@ -1509,9 +1522,9 @@ function createOutpostClientImpl(
     async retry(workspaceId, eventId, destinationId, beforeRetry) {
       workspaceId = tenantId(workspaceId);
       await safe(async () => {
-        assertBoundaryKind(
-          requireOrdinary(await sdk.destinations.get(workspaceId, destinationId)).type,
-        );
+        const current = requireOrdinary(await sdk.destinations.get(workspaceId, destinationId));
+        assertBoundaryKind(current.type);
+        if (current.type === 'webhook') requireHttpsWebhook(current.config.url);
       });
       const event = await safe(() => sdk.events.get(eventId, workspaceId), 'delivery');
       if (event.tenantId !== workspaceId) throw new DestinationError(404, true);
@@ -1563,7 +1576,7 @@ function createOutpostClientImpl(
         return { ok: false, detail: new DestinationError(statusCode(err)).message };
       }
     },
-    async boundary(workspaceId, { disable }) {
+    async boundary(workspaceId, { disable, queuesAllowed = queueDestinationsAllowed() }) {
       workspaceId = tenantId(workspaceId);
       let list: Destination[];
       try {
@@ -1581,12 +1594,11 @@ function createOutpostClientImpl(
         .filter(
           (d) =>
             d.disabledAt == null &&
-            !(BOUNDARY_DESTINATION_KINDS as readonly string[]).includes(d.type),
+            outsideBoundary({ type: d.type, insecureWebhook: insecureWebhook(d) }, queuesAllowed),
         )
         .map((d) => ({ id: d.id, type: d.type }));
       if (disable) {
         for (const d of uncovered) await safe(() => sdk.destinations.disable(workspaceId, d.id));
-        boundaryChecked.set(`${config.url}\u0000${workspaceId}`, Date.now());
       }
       return { tenant: true, uncovered };
     },

@@ -4,7 +4,7 @@ import type { Destination } from '@hookdeck/outpost-sdk/models/components';
 export type PublicationDestination = Pick<
   Destination,
   'id' | 'type' | 'topics' | 'disabledAt' | 'metadata'
->;
+> & { insecureWebhook: boolean };
 export const DESTINATION_CACHE_TTL_MS = 5_000;
 const CAPACITY = 1000;
 interface Entry {

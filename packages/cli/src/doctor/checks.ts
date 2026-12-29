@@ -1774,8 +1774,7 @@ async function instanceBoundary(
   config: { url: string; apiKey: string },
 ): Promise<{ note: string } | { failure: CheckResult }> {
   const databaseUrl = env.DATABASE_URL;
-  if (databaseUrl === undefined || databaseUrl === '' || queueDestinationsAllowed(env))
-    return { note: '' };
+  if (databaseUrl === undefined || databaseUrl === '') return { note: '' };
   const pool = new pg.Pool({
     connectionString: databaseUrl,
     max: 2,
@@ -1804,7 +1803,7 @@ async function instanceBoundary(
         failure: failed(
           'outpost',
           `${found.length} enabled destination(s) in ${workspaces} of ${walked.workspaces} workspace(s) use a transport the delivery egress boundary does not cover: ${named}${more}`,
-          'Under OCMGR_EGRESS_PRIVATE=deny only webhook, hookdeck and rabbitmq destinations go through the boundary. A worker disables the rest across every workspace on its first events sweep, and each workspace again before its next publish; to do it now, run `ocmgr events destination disable <id> --workspace <workspace>` for each (history is kept), or run a trusted self-host install with OCMGR_EGRESS_PRIVATE=allow. See https://ocmgr.com/docs/self-hosting/profiles.',
+          'Use HTTPS for every webhook. Under private-egress deny the supported transports are webhook, hookdeck and rabbitmq unless queue destinations are explicitly allowed. A worker disables unsupported destinations on its first events sweep and before publication. To disable one now, run `ocmgr events destination disable <id> --workspace <workspace>` (history is kept). See https://ocmgr.com/docs/self-hosting/profiles.',
           'outbound-events',
         ),
       };
@@ -1984,15 +1983,17 @@ export async function outpostCheck(env: NodeJS.ProcessEnv = process.env): Promis
   }
   const body = (await probe.json().catch(() => null)) as unknown[] | null;
   const count = Array.isArray(body) ? body.length : 0;
-  // Under deny, a queue destination created while delivery was allowed still
-  // opens its own connections, which the egress boundary cannot see. The app
-  // refuses to create, enable or retry one; an enabled one left over from
-  // before is the operator's to disable, and this is where it is named.
-  if (!queueDestinationsAllowed(env) && Array.isArray(body)) {
+  // Check legacy HTTP webhooks even where private addresses and queues are allowed.
+  if (Array.isArray(body)) {
+    const queuesAllowed = queueDestinationsAllowed(env);
     const uncovered = body.flatMap((d) => {
-      const { id, type, disabled_at } = (d ?? {}) as Record<string, unknown>;
+      const { id, type, disabled_at, config: settings } = (d ?? {}) as Record<string, unknown>;
+      const url = (settings as { url?: unknown } | undefined)?.url;
+      const insecure =
+        type === 'webhook' && typeof url === 'string' && URL.parse(url)?.protocol !== 'https:';
       return typeof type === 'string' &&
-        !(BOUNDARY_DESTINATION_KINDS as readonly string[]).includes(type) &&
+        (insecure ||
+          (!queuesAllowed && !(BOUNDARY_DESTINATION_KINDS as readonly string[]).includes(type))) &&
         (disabled_at === null || disabled_at === undefined)
         ? [`${probeLabel(id, config.apiKey)} (${probeLabel(type, config.apiKey)})`]
         : [];
@@ -2001,7 +2002,7 @@ export async function outpostCheck(env: NodeJS.ProcessEnv = process.env): Promis
       return failed(
         'outpost',
         `workspace ${workspaceId} has ${uncovered.length} enabled destination(s) of a transport the delivery egress boundary does not cover: ${uncovered.join(', ')}`,
-        'Under OCMGR_EGRESS_PRIVATE=deny only webhook, hookdeck and rabbitmq destinations go through the boundary, and the app disables any other enabled one before the workspace’s next publish. Disable each now with `ocmgr events destination disable <id>` (history is kept), or run a trusted self-host install with OCMGR_EGRESS_PRIVATE=allow. See https://ocmgr.com/docs/self-hosting/profiles.',
+        'Use HTTPS for every webhook. Disable each unsupported destination with `ocmgr events destination disable <id>` (history is kept). See https://ocmgr.com/docs/self-hosting/profiles.',
         'outbound-events',
       );
   }

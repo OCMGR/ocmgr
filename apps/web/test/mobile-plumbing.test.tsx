@@ -54,6 +54,7 @@ it('groups sources by health and renders the same matching figure and repair lin
             },
           },
           { ...SOURCE_FIXTURES[1], health: { state: 'no_recent_data' } },
+          { ...SOURCE_FIXTURES[6], health: { state: 'no_recent_data' } },
           completedCsv,
           {
             ...SOURCE_FIXTURES[4],
@@ -65,9 +66,11 @@ it('groups sources by health and renders the same matching figure and repair lin
     ),
   );
   const { user, router } = mountAt('/sources');
-  expect(await screen.findByText('4 connected · 1 needs attention')).toBeInTheDocument();
+  expect(await screen.findByText('5 connected · 1 needs attention')).toBeInTheDocument();
   expect(screen.getByRole('rowheader', { name: 'No recent data · 1' })).toBeInTheDocument();
-  expect(screen.getByRole('rowheader', { name: 'Imported · 1' })).toBeInTheDocument();
+  expect(screen.getByRole('rowheader', { name: 'Imported · 2' })).toBeInTheDocument();
+  expect(screen.getByTestId('source-c-export')).toHaveTextContent('Last imported');
+  expect(screen.getByTestId('source-c-generic')).toHaveTextContent('No recent data');
   expect(
     within(screen.getByTestId('source-c-csv')).getByTitle('Last imported 3d ago'),
   ).toHaveTextContent(/^Last imported 3d ago$/);

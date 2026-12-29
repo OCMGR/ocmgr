@@ -1,7 +1,10 @@
 /** Opt in: OCMGR_OUTPOST_UPGRADE_LIVE=1; build the documented image and CLI first. */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { createServer } from 'node:http';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { configureEgress } from '@ocmgr/engine';
 import {
@@ -35,6 +38,8 @@ describe.skipIf(!live)('Outpost 1.2 → 1.11.1, real server through OCMGR', () =
     res.end('test receiver');
   });
   let receiverUrl = '';
+  let tlsDir: string | undefined;
+  const mounts: string[] = [];
   const call = async <T>(path: string, method = 'GET', body?: unknown): Promise<T> => {
     const r = await h.request(path, {
       method,
@@ -80,6 +85,17 @@ describe.skipIf(!live)('Outpost 1.2 → 1.11.1, real server through OCMGR', () =
   beforeAll(async () => {
     configureEgress('allow');
     stack = liveStack();
+    tlsDir = mkdtempSync(join(tmpdir(), 'outpost-receiver-'));
+    execFileSync('sh', [join(import.meta.dirname, 'host-reporting/certificates.sh')], {
+      cwd: tlsDir,
+      stdio: 'ignore',
+    });
+    server.setSecureContext({
+      key: readFileSync(join(tlsDir, 'key.pem')),
+      cert: readFileSync(join(tlsDir, 'leaf.pem')),
+    });
+    stack.env.SSL_CERT_FILE = '/receiver-ca.pem';
+    mounts.push('-v', `${join(tlsDir, 'cert.pem')}:/receiver-ca.pem:ro`);
     h = await apiHarness({ eventsClient: () => client });
     await h.t.db.tenant(h.workspaceId, (tx) => recordEventsDeliverySince(tx));
     await stack.prepare(h.t);
@@ -109,13 +125,14 @@ describe.skipIf(!live)('Outpost 1.2 → 1.11.1, real server through OCMGR', () =
     const start = Date.now();
     stack.migrate(NEW_OUTPOST);
     migrationMs = Date.now() - start;
-    await stack.serve('allow', 'publishmq,deliverymq,logmq,retrymq');
+    await stack.serve('allow', 'publishmq,deliverymq,logmq,retrymq', NEW_OUTPOST, mounts);
     client = createOutpostClient({ url: stack.url, apiKey: stack.apiKey });
     await new Promise<void>((resolve) => server.listen(0, '0.0.0.0', resolve));
-    receiverUrl = `http://host.docker.internal:${(server.address() as { port: number }).port}/events`;
+    receiverUrl = `https://host.docker.internal:${(server.address() as { port: number }).port}/events`;
   });
   afterAll(async () => {
     stack?.close();
+    if (tlsDir) rmSync(tlsDir, { recursive: true, force: true });
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await h?.close();
@@ -416,12 +433,12 @@ describe.skipIf(!live)('Outpost 1.2 → 1.11.1, real server through OCMGR', () =
   });
   it('keeps private, loopback and metadata refusals as recorded failed attempts on the real 1.11.1 transport', async () => {
     stack.stopServer();
-    await stack.serve('deny', 'publishmq,deliverymq,logmq,retrymq');
+    await stack.serve('deny', 'publishmq,deliverymq,logmq,retrymq', NEW_OUTPOST, mounts);
     client = createOutpostClient({ url: stack.url, apiKey: stack.apiKey });
     const before = received.length;
     // The app's private-egress check is deliberately allow in this fixture so
     // that private legacy destinations reach the actual delivery boundary.
-    for (const url of [receiverUrl, 'http://127.0.0.1:3333/healthz', 'https://169.254.169.254/']) {
+    for (const url of [receiverUrl, 'https://127.0.0.1:3333/healthz', 'https://169.254.169.254/']) {
       const created = await call<{ destination: DestinationView }>('/v1/destinations', 'POST', {
         type: 'webhook',
         topics: '*',
@@ -447,7 +464,7 @@ describe.skipIf(!live)('Outpost 1.2 → 1.11.1, real server through OCMGR', () =
     expect(
       (await h.t.superuser.query('SELECT version, dirty FROM outpost.schema_migrations')).rows,
     ).toEqual([{ version: '11', dirty: false }]);
-    await stack.serve('allow', '', OLD_OUTPOST);
+    await stack.serve('allow', '', OLD_OUTPOST, mounts);
     client = createOutpostClient({ url: stack.url, apiKey: stack.apiKey });
     const created = await call<{ destination: DestinationView }>('/v1/destinations', 'POST', {
       type: 'webhook',

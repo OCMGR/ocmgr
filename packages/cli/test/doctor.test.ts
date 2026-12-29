@@ -49,6 +49,34 @@ import { ensureBackupToolsOnPath, hasPostQuantumAge, pqRecipient } from './backu
 const BASE = 'postgres://u:p@localhost:5432/db';
 
 describe('the environment schema', () => {
+  it('checks HubSpot app settings on web and isolated workers without printing credentials', () => {
+    const client = {
+      DATABASE_URL: BASE,
+      OCMGR_HUBSPOT_APP_ID: '123',
+      OCMGR_HUBSPOT_APP_CLIENT_ID: 'client',
+      OCMGR_HUBSPOT_APP_CLIENT_SECRET: 'hubspot-secret',
+    };
+    const worker = { ...client, OCMGR_HUBSPOT_APP_GRANT_KEY: 'b'.repeat(64) };
+    expect(checkEnv(worker).ok).toBe(true);
+    expect(checkEnv({ ...worker, OCMGR_HOSTED: '1' }).ok).toBe(true);
+    const hosted = { ...client, OCMGR_HOSTED: '1', OCMGR_AUTH_SECRET: 'a'.repeat(32) };
+    expect(checkEnv(hosted).issues.map((issue) => issue.key)).toEqual(['OCMGR_OAUTH_RELAY_URL']);
+    const relay = { OCMGR_CELL_SLUG: 'one', OCMGR_OAUTH_RELAY_URL: 'https://login.ocmgr.com' };
+    expect(checkEnv({ ...hosted, ...relay }).ok).toBe(false);
+    expect(checkEnv({ ...hosted, ...relay, OCMGR_POLAR_FORWARD_SECRET: 'a'.repeat(64) }).ok).toBe(
+      true,
+    );
+    expect(checkEnv({ ...client, OCMGR_AUTH_SECRET: 'a'.repeat(32) }).ok).toBe(true);
+    expect(checkEnv(client).ok).toBe(false);
+    for (const key of Object.keys(worker).filter((name) => name.startsWith('OCMGR_'))) {
+      const report = checkEnv({ ...worker, [key]: '' });
+      expect(report.ok).toBe(false);
+      expect(JSON.stringify(report)).not.toContain('hubspot-secret');
+      expect(JSON.stringify(report)).not.toContain(worker.OCMGR_HUBSPOT_APP_GRANT_KEY);
+    }
+    expect(checkEnv({ ...worker, OCMGR_HUBSPOT_APP_GRANT_KEY: 'bad' }).ok).toBe(false);
+  });
+
   it('reports incomplete Google Sheets app settings without disclosing their values', () => {
     const settings = {
       OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: 'sheets-client',
@@ -1238,6 +1266,31 @@ describe('outbound events', () => {
       reply = [200, 'application/json', '[{"id":"d2","type":"rabbitmq","disabled_at":null}]'];
       const r = await outpostCheck({ ...denyEnv(), OCMGR_QUEUE_DESTINATIONS: 'allow' });
       expect(r.status).toBe('ok');
+    });
+
+    it('flags enabled HTTP webhooks without disclosing their URLs even under allow', async () => {
+      reply = [
+        200,
+        'application/json',
+        JSON.stringify([
+          { id: 'd-http', type: 'webhook', config: { url: 'http://example.com/private-path' } },
+          {
+            id: 'd-off',
+            type: 'webhook',
+            config: { url: 'http://example.com' },
+            disabled_at: '2026-09-01T00:00:00Z',
+          },
+        ]),
+      ];
+      const r = await outpostCheck({
+        ...denyEnv(),
+        OUTPOST_API_KEY: 'test-delivery-key',
+        OCMGR_EGRESS_PRIVATE: 'allow',
+      });
+      expect(r.status).toBe('failed');
+      expect(r.detail).toContain('d-http (webhook)');
+      expect(r.hint).toContain('HTTPS');
+      expect(JSON.stringify(r)).not.toMatch(/private-path|d-off/);
     });
 
     it('says nothing about the boundary under allow', async () => {

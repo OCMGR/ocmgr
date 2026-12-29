@@ -1,0 +1,145 @@
+Subject: [PATCH] Require final HTTPS URLs for Datum webhooks
+
+Check both destination validation and the actual request. Previously queued
+deliveries can run before the app disables a legacy endpoint, including on
+installations that allow private networking and run without the egress proxy.
+
+diff --git a/internal/destregistry/providers/default.go b/internal/destregistry/providers/default.go
+index 8758269..2d4123a 100644
+--- a/internal/destregistry/providers/default.go
++++ b/internal/destregistry/providers/default.go
+@@ -143,6 +143,7 @@ func RegisterDefault(registry destregistry.Registry, opts RegisterDefaultDestina
+ 	}
+ 
+ 	webhookOpts := []destwebhook.Option{
++		destwebhook.WithHTTPSOnly(),
+ 		destwebhook.WithUserAgent(opts.UserAgent),
+ 		destwebhook.WithConnectionPool(fanOutPool),
+ 		destwebhook.WithConnectionObserver(connObserver("webhook")),
+diff --git a/internal/destregistry/providers/destwebhook/datum_https_test.go b/internal/destregistry/providers/destwebhook/datum_https_test.go
+new file mode 100644
+index 0000000..fb64528
+--- /dev/null
++++ b/internal/destregistry/providers/destwebhook/datum_https_test.go
+@@ -0,0 +1,31 @@
++package destwebhook_test
++
++import (
++	"testing"
++
++	"github.com/hookdeck/outpost/internal/destregistry"
++	"github.com/hookdeck/outpost/internal/destregistry/providers/destwebhook"
++	"github.com/hookdeck/outpost/internal/util/testutil"
++	"github.com/stretchr/testify/require"
++)
++
++func TestDatumWebhookRequiresHTTPS(t *testing.T) {
++	provider := newStandardProvider(t, destwebhook.WithHTTPSOnly(), destwebhook.WithFollowRedirects(true))
++	d := standardDestination(map[string]string{"secret": standardSecret})
++	d.Config["url"] = "https://example.test/events"
++	require.NoError(t, provider.Validate(t.Context(), &d))
++	d.Config["url"] = "http://example.test/events"
++	require.Error(t, provider.Validate(t.Context(), &d))
++
++	// Previously stored destinations may already have work in the retry queue.
++	publisher, err := provider.CreatePublisher(t.Context(), &d)
++	require.NoError(t, err)
++	defer publisher.Close()
++	event := testutil.EventFactory.Any()
++	delivery, err := publisher.Publish(t.Context(), &event)
++	var failure *destregistry.ErrDestinationPublishAttempt
++	require.ErrorAs(t, err, &failure)
++	require.True(t, failure.NonRetryable)
++	require.Equal(t, "failed", delivery.Status)
++	require.Equal(t, "webhook delivery requires HTTPS", delivery.Response["error"])
++}
+diff --git a/internal/destregistry/providers/destwebhook/destwebhook.go b/internal/destregistry/providers/destwebhook/destwebhook.go
+index d207c4a..9aeb229 100644
+--- a/internal/destregistry/providers/destwebhook/destwebhook.go
++++ b/internal/destregistry/providers/destwebhook/destwebhook.go
+@@ -146,6 +146,7 @@ type WebhookDestination struct {
+ 	signingSecretTemplate    *template.Template
+ 	maxResponseBodyBytes     int
+ 	followRedirects          bool
++	httpsOnly                bool
+ 
+ 	// httpClient is shared by every publisher this provider creates. Nothing
+ 	// in its configuration varies per destination — user agent, proxy and the
+@@ -240,6 +241,11 @@ func WithMaxResponseBodyBytes(maxBytes int) Option {
+ 	}
+ }
+ 
++// WithHTTPSOnly requires a final HTTPS URL, including for previously queued deliveries.
++func WithHTTPSOnly() Option {
++	return func(w *WebhookDestination) { w.httpsOnly = true }
++}
++
+ // WithFollowRedirects makes deliveries follow redirects (up to 10) and judge
+ // the attempt on the final response. Off by default: a 3xx fails the attempt.
+ func WithFollowRedirects(follow bool) Option {
+@@ -467,7 +473,7 @@ func New(loader metadata.MetadataLoader, basePublisherOpts []destregistry.BasePu
+ 	// host.
+ 	// Without a proxy the guard checks every hop at dial time; with one, the
+ 	// proxy must refuse private targets.
+-	if !destination.followRedirects {
++	if destination.httpsOnly || !destination.followRedirects {
+ 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+ 			return http.ErrUseLastResponse
+ 		}
+@@ -569,9 +575,6 @@ func (d *WebhookDestination) Validate(ctx context.Context, destination *models.D
+ // Every failure, resolver errors included, gives the same error, so the check
+ // can't be used to probe internal DNS.
+ func (d *WebhookDestination) checkURL(ctx context.Context, rawURL string) error {
+-	if d.guard == nil {
+-		return nil
+-	}
+ 	fail := func(errType string) error {
+ 		return destregistry.NewErrDestinationValidation([]destregistry.ValidationErrorDetail{{
+ 			Field: "config.url",
+@@ -579,9 +582,12 @@ func (d *WebhookDestination) checkURL(ctx context.Context, rawURL string) error
+ 		}})
+ 	}
+ 	u, err := url.Parse(rawURL)
+-	if err != nil {
++	if err != nil || (d.httpsOnly && u.Scheme != "https") {
+ 		return fail("invalid")
+ 	}
++	if d.guard == nil {
++		return nil
++	}
+ 	ctx, cancel := context.WithTimeout(ctx, checkURLTimeout)
+ 	defer cancel()
+ 	if err := d.guard.CheckURL(ctx, u); err != nil {
+@@ -654,6 +660,7 @@ func (d *WebhookDestination) CreatePublisher(ctx context.Context, destination *m
+ 		compatSM:             compatSM,
+ 		customHeaders:        config.CustomHeaders,
+ 		credentialHeaders:    config.CredentialHeaders,
++		httpsOnly:            d.httpsOnly,
+ 		datumMCP:             strings.HasPrefix(destination.TenantID, "mcp_") && destination.Metadata["mcp_subscription"] == "true",
+ 		maxResponseBodyBytes: d.maxResponseBodyBytes,
+ 	}, nil
+@@ -1090,6 +1097,7 @@ type WebhookPublisher struct {
+ 	compatSM             *SignatureManager
+ 	customHeaders        map[string]string
+ 	credentialHeaders    map[string]string
++	httpsOnly            bool
+ 	datumMCP             bool
+ 	maxResponseBodyBytes int
+ }
+@@ -1110,6 +1118,16 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event *models.Event) (*d
+ 		return destregistry.NewFormatError("webhook", "", err)
+ 	}
+ 
++	// Retries for legacy destinations do not pass through Validate.
++	if p.httpsOnly && httpReq.URL.Scheme != "https" {
++		const message = "webhook delivery requires HTTPS"
++		return &destregistry.Delivery{
++			Status: "failed", Code: "ERR", Response: map[string]interface{}{"error": message},
++		}, &destregistry.ErrDestinationPublishAttempt{
++			Provider: "webhook", Err: fmt.Errorf(message), NonRetryable: true,
++		}
++	}
++
+ 	result := ExecuteHTTPRequest(ctx, p.httpClient, httpReq, "webhook", p.maxResponseBodyBytes)
+ 	// Datum supplies its own MCP envelope and cursor via Standard Webhooks.
+ 	// Match destmcp: reject only this delivery, without penalizing the subscription.

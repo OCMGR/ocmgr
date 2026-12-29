@@ -322,6 +322,9 @@ envVarGroups:
       # Optional: OCMGR_HUBSPOT_APP_ID
       # Optional: OCMGR_HUBSPOT_APP_CLIENT_ID
       # Optional: OCMGR_HUBSPOT_APP_CLIENT_SECRET
+      # Set the three HubSpot settings and the derived key from .env.example
+      # directly on ocmgr-pieces-worker, outside this group.
+      # Optional: OCMGR_HUBSPOT_APP_GRANT_KEY
       # Optional: OCMGR_TYPEFORM_APP_CLIENT_ID
       # Optional: OCMGR_TYPEFORM_APP_CLIENT_SECRET
       # Optional: OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID

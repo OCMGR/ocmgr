@@ -26,6 +26,17 @@ describe('Home digest', () => {
     expect(recorded.some((r) => r.search.get('pulse') === 'true')).toBe(false);
   });
 
+  it('counts the extra quiet card in the phone heading and gives viewer guidance its own line', async () => {
+    setAuth({ role: 'viewer' });
+    server.use(http.get('/v1/members', () => HttpResponse.json({ members: [], total: 8 })));
+    mountAt('/');
+    expect(await screen.findByText('People gone quiet')).toBeVisible();
+    const guidance = await screen.findByText('Ask an owner to grant Slack permission');
+    expect(guidance).toHaveClass('home-need-guidance');
+    expect(within(needs()).getByRole('heading', { level: 2 })).toHaveTextContent('5 things');
+    expect(within(needs()).getAllByRole('heading', { level: 3 })).toHaveLength(5);
+  });
+
   it('links every queue action to its filter and exposes them to the keyboard', async () => {
     const { user, router } = mountAt('/');
     const review = await screen.findByRole('link', { name: 'Review the 37 first →' });

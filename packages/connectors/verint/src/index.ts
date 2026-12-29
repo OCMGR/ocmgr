@@ -10,6 +10,7 @@ import {
   type ActivityEvent,
   type BackfillPage,
   type Connector,
+  ConnectorCheckpointError,
   type ConnectorContext,
   ConnectorRateLimitError,
   ConnectorRequestError,
@@ -490,7 +491,9 @@ export function createVerintConnector(
         ? VerintCursor.parse(input)
         : VerintCursor.parse({ scope: key, stream: 'users', page: 0 });
       if (c.scope !== key)
-        throw new Error('Verint source scope changed; explicitly restart with a null cursor');
+        throw new ConnectorCheckpointError(
+          'Verint source scope changed; explicitly restart with a null cursor',
+        );
       const counter = { requests: 0 };
       const f = c.forums[0];
       const t = c.threads[0];

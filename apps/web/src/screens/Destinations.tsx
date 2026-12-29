@@ -905,7 +905,8 @@ function DeliveryStatus({
     ? '—'
     : ownerData && data.delivery?.ok === false
       ? 'Unreachable'
-      : configured && events.data?.eventsDeliverySince && (!ownerData || data.delivery?.ok)
+      : // Hosted instances report no delivery health (`null`), which is not "off".
+        configured && events.data?.eventsDeliverySince
         ? 'On'
         : 'Off';
   const oldest = ownerData ? (data.oldestWaitingSeconds ?? data.oldestPendingSeconds) : null;
@@ -997,14 +998,14 @@ function DeliveryStatus({
         </div>
       </div>
       <p className="border-t border-rule px-3 py-2 text-fine text-muted md:hidden">
-        Event delivery · {state}
+        Event delivery · {loading ? 'Loading…' : state}
       </p>
       {failed && (
         <div className="flex items-center gap-3 border-t border-rule px-4 py-2 text-cell">
           Couldn't read delivery status{' '}
           <Control
             onClick={() => {
-              void ops.refetch();
+              if (isOwner) void ops.refetch();
               void events.refetch();
               void destinations.refetch();
             }}

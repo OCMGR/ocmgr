@@ -93,16 +93,28 @@ describe.skipIf(databaseUrl() === null)('the delivery boundary across workspaces
     expect((await sweepDeliveryBoundary(t.db, client, { disable: false }))?.uncovered).toEqual([]);
   });
 
-  it('has nothing to enforce when queue destinations are allowed', async () => {
+  it('disables legacy HTTP webhooks while leaving allowed queues alone', async () => {
     const client = createOutpostClient({ url: fake.url, apiKey: 'test-key' });
-    expect(await sweepDeliveryBoundary(t.db, client, { disable: true })).toBeNull();
-    configureEgress('deny', { admit: { events: fake.url } });
-    expect(
-      await sweepDeliveryBoundary(t.db, client, {
+    const legacy = fake.tenants.get(leftOver)?.get(hookId);
+    if (!legacy) throw new Error('Missing webhook');
+    const config = legacy.config;
+    legacy.config = { url: 'http://example.com/events' };
+    await client.setDestinationEnabled(leftOver, queueId, true);
+    try {
+      const walked = await sweepDeliveryBoundary(t.db, client, {
         disable: true,
         env: { OCMGR_QUEUE_DESTINATIONS: 'allow' },
-      }),
-    ).toBeNull();
+      });
+      expect(walked?.uncovered).toEqual([
+        { workspaceId: leftOver, destinationId: hookId, type: 'webhook' },
+      ]);
+      expect(disabledAt(leftOver, queueId)).toBeNull();
+      expect(disabledAt(leftOver, hookId)).toBeTruthy();
+    } finally {
+      legacy.config = config;
+      await client.setDestinationEnabled(leftOver, queueId, false);
+      await client.setDestinationEnabled(leftOver, hookId, true);
+    }
   });
 
   it('stops at the first workspace it cannot ask about', async () => {

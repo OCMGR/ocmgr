@@ -1,5 +1,5 @@
 import type { BackfillPage, Connector, ConnectorSetup } from '@ocmgr/core';
-import { verificationFailure } from '@ocmgr/core';
+import { ConnectorCheckpointError, verificationFailure } from '@ocmgr/core';
 import { z } from 'zod';
 import { BettermodeClient, type Fetch } from './client.js';
 import { BettermodeConfig, BettermodeCursor, scope, type Task } from './config.js';
@@ -296,7 +296,9 @@ export function createBettermodeConnector(
             tasks: [task('members'), task('posts')],
           };
       if (current.scope !== scope(ctx.config))
-        throw new Error('Bettermode scope changed; explicitly restart with a null cursor.');
+        throw new ConnectorCheckpointError(
+          'Bettermode scope changed; explicitly restart with a null cursor.',
+        );
       const [work, ...remaining] = current.tasks;
       if (!work) throw new Error('Missing Bettermode task.');
       const api = client(ctx);

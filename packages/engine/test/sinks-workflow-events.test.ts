@@ -32,9 +32,12 @@ import {
   previewSinkBackfill,
   type SinkRuntime,
   sinkRecordsForMember,
+  sweepTestEntries,
   sweepWorkflowEvents,
 } from '../src/sinks.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
+
+import { seedOutcomeTest } from './helpers/sink-outcome.js';
 
 const warehouses = [
   'postgres-activities',
@@ -399,6 +402,84 @@ describe.skipIf(databaseUrl() === null)('workflow runs and outreach', () => {
       expect(await f.rows()).toEqual([]);
     },
   );
+  it('matches test, workflow and outreach receipts to the same member only on the opted-in sink', async () => {
+    const f = await fixture('amplitude');
+    const member = f.person.memberId;
+    expect(await f.rows()).toEqual([]);
+    const plan = await f.tenant(async (tx) => {
+      // Both sinks are enabled and watch the same topics. Only one takes the extra events.
+      const optedOut =
+        await tx.execute(sql`insert into sinks(connection_id, mapping, name, kind, subject, enabled, verified_at, topics, config)
+        select connection_id, mapping, 'Opted out', kind, subject, enabled, verified_at, topics,
+          config || '{"workflow_events":false,"outcome_tests":false}'::jsonb
+        from sinks where id=${f.sinkId} returning id`);
+      expect(optedOut.rows).toHaveLength(1);
+      await tx.execute(
+        sql`update sinks set config=config||'{"outcome_tests":true}'::jsonb where id=${f.sinkId}`,
+      );
+      const id = await seedOutcomeTest(tx);
+      await tx.execute(sql`select enrol_outcome_for_holder(p,${member}::uuid,gen_random_uuid(),null,null,now(),${member}::uuid)
+        from outcome_plans p where p.id=${id}`);
+      return id;
+    });
+    const send = async (batch: { created: { deliveryId: string }[] }) => {
+      for (const row of batch.created) expect((await f.send(row.deliveryId)).status).toBe('sent');
+    };
+    const sweepTest = () => f.tenant((tx) => sweepTestEntries(tx));
+    await send(await sweepTest());
+    expect(f.events).toMatchObject([{ event_type: '$exposure' }]);
+    await f.start();
+    await f.finish('completed');
+    await f.evidence('succeeded', 'welcome-sent');
+    await send(await f.sweep());
+    await f.tenant((tx) =>
+      tx.execute(
+        sql`update outcome_cases set state='met',observed_at=now() where plan_id=${plan} and member_id=${member}`,
+      ),
+    );
+    await send(await sweepTest());
+    expect((await sweepTest()).created).toEqual([]);
+    expect((await f.sweep()).created).toEqual([]);
+
+    const rows = await f.rows();
+    expect(
+      rows.every((r) => r.sinkId === f.sinkId && r.memberId === member && r.status === 'sent'),
+    ).toBe(true);
+    const [entry] = await f.tenant((tx) => tx.select().from(schema.outcomeCases));
+    if (!entry || entry.groupIndex === null) throw new Error('Missing test assignment');
+    const receipts = rows.flatMap((r) => (r.analyticsEvent ? [r.analyticsEvent] : []));
+    expect(receipts).toMatchObject([
+      { type: 'Community: Test joined', caseId: entry.id },
+      { type: 'workflow.started', runId: f.runId },
+      { type: 'workflow.completed', runId: f.runId },
+      { type: 'outreach.welcome.attempted', actionId: f.actionId },
+      { type: 'outreach.welcome.succeeded', actionId: f.actionId },
+      { type: 'Community: Test result', result: 'met', caseId: entry.id },
+    ]);
+    const experiment = {
+      experiment_id: `${plan}-1`,
+      variation_id: 'AB'[entry.groupIndex],
+    };
+    expect(f.events).toMatchObject([
+      { event_type: '$exposure', event_properties: experiment },
+      { event_type: 'Community: Workflow Started' },
+      { event_type: 'Community: Workflow Completed' },
+      {
+        event_type: 'Community: Outreach Recorded',
+        event_properties: { 'Community State': 'attempted' },
+      },
+      {
+        event_type: 'Community: Outreach Recorded',
+        event_properties: { 'Community State': 'succeeded' },
+      },
+      {
+        event_type: 'Community: Test Result Recorded',
+        event_properties: { ...experiment, 'Community Test Result': 'Met' },
+      },
+    ]);
+    expect(f.events.map((e) => [e.user_id, e.time])).toEqual(receipts.map((r) => [member, r.time]));
+  });
+
   it.each(both)(
     '%s preserves corrections between sweeps and suppresses replay and adjacent repeats',
     async (mapping) => {

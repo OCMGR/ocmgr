@@ -2,7 +2,7 @@
 # Event delivery reference
 
 Send community events to a webhook, or poll the same log with your API key.
-Open **Settings → Destinations → Add destination**, enter a webhook URL and
+Open **Settings → Destinations → Add destination**, enter an HTTPS webhook URL and
 choose topics. Each topic has a description and a sample. The screen also shows
 whether this workspace permits personal data in event bodies.
 
@@ -13,6 +13,13 @@ The main app keeps no separate copy.
 Delivery may be unavailable under the operator’s network policy. Events remain
 recorded and can be read through the API or CLI. Operators should follow the
 [delivery egress policy](#delivery-egress-policy) before enabling delivery.
+
+Webhook destinations require HTTPS even when private network access is enabled.
+Before upgrading, switch HTTP endpoints to the final HTTPS URL and rotate any
+credentials previously sent over HTTP. Workers disable remaining HTTP destinations
+and keep their history. Update the URL and re-enable the destination to resume.
+Rebuild and redeploy the delivery service image during the upgrade. It rejects
+queued HTTP deliveries and retries even when the private network proxy is off.
 
 ## Publication backlog
 
@@ -394,8 +401,8 @@ applies to every destination including loopback, and through which RabbitMQ
 `CONNECT` tunnels, and `HTTP_PROXY`/`HTTPS_PROXY`
 (with `NO_PROXY` empty) for its other HTTP clients. The proxy:
 
-- listens on loopback only, and forwards plain HTTP and `CONNECT` tunnels for
-  HTTPS, nothing else;
+- listens on loopback only, refuses plain HTTP before opening an upstream
+  connection and accepts `CONNECT` tunnels for HTTPS and supported brokers;
 - resolves each destination itself and refuses it unless every address is
   public: RFC 1918, CGNAT (`100.64.0.0/10`), loopback, link-local and the
   `169.254.169.254` metadata address, ULA (`fc00::/7`, which includes Fly's 6PN
@@ -408,9 +415,6 @@ applies to every destination including loopback, and through which RabbitMQ
   request through the proxy, is checked again;
 - resolves through c-ares with a timeout, not the system resolver's small
   thread pool, so one destination's slow name server cannot stall the others;
-- treats a destination that answers with something it cannot pass back (an
-  invalid status, an upgrade) as that destination's failed attempt, and never
-  passes a destination's own `x-envoy-*` headers through;
 - holds at most `OCMGR_EGRESS_PROXY_MAX_CONNECTIONS` upstream connections at
   once. Unset, the ceiling sits above what Outpost's own connection pools can
   hold for its `DELIVERY_MAX_CONCURRENCY` (592 for the eight this stack sets):
@@ -526,8 +530,9 @@ many RabbitMQ destinations. Disabling a destination is always allowed.
 A queue destination created while delivery was allowed would keep delivering
 from inside Outpost, where nothing refuses it, so under deny the app disables
 every enabled destination of another type in a workspace before that
-workspace's first publish, and checks again every five minutes; a publish whose
-check fails is retried rather than sent. Disabling keeps the destination and its
+workspace's first publish. It checks the destination list before each publish
+and caches the list for up to five seconds. A failed check delays publication
+until the next retry. Disabling keeps the destination and its
 history, and enabling it again needs `allow`.
 
 The pre-publication check can miss retries Outpost scheduled before a policy change.

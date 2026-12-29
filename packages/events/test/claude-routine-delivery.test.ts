@@ -118,74 +118,85 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
     );
     return required(row);
   }
-  it('applies pseudonymous mode at routine delivery while the ordinary event retains its name', async () => {
-    const { setEventsIncludePersonalData } = await import('../src/settings.js');
-    // Keep this scenario independent of the shared destination used by the
-    // concurrency tests below, including when delivery fails halfway through.
-    const privateWorkspace = await seedDeliveryWorkspace(t);
-    const privateRun: TenantRunner = (fn) => t.db.tenant(privateWorkspace, fn);
-    await privateRun((tx) =>
-      createRoutine(
-        tx,
-        {
-          type: 'claude_routine',
-          topics: ['member.created'],
-          config: { url },
-          credentials: { token },
-          filters: { 'member.created': { source: 'github' } },
-        },
-        actor,
-      ),
-    );
-    const memberId = randomUUID();
-    await privateRun(async (tx) => {
-      await tx.update(schema.workspaceSettings).set({ agentPrivacy: 'pseudonymous' });
-      await setEventsIncludePersonalData(tx, true);
-    });
-    try {
-      const event = await privateRun((tx) =>
-        recordEvent(tx, {
-          topic: 'member.created',
-          data: {
-            member_id: memberId,
-            sources: ['github'],
-            profile: { name: 'Alex Private', email: 'private@example.com' },
+  it.each(['standard', 'masked', 'pseudonymous'] as const)(
+    'omits profile names from %s routine delivery while retaining the original event',
+    async (agentPrivacy) => {
+      const { setEventsIncludePersonalData } = await import('../src/settings.js');
+      // Keep this scenario independent of the shared destination used by the
+      // concurrency tests below, including when delivery fails halfway through.
+      const privateWorkspace = await seedDeliveryWorkspace(t);
+      const privateRun: TenantRunner = (fn) => t.db.tenant(privateWorkspace, fn);
+      await privateRun((tx) =>
+        createRoutine(
+          tx,
+          {
+            type: 'claude_routine',
+            topics: ['member.created'],
+            config: { url },
+            credentials: { token },
+            filters: { 'member.created': { source: 'github' } },
           },
-        }),
+          actor,
+        ),
       );
-      const deliveries = await privateRun((tx) => sweepRoutines(tx));
-      const row = await privateRun(
-        async (tx) =>
-          (
-            await tx
-              .select()
-              .from(schema.routineDeliveries)
-              .where(eq(schema.routineDeliveries.eventId, event.id))
-          )[0],
-      );
-      expect(deliveries.some((d) => d.id === row?.id)).toBe(true);
-      if (!row) throw new Error('missing delivery');
-      status = 200;
-      await deliverRoutine(privateRun, row.id, { fetch: transport });
-      expect(received.at(-1)?.body.text).toContain(`{{datum:${memberId}}}`);
-      expect(received.at(-1)?.body.text).not.toMatch(/Alex Private|private@example.com/);
-      const retained = await privateRun(
-        async (tx) =>
-          (
-            await tx
-              .select()
-              .from(schema.outboundEvents)
-              .where(eq(schema.outboundEvents.id, event.id))
-          )[0],
-      );
-      expect(retained?.payload).toMatchObject({ profile: { name: 'Alex Private' } });
-    } finally {
+      const memberId = randomUUID();
       await privateRun(async (tx) => {
-        await tx.update(schema.workspaceSettings).set({ agentPrivacy: 'standard' });
-        await setEventsIncludePersonalData(tx, false);
+        await tx.insert(schema.members).values({ id: memberId });
+        await tx
+          .insert(schema.memberProfiles)
+          .values({ memberId, attrs: { name: 'Live profile marker' } });
+        await tx.update(schema.workspaceSettings).set({ agentPrivacy });
+        await setEventsIncludePersonalData(tx, true);
       });
-    }
-  });
+      try {
+        const event = await privateRun((tx) =>
+          recordEvent(tx, {
+            topic: 'member.created',
+            data: {
+              member_id: memberId,
+              sources: ['github'],
+              profile: { name: 'Alex Private', email: 'private@example.com' },
+            },
+          }),
+        );
+        const deliveries = await privateRun((tx) => sweepRoutines(tx));
+        const row = await privateRun(
+          async (tx) =>
+            (
+              await tx
+                .select()
+                .from(schema.routineDeliveries)
+                .where(eq(schema.routineDeliveries.eventId, event.id))
+            )[0],
+        );
+        expect(deliveries.some((d) => d.id === row?.id)).toBe(true);
+        if (!row) throw new Error('missing delivery');
+        status = 200;
+        await deliverRoutine(privateRun, row.id, { fetch: transport });
+        if (agentPrivacy === 'pseudonymous')
+          expect(received.at(-1)?.body.text).toContain(`{{datum:${memberId}}}`);
+        else expect(received.at(-1)?.body.text).not.toContain('Who:');
+        expect(received.at(-1)?.body.text).not.toMatch(
+          /Live profile marker|Alex Private|private@example\.com/,
+        );
+        const retained = await privateRun(
+          async (tx) =>
+            (
+              await tx
+                .select()
+                .from(schema.outboundEvents)
+                .where(eq(schema.outboundEvents.id, event.id))
+            )[0],
+        );
+        expect(retained?.payload).toMatchObject({ profile: { name: 'Alex Private' } });
+      } finally {
+        await privateRun(async (tx) => {
+          await tx.update(schema.workspaceSettings).set({ agentPrivacy: 'standard' });
+          await setEventsIncludePersonalData(tx, false);
+        });
+      }
+    },
+  );
   it('encrypts tokens, audits only IDs, isolates tenants, and preserves token on a settings edit', async () => {
     const { destination } = await create();
     await run((tx) =>

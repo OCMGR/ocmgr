@@ -527,6 +527,42 @@ describe('the filter builder', () => {
     expect(screen.getByLabelText('Add a value for Tags').tagName).toBe('SELECT');
   });
 
+  it('removes the previous sample and Members link immediately when a date is cleared', async () => {
+    server.use(
+      http.get('/v1/segments/seg-1', () =>
+        HttpResponse.json({
+          ...SEGMENTS[0],
+          definition: {
+            filter: { field: 'contact.last_seen', op: 'before', value: '2026-12-21T00:00:00.000Z' },
+          },
+        }),
+      ),
+    );
+    mountAt('/segments?open=seg-1&tab=filter');
+    const panel = within(await screen.findByLabelText('Live preview'));
+    expect(await panel.findByRole('link', { name: 'See all 142' })).toBeVisible();
+    const date = screen.getByLabelText('Value for Last seen');
+    fireEvent.change(date, { target: { value: '' } });
+    expect(panel.getByTestId('preview-count')).toHaveTextContent('—');
+    expect(panel.queryAllByRole('link')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    server.use(
+      http.post('/v1/segments/preview', () =>
+        HttpResponse.json({ error: { code: 'DATABASE', message: 'Unavailable' } }, { status: 503 }),
+      ),
+    );
+    fireEvent.change(date, { target: { value: '2026-12-22' } });
+    expect(panel.queryByRole('link', { name: /See all/ })).toBeNull();
+    expect(await panel.findByTestId('preview-error')).toBeVisible();
+    fireEvent.change(date, { target: { value: '' } });
+    expect(panel.queryByTestId('preview-error')).toBeNull();
+    server.use(
+      http.post('/v1/segments/preview', () => HttpResponse.json({ count: 7, sample: [] })),
+    );
+    fireEvent.change(date, { target: { value: '2026-12-23' } });
+    expect(await panel.findByRole('link', { name: 'See all 7' })).toBeVisible();
+  });
+
   it('does not ask about a text row whose box the operator has just emptied', async () => {
     /*
      * Changing a text operator resets its box. An empty string is unfinished
@@ -557,7 +593,8 @@ describe('the filter builder', () => {
     expect(
       await screen.findByText('Choose a value for every condition to see who matches.'),
     ).toBeVisible();
-    expect(screen.getByTestId('preview-count')).toHaveTextContent('142');
+    expect(screen.getByTestId('preview-count')).toHaveTextContent('—');
+    expect(screen.queryByRole('link', { name: 'See all 142' })).toBeNull();
     // Still the one request the opened segment made, and no error over a menu.
     await waitFor(() => expect(requestsTo('/v1/segments/preview')).toHaveLength(1));
     expect(screen.queryByTestId('preview-error')).toBeNull();

@@ -146,6 +146,7 @@ export const VOCABULARY_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
   // Emitted, but neither weighted, a question nor passive.
   'event_registration_cancelled',
   'form_submitted',
+  'session_attended',
   'gradual.event_registration_cancelled',
   'gradual.event_unchecked_in',
   'gradual.club_application_submitted',

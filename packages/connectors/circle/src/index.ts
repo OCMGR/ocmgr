@@ -1,5 +1,5 @@
 import type { BackfillPage, Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
-import { verificationFailure, verificationGuidance } from '@ocmgr/core';
+import { ConnectorCheckpointError, verificationFailure, verificationGuidance } from '@ocmgr/core';
 import {
   attendanceIntake,
   handleAttendanceWebhook,
@@ -344,7 +344,7 @@ export function createCircleConnector(
         cursor ?? { scope: scope(ctx.config), phase: 'community', page: 1 },
       );
       if (current.scope !== scope(ctx.config))
-        throw new Error(
+        throw new ConnectorCheckpointError(
           'Circle traversal configuration changed; use Restart import on the source screen or `ocmgr ingest <connectionId> --cursor null`.',
         );
       const phase = current.phase;
@@ -355,7 +355,9 @@ export function createCircleConnector(
         (phase.startsWith('chat-') && !ctx.config.chatEnabled) ||
         (phase.startsWith('course-') && !ctx.config.courseIds[current.courseIndex])
       ) {
-        throw new Error('Circle checkpoint selects a disabled stream; restart with a null cursor.');
+        throw new ConnectorCheckpointError(
+          'Circle checkpoint selects a disabled stream; restart with a null cursor.',
+        );
       }
       const saved = ctx.pieceStore?.[STATE_KEY];
       const state: CircleState =

@@ -48,6 +48,78 @@ describe('the instance HubSpot app', () => {
     expect(oauthInstanceGrant(other, connection, '42')).not.toBe(grant);
   });
 
+  it('allows a separate worker to refresh only a matching HubSpot installation', () => {
+    const app = oauthInstanceApp(kind, env);
+    if (!app) throw new Error('unconfigured');
+    const stored = {
+      app_owner: 'instance',
+      instance_grant: oauthInstanceGrant(app, connection, '42'),
+    };
+    const config = { hubspotPortalId: '42' };
+    const { OCMGR_AUTH_SECRET: secret, ...client } = env;
+    const key = createHmac('sha256', secret).update('ocmgr hubspot grant v1').digest('hex');
+    const worker = { ...client, OCMGR_HUBSPOT_APP_GRANT_KEY: key };
+    expect(oauthInstanceApp(kind, worker)).toBeUndefined();
+    expect(usesOAuthInstanceApp(kind, config, stored, worker)).toBe(false);
+    expect(oauthAppCredentials(kind, stored, connection, config, worker)).toMatchObject({
+      clientId: client.OCMGR_HUBSPOT_APP_CLIENT_ID,
+      clientSecret: client.OCMGR_HUBSPOT_APP_CLIENT_SECRET,
+    });
+    for (const settings of [
+      client,
+      { ...client, OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY: key },
+      { ...worker, OCMGR_AUTH_SECRET: 'short' },
+      { ...worker, OCMGR_HUBSPOT_APP_GRANT_KEY: 'bad' },
+      { ...worker, OCMGR_HUBSPOT_APP_GRANT_KEY: 'f'.repeat(64) },
+      { ...worker, OCMGR_HUBSPOT_APP_ID: '9' },
+    ])
+      expect(() => oauthAppCredentials(kind, stored, connection, config, settings)).toThrow(
+        OAuthInstanceAppError,
+      );
+    for (const [id, portal] of [
+      [connection, '43'],
+      ['other', '42'],
+    ] as const)
+      expect(() =>
+        oauthAppCredentials(kind, stored, id, { hubspotPortalId: portal }, worker),
+      ).toThrow(OAuthInstanceAppError);
+  });
+
+  it('keeps older grants bound to the original app, connection and portal on the session host', () => {
+    const grantKey = createHmac('sha256', env.OCMGR_AUTH_SECRET)
+      .update('ocmgr instance app grant v1')
+      .digest();
+    const stored = {
+      app_owner: 'instance',
+      instance_grant: oauthInstanceGrant(
+        { kind, appId: env.OCMGR_HUBSPOT_APP_ID, grantKey },
+        connection,
+        '42',
+      ),
+    };
+    const app = oauthInstanceApp(kind, env);
+    if (!app) throw new Error('unconfigured');
+    expect(app.grantKey).not.toEqual(grantKey);
+    const config = { hubspotPortalId: '42' };
+    expect(oauthAppCredentials(kind, stored, connection, config, env).clientId).toBe(
+      'instance-client',
+    );
+    for (const [id, portal] of [
+      [connection, '43'],
+      ['other', '42'],
+    ] as const)
+      expect(() => oauthAppCredentials(kind, stored, id, { hubspotPortalId: portal }, env)).toThrow(
+        OAuthInstanceAppError,
+      );
+    expect(() =>
+      oauthAppCredentials(kind, stored, connection, config, {
+        ...env,
+        OCMGR_AUTH_SECRET: undefined,
+        OCMGR_HUBSPOT_APP_GRANT_KEY: app.grantKey.toString('hex'),
+      }),
+    ).toThrow(OAuthInstanceAppError);
+  });
+
   it('is used only for a connection with no app of its own, unless told otherwise', () => {
     expect(usesOAuthInstanceApp(kind, {}, {}, env)).toBe(true);
     expect(usesOAuthInstanceApp(kind, {}, { clientId: 'c', clientSecret: 's' }, env)).toBe(false);

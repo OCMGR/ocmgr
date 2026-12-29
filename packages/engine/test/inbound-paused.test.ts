@@ -20,6 +20,7 @@ import { connectionActivated } from '../src/connection-activation.js';
 import { updateConnection } from '../src/connections.js';
 import { STOPPED_DELIVERY } from '../src/constants.js';
 import {
+  deferStoppedInbound,
   getInbound,
   type InboundPrepare,
   pendingInbound,
@@ -281,6 +282,35 @@ describe.skipIf(databaseUrl() === null)('automatic inbound processing respects p
     expect(f.prepare).toHaveBeenCalledTimes(1);
     expect((await f.detail()).status).toBe('processed');
   });
+
+  it.each(['a stopping worker', 'a Retry-After'] as const)(
+    'still releases a held receipt after a late duplicate job meets %s',
+    async (late) => {
+      const f = await fixture();
+      const id = f.receipt.inbound_event_id;
+      const hold = async () => {
+        await f.change('paused');
+        await f.run();
+      };
+      if (late === 'a stopping worker') {
+        await hold();
+        await deferStoppedInbound(t.db, f.ws, id, f.now);
+      } else {
+        // The duplicate was already preparing when the pause held the receipt.
+        f.prepare.mockImplementationOnce(async () => {
+          await hold();
+          throw Object.assign(new Error('slow down'), { retryAfterSeconds: 60 });
+        });
+        await f.run();
+      }
+      expect(await f.detail()).toMatchObject({ status: 'received', error: STOPPED_DELIVERY });
+      await f.resume();
+      expect(await t.db.tenant(f.ws, (tx) => pendingInbound(tx, 1000, f.now()))).toContainEqual({
+        workspaceId: f.ws,
+        id,
+      });
+    },
+  );
 
   it('defers an in-flight result without committing observations or piece checkpoints', async () => {
     const f = await fixture();
