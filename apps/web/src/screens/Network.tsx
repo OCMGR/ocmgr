@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type NetworkFilter,
   type NetworkView,
@@ -59,6 +59,19 @@ export function Network() {
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const connections = useConnections();
   const session = useSession();
+  // When the selected source leaves the list, the picker falls back to All
+  // sources. Reset the query and any drill-down from the previous graph too.
+  useLayoutEffect(() => {
+    if (
+      connection &&
+      connections.isSuccess &&
+      !connections.data.connections.some((c) => c.id === connection)
+    ) {
+      setConnection('');
+      setSelected(undefined);
+      setPeer(undefined);
+    }
+  }, [connection, connections.isSuccess, connections.data]);
   const filter = useMemo<NetworkFilter>(() => {
     const until = new Date();
     return {

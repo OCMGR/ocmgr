@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
@@ -58,7 +58,8 @@ it('lets an owner change the mapping, switch to a secret URL and replace the sec
   await user.click(within(panel).getByRole('button', { name: 'Save mapping settings' }));
   await waitFor(() =>
     expect(patches()).toContainEqual({
-      config: { mapping: 'webhook-github-star', dedupeKey: null, trusted: false },
+      config: { mapping: 'webhook-github-star' },
+      expectedConfig: { mapping: 'generic-users-activities' },
     }),
   );
   expect(await within(panel).findByText(/Replay a failed delivery/)).toBeVisible();
@@ -84,6 +85,164 @@ it('lets an owner change the mapping, switch to a secret URL and replace the sec
   await waitFor(() => expect(secret.value).toBe(''));
   // Includes the cached options, which could retain the secret in a closure.
   expect(queryClient.getMutationCache().getAll()).toEqual(mutations);
+});
+
+function mappingFixture(initial: Record<string, unknown>) {
+  let config = initial;
+  const writes: unknown[] = [];
+  const connection = () => ({ ...generic, config, credentials: [], auth: { kind: 'secret' } });
+  server.use(
+    http.get('/v1/connections/c-generic', () => HttpResponse.json(connection())),
+    http.patch('/v1/connections/c-generic', async ({ request }) => {
+      const body = (await request.json()) as { config: Record<string, unknown>; replace?: boolean };
+      writes.push(body);
+      config = body.replace ? body.config : { ...config, ...body.config };
+      return HttpResponse.json(connection());
+    }),
+  );
+  const { user, queryClient } = mountAt('/sources/c-generic?tab=settings');
+  return {
+    user,
+    writes,
+    changeOnServer: (next: Record<string, unknown>) => {
+      config = next;
+    },
+    refresh: async (next: Record<string, unknown>) => {
+      config = next;
+      await act(() => queryClient.refetchQueries({ queryKey: ['connection', 'c-generic'] }));
+    },
+  };
+}
+it('replaces an edited inline mapping as a unit without writing engine metadata', async () => {
+  const columns = {
+    id: { aliases: ['id'], skip: true },
+    name: { aliases: ['name'], field: 'name', transform: 'text' },
+  };
+  const users = {
+    records: '/users',
+    external_id: { from: ['id'], fallback: 'drop' },
+    unknown_columns: 'ignore',
+    columns,
+  };
+  const mapping = {
+    id: 'guests',
+    version: 1,
+    title: 'Guests',
+    format: 'json',
+    source_kind: 'generic',
+    streams: { users },
+    samples: [
+      {
+        name: 'Guest',
+        stream: 'users',
+        json: { id: 'ada', name: 'Ada' },
+        expect: { externalId: 'id:ada', fragments: [{ field: 'name', value: 'Ada' }] },
+      },
+    ],
+  };
+  const stored = {
+    ...mapping,
+    streams: {
+      users: {
+        ...users,
+        columns: { ...columns, title: { aliases: ['title'], field: 'title', transform: 'text' } },
+      },
+    },
+  };
+  const signature = { algorithm: 'hmac-sha256' };
+  const initial = {
+    connector: 'generic',
+    _reauthPriorStatus: 'active',
+    mapping: stored,
+    dedupeKey: '/id',
+    trusted: true,
+    signature,
+  };
+  const { user, writes } = mappingFixture(initial);
+  fireEvent.change(await screen.findByLabelText(/^JSON mapping/), {
+    target: { value: JSON.stringify(mapping) },
+  });
+  await user.clear(screen.getByLabelText('Delivery ID JSON pointer'));
+  await user.click(screen.getByRole('button', { name: 'Save mapping settings' }));
+  await screen.findByText(/Replay a failed delivery/);
+  expect(writes).toEqual([
+    { expectedConfig: initial, replace: true, config: { mapping, trusted: true, signature } },
+  ]);
+  expect(screen.getByRole('button', { name: 'Save mapping settings' })).toBeDisabled();
+});
+
+it('preserves pointer spaces and a refreshed mapping, then drops success on the next edit', async () => {
+  const { user, writes, refresh } = mappingFixture({
+    mapping: 'generic-users-activities',
+    dedupeKey: '/old',
+  });
+  const input = await screen.findByLabelText('Delivery ID JSON pointer');
+  fireEvent.change(input, { target: { value: '/delivery id  ' } });
+  const updated = { mapping: 'webhook-github-star', dedupeKey: '/old' };
+  await refresh(updated);
+  await screen.findByDisplayValue('webhook-github-star');
+  const save = screen.getByRole('button', { name: 'Save mapping settings' });
+  await user.click(save);
+  await screen.findByText(/Replay a failed delivery/);
+  expect(writes).toEqual([{ expectedConfig: updated, config: { dedupeKey: '/delivery id  ' } }]);
+  expect(input).toHaveValue('/delivery id  ');
+  expect(save).toBeDisabled();
+  fireEvent.change(input, { target: { value: '/next' } });
+  expect(save).toBeEnabled();
+  expect(screen.queryByText(/Replay a failed delivery/)).toBeNull();
+});
+
+it('protects a concurrent pointer edit until the owner reviews the refreshed settings', async () => {
+  const { user, writes, refresh } = mappingFixture({ dedupeKey: '/old' });
+  const input = await screen.findByLabelText('Delivery ID JSON pointer');
+  fireEvent.change(input, { target: { value: '/mine' } });
+  await refresh({ dedupeKey: '/theirs' });
+  expect(await screen.findByText(/Delivery ID JSON pointer changed elsewhere/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save mapping settings' })).toBeDisabled();
+  expect(writes).toEqual([]);
+  expect(input).toHaveValue('/mine');
+  await user.click(screen.getByRole('button', { name: 'Reset conflicting edits' }));
+  expect(input).toHaveValue('/theirs');
+});
+
+it('reloads a conflict at save time and lets the owner retain independent changes', async () => {
+  const { user, writes, changeOnServer } = mappingFixture({ dedupeKey: '/old' });
+  const input = await screen.findByLabelText('Delivery ID JSON pointer');
+  fireEvent.change(input, { target: { value: '/mine' } });
+  await user.selectOptions(screen.getByLabelText('Trust pushed email verification'), 'true');
+  changeOnServer({ dedupeKey: '/theirs' });
+  server.use(
+    http.patch(
+      '/v1/connections/c-generic',
+      () =>
+        HttpResponse.json(
+          { error: { code: 'CONFLICT', message: 'Connection configuration changed.' } },
+          { status: 409 },
+        ),
+      { once: true },
+    ),
+  );
+  const save = screen.getByRole('button', { name: 'Save mapping settings' });
+  await user.click(save);
+  const reset = await screen.findByRole('button', { name: 'Reset conflicting edits' });
+  expect(input).toHaveValue('/mine');
+  await user.click(reset);
+  expect(input).toHaveValue('/theirs');
+  await user.click(save);
+  await screen.findByText(/Replay a failed delivery/);
+  expect(writes).toEqual([{ expectedConfig: { dedupeKey: '/theirs' }, config: { trusted: true } }]);
+});
+
+it('follows later refreshes once the stored value agrees with a local edit', async () => {
+  const { refresh } = mappingFixture({ dedupeKey: '/old' });
+  const input = await screen.findByLabelText('Delivery ID JSON pointer');
+  fireEvent.change(input, { target: { value: '/mine' } });
+  await refresh({ dedupeKey: '/mine' });
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save mapping settings' })).toBeDisabled(),
+  );
+  await refresh({ dedupeKey: '/later' });
+  await waitFor(() => expect(input).toHaveValue('/later'));
 });
 
 it('keeps a pending or failed secret replacement local to the form', async () => {
