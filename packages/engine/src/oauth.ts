@@ -20,7 +20,6 @@ import {
   usesOAuthInstanceApp,
   withoutOAuthAppCredentials,
 } from '@ocmgr/connector-oauth';
-import { slackInstanceApp } from '@ocmgr/connector-slack';
 import type { ConnectionAuthScopes, Connector, OAuth2Auth } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { McpConfig, mcpCacheNamespace } from '@ocmgr/enrichment-mcp';
@@ -47,6 +46,7 @@ import {
 } from './errors.js';
 import { inboundHealth } from './inbound.js';
 import { releaseInstanceAppTenants } from './instance-apps.js';
+import { slackInstanceOffered } from './setup-inputs.js';
 import {
   type ConnectionHealthDescriptor,
   type ConnectionReadOptions,
@@ -542,22 +542,6 @@ export async function resolveConnectionSetupCredentials(
   }
 }
 
-/**
- * The instance offers its own Slack app (ADR 0026 amendment) and connecting this
- * connection uses it: the same rule as `/connect/slack/start`.
- */
-export function slackInstanceOffered(
-  config: Record<string, unknown>,
-  credentials: Record<string, string>,
-): boolean {
-  return (
-    slackInstanceApp() !== undefined &&
-    (config.app === 'instance' ||
-      (config.app !== 'customer' &&
-        (credentials.app_owner === 'instance' ||
-          (!credentials.configToken && !credentials.clientId && !credentials.token))))
-  );
-}
 export function connectionHumanStep(
   id: string,
   connector: Connector,

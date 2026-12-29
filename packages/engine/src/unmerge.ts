@@ -57,7 +57,6 @@ import { captureSplitMembership, recordFinalSplits } from './graph-split-events.
 import { gatewayRotationStatus } from './hookdeck.js';
 import { parseInstantBound } from './instant.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
-import { slackInstanceOffered } from './oauth.js';
 import { PIECE_WALK_WARNING_KEY, pieceSourceFailed } from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
 import { clampLimit, decodeCursor, encodeCursor } from './query-helpers.js';
@@ -66,7 +65,7 @@ import { accountLabel, maskEmailsIn } from './review-export.js';
 import { IMPORT_RESTART_REQUIRED, importRestartRequired } from './run-error.js';
 import { isZeroPageClose, NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import type { SetupRuntime } from './setup.js';
-import { missingSetupInputs } from './setup-inputs.js';
+import { missingSetupInputs, slackInstanceOffered } from './setup-inputs.js';
 import { sourceHealth } from './source-health.js';
 
 const { auditEvents, connections, identities, links, negativeAssertions } = schema;
