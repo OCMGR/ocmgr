@@ -53,8 +53,9 @@ const DAY_MS = 86_400_000;
 
 // Ratios and their differences are in [-1, 1]. Allow for floating-point noise
 // at half points (0.575 * 100 is just below 57.5) and round both signs alike.
+// Subtracting two ratios can be off by more than Number.EPSILON.
 function wholePercent(ratio: number) {
-  return Math.sign(ratio) * Math.round((Math.abs(ratio) + Number.EPSILON) * 100);
+  return Math.sign(ratio) * Math.round((Math.abs(ratio) + 1e-9) * 100);
 }
 
 /** Circle collects during a daily walk, so a healthy source is often just over a day old. */

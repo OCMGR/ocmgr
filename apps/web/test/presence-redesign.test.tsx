@@ -117,6 +117,8 @@ it.each([
   [0.875, 1, '88%', '▼ 13 pts'],
   [1, 0.875, '100%', '▲ 13 pts'],
   [0.575, 0.45, '58%', '▲ 13 pts'],
+  // 39 of 40 and 87 of 100 as the server divides them: 10.5 points, less noise.
+  [0.9749999999999999, 0.8700000000000001, '98%', '▲ 11 pts'],
 ] as const)(
   'rounds stickiness %s and the change from %s only for display',
   async (stickiness, stickinessPrevious, value, trend) => {
