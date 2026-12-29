@@ -258,6 +258,7 @@ export function SelectionBar({
               </label>
               <TagMenu
                 disabled={busy}
+                people={selection.ids}
                 onPick={(tag, remove) =>
                   tagging.mutate(
                     { tag, memberIds: ids, remove, dryRun },
@@ -354,14 +355,16 @@ export function SelectionBar({
 /** A tag to put on the selection — one that exists, or a new name — or to take off. */
 function TagMenu({
   disabled,
+  people,
   onPick,
 }: {
   disabled: boolean;
+  people: ReadonlySet<string>;
   onPick: (tag: string, remove: boolean) => void;
 }) {
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
-  const { options, problem, submit } = useTagChoices(draft, remove);
+  const { options, problem, submit } = useTagChoices(draft, remove, people);
   if (disabled) return <Control disabled>Tag</Control>;
   return (
     <Menu label="Tag" align="left" placement="above">

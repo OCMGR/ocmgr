@@ -1,6 +1,6 @@
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Organisation } from '../api/client.js';
 import { useCanTag, useCanWrite } from '../api/permissions.js';
 import { useStaffCount } from '../api/queries/member-views.js';
@@ -807,6 +807,24 @@ function OrganisationSelectionBar({
     tagging.reset();
     setAliasError('');
   };
+  // A preview and its request belong to the companies they were made for. A
+  // send already confirmed is let finish; its answer still closes the dialog.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the ticked companies are the trigger.
+  useLayoutEffect(() => {
+    setRequestId(crypto.randomUUID());
+    if (!(sending.isPending && sending.variables.confirm)) sending.reset();
+  }, [selection.ids]);
+  // A dialog left with nobody to act on is closed, not kept for the next tick.
+  const failure = sending.error ?? tagging.error;
+  const emptied =
+    mode !== undefined && busy === undefined && ids.length < (mode === 'alias' ? 2 : 1);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the emptying closes it.
+  useLayoutEffect(() => {
+    if (!emptied) return;
+    if (failure || aliasError)
+      toast({ message: failure ? errorCopy(failure).message : aliasError, tone: 'error' });
+    reset();
+  }, [emptied]);
   const performAlias = async () => {
     if (!canonicalVisible || ids.length < 2) return;
     setAliasBusy(true);

@@ -147,9 +147,87 @@ describe('taking off a tag that the first page of matches leaves out', () => {
       ).toBeVisible();
       await user.click(screen.getByRole('checkbox', { name: 'Take the tag off instead' }));
       await user.type(screen.getByRole('textbox', { name: 'New tag' }), '{Enter}');
-      expect(recorded.some((r) => r.path === '/v1/tags/team/members')).toBe(false);
+      expect(recorded.some((r) => /^\/v1\/tags\/.+\/members$/.test(r.path))).toBe(false);
     },
   );
+});
+
+describe('Enter in the Tag menu while the search still runs', () => {
+  const servePeople = (ids: string[]) =>
+    server.use(
+      http.get('/v1/members', () =>
+        HttpResponse.json({
+          members: ids.map((id) => ({
+            ...MEMBER,
+            memberId: id,
+            name: `Person ${id}`,
+            activityCount: 1,
+            customFields: undefined,
+          })),
+          total: ids.length,
+          limit: 25,
+          sort: 'last_seen',
+        }),
+      ),
+    );
+  const start = async (path: string) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    servePeople(['one', 'two']);
+    server.use(
+      http.get('/v1/tags', async ({ request }) => {
+        const query = new URL(request.url).searchParams.get('query');
+        if (query !== 'vip') return HttpResponse.json({ tags: [], total: 0, limit: 200 });
+        await held;
+        const tags = [{ id: 'vip', name: 'vip', entityTypes: ['contact'], memberCount: 2 }];
+        return HttpResponse.json({ tags, total: 1, limit: 200 });
+      }),
+    );
+    const { user, queryClient } = mountAt(path);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Person one' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select Person two' }));
+    await user.click(screen.getByRole('button', { name: 'Tag' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Take the tag off instead' }));
+    await user.type(screen.getByRole('textbox', { name: 'Tag to take off' }), 'vip{Enter}');
+    return { user, queryClient, answer };
+  };
+  const sent = () => recorded.filter((r) => r.path === '/v1/tags/vip/members');
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const paths = ['/segments?open=seg-1', '/members'];
+
+  it.each(paths)('sends one request for two presses (%s)', async (path) => {
+    const { user, answer } = await start(path);
+    await user.keyboard('{Enter}');
+    expect(sent()).toHaveLength(0);
+    answer();
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await settle();
+    expect(sent()).toHaveLength(1);
+  });
+
+  it.each(paths)('drops it when the menu goes back to adding (%s)', async (path) => {
+    const { user, answer } = await start(path);
+    await user.click(screen.getByRole('checkbox', { name: 'Take the tag off instead' }));
+    answer();
+    expect(await screen.findByRole('menuitem', { name: 'vip' })).toBeVisible();
+    await settle();
+    expect(sent()).toHaveLength(0);
+  });
+
+  it.each(paths)('drops it when somebody ticked leaves the list (%s)', async (path) => {
+    const { queryClient, answer } = await start(path);
+    servePeople(['one']);
+    void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] !== 'tags' });
+    await waitFor(() =>
+      expect(screen.getByTestId('selection-count')).toHaveTextContent('1 selected'),
+    );
+    answer();
+    expect(await screen.findByRole('menuitem', { name: 'vip' })).toBeVisible();
+    await settle();
+    expect(sent()).toHaveLength(0);
+  });
 });
 
 it.each(['/members', '/segments?open=seg-1', '/organisations/domain:acme.io?tab=people'])(

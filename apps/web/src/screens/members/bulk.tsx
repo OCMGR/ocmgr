@@ -232,7 +232,10 @@ export function MembersBulk({
                 {mutation.isPending && mutation.variables.kind === 'tag' ? 'Tagging…' : 'Tag'}
               </button>
             ) : (
-              <TagMenu onPick={(tag, remove) => apply('tag', tag, tag, remove)} />
+              <TagMenu
+                people={selection.ids}
+                onPick={(tag, remove) => apply('tag', tag, tag, remove)}
+              />
             )}
             {busy ? (
               <button type="button" disabled className={actionClass}>
@@ -341,10 +344,23 @@ export function MembersBulk({
     </>
   );
 }
-function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void }) {
+function TagMenu({
+  people,
+  onPick,
+}: {
+  people: ReadonlySet<string>;
+  onPick: (tag: string, remove: boolean) => void;
+}) {
   const [draft, setDraft] = useState('');
   const [remove, setRemove] = useState(false);
-  const { matching: tags, options, typed, canTag, problem, submit } = useTagChoices(draft, remove);
+  const {
+    matching: tags,
+    options,
+    typed,
+    canTag,
+    problem,
+    submit,
+  } = useTagChoices(draft, remove, people);
   return (
     <Menu
       label={
