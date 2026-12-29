@@ -942,12 +942,10 @@ export async function redactMember(
     // person. Copies of the golden records built from them go too. An earlier
     // run that stopped halfway left its own spans on its audit row, ending when
     // it decided: what those members have been given since is theirs.
-    const factWindows = [
-      ...plan.earlierFactWindows,
-      ...(await emptiedFactWindows(tx, provenance.since)),
-    ];
+    const newFactWindows = await emptiedFactWindows(tx, provenance.since);
+    const factWindows = [...plan.earlierFactWindows, ...newFactWindows];
     const records = widenScope(scope, factWindows);
-    if (provenance.since.size > 0) await eraseCorrectedFrom(tx, records, provenance.fields);
+    if (provenance.since.size > 0) await eraseCorrectedFrom(tx, records, provenance.said);
     // Who holds those identities now: their profile, keys and organisations are
     // derived again in the second transaction, and held back until then.
     const factHolders =
@@ -1247,8 +1245,9 @@ export async function redactMember(
           ...(twins.length > 0 ? { twins } : {}),
           ...(tombstonedIds.length > 0 ? { tombstoned: tombstoned } : {}),
           ...(windowedProvenance.length > 0 ? { provenance: windowedProvenance } : {}),
-          ...(factWindows.length > 0
-            ? { factWindows: storedFactWindows(closeWindowsAt(factWindows, decidedAt)) }
+          // This run's alone: whoever reads them reads every row of the erasure.
+          ...(newFactWindows.length > 0
+            ? { factWindows: storedFactWindows(closeWindowsAt(newFactWindows, decidedAt)) }
             : {}),
           notes: erasedNotes.length,
           observations: result.observations,
@@ -1677,18 +1676,32 @@ async function eraseOperatorReasons(
 /**
  * What a later correction says it replaced. A `profile.corrected` row keeps the
  * golden record's value from before it, so one written while a member carried an
- * emptied fact quotes the erased person, on a member that never held an account
- * of theirs. The new value is that member's own and stays.
+ * emptied fact can quote the erased person, on a member that never held an
+ * account of theirs. Only a value one of those facts `said` goes: what that
+ * member's own corrections replaced since, and the new value, are theirs. A
+ * field with many values keeps its others.
  */
 async function eraseCorrectedFrom(
   tx: TenantTx,
   records: ErasureScope,
-  fields: readonly string[],
+  said: readonly { field: string; value: string }[],
 ): Promise<void> {
-  await tx.execute(sql`update ${auditEvents} a set before = null
+  const quotes = (value: SQL) => sql`exists (
+    select 1 from jsonb_to_recordset(${JSON.stringify(said)}::jsonb) as f(field text, value text)
+    where f.field = a.subjects ->> 'field' and lower(f.value) = lower(${value}))`;
+  const before = sql`a.before -> 'value'`;
+  await tx.execute(sql`update ${auditEvents} a set before = case jsonb_typeof(${before})
+        when 'array' then jsonb_build_object('value', coalesce((
+          select jsonb_agg(v.value) from jsonb_array_elements(${before}) v
+          where not ${quotes(sql`v.value #>> '{}'`)}), '[]'::jsonb))
+        else null end
     where a.action = 'profile.corrected' and a.before is not null
-      and a.subjects ->> 'field' = any(${sql.param([...fields])}::text[])
-      and ${scopeWhere(records, sql`a.subjects ->> 'memberId'`, sql`a.created_at`)}`);
+      and ${scopeWhere(records, sql`a.subjects ->> 'memberId'`, sql`a.created_at`)}
+      and exists (
+        select 1 from jsonb_array_elements(
+          case jsonb_typeof(${before}) when 'array' then ${before}
+            else jsonb_build_array(${before}) end) v
+        where ${quotes(sql`v.value #>> '{}'`)})`);
 }
 
 /**

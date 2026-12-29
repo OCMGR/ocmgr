@@ -28,9 +28,12 @@ import { addIdentityFragments } from '../src/fragments.js';
 import { createGatewayServer, gatewayServerRow } from '../src/gateway.js';
 import { ephemeralValue, storeEphemeralReferences } from '../src/gateway-ephemeral.js';
 import { mergeMembers } from '../src/merge-members.js';
+import { withholdPersonalOrganisations } from '../src/organisation-privacy.js';
 import { organisationsForMember, refreshOrganisationsFor } from '../src/organisations.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
+import { refreshSegment } from '../src/segment-membership.js';
+import { createSegment } from '../src/segments.js';
 import { renderSinkSubject } from '../src/sinks-render.js';
 import { setWorkspaceSettings } from '../src/team.js';
 import { unmergeLink } from '../src/unmerge.js';
@@ -313,6 +316,8 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
   it('clears the old value a later correction on the split-off member replaced', async () => {
     const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
     await typed(ws, holder, 'their own title');
+    await tick();
+    await typed(ws, holder, 'their next title');
     const corrections = () =>
       t.db.tenant(ws, async (tx) =>
         JSON.stringify(
@@ -325,8 +330,8 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expect(await corrections()).toContain('typed by hand');
     await erase(ws, ada.memberId);
     expect(await corrections()).not.toContain('typed by hand');
-    expect(await corrections()).toContain('their own title');
-    expect(await profileText(ws, holder)).toContain('their own title');
+    expect(await corrections()).toContain('"before":{"value":"their own title"}');
+    expect(await profileText(ws, holder)).toContain('their next title');
   });
 
   it('leaves what the split-off member was given after an earlier erasure', async () => {
@@ -383,6 +388,117 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     await erase(ws, ada.memberId);
     expect(await eventText(ws, merged.memberId)).toContain('their own title');
     expect(await profileText(ws, merged.memberId)).toContain('their own title');
+  });
+
+  /** The carrier of a split-off fact, moved on to somebody it was never about. */
+  const movedOn = (ws: string, holder: string, to: string, wait = 0) =>
+    t.db.tenant(ws, async (tx) => {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      return mergeMembers(tx, {
+        memberId: holder,
+        otherMemberId: to,
+        reason: 'the same person',
+        actor: by,
+      });
+    });
+
+  it('clears the last event of a member that a slow merge ended', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await createSegment(tx, {
+        name: 'One account',
+        definition: { filter: { field: 'contact.identity_count', op: 'lte', value: 1 } },
+      });
+      await refreshSegment(tx, id);
+    });
+    await tick();
+    const bea = await person(ws, 5);
+    // The audit row is dated when this transaction began, the event when it is written.
+    await movedOn(ws, holder, bea.memberId, 300);
+    const left = await t.db.tenant(ws, (tx) =>
+      tx
+        .select({ payload: schema.outboundEvents.payload })
+        .from(schema.outboundEvents)
+        .where(sql`${schema.outboundEvents.payload} ? 'segments_left'`),
+    );
+    expect(JSON.stringify(left)).toContain(holder);
+    expect(JSON.stringify(left)).toContain('typed by hand');
+    await tick();
+    await erase(ws, ada.memberId);
+    expect(await eventText(ws, holder)).not.toContain('typed by hand');
+  });
+
+  it('leaves what somebody was sent before the fact reached them', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    const bea = await person(ws, 5);
+    await typed(ws, bea.memberId, 'their own title');
+    expect(await eventText(ws, bea.memberId)).toContain('their own title');
+    await tick();
+    const merged = await movedOn(ws, holder, bea.memberId);
+    expect(merged.memberId).toBe(bea.memberId);
+    await tick();
+    await erase(ws, ada.memberId);
+    expect(await eventText(ws, bea.memberId)).toContain('their own title');
+    expect(await eventText(ws, bea.memberId)).not.toContain('typed by hand');
+  });
+
+  it('a re-run leaves what the holder itself was given after the first run decided', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    const windows = async () =>
+      (
+        await t.db.tenant(ws, (tx) =>
+          tx.execute<{ n: number }>(sql`
+            select coalesce(sum(jsonb_array_length(after->'factWindows')), 0)::int as n
+            from audit_events where action = 'member.redacted'`),
+        )
+      ).rows[0]?.n;
+    await erase(ws, ada.memberId, true);
+    const first = await windows();
+    await tick();
+    await typed(ws, holder, 'their own title');
+    await tick();
+    for (let n = 0; n < 3; n++) await erase(ws, ada.memberId, true);
+    await erase(ws, ada.memberId);
+    expect(await eventText(ws, holder)).toContain('their own title');
+    expect(await eventText(ws, holder)).not.toContain('typed by hand');
+    expect(first).toBeGreaterThan(0);
+    expect(await windows()).toBe(first);
+  });
+
+  it('names an organisation again once the notice of a finished erasure has expired', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    await erase(ws, ada.memberId);
+    const announced = () =>
+      t.db.tenant(ws, async (tx) => {
+        const [event] = await withholdPersonalOrganisations(tx, [
+          {
+            topic: 'organisation.updated',
+            data: { organisation_id: organisation, name: 'Holder Ltd' },
+          },
+        ]);
+        return event?.data;
+      });
+    const organisation = await t.db.tenant(ws, async (tx) => {
+      await setWorkspaceSettings(tx, { eventsIncludePersonalData: true, actor: by });
+      await typed(ws, holder, 'holder@holder-company.test', 'email');
+      await refreshOrganisationsFor(tx, [holder]);
+      return (await organisationsForMember(tx, holder))[0]?.id as string;
+    });
+    expect(await announced()).toHaveProperty('name');
+    // What 91 days do: the notice goes, the audit row stays.
+    await t.superuser.query('set session_replication_role = replica');
+    await t.superuser.query(
+      `delete from outbound_events where workspace_id = $1 and topic = 'member.redacted'`,
+      [ws],
+    );
+    expect(await announced()).not.toHaveProperty('name');
+    await t.superuser.query(
+      `update audit_events set created_at = created_at - interval '91 days'
+       where workspace_id = $1 and action = 'member.redacted'`,
+      [ws],
+    );
+    await t.superuser.query('set session_replication_role = default');
+    expect(await announced()).toHaveProperty('name');
   });
 
   it('holds back the organisation a typed address made, and never announces it', async () => {

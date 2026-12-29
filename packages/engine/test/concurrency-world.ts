@@ -831,24 +831,43 @@ export class World {
           );
         case 'fact':
           return { name: `fact ${label(memberId)}`, run: fact };
-        case 'lend':
-          // Typed on the wrong person and taken off again: a member of its own.
+        case 'lend': {
+          // Typed on the wrong person and taken off again: a member of its own,
+          // or, half the time, moved on to the right one.
+          const others = known.filter((k) => k.member_id !== memberId);
+          const right =
+            others.length && this.random() < 0.5 ? this.pick(others).member_id : undefined;
           return {
             name: `lend ${label(memberId)}`,
             run: async () => {
               const value = await fact();
               this.lenders.push(memberId);
-              await this.tenant(async (tx) => {
-                const { rows } = await tx.execute<{ id: string }>(sql`
-                  select l.id from observations o
+              const carrier = await this.tenant(async (tx) => {
+                const { rows } = await tx.execute<{ link: string; carrier: string }>(sql`
+                  select l.id as link, o.identity_id as carrier from observations o
                   join links l on l.removed_at is null
                     and o.identity_id in (l.a_identity_id, l.b_identity_id)
                   where o.value = ${value} order by l.created_at limit 1`);
-                const link = rows[0]?.id;
-                if (link) await E.unmergeLink(tx, link, undo);
+                if (rows[0]) await E.unmergeLink(tx, rows[0].link, undo);
+                return rows[0]?.carrier;
+              });
+              if (carrier === undefined || right === undefined) return;
+              await this.tenant(async (tx) => {
+                const { rows } = await tx.execute<{ id: string }>(
+                  sql`select member_id as id from identities where id = ${carrier}::uuid`,
+                );
+                const holder = rows[0]?.id as string;
+                if (holder !== right)
+                  await E.mergeMembers(tx, {
+                    memberId: holder,
+                    otherMemberId: right,
+                    overrideAssertion: true,
+                    actor: by,
+                  });
               });
             },
           };
+        }
         case 'match all':
           // `ocmgr match`, then `ocmgr profiles rebuild`, as the guide says.
           return {

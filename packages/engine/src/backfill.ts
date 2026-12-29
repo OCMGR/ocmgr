@@ -271,38 +271,35 @@ async function readHealthClock(
 }
 
 /**
- * May an import that was given its own position take the saved one, which has
- * moved since it began? Yes from the walk it was asked to replace, and from
- * anything older than itself. No from an import that began later: whoever
- * restarted after this one was asked for has the last word, and moving their
- * position would skip the pages before ours.
+ * May this page move the saved position, though this import did not leave it
+ * where it is? An import that began after this one was asked for has the last
+ * word: moving its position would skip the pages it has still to read. So only
+ * a position left by an older walk moves, or by another run of the same walk:
+ *
+ * - to wherever an import was told to begin (`named`), by its first page;
+ * - on by one page, by a page read from exactly that position (`caught`).
+ *
+ * A walk began with its first run. This import was asked for when it read the
+ * connection, or when the first attempt at the same job did.
  */
-async function replacesPosition(
+async function movesPosition(
   tx: TenantTx,
-  runId: string | null,
-  readRunId: string | null,
-  current: { cursorRunId: string | null; cursor: unknown },
+  connectionId: string,
+  mine: { runId: string; askedAt: string | undefined },
+  ownerRunId: string | null,
+  page: { named: boolean; caught: boolean },
 ): Promise<boolean> {
-  // A dry run writes no position. Nor does a cleared one belong to anybody.
-  if (runId === null || current.cursorRunId === null) return true;
-  const { ingestRuns } = schema;
-  const rows = await tx
-    .select({ id: ingestRuns.id, walkId: ingestRuns.walkId, startedAt: ingestRuns.startedAt })
-    .from(ingestRuns)
-    .where(
-      inArray(ingestRuns.id, [
-        runId,
-        current.cursorRunId,
-        ...(readRunId === null ? [] : [readRunId]),
-      ]),
-    );
-  const run = (id: string | null) => rows.find((row) => row.id === id);
-  const [mine, owner, replaced] = [run(runId), run(current.cursorRunId), run(readRunId)];
-  if (!mine || !owner) return true;
-  const walk = (row: typeof owner) => row.walkId ?? row.id;
-  return (
-    (replaced !== undefined && walk(replaced) === walk(owner)) || owner.startedAt <= mine.startedAt
-  );
+  if (!page.named && !page.caught) return false;
+  // A cleared position belongs to nobody.
+  if (ownerRunId === null) return page.named;
+  const walkOf = (id: string) =>
+    sql`(select g.id, g.started_at from ingest_runs r join ingest_run_groups g on g.id = r.history_group_id
+      where r.connection_id = ${connectionId}::uuid and r.id = ${id}::uuid)`;
+  const { rows } = await tx.execute<{ moves: boolean }>(sql`
+    select owner.id = mine.id
+        or owner.started_at <= least(mine.started_at, ${mine.askedAt ?? null}::timestamptz) as moves
+    from ${walkOf(ownerRunId)} owner, ${walkOf(mine.runId)} mine`);
+  return rows[0]?.moves ?? true;
 }
 
 export async function runBackfill(
@@ -323,13 +320,14 @@ export async function runBackfill(
   const clock = options.now ?? (() => new Date());
   const maxPages = options.pages ?? Number.POSITIVE_INFINITY;
 
-  const { connection, pieceState, healthClock, resumesPoll } = await db.tenant(
+  const { connection, pieceState, healthClock, askedAt, resumesPoll } = await db.tenant(
     workspaceId,
     async (tx) => {
       const [loaded] = await tx
         .select({
           connection: connections,
           healthClock: sql<string>`${connections.updatedAt}::text`,
+          askedAt: sql<string>`clock_timestamp()::text`,
         })
         .from(connections)
         .where(eq(connections.id, connectionId))
@@ -349,7 +347,13 @@ export async function runBackfill(
         row?.backfillCursor != null &&
         readsPollCursor &&
         (await cursorLeftByPoll(tx, connectionId, row.backfillCursor));
-      return { connection: row, pieceState, healthClock: loaded?.healthClock, resumesPoll };
+      return {
+        connection: row,
+        pieceState,
+        healthClock: loaded?.healthClock,
+        askedAt: loaded?.askedAt,
+        resumesPoll,
+      };
     },
   );
   if (connection === undefined) throw new ConnectionNotFoundError(connectionId);
@@ -360,6 +364,8 @@ export async function runBackfill(
   // One run writes many positions, so its id alone does not say the position
   // is still the one read here. Always the stored value, as jsonb returns it.
   let expectedCursor: unknown = connection.backfillCursor;
+  // The saved position's writer when this import last looked, its own or not.
+  let seenCursorRunId = connection.cursorRunId;
   assertSourceFileToRead(connection.config);
   if (options.continuation && connection.backfillCursor == null)
     throw new BackfillNotEligible('The import has already completed');
@@ -413,9 +419,8 @@ export async function runBackfill(
       : (connection.backfillCursor ?? null);
   let cursor: unknown = start === null ? null : connector.cursorSchema.parse(start);
   // Somebody named the position (null restarts), so their first page sets the
-  // saved one though the import it replaces moved it meanwhile
-  // (`replacesPosition`). Every other page moves it only from where this run
-  // read it.
+  // saved one though the import it replaces moved it meanwhile. Every other
+  // page moves it only from where that page was read (`movesPosition`).
   const namesPosition = options.cursor !== undefined && !options.continuation;
 
   // A scheduled head begins an incremental poll only after the initial walk.
@@ -817,17 +822,28 @@ export async function runBackfill(
               JSON.stringify(current.config) !== JSON.stringify(connection.config)
             )
               throw new Error('Connector configuration changed during backfill');
-            if (batches.length > 1 && current.cursorRunId !== expectedCursorRunId)
+            if (batches.length > 1 && current.cursorRunId !== seenCursorRunId)
               throw new Error('Another import advanced the cursor during backfill');
             // Another import that restarted since this page was read would skip
             // every page up to this one's cursor, and one that finished would be
             // left part-way. Keep the rows and leave its position.
+            const named = namesPosition && report.pages === 0;
             ownsCursor =
-              (current.cursorRunId === expectedCursorRunId &&
+              (!named &&
+                current.cursorRunId === expectedCursorRunId &&
                 isDeepStrictEqual(current.cursor, expectedCursor)) ||
-              (namesPosition &&
-                report.pages === 0 &&
-                (await replacesPosition(tx, ingestRunId, connection.cursorRunId, current)));
+              // A dry run writes no position.
+              ingestRunId === null ||
+              (await movesPosition(
+                tx,
+                connectionId,
+                { runId: ingestRunId, askedAt },
+                current.cursorRunId,
+                {
+                  named,
+                  caught: cursor !== null && isDeepStrictEqual(current.cursor, cursor),
+                },
+              ));
             // The final store write checks this revision too. Earlier commits
             // must reject a stale provider snapshot before publishing any rows.
             if (!final && pieceState) {
@@ -946,6 +962,7 @@ export async function runBackfill(
           const total = final ? sumPageResults(earlier, r) : r;
           const committedAt = clock();
           let savedCursor: unknown = null;
+          let savedCursorRunId: string | null = null;
           if (final && !dryRun) {
             const [saved] = await tx
               .update(connections)
@@ -963,8 +980,12 @@ export async function runBackfill(
                 updatedAt: committedAt,
               })
               .where(eq(connections.id, connectionId))
-              .returning({ cursor: connections.backfillCursor });
+              .returning({
+                cursor: connections.backfillCursor,
+                cursorRunId: connections.cursorRunId,
+              });
             savedCursor = saved?.cursor ?? null;
+            savedCursorRunId = saved?.cursorRunId ?? null;
             await recordOptionalScope(
               tx,
               connectionId,
@@ -1037,12 +1058,21 @@ export async function runBackfill(
               connection.routingScopeGeneration,
               page.nextCursor,
             );
-          return { result: r, total, committedAt, toneEvents, ownsCursor, savedCursor };
+          return {
+            result: r,
+            total,
+            committedAt,
+            toneEvents,
+            ownsCursor,
+            savedCursor,
+            savedCursorRunId,
+          };
         });
         if (!final) earlier.push(committed.result);
         if (final && options.queuedPageId !== undefined) queuedPageCommitted = true;
         if (final && !dryRun) {
           expectedHealthClock = committed.committedAt.toISOString();
+          seenCursorRunId = committed.savedCursorRunId;
           if (committed.ownsCursor) {
             expectedCursorRunId = ingestRunId;
             expectedCursor = committed.savedCursor;

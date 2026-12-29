@@ -303,7 +303,23 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
         options,
       );
     const held = (options: object) => runWith(() => meanwhile(run), { ...options, pages: 1 });
-    return { run, runWith, held, position };
+    /** `meanwhile` runs once this import has read the connection, before it is registered. */
+    const readFirst = async (options: object) => {
+      let first = true;
+      const db = {
+        ...t.db,
+        tenant: async (...args: Parameters<TenantDb['tenant']>) => {
+          const read = await t.db.tenant(...args);
+          if (first) {
+            first = false;
+            await meanwhile(run);
+          }
+          return read;
+        },
+      } as TenantDb;
+      return runBackfill(db, ws, id, connector, {}, options);
+    };
+    return { run, runWith, held, readFirst, position };
   }
 
   it('keeps the position of an import that restarted while a page was read', async () => {
@@ -325,6 +341,45 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
     const f = await overtaken((run) => run({ cursor: null, pages: 1 }));
     await f.held({ cursor: { page: 4 } });
     expect(await f.position()).toEqual({ page: 1 });
+  });
+
+  it('keeps a restart that began after an import from a named page was asked for', async () => {
+    const f = await overtaken((run) => run({ cursor: null, pages: 1 }));
+    await f.readFirst({ cursor: { page: 4 }, pages: 1 });
+    expect(await f.position()).toEqual({ page: 1 });
+  });
+
+  it('keeps a restart that began before a failed import from a named page was retried', async () => {
+    const f = await overtaken(async () => {});
+    const queued = randomUUID();
+    const job = { cursor: { page: 4 }, pages: 1, queuedPageId: queued, queuedWalkId: queued };
+    const refused = f.runWith(() => Promise.reject(new Error('the source is down')), job);
+    await expect(refused).rejects.toThrow('the source is down');
+    await f.run({ cursor: null, pages: 1 });
+    await f.run(job);
+    expect(await f.position()).toEqual({ page: 1 });
+  });
+
+  it('takes the position from an import that began earlier and is still going', async () => {
+    const queued = randomUUID();
+    const page = { pages: 1, queuedWalkId: queued };
+    const f = await overtaken((run) => run({ ...page, continuation: true }));
+    await f.run({ ...page, cursor: null });
+    // Each queued page is a run of its own: the walk is older, this page of it is not.
+    await f.held({ cursor: { page: 4 } });
+    expect(await f.position()).toEqual({ page: 5 });
+  });
+
+  it('finishes when one page of the same import was saved by somebody else first', async () => {
+    const f = await overtaken((run) => run({ pages: 1 }));
+    await f.run({ pages: 1 });
+    let once = true;
+    await f.runWith(async () => {
+      if (!once) return;
+      once = false;
+      await f.run({ pages: 1 });
+    }, {});
+    expect(await f.position()).toBeNull();
   });
 
   it('leaves a finished import finished when one page was read during it', async () => {

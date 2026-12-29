@@ -8,7 +8,7 @@ import {
   wholeScope,
   widenScope,
 } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import { ORGANISATION_IDENTITY_KEYS, ORGANISATION_IDENTITY_TOPICS } from './catalogue.js';
 
 const isScope = (v: ErasureScope | readonly string[]): v is ErasureScope => !Array.isArray(v);
@@ -82,7 +82,8 @@ export async function redactOutboundEvents(
   await tx.execute(sql`
     update outbound_events e set payload = e.payload - ${keys}, organisation_subject_member_id = null
     where e.organisation_subject_member_id = any(${sql.param(records.memberIds)}::uuid[])
-      and ${scopeWhere(records, sql`e.organisation_subject_member_id`, sql`e.created_at`)}
+      and (${scopeWhere(records, sql`e.organisation_subject_member_id`, sql`e.created_at`)}
+        or ${scopeWhere(records, sql`e.organisation_subject_member_id`, sql`e.occurred_at`)})
   `);
   const erased = sql`${sql.param(scope.erased)}::uuid[]`;
   const legacy = await tx.execute<{ id: string }>(sql`
@@ -105,6 +106,10 @@ export async function redactOutboundEvents(
   const retained = sql`array(select jsonb_array_elements_text(${JSON.stringify([...retainedKeys])}::jsonb))`;
   const list = (key: string) =>
     sql`jsonb_array_elements_text(case when jsonb_typeof(${events.payload}->${key}) = 'array' then ${events.payload}->${key} else '[]'::jsonb end)`;
+  // Either time counts here too: a merge that takes a while writes the loser's
+  // last event after the moment its audit row says the fact left.
+  const factCopy = (at: SQL) =>
+    scopeOverlapsWhere({ windows: [...factWindows] }, sql`${events.payload}->>'member_id'`, at, at);
   await tx
     .update(events)
     .set({
@@ -131,12 +136,8 @@ export async function redactOutboundEvents(
            or (${events.topic} not in ${SOURCE_TIMED_TOPICS}
                and ${scopeWhere(scope, sql`named.id`, sql`${events.occurredAt}`)}))
      ))
-    or (${events.payload} ? 'profile' and ${scopeOverlapsWhere(
-      { windows: [...factWindows] },
-      sql`${events.payload}->>'member_id'`,
-      sql`${events.createdAt}`,
-      sql`${events.createdAt}`,
-    )})
+    or (${events.payload} ? 'profile' and (${factCopy(sql`${events.createdAt}`)}
+      or (${events.topic} not in ${SOURCE_TIMED_TOPICS} and ${factCopy(sql`${events.occurredAt}`)})))
     or ${events.payload}->>'identity_id' = any(${identities})
     or ${events.payload}->'identity_ids' ?| ${identities}
     or ${events.payload}->>'a_identity_id' = any(${identities})

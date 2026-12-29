@@ -812,12 +812,8 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     });
   });
 
-  /*
-   * A name somebody typed on Ada, taken off her again and merged on to Bea,
-   * is Ada's and goes with her. Bea is not: at the vendor a deletion takes the
-   * user, their history and the ID for good.
-   */
-  it('clears an erased person’s name from somebody else without deleting them', async () => {
+  /** Bea, sent with the name somebody typed on Ada, split off and merged on to her. */
+  async function bystander() {
     const f = await fixture();
     const by = { type: 'user' as const, id: 'tester' };
     const tick = () => new Promise((r) => setTimeout(r, 100));
@@ -858,6 +854,16 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     });
     const theirs = { ...f, ...bea };
     await identify(theirs);
+    return { f, theirs };
+  }
+
+  /*
+   * A name somebody typed on Ada, taken off her again and merged on to Bea,
+   * is Ada's and goes with her. Bea is not: at the vendor a deletion takes the
+   * user, their history and the ID for good.
+   */
+  it('clears an erased person’s name from somebody else without deleting them', async () => {
+    const { f, theirs } = await bystander();
     expect(JSON.stringify(f.calls)).toContain('Ada Typed');
     const mentioned = f.calls.length;
 
@@ -871,7 +877,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     const after = f.calls.slice(mentioned);
     expect(after.map((call) => call.path)).toEqual(['/identify', '/identify']);
     expect(JSON.stringify(after[0]?.body)).toContain('"$unset":{"ocmgr_name"');
-    expect(JSON.stringify(after)).toContain(bea.memberId);
+    expect(JSON.stringify(after)).toContain(theirs.memberId);
     expect(JSON.stringify(after)).not.toContain('Ada Typed');
     // Their ID still works.
     const next = await activity(theirs, '2020-01-03T00:00:00Z');
@@ -881,6 +887,78 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
         status: 'sent',
       });
     expect(f.calls.some((call) => call.path.includes('/deletions/'))).toBe(false);
+  });
+
+  it('never deletes somebody else when the user key changes around their clearing', async () => {
+    const { f, theirs } = await bystander();
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'erasure request' });
+    const key = (user_key: string) =>
+      t.db.tenant(f.ws, (tx) =>
+        tx
+          .update(schema.sinks)
+          .set({ config: { ...f.sink.config, user_key } })
+          .where(eq(schema.sinks.id, f.sink.id)),
+      );
+    await key('custom_field:product_id');
+    const rows = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    await key('member_id');
+    for (const row of rows) await deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+    expect(f.calls.map((call) => call.path)).toEqual(['/identify', '/identify', '/identify']);
+    expect(JSON.stringify(f.calls[1]?.body)).toContain(theirs.memberId);
+  });
+
+  it('still sends what somebody did when their name is cleared', async () => {
+    const { f, theirs } = await bystander();
+    const id = await activity(theirs, '2020-01-03T00:00:00Z');
+    const waiting = await enqueue(theirs, 'activity.created', { activity_id: id });
+    expect(waiting).toHaveLength(1);
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'erasure request' });
+    const rows = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    // Cleared, then the activity that was already waiting, then the record again.
+    for (const row of [...rows.slice(0, 1), ...waiting, ...rows.slice(1)])
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    expect(f.calls.map((call) => call.path).slice(1)).toEqual([
+      '/identify',
+      '/2/httpapi',
+      '/identify',
+    ]);
+    expect(JSON.stringify(f.calls[2]?.body)).toContain(id);
+  });
+
+  it('writes somebody’s own record again after a failed clearing is retried', async () => {
+    const { f, theirs } = await bystander();
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'erasure request' });
+    const [clear, rewrite] = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    if (!clear || !rewrite) throw new Error('Missing deliveries');
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ status: 'failed', attempts: 6, lastError: 'down' })
+        .where(eq(schema.sinkDeliveries.id, clear.deliveryId)),
+    );
+    expect(await deliverSink(t.db, f.ws, rewrite.deliveryId, f.runtime)).toMatchObject({
+      status: 'sent',
+    });
+    await t.db.tenant(f.ws, (tx) =>
+      retrySinkDelivery(tx, clear.deliveryId, { actor: { type: 'operator' } }),
+    );
+    const due = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .select({ id: schema.sinkDeliveries.id })
+        .from(schema.sinkDeliveries)
+        .where(eq(schema.sinkDeliveries.status, 'pending'))
+        .orderBy(schema.sinkDeliveries.sequence),
+    );
+    expect(due).toHaveLength(2);
+    expect(due[0]?.id).toBe(clear.deliveryId);
+    for (const { id } of due)
+      expect(await deliverSink(t.db, f.ws, id, f.runtime)).toMatchObject({ status: 'sent' });
+    expect(JSON.stringify(f.calls.at(-2)?.body)).toContain('"$unset":{"ocmgr_name"');
+    const last = JSON.stringify(f.calls.at(-1)?.body);
+    expect(last).toContain(theirs.memberId);
+    expect(last).not.toContain('"$unset":{"ocmgr_name"');
   });
 
   it('requests erasure from an archived sink, retaining the vendor day and forbidding later sends', async () => {

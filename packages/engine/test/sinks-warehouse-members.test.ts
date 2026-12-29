@@ -28,6 +28,7 @@ import {
   enqueueSinkDeliveries,
   previewSinkBackfill,
   type SinkRuntime,
+  sweepSinkEvents,
   updateSink,
   verifySink,
 } from '../src/sinks.js';
@@ -290,6 +291,19 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
     expect(await f.read(split.memberId)).toMatchObject({ redacted: true, merged: false });
     expect(await f.merge()).toEqual([]);
     expect(await f.read(f.survivor)).toMatchObject({ redacted: false, merged: false });
+  });
+
+  it('writes the survivor again when a merge changes nothing its profile says', async () => {
+    const f = await fixture(true);
+    const sweep = () => t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    const due = await sweep();
+    expect(due.filter((row) => row.action === 'upsert').map((row) => row.subjectId)).toEqual([
+      f.survivor,
+    ]);
+    for (const row of due) expect((await f.send(row.deliveryId)).status).toBe('sent');
+    expect(await f.read(f.survivor)).toMatchObject({ merged: false, activity_90d: '2' });
+    expect(await f.read(f.loser.memberId)).toMatchObject({ merged: true });
+    expect(await sweep()).toEqual([]);
   });
 
   it('backfills only previously exported retired keys outside the current audience', async () => {

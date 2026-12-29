@@ -13,6 +13,14 @@ import type { SinkEventInput } from './selection.js';
 import { deterministicId, SinkFilter, type SinkRow } from './shared.js';
 import { strippedWorkflowEvent } from './workflow-events.js';
 
+/** Has this member gone out under an ID that is not Datum's own for them? */
+async function sentUnderAnotherId(tx: TenantTx, sinkId: string, memberId: string) {
+  const { rows } = await tx.execute(sql`select 1 from sink_deliveries
+    where sink_id = ${sinkId}::uuid and member_id = ${memberId}::uuid
+      and far_id is not null and far_id <> ${memberId} limit 1`);
+  return rows.length > 0;
+}
+
 /** Analytics shares the same receipts, leases and per-member delivery order. */
 export async function enqueueAnalyticsEvent(
   tx: TenantTx,
@@ -90,11 +98,12 @@ export async function enqueueAnalyticsEvent(
        * the ID can never be sent again. That is owed when the person's own
        * activity went out under it. A member who only carried a fact somebody
        * typed about them is someone else: their name there is cleared, and
-       * their record written again. With any other user key the ID itself can
-       * be that fact (an address), so the deletion is queued as usual and
-       * waits for an owner to confirm it.
+       * their record written again. An ID that is not the member's own can be
+       * that fact (an address), so its deletion is queued as usual and waits
+       * for an owner to confirm it. Decided from the IDs that were sent: the
+       * sink's user key can change before the delivery and after it.
        */
-      const clear = !theirs && config.user_key === 'member_id';
+      const clear = !theirs && !(await sentUnderAnotherId(tx, sink.id, memberId));
       await tx
         .update(schema.sinkDeliveries)
         .set({ sentFields: {} })

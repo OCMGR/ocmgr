@@ -94,7 +94,7 @@ export async function rewriteOtherCopy(
   sink: SinkRow,
   eventId: string,
   memberId: string,
-  scope: ErasureScope,
+  scope: Pick<ErasureScope, 'erased' | 'whole'>,
   insert: typeof insertSinkDeliveries,
 ): Promise<EnqueuedSinkDelivery[]> {
   if (scope.erased.includes(memberId) || scope.whole.includes(memberId)) return [];

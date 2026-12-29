@@ -1008,7 +1008,15 @@ async function refreshPage(
  * Every invalidation resets it under the same graph/segment locks as the diff.
  */
 export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
-  const [live] = await liveSegments(tx, [segmentId]);
+  const broken: string[] = [];
+  const [live] = await liveSegments(tx, [segmentId], broken);
+  // The filter stopped compiling after this walk was asked for. No retry can
+  // finish it, and unmarked it would be first in every sweep.
+  if (broken.length > 0) {
+    await announceClearing(tx, segmentId);
+    await markBroken(tx, broken);
+    return { complete: true, pagesDone: 0 };
+  }
   if (!live) {
     const result = await refreshSegment(tx, segmentId, { by: 'segment.refresh' });
     return { complete: true, memberCount: result.memberCount, pagesDone: 0 };

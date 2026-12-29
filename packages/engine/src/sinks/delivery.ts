@@ -28,7 +28,7 @@ import {
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
-import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { HELD_UNTIL_ACTIVE, lockedConnectionStatus } from '../connection-activation.js';
 import { readCredentials, readCredentialsForReceipt } from '../credentials.js';
 import { erasedGuard } from '../erasedGuard.js';
@@ -536,6 +536,12 @@ export async function deliverSink(
       // any corrective delivery created here.
       await scrubWarehouseActivityTypes(tx, row.sinkId, [warehouseActivity]);
     }
+    // Clearing one name in a member's analytics profile replaces earlier
+    // profile updates, not what the member did: those events are still theirs.
+    const profileOnly =
+      row.action === 'dissolve' && subject.kind === 'member'
+        ? and(isNull(sinkDeliveries.activityId), isNull(sinkDeliveries.analyticsEvent))
+        : undefined;
     if (row.action === 'redact' || row.action === 'dissolve') {
       // Cleanup supersedes earlier writes, including ones paused by a spending
       // cap. Waiting for those jobs would make erasure depend on lifting the
@@ -561,7 +567,7 @@ export async function deliverSink(
             inArray(sinkDeliveries.action, ['upsert', 'merge']),
             warehouseActivity
               ? sql`(${sinkDeliveries.activityId} = ${warehouseActivity}::uuid or ${sinkDeliveries.farId} = ${warehouseActivity})`
-              : undefined,
+              : profileOnly,
             sql`${sinkDeliveries.sequence} < ${row.sequence}`,
             sql`(${sinkDeliveries.leasedUntil} is null or ${sinkDeliveries.leasedUntil} <= ${at.toISOString()}::timestamptz)`,
           ),
@@ -590,6 +596,12 @@ export async function deliverSink(
                 ? isNull(sinkDeliveries.memberId)
                 : eq(sinkDeliveries.memberId, row.memberId),
           eq(sinkDeliveries.status, 'pending'),
+          profileOnly
+            ? or(
+                profileOnly,
+                sql`${sinkDeliveries.leasedUntil} > ${now().toISOString()}::timestamptz`,
+              )
+            : undefined,
           loaded.sink.kind === 'analytics' && row.usageBackfill === true
             ? sql`(${sinkDeliveries.usageBackfill} is true or ${sinkDeliveries.leasedUntil} > ${now().toISOString()}::timestamptz or ${sinkDeliveries.action} in ('redact', 'dissolve'))`
             : undefined,

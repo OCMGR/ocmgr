@@ -218,8 +218,9 @@ async function selectedUpserts(
  * nothing`, so a replayed event writes nothing new and the caller gets an empty
  * list rather than a second upsert. A `member.merged` produces a row **per
  * loser**, because the thing that has to happen over there is one call per
- * record that is about to stop being a person — the survivor's own upsert
- * arrives on the `member.updated` beside it.
+ * record that is about to stop being a person. The survivor's own upsert
+ * arrives on the `member.updated` beside it, or from here when the merge
+ * changed only what no profile says: its sources, its dates and its activity.
  */
 export async function enqueueSinkDeliveries(
   tx: TenantTx,
@@ -229,6 +230,36 @@ export async function enqueueSinkDeliveries(
   return enqueueEventDeliveries(tx, event, subscriber);
 }
 
+/**
+ * The survivor of each of these merges whose own transaction recorded no
+ * `member.updated` for it, by event id. One read for a whole page: a full match
+ * can record tens of thousands of merges in one commit.
+ */
+async function unannouncedSurvivors(
+  tx: TenantTx,
+  eventIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (eventIds.length === 0) return new Map();
+  const { rows: merges } = await tx.execute<{ id: string; commit_id: string; survivor: string }>(
+    sql`select id, commit_id, payload ->> 'member_id' as survivor from outbound_events
+      where id = any(${sql.param([...eventIds])}::uuid[]) and topic = 'member.merged'
+        and commit_id is not null and payload ->> 'member_id' is not null`,
+  );
+  if (merges.length === 0) return new Map();
+  const { rows: updates } = await tx.execute<{ commit_id: string; member_id: string }>(
+    sql`select commit_id, payload ->> 'member_id' as member_id from outbound_events
+      where commit_id = any(${sql.param([...new Set(merges.map((m) => m.commit_id))])}::uuid[])
+        and topic = 'member.updated'
+        and payload ->> 'member_id' = any(${sql.param([...new Set(merges.map((m) => m.survivor))])}::text[])`,
+  );
+  const announced = new Set(updates.map((u) => `${u.commit_id}/${u.member_id}`));
+  return new Map(
+    merges
+      .filter((m) => !announced.has(`${m.commit_id}/${m.survivor}`))
+      .map((m) => [m.id, m.survivor]),
+  );
+}
+
 async function enqueueEventDeliveries(
   tx: TenantTx,
   event: SinkEventInput,
@@ -236,6 +267,7 @@ async function enqueueEventDeliveries(
   collectUpsert?: (row: PendingSinkDelivery) => Promise<void>,
   staffSettings?: WorkspaceSettingsView,
   insert = insertSinkDeliveries,
+  survivors?: ReadonlyMap<string, string>,
 ): Promise<EnqueuedSinkDelivery[]> {
   const action = sinkActionForTopic(event.topic);
   if (action === null) return [];
@@ -399,6 +431,22 @@ async function enqueueEventDeliveries(
       else out.push(...(await insert(tx, [pending])));
       if (action === 'redact' && scope !== undefined)
         out.push(...(await rewriteOtherCopy(tx, row, event.eventId, subjectId, scope, insert)));
+    }
+    if (action === 'merge' && row.topics.includes('member.updated')) {
+      survivors ??= await unannouncedSurvivors(tx, [event.eventId]);
+      const survivor = survivors.get(event.eventId);
+      if (survivor === undefined) continue;
+      const upsert: PendingSinkDelivery = {
+        sinkId: row.id,
+        eventId: mergeEventId(event.eventId, survivor),
+        subjectKind: 'member',
+        subjectId: survivor,
+        memberId: survivor,
+        action: 'upsert',
+      };
+      if (collectUpsert !== undefined) await collectUpsert(upsert);
+      else if (await sinkSelects(tx, SinkFilter.parse(row.filter ?? {}), survivor))
+        out.push(...(await insert(tx, [upsert])));
     }
   }
   return out;
@@ -797,6 +845,10 @@ export async function sweepSinkEventsPage(
       if (pending.length === SINK_SWEEP_BATCH) await flush();
     };
     let staffSettings: WorkspaceSettingsView | undefined;
+    const survivors = await unannouncedSurvivors(
+      tx,
+      events.filter((e) => e.topic === 'member.merged').map((e) => e.id),
+    );
     for (const event of events) {
       // The split's upsert covers its same-transaction profile update, even
       // on another page. Still receipt the update so it cannot clog the walk.
@@ -834,6 +886,7 @@ export async function sweepSinkEventsPage(
           collect,
           eventStaffSettings,
           insert,
+          survivors,
         )),
       );
     }
