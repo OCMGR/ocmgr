@@ -48,6 +48,13 @@ const reasons = {
   gateway_rotation_overdue: 'Credential rotation overdue',
 };
 
+function attentionReason(c: Connection) {
+  const reason = c.health?.reason;
+  // An error state can require a new check even when the recorded check passed.
+  if (reason === 'verify_failed' && c.lastVerify?.ok !== false) return 'Check required';
+  return reason && reasons[reason];
+}
+
 function healthTip(c: Connection): { content: string; docsHref: string } | undefined {
   const state = sourceHealth(c).state;
   const kind = c.connector ?? c.kind;
@@ -82,6 +89,11 @@ function healthTip(c: Connection): { content: string; docsHref: string } | undef
     };
   }
   if (state !== 'attention') return;
+  if (reason === 'verify_failed' && c.lastVerify?.ok !== false)
+    return {
+      content: 'Open the source to review its latest import and check the connection again.',
+      docsHref,
+    };
   if (
     reason === 'email_scope_missing' ||
     (kind === 'slack' && c.lastVerify?.details.emailScope === false)
@@ -615,9 +627,7 @@ export function Sources() {
                                             : 'text-muted',
                                         )}
                                       >
-                                        {c.health?.reason
-                                          ? reasons[c.health.reason]
-                                          : health.sentence}
+                                        {attentionReason(c) ?? health.sentence}
                                         {c.lastEventAt && !isCompletedImport(c)
                                           ? ` · ${shortAgo(c.lastEventAt)}`
                                           : ''}
@@ -672,9 +682,7 @@ export function Sources() {
                                 {health.state === 'attention' && (
                                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 pl-4 text-fine">
                                     <span className="text-muted">
-                                      {c.health?.reason
-                                        ? reasons[c.health.reason]
-                                        : 'Check required'}
+                                      {attentionReason(c) ?? 'Check required'}
                                     </span>
                                     {isOwner &&
                                       fix &&

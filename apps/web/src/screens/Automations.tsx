@@ -381,6 +381,8 @@ export function Automations() {
                   <LoadError what="runs" onRetry={() => void results.refetch()} />
                 ) : results.isPending ? (
                   'Checking for runs…'
+                ) : filtered ? (
+                  'No matching runs. Try changing or clearing the filters.'
                 ) : (
                   'No matching runs. Enable reporting on a workflow to follow it here.'
                 )}
