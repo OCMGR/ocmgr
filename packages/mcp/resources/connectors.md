@@ -1043,8 +1043,12 @@ Read `verification.details.files[].proposal`: the mapping, stream, overall
 confidence and each column's `header`, catalogue `field`, `how` and `score`.
 `field` is a catalogue column ID, preserving that column's transforms, split
 rules and derived fields. A null field is unmapped. `files[].columns` reports
-the active assignments; `files[].unknown` names headers that remain custom
-values. Existing exact-alias imports continue to work; fuzzy assignments stay
+the active assignments; `files[].unknown` names headers that no column claims.
+In a contacts file they remain custom values. In an activity file they can hold
+message text, so Datum does not keep them: `files[].leftOut` names them. The one
+exception is a `title` of at most 200 characters.
+
+Existing exact-alias imports continue to work; fuzzy assignments stay
 inactive until accepted. If confidence is too low or no key can be placed,
 no mapping is proposed. Name a mapping and stream and edit a columns plan, or
 correct the header row before accepting.

@@ -22,7 +22,8 @@ export const qualityHints = {
   rowsRead: 'Counts cover at most 10,000 data rows per file; verification writes no observations.',
   truncated: 'True means more rows exist; counts are lower bounds for the whole file.',
   columns: 'Review the proposed field, matching method and score before accepting.',
-  unmappedColumns: 'Unmapped headers remain custom values; edit columns to assign them.',
+  unmappedColumns:
+    'Unmapped headers remain custom values; edit columns to assign them. An activity file leaves them out, except a short title.',
   roleAddresses: 'Shared mailboxes are retained unverified and cannot key a person.',
   rowsWithNoUsableKey: 'Supply a stable non-role identifier for reliable recurring updates.',
   duplicateExternalIds:

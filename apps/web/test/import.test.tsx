@@ -60,6 +60,22 @@ describe('Import column proposal', () => {
     fireEvent.change(screen.getByLabelText('Map Reference'), { target: { value: 'email' } });
     expect(screen.getByText('Use this mapping')).toBeEnabled();
   });
+  it('says which unmapped columns an activity file leaves out', async () => {
+    mountAt('/import');
+    await choose(
+      'contact_token,activity_timestamp,activity_type,service_name,url,title,message_text\n' +
+        'ct_1,2026-08-01T10:04:00.000Z,slack_message,slack,https://example.test/1,Builds,hello\n',
+      'activities.csv',
+    );
+    fireEvent.change(screen.getByLabelText('Catalogue mapping and stream'), {
+      target: { value: 'commonroom-export/activities' },
+    });
+    for (const header of ['title', 'message_text'])
+      fireEvent.change(screen.getByLabelText(`Map ${header}`), { target: { value: '' } });
+    expect(screen.getByLabelText('Map message_text')).toHaveDisplayValue('Unmapped (left out)');
+    expect(screen.getByLabelText('Map title')).toHaveDisplayValue('Unmapped (kept as title)');
+    expect(screen.getByText(/they could hold message text/)).toBeVisible();
+  });
   it('does not accept duplicate assignments', async () => {
     mountAt('/import');
     await choose('Email,Full Name,Company\nada@example.test,Ada,Acme\n');

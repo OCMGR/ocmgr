@@ -40,6 +40,8 @@ description: >-
 #
 # Headers no alias claims are not dropped: `unknown_columns: custom` reports
 # them as custom values, which is where a workspace's own custom fields land.
+# The activities file is the exception: a header it does not name could hold
+# message text, so only a short `title` is kept.
 
 streams:
   contacts:
@@ -540,6 +542,8 @@ samples:
         occurredAt: '2026-08-30T09:15:00.000Z'
         identityExternalId: 'contact_token:ct_7f3a'
         ref: 'https://github.com/acme/widget'
+      custom:
+        service: 'github'
       fragments:
         - { field: email, value: 'ada.byron@example.test' }
         - { field: name, value: 'Ada Byron' }

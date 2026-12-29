@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import type { ActivityAttribution, ActivityEvent, IdentityFragment } from '@ocmgr/core';
 import {
   ActivityContext,
+  ActivityTitle,
   attributionFrom,
   IngestValidationError,
   isRoleAddress,
@@ -257,6 +258,17 @@ export function planFor(stream: StreamMapping, headers: readonly string[]): Head
   return planHeaders(headers, stream.columns);
 }
 
+/**
+ * Whether a header no alias claims keeps its values. On an activity stream they
+ * would land in the stored payload, where nobody has said what they hold: a
+ * `message_text` column would keep what somebody wrote, permanently (ADR 0007).
+ * So only a `title` stays, held to the length every other title is held to.
+ */
+export function keepsUnknownColumn(stream: StreamMapping, header: string): boolean {
+  if (stream.unknown_columns !== 'custom') return false;
+  return stream.kind !== 'activity' || header.trim() === 'title';
+}
+
 export interface StreamDetection {
   name: string;
   stream: StreamMapping;
@@ -459,9 +471,11 @@ export function applyRecord(
     for (const match of plan.matches) {
       if (match.columnId !== null) continue;
       const header = match.header.trim();
-      if (header.length === 0) continue;
+      if (header.length === 0 || !keepsUnknownColumn(stream, header)) continue;
       const value = (row[match.index] ?? '').trim();
       if (value.length === 0 || isEmptyValue(value)) continue;
+      // A paragraph under `title` is a message body by another name.
+      if (stream.kind === 'activity' && !ActivityTitle.safeParse(value).success) continue;
       budget.text(header);
       budget.text(value, 1);
       custom.push({ kind: 'custom', key: header, value, header: match.header });
@@ -710,10 +724,11 @@ function activityFor(
     // Keep milliseconds in the fallback ID hash above so re-imports retain their IDs.
     occurredAt: preciseIsoTimestamp(occurredCell, occurredAt),
     ...(ref.length > 0 ? { ref } : {}),
-    // The row's unstorable columns become the activity's payload rather than
-    // being reported and dropped: on an activity they are not member
-    // attributes waiting for a field, they are what the activity *was* — the
-    // service it happened on, the segment it was tagged with.
+    // The columns the mapping names under a `custom_key` become the activity's
+    // payload rather than being reported and dropped: on an activity they are
+    // not member attributes waiting for a field, they are what the activity
+    // *was*, such as the service it happened on. A header the mapping does not
+    // name is left out (`keepsUnknownColumn`).
     //
     // On an identity row they are the opposite — a segment, a renewal quarter,
     // a phone number — and are reported as having nowhere to be stored. Hiding

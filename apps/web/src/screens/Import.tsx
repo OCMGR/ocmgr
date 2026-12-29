@@ -206,7 +206,13 @@ function ImportForm() {
                         setAccepted(false);
                       }}
                     >
-                      <option value="">Unmapped (custom value)</option>
+                      <option value="">
+                        {stream?.kind !== 'activity'
+                          ? 'Unmapped (custom value)'
+                          : column.header.trim() === 'title'
+                            ? 'Unmapped (kept as title)'
+                            : 'Unmapped (left out)'}
+                      </option>
                       {proposal.fields.map((field) => (
                         <option key={field} value={field}>
                           {field}
@@ -248,7 +254,10 @@ function ImportForm() {
                   : 'Use suggested mapping'}
               </Control>
               <p className="text-fine text-muted">
-                You can edit any suggestion before accepting. Unmapped columns remain custom values.
+                You can edit any suggestion before accepting.{' '}
+                {stream?.kind === 'activity'
+                  ? 'Unmapped columns are left out, except a title of up to 200 characters, because they could hold message text.'
+                  : 'Unmapped columns remain custom values.'}{' '}
                 Accepting does not import rows yet.
               </p>
             </section>

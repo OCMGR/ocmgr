@@ -343,6 +343,55 @@ describe('the activities stream', () => {
     const { activities } = await page(fixture('commonroom-export/activities.csv'));
     expect(activities[0]?.payload.service).toBe('github');
   });
+
+  it('leaves out columns that could hold message text, and says which', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-'));
+    try {
+      const path = join(dir, 'activities.csv');
+      const header =
+        'contact_token,activity_timestamp,activity_type,service_name,url,title,message_text,Message Body';
+      const row = (at: string, title: string) =>
+        `ct_1,${at},slack_message,slack,https://example.test/1,${title},said in confidence,also said`;
+      await writeFile(
+        path,
+        [
+          header,
+          row('2026-08-01T10:04:00.000Z', 'Flaky builds'),
+          row('2026-08-02T10:04:00.000Z', 'x'.repeat(201)),
+        ].join('\n'),
+      );
+      const { activities, labels, warnings } = await page(path);
+      expect(activities.map((a) => a.payload)).toEqual([
+        { service: 'slack', title: 'Flaky builds' },
+        { service: 'slack' },
+      ]);
+      expect(labels ?? []).toEqual([]);
+      expect(JSON.stringify(activities)).not.toContain('said');
+      expect(warnings?.join('\n')).toContain(
+        '2 unrecognised activity columns not kept, because they could hold message text: message_text, Message Body',
+      );
+
+      const verified = await connector.verify(context({ path }));
+      expect(verified.message).toContain('not kept');
+      expect(verified.message).toContain('1 unrecognised column kept as custom values: title');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the same activity id whether or not a message column is present', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-csv-activity-id-'));
+    try {
+      const cells = 'ct_1,2026-08-01T10:04:00.000Z,slack_message,slack,https://example.test/1';
+      const header = 'contact_token,activity_timestamp,activity_type,service_name,url';
+      await writeFile(join(dir, 'a.csv'), `${header}\n${cells}`);
+      await writeFile(join(dir, 'b.csv'), `${header},message_text\n${cells},hello`);
+      const [a, b] = [await page(join(dir, 'a.csv')), await page(join(dir, 'b.csv'))];
+      expect(b.activities[0]?.externalId).toBe(a.activities[0]?.externalId);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 /**
