@@ -41,6 +41,8 @@ export function CircleAttendance({
   const [eventId, setEventId] = useState(initial[0]?.eventId ?? '');
   const initialMember = typeof config.headlessMemberId === 'string' ? config.headlessMemberId : '';
   const [memberDraft, setMemberDraft] = useState<string>();
+  // A saved draft follows later changes to the shared ID made elsewhere.
+  if (memberDraft !== undefined && memberDraft === initialMember) setMemberDraft(undefined);
   // History stays after an event is deselected, so the picker cannot be the only way in.
   const [retained, setRetained] = useState(false);
   const [retainedEvent, setRetainedEvent] = useState('');

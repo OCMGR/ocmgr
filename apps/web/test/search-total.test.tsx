@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Search } from '../src/ui/Search.js';
@@ -116,4 +116,30 @@ it('keeps a highlighted organization selected as members arrive above it', async
   await screen.findByRole('button', { name: /Priya/ });
   fireEvent.keyDown(box, { key: 'Enter' });
   expect(onPick).toHaveBeenCalledWith({ kind: 'organisation', key: 'two' });
+});
+
+it('waits for members when an organization only appeared under a resting pointer', async () => {
+  const hold = deferredResponse();
+  server.use(
+    http.get('/v1/members', async () => {
+      await hold.promise;
+      return HttpResponse.json({ members: [MEMBER], total: 1 });
+    }),
+    http.get('/v1/organisations', () =>
+      HttpResponse.json({ organisations: [{ id: '1', key: 'one', name: 'Cloud One' }], total: 1 }),
+    ),
+  );
+  const { box, onPick } = openSearch();
+  try {
+    fireEvent.change(box, { target: { value: 'cloud' } });
+    const row = await screen.findByRole('button', { name: /One/ });
+    // What a browser sends when a row is laid out beneath a still pointer.
+    fireEvent.mouseEnter(row);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onPick).not.toHaveBeenCalled();
+  } finally {
+    hold.resolve();
+  }
+  await waitFor(() => expect(onPick).toHaveBeenCalledWith({ kind: 'member', id: MEMBER.memberId }));
+  expect(onPick).toHaveBeenCalledOnce();
 });

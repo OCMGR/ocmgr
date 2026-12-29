@@ -28,6 +28,8 @@ export function CircleCourses({
     Boolean(config.chatAccessCheck) ||
     (Array.isArray(config.attendanceEvents) && config.attendanceEvents.length > 0);
   const [memberDraft, setMemberDraft] = useState<string>();
+  // A saved draft follows later changes to the shared ID made elsewhere.
+  if (memberDraft !== undefined && memberDraft === initialMember) setMemberDraft(undefined);
   const member = memberDraft ?? initialMember;
   const [courses, setCourses] = useState(initialCourses);
   const [token, setToken] = useState('');

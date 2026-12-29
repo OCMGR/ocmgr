@@ -79,7 +79,9 @@ export function Search({
   );
 
   // Members can arrive after organizations and shift every company down.
-  // Keep an explicit selection on the same row as the list fills in.
+  // Keep an explicit selection on the same row as the list fills in. A row that
+  // appears under a resting pointer is not a selection, so rows listen for
+  // movement: browsers fire mouseenter there without the mouse having moved.
   const selected = picks.findIndex((pick) => pickKey(pick) === highlight);
   const current = Math.max(0, selected);
   function highlightRow(index: number) {
@@ -208,7 +210,7 @@ export function Search({
             key={member.memberId}
             type="button"
             onClick={() => onPick({ kind: 'member', id: member.memberId })}
-            onMouseEnter={() => highlightRow(index)}
+            onMouseMove={() => highlightRow(index)}
             className={cx(
               'flex min-h-row items-center gap-3 border-b border-rule py-2 text-left truncate md:min-h-0 md:items-baseline md:gap-2 md:rounded-control md:border-0 md:px-3',
               index === current && 'bg-wash',
@@ -253,7 +255,7 @@ export function Search({
               key={o.id}
               type="button"
               onClick={() => onPick({ kind: 'organisation', key: o.key ?? o.id })}
-              onMouseEnter={() => highlightRow(index)}
+              onMouseMove={() => highlightRow(index)}
               className={cx(
                 'flex min-h-row items-center gap-3 border-b border-rule py-2 text-left truncate md:min-h-0 md:items-baseline md:gap-2 md:rounded-control md:border-0 md:px-3',
                 index === current && 'bg-wash',
