@@ -351,6 +351,9 @@ export function comments(
   }));
   const nodes = new Map<string, Row>();
   const children = new Map<string, Set<string>>();
+  // Keep every edge for moderation, but publish a parent only when the copies
+  // and nesting agree. A sparse first copy should not discard a later link.
+  const parentById = new Map<string, string | null>();
   const hidden = new Set<string>();
   // Build visibility relationships before emitting anything: a hidden parent can
   // appear after its reply in a global page, or the reply can also be top-level.
@@ -375,6 +378,8 @@ export function comments(
     ];
     for (const parent of parents)
       if (parent) {
+        const previous = parentById.get(key);
+        parentById.set(key, previous === undefined || previous === parent ? parent : null);
         const descendants = children.get(parent) ?? new Set<string>();
         descendants.add(key);
         children.set(parent, descendants);
@@ -405,10 +410,15 @@ export function comments(
   }
   for (const [key, record] of nodes) {
     if (hidden.has(key)) continue;
+    const parent = parentById.get(key);
     const parsed = content(ctx, record, 'comments');
     if (parsed === null) {
       skipped++;
       continue;
+    }
+    for (const activity of parsed.activities) {
+      if (parent === null) delete activity.payload.parentCommentId;
+      else if (parent) activity.payload.parentCommentId = parent;
     }
     fragments.push(...parsed.fragments);
     activities.push(...parsed.activities);

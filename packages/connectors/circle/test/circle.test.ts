@@ -392,6 +392,40 @@ describe('Circle conservative monthly budget and deferrals', () => {
   });
 });
 
+it('retains the parent from nesting or another copy of the same reply in either order', () => {
+  const h = harness();
+  const sparse = { ...comment, id: 11 };
+  const linked = { ...sparse, parent_comment_id: comment.id };
+  const nested = { ...comment, replies: [sparse] };
+  for (const rows of [[nested], [sparse, nested], [sparse, linked], [linked, sparse]]) {
+    const replies = comments(h.ctx, rows).activities.filter(
+      (a) => a.externalId === '1:comment_created:11',
+    );
+    expect(replies).toHaveLength(1);
+    expect(replies[0]?.payload.parentCommentId).toBe('7');
+  }
+  expect(sparse).not.toHaveProperty('parent_comment_id');
+});
+
+it('keeps conflicting parent links for moderation without guessing a recipient', () => {
+  const h = harness();
+  const a = { ...comment, id: 11, parent_comment_id: 7 };
+  const b = { ...a, parent_comment_id: 8 };
+  for (const pair of [
+    [a, b],
+    [b, a],
+  ]) {
+    const result = comments(h.ctx, pair);
+    expect(result.activities).toHaveLength(1);
+    expect(result.activities[0]?.payload).not.toHaveProperty('parentCommentId');
+    for (const id of [7, 8]) {
+      expect(
+        comments(h.ctx, [...pair, { ...comment, id, flagged_for_approval_at: T }]).activities,
+      ).toEqual([]);
+    }
+  }
+});
+
 it('imports documented nested replies once and bounds deeply nested comment trees', () => {
   const h = harness();
   const reply = { ...comment, id: 11, parent_comment_id: 7 };

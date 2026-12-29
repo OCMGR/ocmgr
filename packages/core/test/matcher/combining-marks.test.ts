@@ -32,6 +32,16 @@ const DIFFERENT: ReadonlyArray<[string, string]> = [
 ];
 
 describe('combining marks stay inside tokens', () => {
+  it('does not turn emoji presentation selectors into name or handle evidence', () => {
+    const first = ident('a', 'github', [['name', '❤️ 🛠️']]);
+    const second = ident('b', 'slack', [['name', '☀️ 🗓️']]);
+    expect(blockingKeys(first).filter((k) => k.kind === 'name_key')).toEqual([]);
+    expect(scorePair(first, second).signals.find((s) => s.signal === 'name')?.weight).toBe(0);
+    expect(nameTokens('Ada Lovelace ❤️')).toEqual(['ada', 'lovelace']);
+    expect(normaliseHandle('pilot🛠️')).toBe('pilot');
+    expect(companyNameKey('Odyssey LLC ❤️')).toBe('odyssey');
+  });
+
   it('tokenises abugida and kana names by word, marks included', () => {
     expect(nameTokens('अमित शर्मा')).toEqual(['अमित', 'शर्मा']);
     expect(nameTokens('สมชาย ใจดี')).toEqual(['สมชาย', 'ใจดี']);

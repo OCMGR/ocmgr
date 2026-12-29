@@ -108,7 +108,9 @@ const OPTIONAL_POINTS = /[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u064
  * only: it is global, so `test` and `exec` would carry `lastIndex` between
  * calls.
  */
-export const NON_WORD = /[^\p{L}\p{M}\p{N}]+/gu;
+// Emoji presentation selectors are marks too. Leaving one behind after its
+// symbol has gone would give unrelated emoji-only names the same token.
+export const NON_WORD = /(?:[^\p{L}\p{M}\p{N}]|[\ufe0e\ufe0f])+/gu;
 
 /**
  * Drop the generic combining diacritics from text that is otherwise left as it

@@ -18,11 +18,19 @@ const normalise = (s: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 type Row = [string, string, number, number, string[]];
-const countries = new Map<string, Row>();
+// A translated alias can be another country's code or name. Keep conflicting
+// aliases unresolved, then give canonical names and codes the final word.
+const countries = new Map<string, Row | null>();
 const cities = new Map<string, Row[]>();
 for (const row of data.countries as Row[]) {
-  for (const alias of [row[0], row[1], ...row[4]]) countries.set(normalise(alias), row);
+  for (const alias of row[4]) {
+    const key = normalise(alias);
+    const previous = countries.get(key);
+    countries.set(key, previous === undefined || previous === row ? row : null);
+  }
 }
+for (const row of data.countries as Row[]) countries.set(normalise(row[0]), row);
+for (const row of data.countries as Row[]) countries.set(normalise(row[1]), row);
 for (const [alias, code] of Object.entries({
   uk: 'GB',
   usa: 'US',
@@ -56,17 +64,22 @@ export function approximatePlace(
   const parts = (city ?? '').split(',').map(normalise).filter(Boolean);
   const countryName = normalise(country ?? '');
   const explicitCountry = countries.get(countryName);
-  // An unrecognised country must not silently relocate a uniquely named city.
-  if (countryName && !explicitCountry) return undefined;
+  // The city catalog includes territories missing from the country catalog.
+  // A code on its own supplies no coordinates. It must match a city row.
+  const cityOnlyCode =
+    !explicitCountry && /^[a-z]{2}$/.test(countryName) ? countryName.toUpperCase() : undefined;
+  if (countryName && !explicitCountry && !cityOnlyCode) return undefined;
   const suffix = parts.at(-1) ?? '';
   // Short suffixes can be state codes (CA, DE, IN), not country evidence.
   // Prefer an unmapped profile over guessing which meaning the author intended.
   const inferredCountry =
     parts.length > 1 && !/^[a-z]{2,3}$/.test(suffix) ? countries.get(suffix) : undefined;
-  if (parts.length > 1 && !explicitCountry && !inferredCountry) return undefined;
+  if (cityOnlyCode && inferredCountry) return undefined;
   const c = explicitCountry ?? inferredCountry;
+  const code = cityOnlyCode ?? c?.[1];
+  if (parts.length > 1 && !code) return undefined;
   const candidates = (cities.get(parts[0] ?? '') ?? []).filter(
-    (row) => c === undefined || row[1] === c[1],
+    (row) => code === undefined || row[1] === code,
   );
   // An ambiguous city is not a licence to pick whichever entry was first.
   const unique = new Map(candidates.map((r) => [`${r[1]}:${normalise(r[0])}:${r[2]}:${r[3]}`, r]));
@@ -80,6 +93,7 @@ export function approximatePlace(
       longitude: found[3],
       precision: 'city',
     };
+  if (cityOnlyCode) return undefined;
   // A suffix alone is weak evidence when the city does not exist there
   // (for example, Augusta, Georgia can refer to the US state).
   if (!explicitCountry && inferredCountry && candidates.length === 0) return undefined;
