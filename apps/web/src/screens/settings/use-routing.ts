@@ -132,6 +132,67 @@ export const list = (value: string): string[] =>
     .map((v) => v.trim())
     .filter((v) => v !== '');
 
+function draftFilter(draft: Draft): RoutingRule['filter'] {
+  return {
+    not_team: draft.notTeam,
+    ...(draft.organisationTags.length
+      ? { organisation_tags: draft.organisationTags.filter((tag) => tag.trim() !== '') }
+      : {}),
+    ...(draft.replyHours ? { needs_reply: { after_hours: Number(draft.replyHours) } } : {}),
+    ...(list(draft.tone).length > 0
+      ? { tone: list(draft.tone) as NonNullable<RoutingRule['filter']['tone']> }
+      : {}),
+    ...(draft.activityTag.some((tag) => tag !== '')
+      ? { activity_tags: draft.activityTag.filter((tag) => tag !== '') }
+      : {}),
+    ...(draft.actorTag.some((tag) => tag !== '')
+      ? { tags: draft.actorTag.filter((tag) => tag !== '') }
+      : {}),
+    ...(draft.member ? { member: draft.member } : {}),
+    ...(draft.trigger === 'segment' && draft.segment ? { segment: draft.segment } : {}),
+  };
+}
+
+// The API replaces an entire filter. Apply only edited clauses to the latest
+// snapshot, including clauses the sheet cannot display. A conflicting edit
+// must be resolved by reopening the rule.
+export function ruleChanges(
+  original: RoutingRule,
+  latest: RoutingRule,
+  draft: Draft,
+  name: string,
+) {
+  const base = draftFilter(fromRule(original));
+  const current = draftFilter(fromRule(latest));
+  const next = draftFilter(draft);
+  const filter = { ...latest.filter, ...(latest.segment ? { segment: latest.segment.id } : {}) };
+  let filterChanged = false;
+  // Each clause is a scalar, an ordered array, or a single-key delay.
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const keys = Object.keys({ ...base, ...next }) as (keyof typeof base)[];
+  for (const key of keys) {
+    if (same(base[key], next[key])) continue;
+    if (!same(base[key], current[key]) && !same(next[key], current[key])) return undefined;
+    if (next[key] === undefined) delete filter[key];
+    else Object.assign(filter, { [key]: next[key] });
+    filterChanged = true;
+  }
+  const renamed = name !== original.name;
+  const typesChanged = !same(draft.eventTypes, original.eventTypes);
+  if (renamed && latest.name !== original.name && latest.name !== name) return undefined;
+  if (
+    typesChanged &&
+    !same(latest.eventTypes, original.eventTypes) &&
+    !same(latest.eventTypes, draft.eventTypes)
+  )
+    return undefined;
+  return {
+    ...(renamed ? { name } : {}),
+    ...(typesChanged ? { eventTypes: draft.eventTypes } : {}),
+    ...(filterChanged ? { filter } : {}),
+  };
+}
+
 export function useRoutingSettings({
   isOwner,
   connections,
@@ -176,13 +237,15 @@ export function useRoutingSettings({
 
   useEffect(() => {
     if (!sourceDefaulted || connections.length === 0) return;
+    // Resolve the placeholder once. Later changes in volume must not retarget a draft.
+    setSourceDefaulted(false);
     setDraft((d) =>
       d.trigger === 'activity' && d.source !== defaultSource ? { ...d, source: defaultSource } : d,
     );
   }, [sourceDefaulted, connections.length, defaultSource]);
 
   const set = (patch: Partial<Draft>) => {
-    if (patch.source !== undefined) setSourceDefaulted(false);
+    if (patch.source !== undefined || patch.eventTypes !== undefined) setSourceDefaulted(false);
     setDraft((d) => ({
       ...d,
       ...(patch.channel !== undefined ? { dmMe: false } : {}),
@@ -193,7 +256,7 @@ export function useRoutingSettings({
 
   const openCreate = (preset: Partial<Draft> = {}) => {
     const next = { ...blank(), source: defaultSource, ...preset };
-    setSourceDefaulted(preset.source === undefined);
+    setSourceDefaulted(preset.source === undefined && connections.length === 0);
     setDraft(next);
     setAdded([]);
     setFailure(null);
@@ -286,52 +349,11 @@ export function useRoutingSettings({
         draft.organisationTags.some((tag) => tag.trim() !== '') ||
         draft.replyHours,
     );
-  // "Any source" is a member rule or a segment rule; with neither, the server
-  // refuses the rule (RoutingTriggerError), so the form says so first.
+  // A reply delay narrows a trigger. It cannot select a source on its own.
   const triggerless = isSegment
     ? draft.segment === ''
-    : !draft.source &&
-      !draft.member &&
-      !draft.organisationTags.some((tag) => tag.trim() !== '') &&
-      !draft.replyHours;
+    : !draft.source && !draft.member && !draft.organisationTags.some((tag) => tag.trim() !== '');
 
-  const filter = (): NonNullable<RoutingRule['filter']> => {
-    // An edit replaces the filter whole, so the clauses this form does not
-    // show (repositories, channels, categories, first-timers) are carried over.
-    const kept =
-      sheet?.mode === 'edit'
-        ? (({
-            tone,
-            activity_tags,
-            tags,
-            member,
-            segment,
-            not_team,
-            organisation_tags,
-            needs_reply,
-            ...rest
-          }) => rest)(sheet.rule.filter)
-        : {};
-    return {
-      ...kept,
-      not_team: draft.notTeam,
-      ...(draft.organisationTags.length
-        ? { organisation_tags: draft.organisationTags.filter((tag) => tag.trim() !== '') }
-        : {}),
-      ...(draft.replyHours ? { needs_reply: { after_hours: Number(draft.replyHours) } } : {}),
-      ...(list(draft.tone).length > 0
-        ? { tone: list(draft.tone) as NonNullable<RoutingRule['filter']['tone']> }
-        : {}),
-      ...(draft.activityTag.some((tag) => tag !== '')
-        ? { activity_tags: draft.activityTag.filter((tag) => tag !== '') }
-        : {}),
-      ...(draft.actorTag.some((tag) => tag !== '')
-        ? { tags: draft.actorTag.filter((tag) => tag !== '') }
-        : {}),
-      ...(draft.member ? { member: draft.member } : {}),
-      ...(isSegment && draft.segment ? { segment: draft.segment } : {}),
-    };
-  };
   const eventTypes = (): string[] =>
     isSegment && draft.eventTypes.length === 0
       ? ['segment.entered', 'segment.left']
@@ -376,7 +398,7 @@ export function useRoutingSettings({
     segmentName,
     incompatible,
     triggerless,
-    filter,
+    filter: () => draftFilter(draft),
     eventTypes,
   };
 }
