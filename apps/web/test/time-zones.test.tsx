@@ -3,13 +3,13 @@
  * is dated on the reader's own calendar; a join date, which an import can give
  * as a day with no time, keeps the UTC day it was stored under.
  */
-import { act, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cardMeta } from '../src/lib/language.js';
 import { memberTotalAsOf } from '../src/lib/member-total.js';
 import { joinedDay, monthYear, sameZone } from '../src/lib/since.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { MEMBER, ORGANISATIONS, SINKS, server, setAuth } from './server.js';
 
 /** 5pm on 1 October in Los Angeles, and already the 2nd in UTC. */
@@ -148,10 +148,10 @@ describe('the morning summary', () => {
     daily: ['assign'],
     first_failure: false,
     summary: true,
-    time: '09:00',
+    time: '07:35',
     timezone: 'Europe/London',
   };
-  const open = (timezone: string) => {
+  const open = (timezone: string, pending?: Promise<void>) => {
     setAuth({ attentionAlerts: true, workflows: true });
     const saved: { timezone: string }[] = [];
     server.use(
@@ -162,11 +162,59 @@ describe('the morning summary', () => {
       http.put('/v1/attention-notifications', async ({ request }) => {
         const body = (await request.json()) as { timezone: string };
         saved.push(body);
+        await pending;
         return HttpResponse.json({ settings: { ...settings, ...body } });
       }),
     );
     return { ...mountAt('/attention?preferences=true'), saved };
   };
+
+  it('holds the time and the target steady while preferences are saving', async () => {
+    const hold = deferredResponse();
+    const { user, saved } = open('Europe/London', hold.promise);
+    const time = await screen.findByLabelText('Summary time');
+    fireEvent.change(time, { target: { value: '08:15' } });
+    try {
+      await user.click(screen.getByRole('button', { name: 'Save preferences' }));
+      await vi.waitFor(() => expect(saved[0]).toMatchObject({ time: '08:15' }));
+      expect(time).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Workspace alerts' })).toBeDisabled();
+    } finally {
+      hold.resolve();
+    }
+    await vi.waitFor(() => expect(screen.queryByLabelText('Summary time')).toBeNull());
+  });
+
+  it('restores editing after a failed save without losing the requested time', async () => {
+    const { user } = open('Europe/London');
+    const time = await screen.findByLabelText('Summary time');
+    server.use(
+      http.put('/v1/attention-notifications', () => new HttpResponse(null, { status: 403 })),
+    );
+    fireEvent.change(time, { target: { value: '08:15' } });
+    const save = screen.getByRole('button', { name: 'Save preferences' });
+    await user.click(save);
+    await screen.findByText('Check your account, connection and permissions.');
+    expect(time).toBeEnabled();
+    expect(time).toHaveValue('08:15');
+    expect(save).toBeEnabled();
+  });
+
+  it('requires a summary time only while reminders are on and keeps the saved time otherwise', async () => {
+    const { user, saved } = open('Europe/London');
+    const time = await screen.findByLabelText('Summary time');
+    fireEvent.change(time, { target: { value: '' } });
+    expect(time).toHaveAttribute('aria-invalid', 'true');
+    expect(time).toHaveAccessibleDescription(/time/i);
+    const save = screen.getByRole('button', { name: 'Save preferences' });
+    expect(save).toBeDisabled();
+    await user.click(screen.getByLabelText('Weekdays at'));
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await vi.waitFor(() =>
+      expect(saved[0]).toMatchObject({ summary: false, time: settings.time, daily: [] }),
+    );
+  });
 
   it('keeps the saved time zone until the reader chooses this device’s', async () => {
     const { user, saved } = open('Europe/London');

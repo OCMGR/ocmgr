@@ -17,11 +17,12 @@ const window = { since: '2026-10-01T00:00:00Z', until: '2026-11-01T00:00:00Z' };
 describe.skipIf(databaseUrl() === null)('network CLI against fresh imports', () => {
   let t: TestDatabase;
   let workspace: string;
+  let connectionId: string;
   beforeAll(async () => {
     t = await freshDatabase();
     workspace = await seedWorkspace(t.system);
     await t.db.tenant(workspace, async (tx) => {
-      const connectionId = await seedConnection(tx);
+      connectionId = await seedConnection(tx);
       const ingestRunId = await seedIngestRun(tx, connectionId);
       await ingest(tx, {
         connectionId,
@@ -90,7 +91,26 @@ describe.skipIf(databaseUrl() === null)('network CLI against fresh imports', () 
       evidence.events[0]?.activityId,
     );
   });
-  it('rejects an unsupported relationship kind before querying', () => {
+  it('trims each kind and connection for graph and evidence', () => {
+    const filters = [
+      '--kinds',
+      'answer, reply ',
+      '--connections',
+      ` 018f0000-0000-7000-8000-000000000101, ${connectionId} `,
+    ];
+    const graph = cli(['graph', ...filters]);
+    expect(graph.status, graph.stderr).toBe(0);
+    const { totalEdges, nodes } = CommunityNetwork.parse(JSON.parse(graph.stdout));
+    expect(totalEdges).toBe(2);
+    const member = nodes[0]?.memberId;
+    if (!member) throw new Error('Missing member');
+    const evidence = cli(['evidence', '--member', member, ...filters]);
+    expect(evidence.status, evidence.stderr).toBe(0);
+    expect(NetworkEvidence.parse(JSON.parse(evidence.stdout)).events.length).toBeGreaterThan(0);
+  });
+  it('rejects empty entries and unsupported relationship kinds before querying', () => {
+    expect(cli(['graph', '--kinds', 'reply, ,answer']).status).not.toBe(0);
+    expect(cli(['graph', '--connections', `${connectionId}, `]).status).not.toBe(0);
     expect(cli(['graph', '--kinds', 'shared_channel']).status).not.toBe(0);
   });
 });

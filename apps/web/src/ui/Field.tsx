@@ -260,3 +260,29 @@ export function Textarea({
     />
   );
 }
+
+/** Keep Enter to save a single line. Shift+Enter starts a multiline value. */
+export function CustomFieldInput({
+  value,
+  ...props
+}: Omit<Parameters<typeof Textarea>[0], 'rows' | 'onKeyDown' | 'value'> & { value: string }) {
+  const multiline = /[\r\n]/.test(value);
+  return (
+    <Textarea
+      {...props}
+      value={value}
+      rows={multiline ? 3 : 1}
+      onKeyDown={(event) => {
+        if (
+          event.key === 'Enter' &&
+          !multiline &&
+          !event.shiftKey &&
+          !event.nativeEvent.isComposing
+        ) {
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }
+      }}
+    />
+  );
+}

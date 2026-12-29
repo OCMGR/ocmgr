@@ -9,7 +9,7 @@ import { PEOPLE_CHANGED } from '../../api/queries/shared.js';
 import { invalidate, useSetCustomField } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { profileText } from '../../lib/href.js';
-import { Select, TextInput } from '../../ui/Field.js';
+import { CustomFieldInput, Select, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control, Lane } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
@@ -356,9 +356,10 @@ function CustomFieldRow({
   const problem =
     draft.trim() === '' ? undefined : customFieldValueProblem(field.valueType, draft, field.name);
   const problemId = useId();
+  const value = field.valueType === 'string' ? draft : draft.trim();
   const save = () =>
     setField.mutate(
-      { memberId, field: field.key, value: draft.trim() === '' ? null : draft.trim() },
+      { memberId, field: field.key, value: value.trim() === '' ? null : value },
       {
         onSuccess: () => {
           setEditing(false);
@@ -375,11 +376,11 @@ function CustomFieldRow({
           className="flex min-w-0 grow items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (problem === undefined) save();
+            if (!setField.isPending && problem === undefined) save();
           }}
         >
           <div className="flex min-w-0 grow flex-col gap-1">
-            <TextInput
+            <CustomFieldInput
               aria-label={`Edit ${field.name}`}
               aria-invalid={problem !== undefined}
               aria-describedby={problem !== undefined ? problemId : undefined}
@@ -402,7 +403,7 @@ function CustomFieldRow({
           </Control>
         </form>
       ) : (
-        <span className="min-w-0 grow text-fine text-ink">
+        <span className="min-w-0 grow whitespace-pre-wrap text-fine text-ink">
           {field.value ?? <span className="text-muted">—</span>}
         </span>
       )}

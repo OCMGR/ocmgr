@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { api, type OrganisationDetail, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { Checkbox } from '../ui/Checkbox.js';
-import { TextInput } from '../ui/Field.js';
+import { CustomFieldInput, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
@@ -36,10 +36,11 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
       if (
         variables.field === field &&
         variables.value === (value.trim() === '' ? null : value) &&
-        (variables.share ?? false) === both
+        variables.share === both
       ) {
         setField('');
         setValue('');
+        setBoth(false);
       }
       await client.invalidateQueries({ queryKey: ['organisation'] });
       await client.invalidateQueries({ queryKey: ['custom-fields'] });
@@ -52,13 +53,14 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
       {(organisation.customFields ?? []).map((f) => (
         <div key={f.key} className="flex items-center gap-3 text-base">
           <span>{f.name}</span>
-          <span>{f.value ?? 'Cleared'}</span>
+          <span className="whitespace-pre-wrap">{f.value ?? 'Cleared'}</span>
           {canWrite && (
             <>
               <Control
                 onClick={() => {
                   setField(f.key);
                   setValue(f.value ?? '');
+                  setBoth(false);
                 }}
               >
                 Edit {f.name}
@@ -78,6 +80,7 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
           className="flex flex-wrap items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
+            if (!field.trim() || mutation.isPending) return;
             // An empty value clears the field (null), as on a member's row;
             // "" would be stored as an empty string.
             // The share box is the form's: "Clear <field>" on a row never sends
@@ -90,9 +93,12 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
             aria-label="Organization field"
             placeholder="Field key"
             value={field}
-            onChange={(e) => setField(e.target.value)}
+            onChange={(e) => {
+              setField(e.target.value);
+              if (field) setBoth(false);
+            }}
           />
-          <TextInput
+          <CustomFieldInput
             aria-label="Organization field value"
             placeholder="Value"
             value={value}
