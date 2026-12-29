@@ -1283,7 +1283,7 @@ function ConnectionScreen({
                 )}
                 {isOwner && kind === 'circle' && config.data && (
                   <CircleCourses
-                    key={`${c.id}:${JSON.stringify(config.data.config)}`}
+                    key={`courses:${c.id}:${JSON.stringify(config.data.config.courseIds ?? [])}`}
                     connectionId={c.id}
                     config={config.data.config}
                     onScopeChange={() => setCircleRestartFor(c.id)}
