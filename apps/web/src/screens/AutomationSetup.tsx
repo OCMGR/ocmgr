@@ -18,16 +18,23 @@ export function Reporter({
   value,
   change,
   optional = false,
+  disabled = false,
 }: {
   value: string;
   change: (id: string) => void;
   optional?: boolean;
+  disabled?: boolean;
 }) {
   const keys = useApiKeys(true);
   return (
     <label className="flex flex-col gap-1 text-fine text-muted">
       Reporting connection
-      <Select value={value} required={!optional} onChange={(e) => change(e.target.value)}>
+      <Select
+        value={value}
+        disabled={disabled}
+        required={!optional}
+        onChange={(e) => change(e.target.value)}
+      >
         <option value="">
           {optional ? 'No individual step reports' : 'Choose a report-only key'}
         </option>
@@ -153,6 +160,15 @@ export function ClaudeReporting({ id }: { id: string }) {
     .map((v) => v.trim())
     .filter(Boolean)
     .map((label, i) => ({ label, key: `step_${i + 1}` }));
+  // The server accepts only steps in the paired revision. Keep its instructions
+  // separate from the live editor until a replacement has actually saved.
+  const [paired, setPaired] = useState<{
+    key: string;
+    name: string;
+    labels: string;
+    steps: typeof steps;
+  }>();
+  const edited = paired && (paired.key !== key || paired.name !== name || paired.labels !== labels);
   async function save(enabled: boolean) {
     setBusy(true);
     try {
@@ -170,11 +186,8 @@ export function ClaudeReporting({ id }: { id: string }) {
           },
         }),
       );
-      setNotice(
-        enabled
-          ? 'Reporting paired. Add the instructions below to your routine.'
-          : 'Reporting disabled for future sends.',
-      );
+      setPaired(enabled ? { key, name, labels, steps } : undefined);
+      setNotice(enabled ? '' : 'Reporting disabled for future sends.');
     } catch {
       setNotice('Could not save reporting. Check the connection, workflow name and step labels.');
     } finally {
@@ -189,14 +202,20 @@ export function ClaudeReporting({ id }: { id: string }) {
           Claude returns a session link. To see progress, enable a separate Datum reporter in the
           routine. Saving replaces the plan for future sends and stops reports for earlier runs.
         </p>
-        <Reporter value={key} change={setKey} />
+        <Reporter value={key} change={setKey} disabled={busy} />
         <Field label="Workflow name">
-          <TextInput value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+          <TextInput
+            value={name}
+            disabled={busy}
+            maxLength={80}
+            onChange={(e) => setName(e.target.value)}
+          />
         </Field>
         <Field label="Steps in order, separated by commas">
           <TextInput
             placeholder="Collect highlights, Prepare digest, Post to the team"
             value={labels}
+            disabled={busy}
             onChange={(e) => setLabels(e.target.value)}
           />
         </Field>
@@ -208,17 +227,25 @@ export function ClaudeReporting({ id }: { id: string }) {
             Disable reporting
           </Control>
         </div>
-        <p role="status">{notice}</p>
-        <Field label="Instructions for your Claude routine">
-          <Textarea
-            readOnly
-            rows={5}
-            value={
-              'Use the paired Datum reporter. Call start_workflow_run with the subscription and delivery in this event. Report observed progress with report_workflow_progress using increasing sequences and stable update IDs. Report waiting with approval_required if a decision is needed. Report a final outcome. Never include member details. ' +
-              steps.map((s) => `${s.key} = ${s.label}`).join(', ')
-            }
-          />
-        </Field>
+        <p role="status">
+          {notice ||
+            (paired &&
+              (edited
+                ? 'Unsaved changes. The instructions below use the last saved plan.'
+                : 'Reporting paired. Add the instructions below to your routine.'))}
+        </p>
+        {paired && (
+          <Field label="Instructions for your Claude routine">
+            <Textarea
+              readOnly
+              rows={5}
+              value={
+                'Use the paired Datum reporter. Call start_workflow_run with the subscription and delivery in this event. Report observed progress with report_workflow_progress using increasing sequences and stable update IDs. Report waiting with approval_required if a decision is needed. Report a final outcome. Never include member details. ' +
+                paired.steps.map((s) => `${s.key} = ${s.label}`).join(', ')
+              }
+            />
+          </Field>
+        )}
       </div>
     </details>
   );
