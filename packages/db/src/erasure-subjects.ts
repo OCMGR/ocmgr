@@ -792,6 +792,65 @@ export async function identityWindows(
 }
 
 /**
+ * The spans a member's golden record may have been built from a provenance fact
+ * this erasure emptied (`eraseWindowedProvenance`): from the earliest such fact
+ * on each identity (`since`), wherever the identity went after. A fact that
+ * left the members of the scope with a split is still the erased person's, and
+ * so is every copy of the record built from it: a stored profile, an event
+ * carrying one, a CRM or warehouse row. What was written about that member for
+ * any other reason is its own, so these spans are for copies of the record only
+ * and never join the scope's. The first fact *this* erasure emptied, not the
+ * first emptied one: an earlier erasure's says nothing about this person.
+ */
+export async function emptiedFactWindows(
+  tx: TenantTx,
+  since: ReadonlyMap<string, Date>,
+): Promise<ErasureWindow[]> {
+  return (await identityWindows(tx, [...since.keys()])).flatMap((w) => {
+    const first = since.get(w.identityId);
+    if (first === undefined) return [];
+    const from = first.getTime() - SKEW_MS;
+    if (w.to !== null && w.to.getTime() < from) return [];
+    return [
+      { memberId: w.memberId, from: new Date(Math.max(from, w.from?.getTime() ?? from)), to: w.to },
+    ];
+  });
+}
+
+/** `after.factWindows` on an erasure's audit row: ids and times, never a value. */
+export interface StoredFactWindow {
+  memberId: string;
+  from: string | null;
+  to: string | null;
+}
+
+export function storedFactWindows(windows: readonly ErasureWindow[]): StoredFactWindow[] {
+  return windows.map((w) => ({
+    memberId: w.memberId,
+    from: w.from?.toISOString() ?? null,
+    to: w.to?.toISOString() ?? null,
+  }));
+}
+
+export function readFactWindows(stored: readonly StoredFactWindow[]): ErasureWindow[] {
+  return stored.map((w) => ({
+    memberId: w.memberId,
+    from: w.from === null ? null : new Date(w.from),
+    to: w.to === null ? null : new Date(w.to),
+  }));
+}
+
+/** `scope` with more spans: what a caller reads copies of a golden record by. */
+export function widenScope(scope: ErasureScope, windows: readonly ErasureWindow[]): ErasureScope {
+  if (windows.length === 0) return scope;
+  return {
+    ...scope,
+    windows: [...scope.windows, ...windows],
+    memberIds: [...new Set([...scope.memberIds, ...windows.map((w) => w.memberId)])].sort(),
+  };
+}
+
+/**
  * The scope with every window still open closed at `at`: the
  * erasure's second transaction reads it for what was written between the
  * two, when the first had decided everything up to `at`. A window open "to
@@ -801,11 +860,13 @@ export async function identityWindows(
  * slack as every other bound.
  */
 export function closeScopeAt(scope: ErasureScope, at: Date): ErasureScope {
+  return { ...scope, windows: closeWindowsAt(scope.windows, at) };
+}
+
+/** `windows` with every one still open closed at `at`, with the slack of every other bound. */
+export function closeWindowsAt(windows: readonly ErasureWindow[], at: Date): ErasureWindow[] {
   const until = new Date(at.getTime() + SKEW_MS);
-  return {
-    ...scope,
-    windows: scope.windows.map((w) => (w.to === null ? { ...w, to: until } : w)),
-  };
+  return windows.map((w) => (w.to === null ? { ...w, to: until } : w));
 }
 
 /** A scope in which every row on these member ids is a copy, whatever its date. */

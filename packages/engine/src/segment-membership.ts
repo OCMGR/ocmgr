@@ -210,7 +210,8 @@ function idScope(ids: readonly string[]): SQL {
  * nothing.
  *
  * With `own`, whether it can change when the member's own organisations do. That
- * adds a member search, which matches the name of an organisation they are in.
+ * adds whether they have one, and a member search, which matches the name of an
+ * organisation they are in.
  */
 function organisationReader(
   rows: readonly { id: string; name: string; definition: unknown; statuses: unknown }[],
@@ -252,7 +253,7 @@ function organisationReader(
     const text = JSON.stringify(filters);
     const result =
       text.includes('"organisation.') ||
-      (own && searches(row.definition, text)) ||
+      (own && (text.includes('"contact.has_organisation"') || searches(row.definition, text))) ||
       references(filters).some((ref) => {
         const target = byKey.get(ref);
         return target !== undefined && reads(target.id, visiting);
@@ -1007,7 +1008,15 @@ async function refreshPage(
  * Every invalidation resets it under the same graph/segment locks as the diff.
  */
 export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
-  const [live] = await liveSegments(tx, [segmentId]);
+  const broken: string[] = [];
+  const [live] = await liveSegments(tx, [segmentId], broken);
+  // The filter stopped compiling after this walk was asked for. No retry can
+  // finish it, and unmarked it would be first in every sweep.
+  if (broken.length > 0) {
+    await announceClearing(tx, segmentId);
+    await markBroken(tx, broken);
+    return { complete: true, pagesDone: 0 };
+  }
   if (!live) {
     const result = await refreshSegment(tx, segmentId, { by: 'segment.refresh' });
     return { complete: true, memberCount: result.memberCount, pagesDone: 0 };

@@ -124,6 +124,7 @@ function fixture() {
           where: vi.fn().mockReturnThis(),
           limit: vi.fn().mockReturnThis(),
           for: vi.fn().mockReturnThis(),
+          returning: vi.fn().mockReturnThis(),
           // biome-ignore lint/suspicious/noThenProperty: Drizzle query builders are awaitable.
           then: (resolve: (rows: unknown[]) => unknown) => Promise.resolve(rows).then(resolve),
         };

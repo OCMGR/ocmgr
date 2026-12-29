@@ -3,6 +3,7 @@ import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   createPieceConnector,
+  nullableSinkColumns,
   pieceMapping,
   sheetHeader,
   sinkMappingById,
@@ -143,6 +144,15 @@ describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
       });
       await t.pool.query(`alter table ${table} rename column missing to ${status}`);
       expect((await f.verify(execute)).ok).toBe(true);
+      const [needed] = nullableSinkColumns(sinkMappingById(mapping));
+      if (needed) {
+        await t.pool.query(`alter table ${table} alter column "${needed}" set not null`);
+        expect(await f.verify(execute)).toMatchObject({
+          ok: false,
+          message: expect.stringContaining(`erased: ${needed}.`),
+        });
+        await t.pool.query(`alter table ${table} alter column "${needed}" drop not null`);
+      }
       expect((await t.pool.query(`select * from ${table}`)).rows).toEqual([]);
       await t.pool.query(`alter table ${table} rename to "Old${name}"`);
       expect((await f.verify(execute)).ok).toBe(false);
@@ -152,6 +162,25 @@ describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
       });
     },
   );
+
+  it('refuses a Snowflake table whose columns reject null', async () => {
+    const f = await fixture(
+      'snowflake',
+      { database: 'COMMUNITY', account: 'test-account', warehouse: 'WH' },
+      { programmaticAccessToken: 'test' },
+    );
+    const verify = (notNull: string[]) =>
+      f.verify(async () => ({
+        ok: true,
+        result: { status: 200, body: { targetColumns: 'present', notNull } },
+        store: {},
+      }));
+    expect(await verify(['MEMBER_ID', 'TITLE', 'VERSION'])).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('erased: TITLE.'),
+    });
+    expect((await verify(['MEMBER_ID', 'VERSION'])).ok).toBe(true);
+  });
 
   it('rejects an unexpected PostgreSQL result without storing its contents', async () => {
     const f = await fixture('postgres', postgres, login);

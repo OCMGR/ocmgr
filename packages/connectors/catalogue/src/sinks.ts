@@ -183,6 +183,33 @@ export function supportsWarehouseMergeMarker(mapping: SinkMapping): boolean {
   );
 }
 
+/** A table whose upsert leaves a column it is not given as it was. */
+export function isSqlWarehouse(mapping: Pick<SinkMapping, 'sink'>): boolean {
+  const { kind, piece, adapter } = mapping.sink;
+  return (
+    kind === 'warehouse' &&
+    (adapter === 'bigquery' ||
+      piece === '@activepieces/piece-postgres' ||
+      piece === '@activepieces/piece-snowflake')
+  );
+}
+
+/**
+ * The columns of a SQL warehouse that have to accept null: a field the graph
+ * has nothing for is written as null there, and an erasure blanks a person's
+ * row with it. `verify` refuses a table that would reject either.
+ */
+export function nullableSinkColumns(mapping: SinkMapping): string[] {
+  const erased = mapping.subject === 'member' ? redactSinkFields(mapping, 'key') : {};
+  return mapping.fields
+    .filter(
+      (field) =>
+        field.to !== mapping.sink.key_property &&
+        (field.when !== 'always' || erased[field.to] === null),
+    )
+    .map((field) => field.to);
+}
+
 export const WarehouseActivityConfig = z.strictObject({
   workflow_events: WorkflowEvents,
   include_titles: z.boolean().default(false),
@@ -229,7 +256,9 @@ const MESSAGE_TEXT = /^(body|text|content|message|message_text|message_body|note
  * `always` sends it even when it is empty, which is how a CRM property gets
  * *cleared* rather than left holding last month's answer. `present` (the
  * default) omits it when the graph has nothing, so a sink never overwrites
- * something a human typed in the CRM with our blank. `changed` sends it only
+ * something a human typed in the CRM with our blank. Nobody types into a
+ * warehouse row, so there it is `null` instead (`isSqlWarehouse`): a title that
+ * came with a wrong merge must go when the merge is undone. `changed` sends it only
  * when this delivery's value differs from the last one we sent — the quiet
  * setting, for a property somebody's workflow watches.
  */
@@ -998,6 +1027,12 @@ export interface ApplySinkFieldsOptions {
   allow?: readonly string[];
   /** What the last delivery sent, for `when: changed`. */
   previous?: Readonly<Record<string, unknown>>;
+  /**
+   * Write `null` for a field the graph has no value for, rather than leave it
+   * out. A field the personal-data gate or the workspace's list withholds is
+   * still left out.
+   */
+  clearEmpty?: boolean;
 }
 
 const empty = (value: unknown): boolean =>
@@ -1046,11 +1081,12 @@ export function applySinkFields(
     }
     let value = Array.isArray(raw) && field.join !== undefined ? raw.join(field.join) : raw;
     if (empty(value)) {
-      if (field.when !== 'always') continue;
+      if (field.when !== 'always' && options.clearEmpty !== true) continue;
       // The one thing `always` is for: clearing a property whose value has gone
       // away. A joined list clears to an empty string rather than to `[]`,
       // because that is what the far side was sent when it had members.
-      value = Array.isArray(raw) && field.join === undefined ? [] : '';
+      if (field.when !== 'always') value = null;
+      else value = Array.isArray(raw) && field.join === undefined ? [] : '';
     }
     if (
       field.when === 'changed' &&

@@ -28,8 +28,14 @@ import { addIdentityFragments } from '../src/fragments.js';
 import { createGatewayServer, gatewayServerRow } from '../src/gateway.js';
 import { ephemeralValue, storeEphemeralReferences } from '../src/gateway-ephemeral.js';
 import { mergeMembers } from '../src/merge-members.js';
+import { withholdPersonalOrganisations } from '../src/organisation-privacy.js';
+import { organisationsForMember, refreshOrganisationsFor } from '../src/organisations.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
+import { refreshSegment } from '../src/segment-membership.js';
+import { createSegment } from '../src/segments.js';
+import { renderSinkSubject } from '../src/sinks-render.js';
+import { setWorkspaceSettings } from '../src/team.js';
 import { unmergeLink } from '../src/unmerge.js';
 
 const by = { type: 'user' as const, id: 'tester' };
@@ -56,7 +62,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
         SOURCES.map((source) => ({
           memberId,
           source,
-          field: 'bio' as const,
+          field: 'title' as const,
           value: `${label} via ${source}`,
           actor: by,
         })),
@@ -89,6 +95,17 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
       return JSON.stringify(row?.attrs ?? {});
     });
   }
+
+  /** Every event about `memberId`, as a destination would still be sent it. */
+  const eventText = (ws: string, memberId: string) =>
+    t.db.tenant(ws, async (tx) =>
+      JSON.stringify(
+        await tx
+          .select({ payload: schema.outboundEvents.payload })
+          .from(schema.outboundEvents)
+          .where(sql`${schema.outboundEvents.payload}->>'member_id' = ${memberId}`),
+      ),
+    );
 
   const memberOf = (ws: string, identityId: string) =>
     t.db.tenant(ws, async (tx) => {
@@ -175,6 +192,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expectAll(kept, 'before bea');
     expectAll(kept, 'after bea');
     expect(await profileText(ws, b)).not.toContain(label);
+    expect(await eventText(ws, b)).not.toContain(label);
     await t.db.tenant(ws, async (tx) => {
       const refs = await tx.select().from(schema.ephemeralRefs);
       expect(refs).toHaveLength(1);
@@ -195,6 +213,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expectAll(kept, 'before ada');
     expectAll(kept, 'after ada');
     expect(await profileText(ws, adaNow)).not.toContain('window via');
+    expect(await eventText(ws, adaNow)).not.toContain('window via');
     expect(await profileText(ws, adaNow)).toContain('via');
   });
 
@@ -209,6 +228,310 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expectAll(await provenanceValues(ws, other.memberId), 'bystander');
     expectAll(await provenanceValues(ws, b), 'before bea');
   });
+
+  /*
+   * A correction can leave the person it was typed on without any account
+   * going with it: somebody removes its link, and the fact is a member of its
+   * own. The erasure empties the fact there, so that member's profile, which
+   * was built from it, has to be built again. An erasure that stopped between
+   * its two transactions has already emptied it, and the re-run finds no value
+   * to say which member that was.
+   */
+  async function splitCorrection(field: 'title' | 'email', value: string) {
+    const ws = await seedWorkspace(t.system);
+    const ada = await person(ws, 1);
+    await typed(ws, ada.memberId, value, field);
+    await tick();
+    const carriers = await t.db.tenant(
+      ws,
+      async (tx) =>
+        (
+          await tx.execute<{ id: string; link: string }>(sql`
+            select i.id, l.id as link from identities i
+            join connections c on c.id = i.connection_id
+            join links l on l.removed_at is null and i.id in (l.a_identity_id, l.b_identity_id)
+            where i.member_id = ${ada.memberId}::uuid and c.name = 'manual'`)
+        ).rows,
+    );
+    expect(carriers).toHaveLength(1);
+    const [carrier] = carriers;
+    if (!carrier) throw new Error('Missing carrier');
+    await t.db.tenant(ws, (tx) =>
+      unmergeLink(tx, carrier.link, { by, reason: 'typed on the wrong one', allowPinned: true }),
+    );
+    const holder = await memberOf(ws, carrier.id);
+    expect(holder).not.toBe(ada.memberId);
+    await tick();
+    return { ws, ada, holder };
+  }
+
+  const person = (ws: string, activity: number) =>
+    t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      await seedIngestRun(tx, connection);
+      const seeded = await seedIdentity(tx, connection, { activity });
+      await recomputeProfiles(tx, [seeded.memberId]);
+      return seeded;
+    });
+
+  /** One fact typed by hand, and the profile it makes. */
+  const typed = (ws: string, memberId: string, value: string, field: 'title' | 'email' = 'title') =>
+    t.db.tenant(ws, async (tx) => {
+      await addIdentityFragments(tx, [{ memberId, source: 'manual', field, value, actor: by }]);
+      await recomputeProfiles(tx, [memberId]);
+    });
+
+  const erase = (ws: string, memberId: string, stopped = false) => {
+    const erased = redactMember(
+      stopped
+        ? {
+            ...t.db,
+            redactor: async (workspaceId, run) => {
+              await t.db.redactor(workspaceId, run);
+              throw new Error('stopped between the two');
+            },
+          }
+        : t.db,
+      ws,
+      { memberId, reason: 'erasure request' },
+    );
+    return stopped ? expect(erased).rejects.toThrow('stopped between the two') : erased;
+  };
+
+  for (const interrupted of [false, true])
+    it(`rebuilds the member a correction was split off to (interrupted first: ${interrupted})`, async () => {
+      const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+      expect(await profileText(ws, holder)).toContain('typed by hand');
+      expect(await eventText(ws, holder)).toContain('typed by hand');
+      if (interrupted) {
+        await erase(ws, ada.memberId, true);
+        expect(await profileText(ws, holder)).toBe('{}');
+      }
+      await erase(ws, ada.memberId);
+      expect(await provenanceValues(ws, holder)).toEqual([]);
+      expect(await profileText(ws, holder)).not.toContain('typed by hand');
+      expect(await eventText(ws, holder)).not.toContain('typed by hand');
+    });
+
+  it('clears the old value a later correction on the split-off member replaced', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    await typed(ws, holder, 'their own title');
+    await tick();
+    await typed(ws, holder, 'their next title');
+    const corrections = () =>
+      t.db.tenant(ws, async (tx) =>
+        JSON.stringify(
+          await tx
+            .select({ before: schema.auditEvents.before, after: schema.auditEvents.after })
+            .from(schema.auditEvents)
+            .where(eq(schema.auditEvents.action, 'profile.corrected')),
+        ),
+      );
+    expect(await corrections()).toContain('typed by hand');
+    await erase(ws, ada.memberId);
+    expect(await corrections()).not.toContain('typed by hand');
+    expect(await corrections()).toContain('"before":{"value":"their own title"}');
+    expect(await profileText(ws, holder)).toContain('their next title');
+  });
+
+  it('leaves what the split-off member was given after an earlier erasure', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    await erase(ws, ada.memberId);
+    await tick();
+    await typed(ws, holder, 'their own title');
+    await tick();
+    const cy = await person(ws, 1);
+    const merged = await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, {
+        memberId: holder,
+        otherMemberId: cy.memberId,
+        reason: 'looked the same',
+        actor: by,
+      }),
+    );
+    await tick();
+    await typed(ws, merged.memberId, 'title of both');
+    await tick();
+    await t.db.tenant(ws, (tx) =>
+      unmergeLink(tx, merged.linkId as string, { by, reason: 'two people', allowPinned: true }),
+    );
+    await tick();
+    const all = () =>
+      t.db.tenant(ws, async (tx) =>
+        JSON.stringify(
+          await tx.select({ payload: schema.outboundEvents.payload }).from(schema.outboundEvents),
+        ),
+      );
+    expect(await all()).toContain('their own title');
+    expect(await all()).toContain('title of both');
+    await erase(ws, await memberOf(ws, cy.id));
+    expect(await all()).toContain('their own title');
+    expect(await all()).not.toContain('title of both');
+  });
+
+  it('a re-run leaves what the holder was given after the first run decided', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    await erase(ws, ada.memberId, true);
+    await tick();
+    const bea = await person(ws, 5);
+    const merged = await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, {
+        memberId: holder,
+        otherMemberId: bea.memberId,
+        reason: 'the same person',
+        actor: by,
+      }),
+    );
+    await typed(ws, merged.memberId, 'their own title');
+    await tick();
+    expect(await eventText(ws, merged.memberId)).toContain('their own title');
+    await erase(ws, ada.memberId);
+    expect(await eventText(ws, merged.memberId)).toContain('their own title');
+    expect(await profileText(ws, merged.memberId)).toContain('their own title');
+  });
+
+  /** The carrier of a split-off fact, moved on to somebody it was never about. */
+  const movedOn = (ws: string, holder: string, to: string, wait = 0) =>
+    t.db.tenant(ws, async (tx) => {
+      return mergeMembers(tx, {
+        memberId: holder,
+        otherMemberId: to,
+        reason: 'the same person',
+        actor: by,
+        now: new Date(Date.now() - wait),
+      });
+    });
+
+  it('clears the last event of a member that a slow merge ended', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await createSegment(tx, {
+        name: 'One account',
+        definition: { filter: { field: 'contact.identity_count', op: 'lte', value: 1 } },
+      });
+      await refreshSegment(tx, id);
+    });
+    await tick();
+    const bea = await person(ws, 5);
+    // The audit row is dated when the merge began, the event when it is written.
+    await movedOn(ws, holder, bea.memberId, 300);
+    const left = await t.db.tenant(ws, (tx) =>
+      tx
+        .select({ payload: schema.outboundEvents.payload })
+        .from(schema.outboundEvents)
+        .where(sql`${schema.outboundEvents.payload} ? 'segments_left'`),
+    );
+    expect(JSON.stringify(left)).toContain(holder);
+    expect(JSON.stringify(left)).toContain('typed by hand');
+    await tick();
+    await erase(ws, ada.memberId);
+    expect(await eventText(ws, holder)).not.toContain('typed by hand');
+  });
+
+  it('leaves what somebody was sent before the fact reached them', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    const bea = await person(ws, 5);
+    await typed(ws, bea.memberId, 'their own title');
+    expect(await eventText(ws, bea.memberId)).toContain('their own title');
+    await tick();
+    const merged = await movedOn(ws, holder, bea.memberId);
+    expect(merged.memberId).toBe(bea.memberId);
+    await tick();
+    await erase(ws, ada.memberId);
+    expect(await eventText(ws, bea.memberId)).toContain('their own title');
+    expect(await eventText(ws, bea.memberId)).not.toContain('typed by hand');
+  });
+
+  it('a re-run leaves what the holder itself was given after the first run decided', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    const windows = async () =>
+      (
+        await t.db.tenant(ws, (tx) =>
+          tx.execute<{ n: number }>(sql`
+            select coalesce(sum(jsonb_array_length(after->'factWindows')), 0)::int as n
+            from audit_events where action = 'member.redacted'`),
+        )
+      ).rows[0]?.n;
+    await erase(ws, ada.memberId, true);
+    const first = await windows();
+    await tick();
+    await typed(ws, holder, 'their own title');
+    await tick();
+    for (let n = 0; n < 3; n++) await erase(ws, ada.memberId, true);
+    await erase(ws, ada.memberId);
+    expect(await eventText(ws, holder)).toContain('their own title');
+    expect(await eventText(ws, holder)).not.toContain('typed by hand');
+    expect(first).toBeGreaterThan(0);
+    expect(await windows()).toBe(first);
+  });
+
+  it('names an organisation again once the notice of a finished erasure has expired', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    await erase(ws, ada.memberId);
+    const announced = () =>
+      t.db.tenant(ws, async (tx) => {
+        const [event] = await withholdPersonalOrganisations(tx, [
+          {
+            topic: 'organisation.updated',
+            data: { organisation_id: organisation, name: 'Holder Ltd' },
+          },
+        ]);
+        return event?.data;
+      });
+    const organisation = await t.db.tenant(ws, async (tx) => {
+      await setWorkspaceSettings(tx, { eventsIncludePersonalData: true, actor: by });
+      await typed(ws, holder, 'holder@holder-company.test', 'email');
+      await refreshOrganisationsFor(tx, [holder]);
+      return (await organisationsForMember(tx, holder))[0]?.id as string;
+    });
+    expect(await announced()).toHaveProperty('name');
+    // What 91 days do: the notice goes, the audit row stays.
+    await t.superuser.query('set session_replication_role = replica');
+    await t.superuser.query(
+      `delete from outbound_events where workspace_id = $1 and topic = 'member.redacted'`,
+      [ws],
+    );
+    expect(await announced()).not.toHaveProperty('name');
+    await t.superuser.query(
+      `update audit_events set created_at = created_at - interval '91 days'
+       where workspace_id = $1 and action = 'member.redacted'`,
+      [ws],
+    );
+    await t.superuser.query('set session_replication_role = default');
+    expect(await announced()).toHaveProperty('name');
+  });
+
+  it('holds back the organisation a typed address made, and never announces it', async () => {
+    const { ws, ada, holder } = await splitCorrection('email', 'ada@lovelace-family.test');
+    await t.db.tenant(ws, async (tx) => {
+      await setWorkspaceSettings(tx, { eventsIncludePersonalData: true, actor: by });
+      await refreshOrganisationsFor(tx, [holder]);
+      expect((await organisationsForMember(tx, holder)).map((o) => o.key)).toContain(
+        'domain:lovelace-family.test',
+      );
+    });
+    await tick();
+    await erase(ws, ada.memberId, true);
+    await t.db.tenant(ws, async (tx) => {
+      expect(JSON.stringify((await renderSinkSubject(tx, holder)) ?? {})).not.toContain('lovelace');
+      expect(
+        (await tx.execute(sql`select * from analytics_private.organisations_pending_erasure`)).rows,
+      ).toHaveLength(1);
+    });
+    await erase(ws, ada.memberId);
+    await t.db.tenant(ws, async (tx) => {
+      expect(await organisationsForMember(tx, holder)).toEqual([]);
+      expect(
+        (await tx.execute(sql`select * from analytics_private.organisations_pending_erasure`)).rows,
+      ).toEqual([]);
+      const events = await tx
+        .select({ topic: schema.outboundEvents.topic, payload: schema.outboundEvents.payload })
+        .from(schema.outboundEvents);
+      expect(events.map((e) => e.topic)).toContain('organisation.dissolved');
+      expect(JSON.stringify(events)).not.toContain('lovelace');
+    });
+  });
+
   /** Until `n` transactions wait on an advisory lock, read from outside the tenant pool. */
   async function queued(n: number) {
     for (let i = 0; i < 400; i += 1) {

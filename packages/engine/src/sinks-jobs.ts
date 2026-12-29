@@ -688,6 +688,10 @@ export function sinkJobs(runtime: SinkRuntime, options: { piecesOnly?: boolean }
         const page = await sweepPage(ctx, workspaceId, sinkIds, deadline, cursors);
         if (page === undefined) break;
         pages += 1;
+        if (pages === 1 && page.brokenSinkIds)
+          ctx.log('sink: a filter names a deleted tag or segment, so only erasures are sent', {
+            sinkIds: page.brokenSinkIds,
+          });
         await send(page.created);
         const now = performance.now();
         if (!page.more || now + (now - pageStarted) >= deadline) break;

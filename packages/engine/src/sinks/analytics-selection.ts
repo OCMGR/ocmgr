@@ -1,8 +1,9 @@
-import { erasureSubjects, schema, scopeOverlapsWhere, type TenantTx } from '@ocmgr/db';
+import { schema, scopeOverlapsWhere, type TenantTx } from '@ocmgr/db';
 import { AnalyticsSinkConfig } from '@ocmgr/pieces-host';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { sinkSelects } from './configuration.js';
 import { sinkHasCopy } from './delivery.js';
+import { memberCopyIds, rewriteOtherCopy } from './member-copies.js';
 import {
   type EnqueuedSinkDelivery,
   insertSinkDeliveries,
@@ -11,6 +12,19 @@ import {
 import type { SinkEventInput } from './selection.js';
 import { deterministicId, SinkFilter, type SinkRow } from './shared.js';
 import { strippedWorkflowEvent } from './workflow-events.js';
+
+/**
+ * Has this member gone out under an address that is not theirs any more? Then it
+ * can be the erased person's. A product's own user ID is nobody's typed fact.
+ */
+async function sentUnderLostAddress(tx: TenantTx, sinkId: string, memberId: string) {
+  const { rows } = await tx.execute(sql`select 1 from sink_deliveries d
+    where d.sink_id = ${sinkId}::uuid and d.member_id = ${memberId}::uuid and d.far_id like '%@%'
+      and not exists (select 1 from observations o join identities i on i.id = o.identity_id
+        where i.member_id = ${memberId}::uuid and o.field = 'email' and o.redacted_at is null
+          and lower(o.value) = lower(d.far_id)) limit 1`);
+  return rows.length > 0;
+}
 
 /** Analytics shares the same receipts, leases and per-member delivery order. */
 export async function enqueueAnalyticsEvent(
@@ -62,26 +76,40 @@ export async function enqueueAnalyticsEvent(
   const id = event.payload.member_id;
   if (typeof id !== 'string') return [];
   if (event.topic === 'member.redacted') {
-    const scope = await erasureSubjects(
+    const copies = await memberCopyIds(
       tx,
       [id],
       Array.isArray(event.payload.identity_ids)
-        ? { accounts: event.payload.identity_ids as string[] }
-        : {},
+        ? (event.payload.identity_ids as string[])
+        : undefined,
+      event.eventId,
     );
+    const { own } = copies;
     const out: EnqueuedSinkDelivery[] = [];
     // Even an unattempted test contains personal data. Preserve copy evidence
     // (including timestamps and sent fields) until the separate check below.
     await tx.execute(sql`update sink_deliveries set analytics_event = analytics_event - '{caseId,result}'::text[]
-      where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(scope.memberIds)}::uuid[])
+      where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(own.memberIds)}::uuid[])
         and analytics_event ?| '{caseId,result}'::text[]`);
     await tx.execute(sql`update sink_deliveries d set analytics_event =
         ${strippedWorkflowEvent}, sent_fields='{}'
       where sink_id=${sink.id}::uuid and analytics_event ? 'workflow'
-        and member_id=any(${sql.param(scope.memberIds)}::uuid[])
-        and ${scopeOverlapsWhere(scope, sql`d.member_id`, sql`d.created_at`, sql`coalesce(d.sent_at,d.updated_at)`)}`);
-    for (const memberId of scope.memberIds) {
-      if (!(await sinkHasCopy(tx, sink.id, 'member', memberId, scope))) continue;
+        and member_id=any(${sql.param(own.memberIds)}::uuid[])
+        and ${scopeOverlapsWhere(own, sql`d.member_id`, sql`d.created_at`, sql`coalesce(d.sent_at,d.updated_at)`)}`);
+    for (const memberId of copies.all.memberIds) {
+      const theirs = await sinkHasCopy(tx, sink.id, 'member', memberId, own);
+      if (!theirs && !(await sinkHasCopy(tx, sink.id, 'member', memberId, copies.all))) continue;
+      /*
+       * A deletion at the vendor takes the user and their whole history, and
+       * the ID can never be sent again. That is owed when the person's own
+       * activity went out under it. A member who only carried a fact somebody
+       * typed about them is someone else: their name there is cleared, and
+       * their record written again. The ID itself can be that fact when it is
+       * an address, so its deletion is queued as usual and waits for an owner
+       * to confirm it. Decided from the IDs that were sent: the sink's user
+       * key can change before the delivery and after it.
+       */
+      const clear = !theirs && !(await sentUnderLostAddress(tx, sink.id, memberId));
       await tx
         .update(schema.sinkDeliveries)
         .set({ sentFields: {} })
@@ -96,10 +124,12 @@ export async function enqueueAnalyticsEvent(
             subjectKind: 'member',
             subjectId: memberId,
             memberId,
-            action: 'redact',
+            action: clear ? 'dissolve' : 'redact',
           },
         ])),
       );
+      if (clear)
+        out.push(...(await rewriteOtherCopy(tx, sink, event.eventId, memberId, own, insert)));
     }
     return out;
   }

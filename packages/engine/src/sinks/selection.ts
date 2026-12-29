@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
   type ErasureScope,
-  erasureSubjects,
   isWorkspaceId,
   schema,
   type TenantTx,
@@ -23,12 +22,14 @@ import { enqueueAnalyticsEvent } from './analytics-selection.js';
 import {
   organisationSinkPredicate,
   organisationSinkSelects,
+  sinkFilterBroken,
   sinkPredicate,
   sinkSelects,
 } from './configuration.js';
 import { possibleSinkCopy, warehouseMergeOwed } from './copy-evidence.js';
-import { memberWasErased, sinkHasCopy } from './delivery.js';
+import { sinkHasCopy } from './delivery.js';
 import { readWithReceiptProbePlan, underestimatedHistory } from './history-plan.js';
+import { memberCopyIds, rewriteOtherCopy } from './member-copies.js';
 import { organisationCopyIsLive } from './organisation-cleanup.js';
 import {
   type EnqueuedSinkDelivery,
@@ -36,7 +37,6 @@ import {
   type PendingSinkDelivery,
 } from './queue.js';
 import {
-  deterministicId,
   members,
   mergeEventId,
   SINK_SWEEP_BATCH,
@@ -219,8 +219,9 @@ async function selectedUpserts(
  * nothing`, so a replayed event writes nothing new and the caller gets an empty
  * list rather than a second upsert. A `member.merged` produces a row **per
  * loser**, because the thing that has to happen over there is one call per
- * record that is about to stop being a person — the survivor's own upsert
- * arrives on the `member.updated` beside it.
+ * record that is about to stop being a person. The survivor's own upsert
+ * arrives on the `member.updated` beside it, or from here when the merge
+ * changed only what no profile says: its sources, its dates and its activity.
  */
 export async function enqueueSinkDeliveries(
   tx: TenantTx,
@@ -230,6 +231,36 @@ export async function enqueueSinkDeliveries(
   return enqueueEventDeliveries(tx, event, subscriber);
 }
 
+/**
+ * The survivor of each of these merges whose own transaction recorded no
+ * `member.updated` for it, by event id. One read for a whole page: a full match
+ * can record tens of thousands of merges in one commit.
+ */
+async function unannouncedSurvivors(
+  tx: TenantTx,
+  eventIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (eventIds.length === 0) return new Map();
+  const { rows: merges } = await tx.execute<{ id: string; commit_id: string; survivor: string }>(
+    sql`select id, commit_id, payload ->> 'member_id' as survivor from outbound_events
+      where id = any(${sql.param([...eventIds])}::uuid[]) and topic = 'member.merged'
+        and commit_id is not null and payload ->> 'member_id' is not null`,
+  );
+  if (merges.length === 0) return new Map();
+  const { rows: updates } = await tx.execute<{ commit_id: string; member_id: string }>(
+    sql`select commit_id, payload ->> 'member_id' as member_id from outbound_events
+      where commit_id = any(${sql.param([...new Set(merges.map((m) => m.commit_id))])}::uuid[])
+        and topic = 'member.updated'
+        and payload ->> 'member_id' = any(${sql.param([...new Set(merges.map((m) => m.survivor))])}::text[])`,
+  );
+  const announced = new Set(updates.map((u) => `${u.commit_id}/${u.member_id}`));
+  return new Map(
+    merges
+      .filter((m) => !announced.has(`${m.commit_id}/${m.survivor}`))
+      .map((m) => [m.id, m.survivor]),
+  );
+}
+
 async function enqueueEventDeliveries(
   tx: TenantTx,
   event: SinkEventInput,
@@ -237,6 +268,7 @@ async function enqueueEventDeliveries(
   collectUpsert?: (row: PendingSinkDelivery) => Promise<void>,
   staffSettings?: WorkspaceSettingsView,
   insert = insertSinkDeliveries,
+  survivors?: ReadonlyMap<string, string>,
 ): Promise<EnqueuedSinkDelivery[]> {
   const action = sinkActionForTopic(event.topic);
   if (action === null) return [];
@@ -254,7 +286,8 @@ async function enqueueEventDeliveries(
           : ([event.payload.member_id].filter((v) => typeof v === 'string') as string[]);
   let scope: ErasureScope | undefined;
   if (action === 'redact') {
-    scope = await memberCopyIds(tx, targets, asIds(event.payload.identity_ids));
+    scope = (await memberCopyIds(tx, targets, asIds(event.payload.identity_ids), event.eventId))
+      .all;
     targets = scope.memberIds;
   }
   targets = [...new Set(targets)];
@@ -401,59 +434,24 @@ async function enqueueEventDeliveries(
       if (action === 'redact' && scope !== undefined)
         out.push(...(await rewriteOtherCopy(tx, row, event.eventId, subjectId, scope, insert)));
     }
+    if (action === 'merge' && row.topics.includes('member.updated')) {
+      survivors ??= await unannouncedSurvivors(tx, [event.eventId]);
+      const survivor = survivors.get(event.eventId);
+      if (survivor === undefined) continue;
+      const upsert: PendingSinkDelivery = {
+        sinkId: row.id,
+        eventId: mergeEventId(event.eventId, survivor),
+        subjectKind: 'member',
+        subjectId: survivor,
+        memberId: survivor,
+        action: 'upsert',
+      };
+      if (collectUpsert !== undefined) await collectUpsert(upsert);
+      else if (await sinkSelects(tx, SinkFilter.parse(row.filter ?? {}), survivor))
+        out.push(...(await insert(tx, [upsert])));
+    }
   }
   return out;
-}
-
-/** The event id of the upsert that rewrites a windowed id's record after a redact. */
-export function rewriteEventId(eventId: string, memberId: string): string {
-  return deterministicId('erasure-rewrite', eventId, memberId);
-}
-
-/**
- * After a redaction blanks the record under an id that held the erased
- * person's accounts only for a while, write that id's own record back.
- *
- * The record is one record, so redacting it for the erased person blanks the
- * copy of the other person who holds that id now (ADR 0031). Waiting for their
- * next change would leave it blank until then — for somebody inactive, for
- * good. So an upsert delivery for the same member follows the redact: inserted
- * after it, it has the later `sequence`, and `deliverSink` delivers a
- * member's rows in sequence order, so the far side ends with the record as it
- * is now, which holds none of the erased person's data (their accounts are
- * all on the erased member, or are twins on a live member whose values the
- * erasure nulled where they sit). Keyed on the event and the member, so a replayed
- * event writes nothing new. Never for an erased member, a whole tombstone or
- * any id that is not active, and only to a live sink whose filter selects the
- * member now: a re-send is an ordinary write in every other respect, and a
- * sink switched off means "stop writing to my CRM".
- */
-async function rewriteOtherCopy(
-  tx: TenantTx,
-  sink: SinkRow,
-  eventId: string,
-  memberId: string,
-  scope: ErasureScope,
-  insert: typeof insertSinkDeliveries,
-): Promise<EnqueuedSinkDelivery[]> {
-  if (scope.erased.includes(memberId) || scope.whole.includes(memberId)) return [];
-  if (!sink.enabled || sink.deletedAt !== null) return [];
-  const [member] = await tx
-    .select({ status: members.status })
-    .from(members)
-    .where(eq(members.id, memberId));
-  if (member?.status !== 'active' || (await memberWasErased(tx, memberId))) return [];
-  if (!(await sinkSelects(tx, SinkFilter.parse(sink.filter ?? {}), memberId))) return [];
-  return insert(tx, [
-    {
-      sinkId: sink.id,
-      eventId: rewriteEventId(eventId, memberId),
-      subjectKind: 'member',
-      subjectId: memberId,
-      memberId,
-      action: 'upsert',
-    },
-  ]);
 }
 
 /**
@@ -720,6 +718,8 @@ export async function sweepSinkEventsPage(
   created: EnqueuedSinkDelivery[];
   more: boolean;
   fullSinkIds: string[];
+  /** Sinks whose filter no longer compiles: only their cleanup was read. */
+  brokenSinkIds?: string[];
   cursors: Map<string, SweepCursor>;
 }> {
   const limit = Math.min(Math.max(options.limit ?? SINK_SWEEP_BATCH, 1), SINK_SWEEP_BATCH);
@@ -730,6 +730,7 @@ export async function sweepSinkEventsPage(
     .orderBy(sinks.id);
   const out: EnqueuedSinkDelivery[] = [];
   const fullSinkIds: string[] = [];
+  const brokenSinkIds: string[] = [];
   const cursors = new Map<string, SweepCursor>();
   const pages: {
     sink: SinkRow;
@@ -745,18 +746,18 @@ export async function sweepSinkEventsPage(
   // No event is written while gathering pages. One workspace head covers all
   // acquired sinks. Later commits remain eligible on the next sweep.
   let frontier: { head: string | null; own: boolean } | undefined;
-  for (const sink of subscribers) {
+  for (const subscriber of subscribers) {
+    let sink = subscriber;
     // Serialize only competing scans, not settings edits or delivery claims.
     // Each event uses this already-read subscriber instead of fetching every sink.
     // The two-integer form, with a classid of its own: the one-argument namespace
     // is shared with pg-boss, `ocmgr migrate` and `ocmgr backup`, and a `try`
     // that lost to one of them would skip this sink in silence.
-    const { topics, predicate, activity } = sinkEventScan(
-      sink,
+    const active =
       sink.enabled &&
-        sink.deletedAt === null &&
-        !(sink.subject === 'activity' && sink.backfillStartedAt && !sink.backfillCompletedAt),
-    );
+      sink.deletedAt === null &&
+      !(sink.subject === 'activity' && sink.backfillStartedAt && !sink.backfillCompletedAt);
+    let { topics, predicate, activity } = sinkEventScan(sink, active);
     // Include the indexed expiry page in the lock read so idle sinks need no extra round trip.
     const expiry = activity.some((f) => f.source === 'activity_90d')
       ? expiryPage(sink, limit)
@@ -781,16 +782,22 @@ export async function sweepSinkEventsPage(
     // A caught-up sink has no candidate commits. In particular, don't hash its
     // receipt history just to prove that the page is empty. The current
     // transaction's events may still be waiting for their commit sequence.
-    const expired = lock.rows[0].due?.length
-      ? await expiredActivities(tx, sink, lock.rows[0].due)
-      : [];
+    const caughtUp = () =>
+      head !== null && !frontier?.own && sink.sweptThroughSeq === head && sweptFor(sink, topics);
+    let due = lock.rows[0].due ?? [];
+    // A filter that names a deleted tag selects nobody we can tell. Read that
+    // sink as if it were switched off: its erasures still go out, the other
+    // sinks carry on, and what it missed is read once the filter works again,
+    // because the watermark then speaks for other topics.
+    if (active && (due.length > 0 || !caughtUp()) && (await sinkFilterBroken(tx, sink))) {
+      brokenSinkIds.push(sink.id);
+      sink = { ...sink, enabled: false };
+      ({ topics, predicate, activity } = sinkEventScan(sink, false));
+      due = [];
+    }
+    const expired = due.length ? await expiredActivities(tx, sink, due) : [];
     if (expired.length === limit) fullSinkIds.push(sink.id);
-    if (
-      head !== null &&
-      !frontier?.own &&
-      sink.sweptThroughSeq === head &&
-      sweptFor(sink, topics)
-    ) {
+    if (caughtUp()) {
       if (expired.length)
         pages.push({
           sink,
@@ -849,6 +856,10 @@ export async function sweepSinkEventsPage(
       if (pending.length === SINK_SWEEP_BATCH) await flush();
     };
     let staffSettings: WorkspaceSettingsView | undefined;
+    const survivors = await unannouncedSurvivors(
+      tx,
+      events.filter((e) => e.topic === 'member.merged').map((e) => e.id),
+    );
     for (const event of events) {
       // The split's upsert covers its same-transaction profile update, even
       // on another page. Still receipt the update so it cannot clog the walk.
@@ -886,6 +897,7 @@ export async function sweepSinkEventsPage(
           collect,
           eventStaffSettings,
           insert,
+          survivors,
         )),
       );
     }
@@ -912,7 +924,13 @@ export async function sweepSinkEventsPage(
     if (expired.length < limit && more && (advanced || events.length > 0))
       fullSinkIds.push(sink.id);
   }
-  return { created: out, more: fullSinkIds.length > 0, fullSinkIds, cursors };
+  return {
+    created: out,
+    more: fullSinkIds.length > 0,
+    fullSinkIds,
+    cursors,
+    ...(brokenSinkIds.length > 0 ? { brokenSinkIds } : {}),
+  };
 }
 
 /**
@@ -1057,30 +1075,4 @@ export async function sinksHoldingOrganisationCopies(
           )})
       )`,
     );
-}
-
-/**
- * Every member id under which a sink may hold a copy of the erased person, and
- * when: the erased member, each tombstone that died holding their accounts,
- * and each id that held their accounts for a while — the survivor of a merge
- * that was later undone, which keeps its id and its record over there.
- *
- * A merge preserves the old record key, so a person merged away has a record
- * over there under their old id too. Which ids are *theirs*, and over which
- * spans, is the rule `redactMember` itself erases by (`erasureSubjects`),
- * not `merged_into`: a split leaves the loser pointing at the other person,
- * and following it would redact that person's
- * copy and miss the erased one's. A windowed id's record is redacted when a
- * delivery reached it inside a window (`sinkHasCopy`); the record is one
- * record, so the other person's copy under that id is blanked with it, and
- * an upsert ordered after the redact writes it again (`rewriteOtherCopy`). `accounts` is the event's
- * `identity_ids`, the accounts the erasure was about, because the sweep may
- * run after a later merge has changed what the erased id holds.
- */
-export async function memberCopyIds(
-  tx: TenantTx,
-  ids: readonly string[],
-  accounts?: readonly string[],
-): Promise<ErasureScope> {
-  return erasureSubjects(tx, ids, accounts === undefined ? {} : { accounts });
 }

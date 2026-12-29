@@ -64,6 +64,25 @@ const invoke = (fetcher: typeof fetch, extra = {}) =>
     },
     { snowflakeFetch: fetcher },
   );
+it('reports which columns of a checked table reject null', async () => {
+  const column = (name: string, nullable: boolean) => ({ name, nullable, type: 'text' });
+  const reply = await callPiece(
+    mapping,
+    ctx,
+    { kind: 'action', name: 'upsert_row', propsValue: { ...props({}), ocmgr_check: true } },
+    {
+      snowflakeFetch: async () =>
+        Response.json({
+          code: '090001',
+          resultSetMetaData: { rowType: [column('MEMBER_ID', false), column('NAME', true)] },
+          data: [],
+        }),
+    },
+  );
+  expect(reply).toMatchObject({
+    result: { body: { targetColumns: 'present', notNull: ['MEMBER_ID'] } },
+  });
+});
 it.each([
   ['0', '1', true],
   ['1', '1', false],

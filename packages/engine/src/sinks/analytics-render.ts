@@ -249,6 +249,26 @@ export async function analyticsGroupSelected(
   return false;
 }
 
+/** A deletion was requested for this user ID, or is owed: it can never be sent again. */
+async function erasedAnalyticsUser(tx: TenantTx, sinkId: string, userId: string): Promise<boolean> {
+  const deleted = await tx
+    .select({ id: sinkDeliveries.id })
+    .from(sinkDeliveries)
+    .where(
+      and(
+        eq(sinkDeliveries.sinkId, sinkId),
+        eq(sinkDeliveries.action, 'redact'),
+        eq(sinkDeliveries.farId, userId),
+      ),
+    )
+    .limit(1);
+  if (deleted.length > 0) return true;
+  const owed =
+    await tx.execute(sql`select d.id from sink_deliveries d where d.sink_id = ${sinkId}::uuid and d.far_id = ${userId}
+    and exists (select 1 from sink_deliveries r where r.sink_id = d.sink_id and r.member_id = d.member_id and r.action = 'redact') limit 1`);
+  return owed.rows.length > 0;
+}
+
 /** Called under the delivery's graph and member fences, before vendor I/O.
  * far_id is reserved even on an ambiguous attempt; retries can never re-key. */
 export async function analyticsProperties(
@@ -354,6 +374,24 @@ export async function analyticsProperties(
         }
       : { properties: {}, reason: 'no analytics identity was sent' };
   }
+  if (row.action === 'dissolve') {
+    // Erasure of somebody else whose typed fact this member carried for a
+    // while: clear what the mapping writes about a person, keep the user.
+    if (!sticky || (await erasedAnalyticsUser(tx, row.sinkId, sticky)))
+      return { properties: {}, reason: 'no analytics identity was sent' };
+    await tx.update(sinkDeliveries).set({ farId: sticky }).where(eq(sinkDeliveries.id, row.id));
+    return {
+      properties: {
+        userId: sticky,
+        insertId: row.eventId,
+        time: row.createdAt.getTime(),
+        properties: { ocmgr_member_id: memberId },
+        unset: loaded.mapping.fields
+          .filter((field) => field.when !== 'always')
+          .map((field) => field.to),
+      },
+    };
+  }
   if (config.user_key === 'verified_email' && !personal)
     return {
       properties: {},
@@ -394,22 +432,7 @@ export async function analyticsProperties(
       properties: {},
       reason: 'analytics user key is missing, invalid or withheld by the personal-data setting',
     };
-  const deleted = await tx
-    .select({ id: sinkDeliveries.id })
-    .from(sinkDeliveries)
-    .where(
-      and(
-        eq(sinkDeliveries.sinkId, row.sinkId),
-        eq(sinkDeliveries.action, 'redact'),
-        eq(sinkDeliveries.farId, userId),
-      ),
-    )
-    .limit(1);
-  const owed = (
-    await tx.execute(sql`select d.id from sink_deliveries d where d.sink_id = ${row.sinkId}::uuid and d.far_id = ${userId}
-    and exists (select 1 from sink_deliveries r where r.sink_id = d.sink_id and r.member_id = d.member_id and r.action = 'redact') limit 1`)
-  ).rows.length;
-  if (deleted.length || owed)
+  if (await erasedAnalyticsUser(tx, row.sinkId, userId))
     return {
       properties: {},
       reason: 'this analytics user ID has an erasure request; it cannot be sent again',
@@ -418,10 +441,13 @@ export async function analyticsProperties(
   if (row.action === 'merge')
     return { properties: { userId, insertId: row.eventId, time: row.createdAt.getTime() } };
   if (row.activityId || row.analyticsEvent) {
+    // Clearing their name replaces an identify that was still waiting, and is
+    // a profile call for the same user itself.
     const identified =
       (
         await tx.execute(sql`select id from sink_deliveries where sink_id = ${row.sinkId}::uuid and member_id = ${memberId}::uuid
-      and status = 'sent' and action = 'upsert' and activity_id is null and analytics_event is null limit 1`)
+      and (action = 'upsert' and status = 'sent' or action = 'dissolve' and status in ('sent', 'pending'))
+      and activity_id is null and analytics_event is null limit 1`)
       ).rows.length > 0;
     if (!identified)
       return { properties: {}, reason: 'member identify did not succeed before this event' };
