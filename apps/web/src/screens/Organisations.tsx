@@ -18,6 +18,7 @@ import {
   useTagOrganisations,
   useTags,
 } from '../api/queries.js';
+import { useScreenScope } from '../api/screen-request.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
@@ -747,20 +748,17 @@ function OrganisationSelectionBar({
   organisations: Organisation[];
   team: true | undefined;
 }) {
-  const [mode, setMode] = useState<'tag' | 'send' | 'alias'>();
+  const [dialog, setDialog] = useState<{ mode: 'tag' | 'send' | 'alias'; choice: object }>();
+  const mode = dialog?.mode;
   const [tag, setTag] = useState('');
   const [sinkId, setSinkId] = useState('');
   const [canonical, setCanonical] = useState('');
   const [aliasBusy, setAliasBusy] = useState(false);
   const [aliasError, setAliasError] = useState('');
   const [undoAliases, setUndoAliases] = useState<{ canonical: string; aliases: string[] }>();
-  // A lost reply may hide a successful send. Keep each unresolved confirmation
-  // across intervening sends, until that destination and batch have a receipt.
-  const unsettled = useRef(new Map<string, string>());
   const tagging = useTagOrganisations();
   const canTag = useCanTag();
   const alias = useOrganisationAlias();
-  const sending = useSendOrganisations();
   const tags = useTags();
   const sinks = useSinks();
   const session = useSession();
@@ -768,11 +766,19 @@ function OrganisationSelectionBar({
   const owner = activeWorkspace(session.data)?.role === 'owner';
   const toast = useToast();
   const navigate = useNavigate();
+  const current = useScreenScope();
   const ids = [...selection.ids];
   const available =
     sinks.data?.sinks.filter((s) => s.subject === 'organisation' && s.enabled && s.verifiedAt) ??
     [];
   const sink = available.find((s) => s.id === sinkId);
+  const sending = useSendOrganisations(sink, ids);
+  const preview = sending.reviewed?.answer;
+  const plan = preview?.plan;
+  const { refetch } = sinks;
+  useEffect(() => {
+    if (preview && !plan) void refetch();
+  }, [preview, plan, refetch]);
   // Keep labels for selected keys when a different sort loads another first page.
   // Scope changes remount this bar; deselection releases the retained label.
   const selectedNames = useRef(new Map<string, string>());
@@ -799,39 +805,32 @@ function OrganisationSelectionBar({
   });
   const busy = tagging.isPending
     ? 'tag'
-    : sending.isPending
+    : sending.pending
       ? 'send'
       : aliasBusy
         ? 'alias'
         : undefined;
   const reset = () => {
-    setMode(undefined);
+    setDialog(undefined);
     setTag('');
     sending.reset();
     tagging.reset();
     setAliasError('');
   };
-  // Discard even an in-flight preview on a change of scope or destination.
-  // A send already confirmed must still receive its answer.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only the preview inputs reset it.
-  useLayoutEffect(() => {
-    if (!(sending.isPending && sending.variables.confirm)) sending.reset();
-  }, [selection.ids, sink?.id, sink?.name, sink?.mapping, sink?.connectionId, sink?.updatedAt]);
-  const plan = sending.data?.plan;
-  const stalePlan =
-    plan &&
-    (plan.name !== sink?.name || plan.count !== plan.ids.length || sending.data?.sink !== sinkId);
-  // A dialog left with nobody to act on is closed, not kept for the next tick.
+  // An explicit change starts a new draft. A reload can forget a row without
+  // changing the person's choice. Let an outstanding write report its result.
   const failure = sending.error ?? tagging.error;
-  const emptied =
-    mode !== undefined && busy === undefined && ids.length < (mode === 'alias' ? 2 : 1);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only the emptying closes it.
+  const dismiss =
+    dialog !== undefined &&
+    busy === undefined &&
+    (dialog.choice !== selection.choice || ids.length < (mode === 'alias' ? 2 : 1));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change to the draft's selection closes it.
   useLayoutEffect(() => {
-    if (!emptied) return;
+    if (!dismiss) return;
     if (failure || aliasError)
       toast({ message: failure ? errorCopy(failure).message : aliasError, tone: 'error' });
     reset();
-  }, [emptied]);
+  }, [dismiss]);
   const performAlias = async () => {
     if (!canonicalVisible || ids.length < 2) return;
     setAliasBusy(true);
@@ -918,7 +917,7 @@ function OrganisationSelectionBar({
                   label: 'Tag',
                   docsHref: docsUrl('members/organisations', 'tag-organisations'),
                   busyLabel: 'Tagging…',
-                  onClick: () => setMode('tag'),
+                  onClick: () => setDialog({ mode: 'tag', choice: selection.choice }),
                   ...(ids.length > 500 ? { disabledReason: 'Tag up to 500 at a time.' } : {}),
                 },
               ]
@@ -932,8 +931,7 @@ function OrganisationSelectionBar({
                   busyLabel: 'Sending…',
                   onClick: () => {
                     setSinkId(available[0]?.id ?? '');
-                    sending.reset();
-                    setMode('send');
+                    setDialog({ mode: 'send', choice: selection.choice });
                   },
                   ...(ids.length > 500
                     ? { disabledReason: 'Send up to 500 at a time.' }
@@ -974,7 +972,7 @@ function OrganisationSelectionBar({
                   tooltip: 'Treat these as one company. Reversible; admins only.',
                   onClick: () => {
                     setCanonical(ids[0] ?? '');
-                    setMode('alias');
+                    setDialog({ mode: 'alias', choice: selection.choice });
                   },
                   ...(ids.length < 2
                     ? { disabledReason: 'Select two or more companies to alias.' }
@@ -1040,10 +1038,7 @@ function OrganisationSelectionBar({
             <Select
               value={sink?.id ?? ''}
               disabled={!!busy || !available.length}
-              onChange={(e) => {
-                setSinkId(e.target.value);
-                sending.reset();
-              }}
+              onChange={(e) => setSinkId(e.target.value)}
             >
               {!sinkId && (
                 <option disabled value="">
@@ -1067,17 +1062,17 @@ function OrganisationSelectionBar({
           {sinks.isSuccess && !sink && (
             <ErrorLine>The selected destination is no longer available.</ErrorLine>
           )}
-          {stalePlan && sink && (
+          {preview && !plan && sink && (
             <ErrorLine>
               The preview no longer matches this destination. Review the send again.
             </ErrorLine>
           )}
-          {plan && !stalePlan && (
+          {plan && (
             <p className="text-base">
               Write {companyCount(plan.count)} to {plan.name} ({sink?.mapping})?
             </p>
           )}
-          {sending.data?.skipped.map((s) => (
+          {preview?.skipped.map((s) => (
             <p key={s.id} className="text-fine text-muted">
               {s.id}: {s.reason}
             </p>
@@ -1088,61 +1083,45 @@ function OrganisationSelectionBar({
               Cancel
             </Control>
             <Control
-              disabled={!sink || !!busy || (!stalePlan && plan?.count === 0)}
-              onClick={() => {
+              disabled={!sink || !!busy || plan?.count === 0}
+              onClick={async () => {
                 if (!sink || busy) return;
-                const reviewed = stalePlan ? undefined : plan;
-                const confirm = !!reviewed;
-                // Only the reviewed IDs may proceed, even if a skipped company
-                // becomes eligible between the preview and the confirmation.
-                const companies = [...(reviewed?.ids ?? ids)].sort();
-                const batch = JSON.stringify([sinkId, companies]);
-                const request = confirm
-                  ? (unsettled.current.get(batch) ??
-                    sending.variables?.requestId ??
-                    crypto.randomUUID())
-                  : crypto.randomUUID();
-                if (confirm) unsettled.current.set(batch, request);
-                sending.mutate(
-                  { sink: sinkId, ids: companies, confirm, requestId: request },
-                  {
-                    onSuccess: (result) => {
-                      if (!confirm) {
-                        // Renamed since the list was read. Without the new name,
-                        // every new preview would look stale too.
-                        if (result.plan?.name !== sink.name) void sinks.refetch();
-                        return;
-                      }
-                      unsettled.current.delete(batch);
-                      if (result.replayed) {
-                        // The answer to the earlier send, whose own was lost. Their
-                        // data may have changed since, so a new one is theirs to make.
-                        toast({
-                          message: 'The earlier send did arrive. Nothing new was queued.',
-                          detail: 'To send these companies again, review the send again.',
-                        });
-                        sending.reset();
-                        return;
-                      }
-                      const skipped = (sending.data?.skipped.length ?? 0) + result.skipped.length;
-                      toast({
-                        message: `Queued ${result.queued} for ${sink.name}`,
-                        ...(skipped ? { detail: `${skipped} skipped` } : {}),
-                        action: {
-                          label: 'View deliveries',
-                          run: () => {
-                            void navigate({ to: '/destinations' });
-                          },
-                        },
-                      });
-                      reset();
-                      selection.setPage(ids, false);
+                if (!plan) {
+                  await sending.review({
+                    sink: sink.id,
+                    name: sink.name,
+                    ids: ids.slice().sort(),
+                    requestId: crypto.randomUUID(),
+                  });
+                  return;
+                }
+                const result = await sending.confirm();
+                if (!result || !current()) return;
+                if (result.replayed) {
+                  // The answer to the earlier send, whose own was lost. Their
+                  // data may have changed since, so a new one is theirs to make.
+                  toast({
+                    message: 'The earlier send did arrive. Nothing new was queued.',
+                    detail: 'To send these companies again, review the send again.',
+                  });
+                  return;
+                }
+                const skipped = preview.skipped.length + result.skipped.length;
+                toast({
+                  message: `Queued ${result.queued} for ${plan.name}`,
+                  ...(skipped ? { detail: `${skipped} skipped` } : {}),
+                  action: {
+                    label: 'View deliveries',
+                    run: () => {
+                      void navigate({ to: '/destinations' });
                     },
                   },
-                );
+                });
+                reset();
+                selection.setPage(ids, false);
               }}
             >
-              {busy ? 'Sending…' : plan && !stalePlan ? `Send ${plan.count}` : 'Review send'}
+              {busy ? 'Sending…' : plan ? `Send ${plan.count}` : 'Review send'}
             </Control>
           </div>
         </Overlay>
