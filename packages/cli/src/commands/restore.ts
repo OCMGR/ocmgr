@@ -65,7 +65,7 @@ import { readIdentity } from './backup-identity.js';
 
 export { readIdentity } from './backup-identity.js';
 
-import { parseBackupManifest } from './backup-manifest.js';
+import { parseBackupManifest, verifyRemoteBackupManifest } from './backup-manifest.js';
 import { backupNameMatcher, isLegacyDump, newestLocalDump } from './backup-name.js';
 import { checkOutpostOwnership, restoreOutpostOwners } from './backup-outpost.js';
 import { recordBackupRun } from './backup-runs.js';
@@ -91,6 +91,8 @@ export interface DumpSource {
   origin: string;
   manifest: BackupManifest | null;
   encrypted: boolean;
+  /** The manifest's signature was checked. False for every local file. */
+  authenticated: boolean;
   /** Deletes the temporary copy, if this was fetched from a bucket. */
   cleanup(): Promise<void>;
 }
@@ -169,7 +171,7 @@ export async function resolveDump(
         'Set OCMGR_BACKUP_S3_URL to that bucket (and the AWS_* credentials) before restoring from it.',
       );
     }
-    return fetchFromBucket(target, key);
+    return fetchFromBucket(target, key, env, false);
   }
 
   if (target !== null) {
@@ -181,7 +183,7 @@ export async function resolveDump(
         'Run `ocmgr backup` first, or name a dump to restore. An empty bucket after a month of nightly backups is the failure this command exists to find.',
       );
     }
-    return fetchFromBucket(target, newest.key, !isLegacyDump(newest.key));
+    return fetchFromBucket(target, newest.key, env, !isLegacyDump(newest.key));
   }
 
   const dir = backupDir(env);
@@ -213,6 +215,7 @@ async function fromLocalPath(path: string, requireManifest = false): Promise<Dum
     origin: path,
     manifest,
     encrypted: path.endsWith('.age'),
+    authenticated: false,
     cleanup: async () => {},
   };
 }
@@ -220,7 +223,8 @@ async function fromLocalPath(path: string, requireManifest = false): Promise<Dum
 async function fetchFromBucket(
   target: S3Target,
   key: string,
-  requireManifest = false,
+  env: NodeJS.ProcessEnv,
+  requireManifest: boolean,
 ): Promise<DumpSource> {
   const dir = await mkdtemp(join(tmpdir(), 'ocmgr-restore-'));
   const path = join(dir, basename(key));
@@ -236,12 +240,17 @@ async function fetchFromBucket(
       // *checked*, and `verifyRestore` says so rather than passing vacuously.
       if (!(err instanceof CliError && err.code === 'NOT_FOUND')) throw err;
     }
+    // Whoever can write the archive can write its manifest too, so the two
+    // agreeing proves nothing. Authenticate the manifest before age or
+    // pg_restore reads the archive: a dump is SQL that runs as the restoring role.
+    const authenticated = verifyRemoteBackupManifest(manifest, key, env.OCMGR_BACKUP_VERIFY_KEYS);
     await verifyArchive(path, manifest, requireManifest);
     return {
       path,
       origin: `s3://${target.bucket}/${key}`,
       manifest,
       encrypted: key.endsWith('.age'),
+      authenticated,
       cleanup: () => rm(dir, { recursive: true, force: true }),
     };
   } catch (error) {
@@ -619,11 +628,17 @@ async function canaryRead(pool: pg.Pool, role: string | null): Promise<VerifyChe
   }
 }
 
+/** Say when a bucket's word was all there was for what is in a dump. */
+const UNAUTHENTICATED =
+  'The signature on this backup was not checked, because OCMGR_BACKUP_VERIFY_KEYS is not set. Anybody who can write to the bucket could have replaced it.';
+
 export interface RestoreTestResult extends VerifyReport {
   /** The database that was made and dropped. */
   scratch: string;
   dump: string;
   manifest: BackupManifest | null;
+  /** The dump came from a bucket and its manifest's signature was checked. */
+  authenticated: boolean;
   warnings: string[];
   /** Hourly overlay proof when an archive was supplied. */
   decisions?: import('./restore-decisions.js').DecisionOverlayResult;
@@ -810,6 +825,7 @@ async function testResolvedDump(
       scratch,
       dump: source.origin,
       manifest: source.manifest,
+      authenticated: source.authenticated,
       warnings,
       seconds: Math.round((Date.now() - started) / 1000),
     };
@@ -996,6 +1012,7 @@ export function registerRestore(program: Command): void {
           await requireTool('pg_restore');
           const source = await resolveDump(dump);
           if (opts.decisions !== true) await refuseDecisionsArchive(source);
+          if (source.origin.startsWith('s3://') && !source.authenticated) out.note(UNAUTHENTICATED);
           try {
             const identity = source.encrypted ? await readIdentity(opts.privkey) : null;
             if (identity !== null) await requireTool('age', '--version');
@@ -1038,6 +1055,7 @@ export function registerRestore(program: Command): void {
                 into: describe(opts.into),
                 encrypted: source.encrypted,
                 manifest: source.manifest,
+                authenticated: source.authenticated,
               });
               return;
             }
@@ -1058,7 +1076,13 @@ export function registerRestore(program: Command): void {
                 ? `Restored ${source.origin} into ${describe(opts.into)}, and it checks out against the manifest.`
                 : `Restored ${source.origin} into ${describe(opts.into)}, but the checks above did not pass. Read them before pointing anything at this database.`,
             );
-            out.result({ dump: source.origin, into: describe(opts.into), warnings, ...report });
+            out.result({
+              dump: source.origin,
+              into: describe(opts.into),
+              authenticated: source.authenticated,
+              warnings,
+              ...report,
+            });
             if (!report.ok) process.exitCode = 1;
           } finally {
             await source.cleanup();
@@ -1092,7 +1116,12 @@ export function registerRestore(program: Command): void {
           if (opts.dryRun === true) {
             const source = await resolveDump(dump);
             await source.cleanup();
-            out.result({ dryRun: true, dump: source.origin, manifest: source.manifest });
+            out.result({
+              dryRun: true,
+              dump: source.origin,
+              manifest: source.manifest,
+              authenticated: source.authenticated,
+            });
             return;
           }
           const startedAt = new Date();
@@ -1138,6 +1167,7 @@ export function registerRestore(program: Command): void {
             out.note(`${check.ok ? 'ok    ' : 'FAILED'} ${check.name}: ${check.detail}`);
             if (!check.ok && check.hint !== undefined) out.note(`       ${check.hint}`);
           }
+          if (result.dump.startsWith('s3://') && !result.authenticated) out.note(UNAUTHENTICATED);
           out.note(
             result.ok
               ? `${result.dump} restores, and the restored database is the one the manifest describes (${result.seconds}s).`

@@ -17,9 +17,13 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { runBackup } from '../src/commands/backup.js';
+import {
+  signBackupManifest,
+  type UnsignedBackupManifest,
+} from '../src/commands/backup-manifest.js';
 import { registerRestore } from '../src/commands/restore.js';
 import { processIo } from '../src/output.js';
-import { backupTools, legacyManifest } from './backup-tools.js';
+import { backupSigningKey, backupTools, backupVerifyKey, legacyManifest } from './backup-tools.js';
 
 const tools = backupTools();
 const token = 'fixture-session-token-must-not-be-shared';
@@ -40,12 +44,25 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore history diagnosti
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
-  it.each(['diagnostics', 'metadata', 'success'] as const)(
+  it.each(['diagnostics', 'metadata', 'unsigned change', 'success'] as const)(
     'does not share a storage credential echoed in manifest %s',
     async (location) => {
       await seedWorkspace(t.system);
       const backup = await runBackup(url, { dir: directory, recipient: null, s3: null }, {});
       const dump = await readFile(backup.path);
+      const candidate = {
+        ...backup.manifest,
+        version: 3 as const,
+        format: 'postgresql-custom' as const,
+        remote: {
+          url: `s3://fixture/${backup.manifest.file}`,
+          key: backup.manifest.file,
+          verified: true,
+          etag: null,
+        },
+      };
+      delete candidate.signature;
+      const unsigned: UnsignedBackupManifest = candidate;
       const tenant = await seedWorkspace(t.system);
       let echoed: string | string[] | undefined;
       const server = createServer((req, res) => {
@@ -53,19 +70,21 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore history diagnosti
         echoed = req.headers['x-amz-security-token'];
         if (req.url?.endsWith('.manifest.json')) {
           res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(
-            JSON.stringify({
-              ...backup.manifest,
+          // Sign the diagnostic fixtures so they still exercise the post-restore
+          // history filter. A change after signing must stop before those checks.
+          const signed = signBackupManifest(
+            {
+              ...unsigned,
               ...(location === 'diagnostics'
                 ? { rows: { ...backup.manifest.rows, [String(echoed)]: 1 } }
                 : location === 'metadata'
-                  ? {
-                      file: String(echoed),
-                      migrations: backup.manifest.migrations + 1,
-                    }
+                  ? { file: String(echoed), migrations: backup.manifest.migrations + 1 }
                   : {}),
-            }),
+            },
+            backupSigningKey,
           );
+          if (location === 'unsigned change') signed.file = String(echoed);
+          res.end(JSON.stringify(signed));
         } else {
           res.writeHead(200, { 'content-type': 'application/octet-stream' });
           res.end(dump);
@@ -84,6 +103,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore history diagnosti
         vi.stubEnv('AWS_ACCESS_KEY_ID', 'fixture-key');
         vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'fixture-secret');
         vi.stubEnv('AWS_SESSION_TOKEN', token);
+        vi.stubEnv('OCMGR_BACKUP_VERIFY_KEYS', backupVerifyKey);
         const program = new Command().option('--json');
         registerRestore(program);
         await program.parseAsync(
@@ -110,15 +130,19 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore history diagnosti
         expect(JSON.stringify(report)).not.toContain(token);
         expect(JSON.stringify(rows[0])).not.toContain(token);
         expect(rows[0]).toMatchObject({ file: null, sha256: null, target: null });
-        expect(report.lastRestoreTest?.checks).toMatchObject({
-          checks: expect.arrayContaining([
-            expect.objectContaining({
-              name: location === 'diagnostics' ? 'row_counts' : 'migrations',
-              ok: location === 'success',
-            }),
-            expect.objectContaining({ name: 'rls', ok: true }),
-          ]),
-        });
+        if (location === 'unsigned change') {
+          expect(report.lastRestoreTest?.checks).toBeNull();
+        } else {
+          expect(report.lastRestoreTest?.checks).toMatchObject({
+            checks: expect.arrayContaining([
+              expect.objectContaining({
+                name: location === 'diagnostics' ? 'row_counts' : 'migrations',
+                ok: location === 'success',
+              }),
+              expect.objectContaining({ name: 'rls', ok: true }),
+            ]),
+          });
+        }
       } finally {
         process.exitCode = previousExit;
         vi.unstubAllEnvs();

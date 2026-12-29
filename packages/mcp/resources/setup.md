@@ -345,7 +345,7 @@ the process runs as. Exports, the avatar cache and pre-upgrade dumps go there.
 
 Whether this instance could take a second copy of its database, and whether it
 has. It is the check that most wants to say more than it honestly
-can, so it says exactly four things:
+can, so it says exactly six things:
 
 1. **`pg_dump` is on PATH.** The shipped image carries `postgresql-client-17`
    and `age`, so a backup taken inside the container works and is the normal
@@ -376,6 +376,11 @@ can, so it says exactly four things:
    empty local directory after every deploy, and a check that called that a
    missing backup would be a red report on a healthy install. A bucket of dumps
    from March looks exactly like a working backup in a listing.
+6. **A signing key that is set can be used.** Set `OCMGR_BACKUP_SIGNING_KEY` to
+   sign each uploaded backup. The key is optional: without it backups still run,
+   the check still passes, and its detail says that new backups are not signed.
+   The check fails when the key is malformed, or when `OCMGR_BACKUP_VERIFY_KEYS`
+   on the same instance does not include its public half.
 
 **Skipped** on an instance that has configured none of it — which is a statement
 about this build rather than approval: the platform's snapshots and the compose
@@ -391,6 +396,13 @@ Each run writes a `.manifest.json` beside the dump. When the manifest is present
 `restore` and `restore-test` verify the file's byte length and SHA-256 before
 restoring it. The manifest also records the migration count and public table row
 counts for comparison with the restored database.
+
+Set `OCMGR_BACKUP_VERIFY_KEYS` where you restore, and a backup from the bucket is
+refused unless one of those keys signed it. Signing proves who took a backup;
+encryption does not, because anybody can encrypt to a public key.
+`deploy/.env.example` has the command that makes both keys. To restore a backup
+from before you turned signing on, clear `OCMGR_BACKUP_VERIFY_KEYS` for that one
+command.
 
 None of it is a command anybody has to remember to run. The worker schedules
 `system.backup` at 03:00 and `system.backup_decisions` at :17 past the hour, and

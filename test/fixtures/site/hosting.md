@@ -406,6 +406,25 @@ refused with `CONFIG` before anything is dumped, and the run is recorded as
 failed: a dump leaves the machine encrypted or not at all. `--no-upload` permits
 a local-only backup without a recipient.
 
+<a id="signed-backups"></a>
+
+You can also sign each backup, so that a restore can tell if somebody replaced it
+in the bucket. Encryption does not prove this, because anybody can encrypt to a
+public key. `deploy/.env.example` has a command that prints two values:
+
+- `OCMGR_BACKUP_SIGNING_KEY` is the private half. Set it where backups run. Never
+  put it in the bucket.
+- `OCMGR_BACKUP_VERIFY_KEYS` holds the public halves a restore trusts, separated
+  by commas. Set it where you restore, and keep a copy with the age private key.
+
+Without a signing key, backups still run and are not signed. With
+`OCMGR_BACKUP_VERIFY_KEYS` set, a restore from the bucket refuses a backup that
+none of those keys signed. To restore a backup from before you turned signing on,
+clear `OCMGR_BACKUP_VERIFY_KEYS` for that one command.
+
+To change the signing key, add the new public half to `OCMGR_BACKUP_VERIFY_KEYS`
+first. Keep the old one until the backups it signed expire.
+
 Two things OCMGR deliberately does not do:
 
 - **It never creates the bucket.** A backup that invents its own destination is

@@ -32,7 +32,7 @@ import {
 } from '../../db/test/harness.js';
 import { backupAndRecord, runBackup } from '../src/commands/backup.js';
 import { BACKUP_CRON, BACKUP_DECISIONS_CRON, backupJobs } from '../src/commands/backup-jobs.js';
-import { backupTools, pqRecipient } from './backup-tools.js';
+import { backupSigningKey, backupTools, pqRecipient } from './backup-tools.js';
 
 const tools = backupTools();
 
@@ -132,6 +132,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('the jobs against a real d
         OCMGR_BACKUP_S3_URL: 's3://nowhere/prod',
         OCMGR_BACKUP_S3_ENDPOINT: 'http://127.0.0.1:1',
         OCMGR_BACKUP_PUBKEY: pqRecipient,
+        OCMGR_BACKUP_SIGNING_KEY: backupSigningKey,
         AWS_ACCESS_KEY_ID: 'k',
         AWS_SECRET_ACCESS_KEY: 's',
       },

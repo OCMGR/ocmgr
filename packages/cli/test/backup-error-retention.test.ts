@@ -13,7 +13,7 @@ import {
 } from '../../db/test/harness.js';
 import { backupAndRecord, registerBackup } from '../src/commands/backup.js';
 import { processIo } from '../src/output.js';
-import { backupTools, hasPostQuantumAge, pqRecipient } from './backup-tools.js';
+import { backupSigningKey, backupTools, hasPostQuantumAge, pqRecipient } from './backup-tools.js';
 
 const tools = backupTools();
 const token = 'fixture-session-token-never-persist';
@@ -61,6 +61,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)(
             {
               dir,
               recipient: pqRecipient,
+              signingKey: backupSigningKey,
               s3: {
                 bucket: 'fixture',
                 prefix: '',

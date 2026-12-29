@@ -16,7 +16,7 @@
  * a developer's machine and one that always skips there.
  */
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
@@ -27,6 +27,15 @@ export const pqRecipient = readFileSync(
   new URL('./fixtures/backup-pq-recipient.txt', import.meta.url),
   'utf8',
 ).trim();
+
+/** Independent manifest-authentication keys shared by the backup/restore fixtures. */
+const manifestKeys = generateKeyPairSync('ed25519');
+export const backupSigningKey = Buffer.from(
+  manifestKeys.privateKey.export({ format: 'der', type: 'pkcs8' }),
+).toString('base64');
+export const backupVerifyKey = Buffer.from(
+  manifestKeys.publicKey.export({ format: 'der', type: 'spki' }),
+).toString('base64');
 
 /**
  * Whether the installed age reads `age1pq1…` recipients (1.3+). The suites
