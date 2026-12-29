@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { recordConnectionSettings } from '../api/queries/connections.js';
 import { docsUrl } from '../lib/docs.js';
+import { useFieldEdits } from '../lib/use-field-edits.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -23,45 +24,37 @@ export function SnowflakeSettings({
   config: Record<string, unknown>;
 }) {
   const client = useQueryClient();
-  const [saved, setSaved] = useState<Tables>(() => {
-    const table = typeof config.table === 'string' ? config.table : 'OCMGR_MEMBERS';
-    return {
-      schema: typeof config.schema === 'string' ? config.schema : 'PUBLIC',
-      table,
-      // Match warehouseSinkProps' legacy organisation-only fallback. Do not
-      // display the default when production currently writes a custom table.
-      organisations_table:
-        typeof config.organisations_table === 'string'
-          ? config.organisations_table
-          : table.toUpperCase() === 'OCMGR_MEMBERS'
-            ? 'OCMGR_ORGANISATIONS'
-            : table,
-    };
-  });
-  const [explicitOrganisationTable, setExplicitOrganisationTable] = useState(
-    typeof config.organisations_table === 'string',
-  );
-  const [selection, setSelection] = useState(saved);
-  const dirty = fields.some(({ key }) => selection[key] !== saved[key]);
+  const table = typeof config.table === 'string' ? config.table : 'OCMGR_MEMBERS';
+  const saved: Tables = {
+    schema: typeof config.schema === 'string' ? config.schema : 'PUBLIC',
+    table,
+    // Match warehouseSinkProps' legacy organisation-only fallback.
+    organisations_table:
+      typeof config.organisations_table === 'string'
+        ? config.organisations_table
+        : table.toUpperCase() === 'OCMGR_MEMBERS'
+          ? 'OCMGR_ORGANISATIONS'
+          : table,
+  };
+  const { values: selection, dirty, set, reset } = useFieldEdits(saved);
   const save = useMutation({
     mutationFn: async () => {
       const patch: Partial<Tables> = {};
       for (const { key } of fields) if (selection[key] !== saved[key]) patch[key] = selection[key];
       // Changing the members table would otherwise silently move the legacy
       // organisation fallback too. Keep the displayed organisation target.
-      if (patch.table !== undefined && !explicitOrganisationTable)
+      if (patch.table !== undefined && typeof config.organisations_table !== 'string')
         patch.organisations_table = selection.organisations_table;
-      await unwrap(
+      const updated = await unwrap(
         await api.PATCH('/v1/connections/{id}', {
           params: { path: { id: connectionId } },
           body: { config: patch },
         }),
       );
-      if (patch.organisations_table !== undefined) setExplicitOrganisationTable(true);
-      setSaved(selection);
+      recordConnectionSettings(client, updated);
+      reset();
     },
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
       void client.invalidateQueries({ queryKey: ['connections'] });
       void client.invalidateQueries({ queryKey: ['sinks'] });
     },
@@ -95,7 +88,7 @@ export function SnowflakeSettings({
               autoComplete="off"
               spellCheck={false}
               onChange={(event) => {
-                setSelection((previous) => ({ ...previous, [key]: event.target.value }));
+                set(key, event.target.value);
                 save.reset();
               }}
             />
