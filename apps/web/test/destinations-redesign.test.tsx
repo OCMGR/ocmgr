@@ -118,6 +118,29 @@ it('reads On when a hosted instance reports no delivery health', async () => {
   expect(await screen.findByText('On')).toBeVisible();
   expect(screen.queryByText('Off')).toBeNull();
 });
+it('leaves no empty row under the figures when delivery is on and nothing waits', async () => {
+  status(true, 0);
+  server.use(
+    http.get('/v1/ops', () =>
+      HttpResponse.json({
+        events: {
+          pending: 0,
+          unpublished: 0,
+          oldestWaitingSeconds: null,
+          oldestWaitingOccurredAt: null,
+          oldestPendingSeconds: null,
+          delivery: { ok: true },
+        },
+      }),
+    ),
+  );
+  mountAt('/settings?section=destinations');
+  const figures = (await screen.findByText('Last delivered')).parentElement?.parentElement;
+  expect(await screen.findByText('On')).toBeVisible();
+  expect([...(figures?.parentElement?.children ?? [])].filter((row) => !row.textContent)).toEqual(
+    [],
+  );
+});
 it('starts delivery only after confirming and calls the start endpoint', async () => {
   status(false);
   let called = false;

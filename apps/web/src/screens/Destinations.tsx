@@ -1014,7 +1014,7 @@ function DeliveryStatus({
           </Control>
         </div>
       )}
-      {isOwner && !loading && (
+      {isOwner && !loading && ((waiting ?? 0) > 0 || state === 'Off') && (
         <div className="flex items-center justify-end gap-5 border-t border-rule px-4 py-2.5">
           {waiting !== undefined && waiting > 0 && (
             <Tooltip

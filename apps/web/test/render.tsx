@@ -10,7 +10,12 @@
  * that finishes does not leave a timer running into the next one.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
+import {
+  createMemoryHistory,
+  createRouter,
+  type RouterHistory,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
@@ -44,7 +49,11 @@ export function watchMutations(client: QueryClient) {
   return () => seen.join('\n');
 }
 
-export function mountAt(path: string) {
+export function mountAt(
+  path: string,
+  // Memory history never blocks Back. A test about a held Back needs the browser's.
+  history: RouterHistory = createMemoryHistory({ initialEntries: [path] }),
+) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -54,7 +63,7 @@ export function mountAt(path: string) {
   const router = createRouter({
     routeTree,
     parseSearch,
-    history: createMemoryHistory({ initialEntries: [path] }),
+    history,
   });
   const reload = vi.fn();
   sessionDisposers.add(installBrowserSession(queryClient, reload));

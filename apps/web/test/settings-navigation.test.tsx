@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../src/api/client.js';
@@ -95,6 +95,37 @@ describe('Settings sections', () => {
     await user.click(navigation().getByRole('link', { name: 'General' }));
     expect(router.state.location.search).toEqual({ section: 'general' });
     expect(await screen.findByRole('heading', { name: 'Workspace', level: 2 })).toBeVisible();
+  });
+
+  it('takes the handed-off rule out of the address when its form closes', async () => {
+    const { user, router } = mountAt('/settings?section=routing&rule=new&source=github');
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Stars');
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: 'routing' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'New rule' })).toBeVisible();
+  });
+
+  it('keeps a rule link that did not open the form, and one a member cannot use', async () => {
+    const { user, router } = mountAt('/settings?section=routing&rule=new&source=github');
+    await user.click(await screen.findByRole('button', { name: 'Close dialog' }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ section: 'routing' }));
+    const link = { section: 'routing' as const, rule: 'new' as const, source: 'slack' };
+    await act(() => router.navigate({ to: '/settings', search: link }));
+    expect(router.state.location.search).toEqual(link);
+    for (const name of ['New rule', /^Edit /]) {
+      await user.click(screen.getAllByRole('button', { name })[0] as HTMLElement);
+      await user.click(await screen.findByRole('button', { name: 'Close dialog' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    expect(router.state.location.search).toEqual(link);
+    cleanup();
+
+    setAuth({ role: 'member' });
+    const member = mountAt('/settings?section=routing&rule=new&source=github');
+    expect(await screen.findByRole('heading', { name: 'Routing' })).toBeVisible();
+    await waitFor(() => expect(member.queryClient.isFetching()).toBe(0));
+    expect(member.router.state.location.search).toMatchObject({ rule: 'new', source: 'github' });
   });
 
   it.each(['section=billing', 'billing=done', 'billing=cancel'])(
