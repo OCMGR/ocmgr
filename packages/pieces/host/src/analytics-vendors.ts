@@ -477,7 +477,7 @@ const posthogPersons = (ctx: AnalyticsContext) =>
 export const SEGMENT_NO_DELETION_TOKEN =
   'Nothing was sent to Segment on this attempt. Add publicApiToken to the connection. This erasure is retried hourly.';
 const SEGMENT_WRITE_ONLY_NOTICE =
-  'Segment write key saved but not checked: it cannot be verified without sending data. Without a Public API token, Datum cannot delete a person from Segment; those erasures wait until you add one.';
+  'Write key saved, not checked. Datum cannot delete a person from Segment until you add a Public API token.';
 async function requestDeletion(
   adapter: AnalyticsAdapter,
   ctx: AnalyticsContext,

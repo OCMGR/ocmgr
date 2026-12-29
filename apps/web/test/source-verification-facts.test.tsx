@@ -110,6 +110,15 @@ it.each([true, false])(
   },
 );
 
+it.each([
+  [true, 'OK'],
+  [false, 'Needs attention'],
+])('keeps the status on one line beside a long message when ok=%s', (ok, label) => {
+  render(<VerifyFacts result={{ ok, message: 'A long message. '.repeat(20), details: {} }} />);
+  // jsdom has no layout: these classes stop the message from squeezing the status.
+  expect(screen.getByText(label)).toHaveClass('shrink-0', 'whitespace-nowrap');
+});
+
 it('shows none for an empty permission list', () => {
   render(
     <VerifyFacts result={{ ok: true, message: 'Checked', details: { missingPermissions: [] } }} />,

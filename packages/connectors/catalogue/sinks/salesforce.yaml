@@ -87,7 +87,7 @@ sink:
       - human_url: https://login.salesforce.com/lightning/setup/CustomFields/home
         what_to_say: On the Contact object, create a text custom field OCMGR_Member_Id__c marked External ID and Unique. Also create OCMGR_Merged_Into__c as Text(80). Merges keep the original external ID and set this marker to the survivor. Create the remaining Contact fields listed at https://ocmgr.com/docs/sinks/crm-and-warehouse#salesforce. Sink verification lists any missing mapped fields.
     verify:
-      description: "Read Salesforce API limits to check API access. This does not verify Contact or Account fields; verify each destination separately. This is a sink-only connection: it has no backfill recipe and no trigger, so there is nothing to read a page of."
+      description: Checks API access. Verify each destination afterward to check its fields.
     ownApp:
       vendor: Salesforce
       steps:

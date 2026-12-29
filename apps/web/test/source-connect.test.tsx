@@ -221,7 +221,7 @@ it('opens the tool-provided OAuth URL and polls the credential-name summary', as
     recorded.some((r) => r.path === '/v1/connections/created-source' && r.method === 'GET'),
   ).toBe(true);
   await user.click(screen.getByRole('button', { name: 'Verify' }));
-  expect(await screen.findByText('ok')).toBeVisible();
+  expect(await screen.findByText('OK')).toBeVisible();
 });
 
 /*
