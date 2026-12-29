@@ -6,6 +6,7 @@ import { ROUTING_RULES_KEY } from '../../api/queries/keys.js';
 import { useDiscoveredTargets, useMemberDeliveries } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { deliveryLabel, readableRuleName } from '../../lib/messaging.js';
+import { localDayMonth } from '../../lib/since.js';
 import { uiErrorText } from '../../lib/ui-error-text.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Disclosure } from '../../ui/Disclosure.js';
@@ -13,7 +14,6 @@ import { ErrorLine } from '../../ui/FormMessage.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
-import { shortDate } from './contributions.js';
 import { textAction } from './parts.js';
 
 export function useMemberRules(memberId: string) {
@@ -101,7 +101,7 @@ export function MemberEnrichment({ member }: { member: Member }) {
         <span className="w-[72px] shrink-0 text-muted">enrichment</span>
         <span>
           {observation
-            ? `${observation.server} · ${shortDate(observation.observedAt)}`
+            ? `${observation.server} · ${localDayMonth(new Date(observation.observedAt))}`
             : usage.isError
               ? "Couldn't check"
               : usage.isPending
@@ -196,7 +196,6 @@ export function MemberDeliveryHistory({ memberId }: { memberId: string }) {
                       year: 'numeric',
                       hour: '2-digit',
                       minute: '2-digit',
-                      timeZone: 'UTC',
                     })}
                   </time>
                 </>

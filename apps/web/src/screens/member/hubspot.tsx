@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Json200 } from '../../api/client.js';
 import { safeHref } from '../../lib/href.js';
+import { dayMonthYear } from '../../lib/language.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Avatar, ChevronDown, Control, OrgsIcon } from '../../ui/primitives.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
@@ -50,13 +51,6 @@ const links = new Set(['website', 'linkedin', 'url']);
 const heading = 'flex items-center gap-2 text-section font-semibold text-ink';
 const divider = 'mt-4 border-t border-rule pt-4';
 const icon = <SourceIcon kind="piece:hubspot" decorative size={17} />;
-const date = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 function formatted(key: string, value: string) {
   return ['role', 'subRole', 'seniority', 'industry'].includes(key) &&
@@ -194,12 +188,12 @@ function RecordDetail({
       </header>
       <p className="mt-1 mb-2 text-cell text-muted">
         {capitalize(objectType)} {externalId}
-        {sourceUpdatedAt && <> · Updated {date(sourceUpdatedAt)}</>}
+        {sourceUpdatedAt && <> · Updated {dayMonthYear(sourceUpdatedAt)}</>}
         {data?.archived && ' · Archived at source'}
       </p>
       <Rows fields={fields} detail revealControl={revealControl} />
       <Sources label="Property names and sources">
-        <p>Collected {date(fetchedAt)}</p>
+        <p>Collected {dayMonthYear(fetchedAt)}</p>
         {fields.map(([key, value]) => {
           const source = data?.propertySources[key];
           return (
@@ -210,7 +204,7 @@ function RecordDetail({
               · {source?.property ?? key}
               {formatted(key, value) !== value && <> · {value}</>}
               {source?.sourceType && <> · {source.sourceType}</>} ·{' '}
-              {date(source?.updatedAt ?? sourceUpdatedAt ?? fetchedAt)}
+              {dayMonthYear(source?.updatedAt ?? sourceUpdatedAt ?? fetchedAt)}
             </div>
           );
         })}
@@ -219,7 +213,7 @@ function RecordDetail({
           .map(([key, state]) => (
             <p key={key}>
               {state.property} · {state.state === 'CLEARED' ? 'Cleared' : 'Unavailable'}
-              {state.propertyUpdatedAt && <> · {date(state.propertyUpdatedAt)}</>}
+              {state.propertyUpdatedAt && <> · {dayMonthYear(state.propertyUpdatedAt)}</>}
             </p>
           ))}
         {!!data?.companyIds.length && <p>Associated company IDs: {data.companyIds.join(', ')}</p>}
@@ -260,7 +254,7 @@ export function MemberHubSpot({
   const count = groups.reduce((n, g) => n + g.values.length, 0);
   const total = `${count}${more ? '+' : ''}`;
   const plural = count !== 1 || more ? 'fields' : 'field';
-  const collected = new Set(records.map((r) => date(r.fetchedAt)));
+  const collected = new Set(records.map((r) => dayMonthYear(r.fetchedAt)));
   const multiple = records.filter((r) => r.objectType === 'contact').length > 1;
   return (
     <div className={divider}>
@@ -296,8 +290,8 @@ export function MemberHubSpot({
                   <p className="mb-2 text-cell text-muted">
                     Contact {multiple && record.externalId && `${record.externalId} `}
                     {record.sourceUpdatedAt
-                      ? `updated ${date(record.sourceUpdatedAt)}`
-                      : `collected ${date(record.fetchedAt)}`}
+                      ? `updated ${dayMonthYear(record.sourceUpdatedAt)}`
+                      : `collected ${dayMonthYear(record.fetchedAt)}`}
                   </p>
                 )}
                 {record.data?.archived && (

@@ -2,6 +2,7 @@ import { QueryClient, useInfiniteQuery, useQueryClient } from '@tanstack/react-q
 import { type ReactNode, useEffect, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { safeHref } from '../lib/href.js';
+import { localDayMonth } from '../lib/since.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control, Lane } from '../ui/primitives.js';
 import { MemberHubSpot } from './member/hubspot.js';
@@ -162,17 +163,13 @@ export function CrmFacts(props: CrmFactsProps) {
               HubSpot ·{' '}
               {/* When this property changed at the source, where HubSpot says;
                   the record's own date is only the fallback. */}
-              {new Date(
-                record.data?.propertySources[key]?.updatedAt ??
-                  record.sourceUpdatedAt ??
-                  record.fetchedAt,
-              )
-                .toLocaleDateString('en-GB', {
-                  day: 'numeric',
-                  month: 'short',
-                  timeZone: 'UTC',
-                })
-                .replace('Sept', 'Sep')}
+              {localDayMonth(
+                new Date(
+                  record.data?.propertySources[key]?.updatedAt ??
+                    record.sourceUpdatedAt ??
+                    record.fetchedAt,
+                ),
+              ).replace('Sept', 'Sep')}
             </span>
           </div>
         ))}
@@ -202,10 +199,9 @@ export function CrmFacts(props: CrmFactsProps) {
               {r.objectType === 'company' ? 'Company' : 'Contact'} {r.externalId}
             </strong>
             <p className="text-fine text-muted">
-              HubSpot · collected{' '}
-              {new Date(r.fetchedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
+              HubSpot · collected {new Date(r.fetchedAt).toLocaleDateString('en-GB')}
               {r.sourceUpdatedAt
-                ? ` · source updated ${new Date(r.sourceUpdatedAt).toLocaleDateString('en-GB', { timeZone: 'UTC' })}`
+                ? ` · source updated ${new Date(r.sourceUpdatedAt).toLocaleDateString('en-GB')}`
                 : ''}
             </p>
             {r.data?.archived && <p>Archived at source</p>}

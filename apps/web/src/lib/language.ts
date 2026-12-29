@@ -11,7 +11,7 @@
  */
 import type { ReviewCard, ReviewItem, ReviewSignal } from '../api/client.js';
 import manifest from '../ui/source-icons.manifest.json';
-import { localFormatter } from './since.js';
+import { localFormatter, monthYear } from './since.js';
 
 // ---------------------------------------------------------------------------
 // Sources
@@ -281,13 +281,6 @@ export function cardHandle(card: ReviewCard): string {
 export function cardMeta(card: ReviewCard): string {
   const joined = card.firstSeen === undefined ? undefined : monthYear(card.firstSeen);
   return joined === undefined ? accountSource(card) : `${accountSource(card)} · joined ${joined}`;
-}
-
-const monthYearFormat = localFormatter('en-GB', { month: 'short', year: 'numeric' });
-export function monthYear(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return monthYearFormat(d);
 }
 
 const dayMonthYearFormat = localFormatter('en-GB', {

@@ -44,7 +44,7 @@ import { defineSystemJob } from '@ocmgr/jobs';
 import { z } from 'zod';
 import { backupAndRecord } from './backup.js';
 
-/** 03:00 every day, in the container's timezone, which is UTC. */
+/** 03:00 UTC every day: pg-boss reads a schedule with no zone as UTC. */
 export const BACKUP_CRON = '0 3 * * *';
 /**
  * Seventeen minutes past, every hour. Not on the hour: everything else in every

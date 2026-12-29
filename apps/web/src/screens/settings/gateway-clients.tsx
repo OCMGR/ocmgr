@@ -6,6 +6,7 @@ import {
   useUpdateGatewayClient,
 } from '../../api/gateway-clients.js';
 import { useAgentConnections } from '../../api/trusted-issuers.js';
+import { localDayMonth } from '../../lib/since.js';
 import type { MenuAction } from '../../ui/ActionMenu.js';
 import { useCopy } from '../../ui/Copy.js';
 import { TextInput } from '../../ui/Field.js';
@@ -22,12 +23,7 @@ import { message } from './shared.js';
 function authText(client: GatewayClient): string {
   if (client.authMethod === 'private_key_jwt') return 'private key, keys pinned';
   if (!client.secretRotatedAt) return 'secret';
-  const day = new Date(client.secretRotatedAt).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-  });
-  return `secret, rotated ${day}`;
+  return `secret, rotated ${localDayMonth(new Date(client.secretRotatedAt))}`;
 }
 
 export function GatewayClients() {

@@ -19,6 +19,7 @@ import {
   CRM_CLEAR_MODE_KEY,
   CrmClearMode,
   DATABASE_REFUSED_MESSAGE,
+  filterInstant,
   IngestValidationError,
   PIECE_GATEWAY_SECRET_MIN_LENGTH,
   PieceCredentialError,
@@ -306,10 +307,11 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
     const title = jsonPointer(record, spec.title);
     const start = jsonPointer(record, spec.starts_at);
     if (id === null || !/^[A-Za-z0-9._~-]{1,128}$/.test(id) || typeof title !== 'string') continue;
-    const startsAt = typeof start === 'string' ? new Date(start) : null;
-    if (startsAt === null || !Number.isFinite(startsAt.getTime())) continue;
+    // A time with no zone is UTC, whatever zone this process runs in.
+    const startsAt = filterInstant(start)?.at;
+    if (startsAt === undefined) continue;
     const end = spec.ends_at === undefined ? undefined : jsonPointer(record, spec.ends_at);
-    const endsAt = typeof end === 'string' ? new Date(end) : null;
+    const endsAt = filterInstant(end)?.at;
     const zone = spec.timezone === undefined ? undefined : jsonPointer(record, spec.timezone);
     const venue = eventValue(spec.venue, record);
     const status = spec.status === undefined ? 'scheduled' : eventValue(spec.status, record);
@@ -318,7 +320,7 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
       threadRef: `${spec.thread_prefix}${id}`,
       title: title.slice(0, 512),
       startsAt: startsAt.toISOString(),
-      endsAt: endsAt !== null && Number.isFinite(endsAt.getTime()) ? endsAt.toISOString() : null,
+      endsAt: endsAt?.toISOString() ?? null,
       timezone: typeof zone === 'string' && zone.length <= 64 ? zone : null,
       venue: venue === 'in_person' || venue === 'online' ? venue : 'unknown',
       platform:
@@ -379,11 +381,11 @@ export function mapPieceResult(
       ) {
         try {
           const url = new URL(String(props.$current_url)),
-            at = new Date(event.timestamp);
+            at = filterInstant(event.timestamp)?.at;
           if (
             ['http:', 'https:'].includes(url.protocol) &&
             url.hostname === ctx.config.presenceHost &&
-            Number.isFinite(+at) &&
+            at !== undefined &&
             +at <= Date.parse(ctx.now())
           )
             presence.push({

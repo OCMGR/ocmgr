@@ -887,8 +887,8 @@ never stop paging based on `total`.
 
 Capped, unfiltered All (`team: "all"`), Community (`team: false`) and Team
 (`team: true`) views may also return `estimatedTotal` and `estimatedAt` (ISO UTC).
-These are the last hourly counts and their computation time, displayed as
-"About 553,214 · as of 20:00" (UTC). A new workspace has no estimate until its
+These are the last hourly counts and their computation time, which the app
+shows as "About 553,214 · as of 20:00" in your own time zone. A new workspace has no estimate until its
 first refresh. Filters suppress these fields. An erased or merged member can
 remain in this non-personal as-of aggregate until the next hourly refresh;
 member rows themselves retain their live erasure rules. Counts are never cached

@@ -95,6 +95,21 @@ function serve(pages: Record<string, unknown[]>) {
     return Response.json(pages[path]?.shift() ?? { data: [] });
   });
 }
+it('keeps a zoneless Tightknit creation time at the UTC checkpoint', async () => {
+  vi.stubEnv('TZ', 'America/Los_Angeles');
+  try {
+    serve({ activity_logs: [{ data: [{ ...log, created_at: '2026-12-19T12:00:00' }] }] });
+    const page = await tk.backfill(tkctx, null);
+    expect(page.outcomes).toMatchObject([{ key: log.id }]);
+    expect(page.pieceStore?.communityThrough).toBe(Date.parse(now));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+it('refuses an impossible Tightknit creation date', async () => {
+  serve({ activity_logs: [{ data: [{ ...log, created_at: '2026-02-30T12:00:00Z' }] }] });
+  await expect(tk.backfill(tkctx, null)).rejects.toThrow('Unexpected community activity response');
+});
 it('reads who finished which milestone, then who finished the journey, and nothing else about them', async () => {
   serve({
     journeys: [{ data: [journey] }, { data: [journey] }, { data: [journey] }],
