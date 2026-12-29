@@ -15,12 +15,12 @@ import { appendFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
-import { World } from './concurrency-world.js';
+import { KINDS, World } from './concurrency-world.js';
 
 const range = process.env.CONCURRENCY_SEEDS?.split('-').map(Number);
 const SEEDS =
   range === undefined
-    ? Array.from({ length: 12 }, (_, n) => n + 1)
+    ? Array.from({ length: KINDS.length / 2 }, (_, n) => n + 1)
     : Array.from(
         { length: (range[1] ?? (range[0] as number)) - (range[0] as number) + 1 },
         (_, n) => (range[0] as number) + n,
@@ -34,6 +34,7 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
   const open = async () => {
     t = await freshDatabase();
     i = new Interleaver(t.url, t.superuser);
+    await World.watch(t);
   };
   const shut = async () => {
     await i?.close();
@@ -66,10 +67,10 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
         // Every third seed also writes a customer's warehouse.
         warehouse: process.env.CONCURRENCY_WAREHOUSE ? true : seed % 3 === 0,
       });
-      const bursts = 1 + Math.floor(random() * 3);
+      const bursts = 2 + Math.floor(random() * 2);
       const traces: string[][] = [];
       for (let burst = 0; burst < bursts; burst++) {
-        const ops = await world.ops(2 + Math.floor(random() * 3));
+        const ops = await world.ops(2 + Math.floor(random() * 3), (seed - 1) * 2 + burst);
         world.log.push(`-- together: ${ops.map((op) => op.name).join(' | ')}`);
         const { results, trace, crashed } = await i.run(
           ops.map((op) => op.run),
@@ -95,8 +96,9 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
       }
       await world.settle();
       for (const line of world.log) {
-        const [, name, how] = /^([a-z]+)[^:]*: (\w+)/.exec(line) ?? [];
-        if (name) ended.set(`${name}: ${how}`, (ended.get(`${name}: ${how}`) ?? 0) + 1);
+        const kind = KINDS.find((name) => line.startsWith(name));
+        const how = / (\w+)( \w*Error: .*)?$/.exec(line)?.[1];
+        if (kind) ended.set(`${kind}: ${how}`, (ended.get(`${kind}: ${how}`) ?? 0) + 1);
       }
       await world.check();
       if (world.problems.length) {
@@ -117,5 +119,8 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
           .join('')}`,
       );
     expect(failures).toEqual([]);
+    // The short run is no use for an operation that it never gets to work.
+    if (range === undefined)
+      expect(KINDS.filter((kind) => !ended.has(`${kind}: done`))).toEqual([]);
   }, 900_000);
 });

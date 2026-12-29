@@ -37,6 +37,41 @@ import { sinkJobs } from '../src/sinks-jobs.js';
 
 const by = { type: 'user' as const, id: 'tester' };
 
+/** Every operation, and how often chance picks it. */
+const WEIGHTS = {
+  deliver: 27,
+  import: 5,
+  worker: 14,
+  merge: 7,
+  // The third seed's, which is the first with a warehouse.
+  'sink sweep': 6,
+  unmerge: 6,
+  split: 4,
+  'bulk unmerge': 2,
+  'undo bulk': 2,
+  review: 3,
+  note: 1,
+  field: 1,
+  tag: 2,
+  untag: 1,
+  'hand pick': 1,
+  fact: 2,
+  lend: 6,
+  'match all': 1,
+  'rebuild profiles': 1,
+  'rebuild organisations': 1,
+  erase: 8,
+  alias: 1,
+  unalias: 1,
+  exclude: 1,
+  restore: 1,
+  refilter: 1,
+  'delete vip': 1,
+  'create vip': 1,
+};
+export type Kind = keyof typeof WEIGHTS;
+export const KINDS = Object.keys(WEIGHTS) as Kind[];
+
 /** One account. Two with one token are the same account read by two connections. */
 interface Person {
   n: number;
@@ -92,6 +127,11 @@ export class World {
   private clock = 0;
   private serial = 0;
   private readonly groups: string[] = [];
+  /** Every value somebody typed as a fact, and who had one taken off again. */
+  private readonly typed: string[] = [];
+  private readonly lenders: string[] = [];
+  private aliased: { canonical: string; alias: string } | undefined;
+  private excluded: string | undefined;
   private readonly pipeline = pipelineJobs();
   private readonly sentJobs = new Set<string>();
   /** Keys of the running jobs whose queue runs one of a key at a time. */
@@ -631,8 +671,8 @@ export class World {
     };
   }
 
-  /** A few operations to start together. */
-  async ops(count: number): Promise<Op[]> {
+  /** A few operations to start together. `turn` says which one is certain. */
+  async ops(count: number, turn: number): Promise<Op[]> {
     this.calm = false;
     const known = await this.rows<{ id: string; member_id: string; external_id: string }>(
       'select id, member_id, external_id from identities where workspace_id = $1 order by external_id',
@@ -649,22 +689,18 @@ export class World {
         `select id from segments where workspace_id = $1 and name = 'Hand picked'`,
       )
     )[0]?.id as string;
-    const ops: Op[] = [];
     const write = (name: string, fn: (tx: TenantTx) => Promise<unknown>): Op => ({
       name,
       run: () => this.tenant(fn),
     });
     const label = (id: string) => known.findIndex((k) => k.member_id === id);
-    while (ops.length < count) {
-      const x = this.random();
-      if (x < 0.27 || known.length < 2) {
-        ops.push(this.deliver(this.pick(this.people), 1 + this.below(2)));
-        continue;
-      }
-      if (x < 0.32) {
+    /** Undefined when there is nothing here for it to act on. */
+    const build = (kind: Kind): Op | undefined => {
+      if (kind === 'deliver') return this.deliver(this.pick(this.people), 1 + this.below(2));
+      if (kind === 'import') {
         const connectionId = this.pick(this.people).connection;
         const cursor = this.random() < 0.6 ? { cursor: null } : {};
-        ops.push({
+        return {
           name: `import ${this.people.filter((p) => p.connection === connectionId).map((p) => p.n)}`,
           run: () =>
             this.context().enqueue(this.backfill, {
@@ -673,152 +709,189 @@ export class World {
               deferrals: 0,
               ...cursor,
             }),
-        });
-        continue;
+        };
       }
-      if (x < 0.5) {
-        if (this.sinks && this.random() < 0.5) {
-          const { sweep } = this.sinks;
-          ops.push({
-            name: 'sink sweep',
-            run: () => sweep.run({ workspaceId: this.ws, prune: false }, this.context()),
-          });
-        }
-        ops.push(this.worker((this.sinks ? 3 : 1) + this.below(4)));
-        continue;
+      if (kind === 'worker') return this.worker((this.sinks ? 3 : 1) + this.below(4));
+      if (kind === 'sink sweep') {
+        if (!this.sinks) return undefined;
+        const { sweep } = this.sinks;
+        return {
+          name: 'sink sweep',
+          run: () => sweep.run({ workspaceId: this.ws, prune: false }, this.context()),
+        };
       }
-      if (this.random() < 0.15) {
-        ops.push(this.setting(write));
-        continue;
-      }
+      if (known.length < 2) return undefined;
       const a = this.pick(known);
-      const b = this.pick(known);
+      const memberId = a.member_id;
       const allowRelink = this.random() < 0.5;
-      if (x < 0.57) {
-        if (a.member_id === b.member_id) continue;
-        const overrideAssertion = this.random() < 0.7;
-        ops.push(
-          write(`merge ${label(a.member_id)} ${label(b.member_id)}`, (tx) =>
-            E.mergeMembers(tx, {
-              memberId: a.member_id,
-              otherMemberId: b.member_id,
-              overrideAssertion,
-              actor: by,
-            }),
-          ),
+      const undo = { by, reason: 'x', allowPinned: true, allowRelink };
+      // Not a person's token: a split leaves what was said about the member
+      // with whoever keeps it, so `check` follows the value instead.
+      const token = `said${this.tag}x${this.serial++}z`;
+      const fact = async () => {
+        const [field, value] =
+          this.random() < 0.7 ? ['title', `Boss ${token}`] : ['email', `it@${token}.example`];
+        this.typed.push(token);
+        await this.tenant((tx) =>
+          E.addIdentityFragment(tx, {
+            memberId,
+            source: 'manual',
+            field,
+            value,
+            actor: by,
+          } as never),
         );
-      } else if (x < 0.65) {
-        if (open.length === 0) continue;
-        const link = this.pick(open).id;
-        ops.push(
-          write('unmerge', (tx) =>
-            E.unmergeLink(tx, link, { by, reason: 'x', allowPinned: true, allowRelink }),
-          ),
-        );
-      } else if (x < 0.7)
-        ops.push(
-          write(`split ${a.external_id}`, (tx) =>
+        return value;
+      };
+      const settings = this.settings(write);
+      if (kind in settings) return settings[kind as keyof typeof settings];
+      switch (kind) {
+        case 'merge': {
+          const others = known.filter((k) => k.member_id !== memberId);
+          if (others.length === 0) return undefined;
+          const other = this.pick(others).member_id;
+          const overrideAssertion = this.random() < 0.7;
+          return write(`merge ${label(memberId)} ${label(other)}`, (tx) =>
+            E.mergeMembers(tx, { memberId, otherMemberId: other, overrideAssertion, actor: by }),
+          );
+        }
+        case 'unmerge': {
+          if (open.length === 0) return undefined;
+          const link = this.pick(open).id;
+          return write('unmerge', (tx) => E.unmergeLink(tx, link, undo));
+        }
+        case 'split':
+          return write(`split ${a.external_id}`, (tx) =>
             E.splitMemberIdentity(tx, a.id, {
               by,
               reason: 'x',
               allowPinned: true,
               neverAgain: allowRelink,
             }),
-          ),
-        );
-      else if (x < 0.73)
-        ops.push(
-          write('bulk unmerge', async (tx) => {
-            const result = await E.bulkUnmerge(tx, {
-              filter: { member: a.member_id },
-              by,
-              reason: 'x',
-              allowPinned: true,
-              allowRelink,
-            } as never);
-            if (result.groupId) this.groups.push(result.groupId);
-          }),
-        );
-      else if (x < 0.75) {
-        const group = this.groups.at(-1);
-        if (group === undefined) continue;
-        ops.push(write('undo bulk', (tx) => E.undoGroup(tx, group, { by })));
-      } else if (x < 0.78) {
-        if (review.length === 0) continue;
-        const reviewItemId = this.pick(review).id;
-        const decision = this.pick(['merge', 'not_same', 'skip'] as const);
-        ops.push(
-          write(`review ${decision}`, (tx) =>
-            E.resolveReviewItem(tx, { reviewItemId, decision, by, reason: 'x' } as never),
-          ),
-        );
-      } else if (x < 0.87) {
-        // Not a person's token: a split leaves what was said about the member
-        // with whoever keeps it, so `check` follows the member instead.
-        const token = `said${this.serial++}`;
-        const memberId = a.member_id;
-        const requestId = randomUUID();
-        ops.push(
-          this.pick([
-            write(`note ${label(memberId)}`, (tx) =>
-              E.addNote(
-                tx,
-                { targetType: 'member', targetId: memberId, body: `note ${token}`, requestId },
-                by,
-              ),
-            ),
-            write(`field ${label(memberId)}`, (tx) =>
-              E.setCustomField(tx, { memberId, field: 'plan', value: `cv ${token}`, actor: by }),
-            ),
-            write(`tag ${label(memberId)}`, (tx) =>
-              E.tagMember(tx, { memberId, tag: 'vip', actor: by }),
-            ),
-            write(`untag ${label(memberId)}`, (tx) => E.untagMember(tx, { memberId, tag: 'vip' })),
-            write(`hand pick ${label(memberId)}`, (tx) =>
-              E.addToSegment(tx, { segment, memberIds: [memberId], actor: by }),
-            ),
-            write(`fact ${label(memberId)}`, (tx) =>
-              E.addIdentityFragment(tx, {
-                memberId,
-                source: 'manual',
-                field: 'title',
-                value: `Boss ${token}`,
-                actor: by,
-              } as never),
-            ),
-          ]),
-        );
-      } else if (x < 0.91)
-        ops.push(
-          this.pick([
-            {
-              // `ocmgr match`, then `ocmgr profiles rebuild`, as the guide says.
-              name: 'match all',
-              run: async () => {
-                await this.tenant((tx) => E.matchIdentities(tx, 'all'));
-                await this.tenant((tx) =>
-                  E.recomputeProfiles(tx, 'all', { membershipChanged: true }),
-                );
-              },
+          );
+        case 'bulk unmerge':
+          return write('bulk unmerge', async (tx) => {
+            const filter = { member: memberId };
+            const { groupId } = await E.bulkUnmerge(tx, { filter, ...undo } as never);
+            if (groupId) this.groups.push(groupId);
+          });
+        case 'undo bulk': {
+          const group = this.groups.at(-1);
+          if (group !== undefined)
+            return write('undo bulk', (tx) => E.undoGroup(tx, group, { by }));
+          const linked = known.find((k) =>
+            known.some((o) => o !== k && o.member_id === k.member_id),
+          );
+          if (linked === undefined) return undefined;
+          // Nobody has undone one yet: do that first, as two requests.
+          return {
+            name: 'undo bulk',
+            run: async () => {
+              const filter = { member: linked.member_id };
+              const { groupId } = await this.tenant((tx) =>
+                E.bulkUnmerge(tx, { filter, ...undo } as never),
+              );
+              if (groupId) await this.tenant((tx) => E.undoGroup(tx, groupId, { by }));
             },
-            write('rebuild profiles', (tx) => E.recomputeProfiles(tx, 'all')),
-            write('rebuild organisations', (tx) => E.rebuildOrganisations(tx)),
-          ]),
-        );
-      else {
-        const memberId = a.member_id;
-        ops.push({
-          name: `erase ${label(memberId)}`,
-          run: () => redactMember(this.i.db, this.ws, { memberId, reason: 'test', actor: by }),
-        });
+          };
+        }
+        case 'review': {
+          if (review.length === 0) return undefined;
+          const reviewItemId = this.pick(review).id;
+          const decision = this.pick(['merge', 'not_same', 'skip'] as const);
+          return write(`review ${decision}`, (tx) =>
+            E.resolveReviewItem(tx, { reviewItemId, decision, by, reason: 'x' } as never),
+          );
+        }
+        case 'note': {
+          const requestId = randomUUID();
+          return write(`note ${label(memberId)}`, (tx) =>
+            E.addNote(
+              tx,
+              { targetType: 'member', targetId: memberId, body: `note ${token}`, requestId },
+              by,
+            ),
+          );
+        }
+        case 'field':
+          return write(`field ${label(memberId)}`, (tx) =>
+            E.setCustomField(tx, { memberId, field: 'plan', value: `cv ${token}`, actor: by }),
+          );
+        case 'tag':
+          return write(`tag ${label(memberId)}`, (tx) =>
+            E.tagMember(tx, { memberId, tag: 'vip', actor: by }),
+          );
+        case 'untag':
+          return write(`untag ${label(memberId)}`, (tx) =>
+            E.untagMember(tx, { memberId, tag: 'vip' }),
+          );
+        case 'hand pick':
+          return write(`hand pick ${label(memberId)}`, (tx) =>
+            E.addToSegment(tx, { segment, memberIds: [memberId], actor: by }),
+          );
+        case 'fact':
+          return { name: `fact ${label(memberId)}`, run: fact };
+        case 'lend':
+          // Typed on the wrong person and taken off again: a member of its own.
+          return {
+            name: `lend ${label(memberId)}`,
+            run: async () => {
+              const value = await fact();
+              this.lenders.push(memberId);
+              await this.tenant(async (tx) => {
+                const { rows } = await tx.execute<{ id: string }>(sql`
+                  select l.id from observations o
+                  join links l on l.removed_at is null
+                    and o.identity_id in (l.a_identity_id, l.b_identity_id)
+                  where o.value = ${value} order by l.created_at limit 1`);
+                const link = rows[0]?.id;
+                if (link) await E.unmergeLink(tx, link, undo);
+              });
+            },
+          };
+        case 'match all':
+          // `ocmgr match`, then `ocmgr profiles rebuild`, as the guide says.
+          return {
+            name: 'match all',
+            run: async () => {
+              await this.tenant((tx) => E.matchIdentities(tx, 'all'));
+              await this.tenant((tx) =>
+                E.recomputeProfiles(tx, 'all', { membershipChanged: true }),
+              );
+            },
+          };
+        case 'rebuild profiles':
+          return write('rebuild profiles', (tx) => E.recomputeProfiles(tx, 'all'));
+        case 'rebuild organisations':
+          return write('rebuild organisations', (tx) => E.rebuildOrganisations(tx));
+        case 'erase': {
+          // Somebody whose correction went elsewhere has more to be found.
+          const whom = this.lenders.length ? (this.lenders.pop() as string) : memberId;
+          return {
+            name: `erase ${label(whom)}`,
+            run: () =>
+              redactMember(this.i.db, this.ws, { memberId: whom, reason: 'test', actor: by }),
+          };
+        }
+        default:
+          return undefined;
       }
+    };
+    // One operation goes by the seed's number, so that a short run tries them
+    // all, and the rest by chance.
+    const ops = [build(KINDS[turn % KINDS.length] as Kind)].filter((op) => op !== undefined);
+    if (this.lenders.length && this.random() < 0.6) ops.push(build('erase') as Op);
+    const chances = KINDS.flatMap((kind) => Array<Kind>(WEIGHTS[kind]).fill(kind));
+    while (ops.length < count) {
+      const op = build(this.pick(chances));
+      if (op) ops.push(op);
     }
     return ops;
   }
 
   /** A change to what everybody is judged by, rather than to one person. */
-  private setting(write: (name: string, fn: (tx: TenantTx) => Promise<unknown>) => Op): Op {
-    const domain = () => `${this.pick(['alpha', 'beta', 'gamma'])}${this.tag}.example`;
+  private settings(write: (name: string, fn: (tx: TenantTx) => Promise<unknown>) => Op) {
+    const domain = () => `domain:${this.pick(['alpha', 'beta', 'gamma'])}${this.tag}.example`;
     const one = domain();
     const two = domain();
     const filter = this.pick([
@@ -827,33 +900,46 @@ export class World {
       { field: 'organisation.member_count', op: 'gte', value: 2 },
       { field: 'contact.identity_count', op: 'gte', value: 2 },
     ]);
-    return this.pick([
-      write(`alias ${one} ${two}`, (tx) =>
-        E.aliasOrganisation(tx, { canonical: `domain:${one}`, alias: `domain:${two}`, actor: by }),
-      ),
-      write(`unalias ${one} ${two}`, (tx) =>
-        E.unaliasOrganisation(tx, {
-          canonical: `domain:${one}`,
-          alias: `domain:${two}`,
-          actor: by,
-        }),
-      ),
-      write(`exclude ${one}`, (tx) =>
-        E.excludeOrganisation(tx, { id: `domain:${one}`, reason: 'x' } as never, by),
-      ),
-      write(`restore ${one}`, (tx) =>
-        E.restoreOrganisation(tx, { id: `domain:${one}` } as never, by),
-      ),
-      write(`refilter to ${filter.field}`, (tx) =>
+    const pair = this.aliased ?? { canonical: one, alias: two };
+    const back = this.excluded ?? one;
+    return {
+      alias: write(`alias ${one} ${two}`, async (tx) => {
+        await E.aliasOrganisation(tx, { canonical: one, alias: two, actor: by });
+        this.aliased = { canonical: one, alias: two };
+      }),
+      // With none to take back yet, one is made first, as two requests.
+      unalias: {
+        name: `unalias ${pair.canonical} ${pair.alias}`,
+        run: async () => {
+          if (!this.aliased)
+            await this.tenant((tx) => E.aliasOrganisation(tx, { ...pair, actor: by }));
+          await this.tenant((tx) => E.unaliasOrganisation(tx, { ...pair, actor: by }));
+        },
+      },
+      exclude: write(`exclude ${one}`, async (tx) => {
+        await E.excludeOrganisation(tx, { id: one, reason: 'x' } as never, by);
+        this.excluded = one;
+      }),
+      restore: {
+        name: `restore ${back}`,
+        run: async () => {
+          if (!this.excluded)
+            await this.tenant((tx) =>
+              E.excludeOrganisation(tx, { id: back, reason: 'x' } as never, by),
+            );
+          await this.tenant((tx) => E.restoreOrganisation(tx, { id: back } as never, by));
+        },
+      },
+      refilter: write(`refilter to ${filter.field}`, (tx) =>
         E.updateSegment(tx, {
           segment: 'Two accounts',
           definition: { filter },
           actor: by,
         } as never),
       ),
-      write('delete vip', (tx) => E.deleteTag(tx, { tag: 'vip', actor: by })),
-      write('create vip', (tx) => E.createTag(tx, { name: 'vip', actor: by })),
-    ]);
+      'delete vip': write('delete vip', (tx) => E.deleteTag(tx, { tag: 'vip', actor: by })),
+      'create vip': write('create vip', (tx) => E.createTag(tx, { name: 'vip', actor: by })),
+    };
   }
 
   /** What a caller was told. A refusal is fine; a fault is not. */
@@ -989,6 +1075,8 @@ export class World {
         if (!erased.has(memberOf.get(id) ?? '')) bad('ER-2 erased account is live again', id);
     await this.checkWarehouse([...erased]);
     if (gone.length) await this.scan(gone.map((p) => p.token));
+    await this.checkFacts();
+    await this.checkBystanders(erased, new Set(gone.map((p) => p.externalId)));
     for (const left of await this.rows(
       `select 'field' as what, member_id, value::text from member_custom_values
          where workspace_id = $1 and member_id = any($2::uuid[]) and value is not null
@@ -1064,9 +1152,103 @@ export class World {
 
     // IN-4: a person the matcher would join was joined. An undo that allows
     // the pair again waits for their next delivery, so runs with one say nothing.
-    if (this.log.some((line) => /^(unmerge|bulk unmerge|undo bulk|split)/.test(line))) return;
+    if (this.log.some((line) => /^(unmerge|bulk unmerge|undo bulk|split|lend)/.test(line))) return;
     const again = await this.tenant((tx) => E.matchIdentities(tx, 'all'));
     if (again.links.total > 0) bad('IN-4 a match was missed', again.links);
+  }
+
+  /** ER-1: a typed fact an erasure emptied is quoted nowhere, whoever carried it. */
+  private async checkFacts(): Promise<void> {
+    const kept = await this.rows<{ value: string }>(
+      `select o.value from observations o join identities i on i.id = o.identity_id
+       join connections c on c.id = i.connection_id
+       where o.workspace_id = $1 and c.name = 'manual' and o.value is not null`,
+    );
+    const emptied = this.typed.filter((token) => !kept.some(({ value }) => value.includes(token)));
+    if (emptied.length) await this.scan(emptied);
+  }
+
+  /**
+   * ER-3: an erasure cleared nothing that was said about somebody else while
+   * they held nothing of the erased person's: neither an account of theirs, nor
+   * a typed fact the erasure emptied. `identity_moves` says who held what, when.
+   */
+  private async checkBystanders(erased: Set<string>, gone: Set<string>): Promise<void> {
+    const moves = await this.rows<{
+      identity: string;
+      external: string;
+      now_on: string;
+      member: string;
+      began: Date;
+      at: Date;
+      emptied: Date | null;
+    }>(
+      `select m.identity_id as identity, i.external_id as external, i.member_id as now_on,
+         m.member_id as member, m.began, m.at,
+         (select min(o.created_at) from observations o
+          where o.identity_id = i.id and o.redacted_at is not null) as emptied
+       from identity_moves m join identities i on i.id = m.identity_id
+       where i.workspace_id = $1 order by m.n`,
+    );
+    // The application's and the database's clocks may differ by this much.
+    const slack = 250;
+    const spans: { member: string; from: number; to: number; account: boolean }[] = [];
+    moves.forEach((move, n) => {
+      const account = erased.has(move.now_on) || gone.has(move.external);
+      if (!account && move.emptied === null) return;
+      const next = moves.slice(n + 1).find((later) => later.identity === move.identity);
+      const from = Math.max(move.began.getTime(), account ? 0 : (move.emptied as Date).getTime());
+      const to = next ? next.at.getTime() : Number.POSITIVE_INFINITY;
+      spans.push({ member: move.member, from: from - slack, to: to + slack, account });
+    });
+    const held = (member: string, at: Date, accounts: boolean) =>
+      spans.some(
+        (s) =>
+          s.member === member &&
+          (s.account || !accounts) &&
+          s.from <= at.getTime() &&
+          at.getTime() <= s.to,
+      );
+    const bad = (rule: string, detail: unknown) => this.problems.push({ rule, detail });
+    for (const event of await this.rows<{ topic: string; member: string; at: Date }>(
+      `select e.topic, m.id as member, e.created_at as at from outbound_events e
+       join members m on m.id::text = e.payload->>'member_id' and m.status = 'active'
+       where e.workspace_id = $1 and e.redacted_at is not null
+         and (e.topic like 'member.%' or e.topic like 'segment.member_%')`,
+    ))
+      if (!erased.has(event.member) && !held(event.member, event.at, false))
+        bad("ER-3 somebody else's event was cleared", event);
+    for (const fact of await this.rows<{ identity: string; now_on: string; at: Date }>(
+      `select o.identity_id as identity, i.member_id as now_on, o.created_at as at
+       from observations o join identities i on i.id = o.identity_id
+       where o.workspace_id = $1 and o.redacted_at is not null and i.external_id <> all($2::text[])`,
+      [...gone],
+    )) {
+      if (erased.has(fact.now_on)) continue;
+      const then = moves.filter(
+        (m) => m.identity === fact.identity && m.began.getTime() - slack <= fact.at.getTime(),
+      );
+      if (!then.some((m) => held(m.member, fact.at, true)))
+        bad("ER-3 somebody else's fact was emptied", fact);
+    }
+  }
+
+  /** Every account's move from one member to another, as the database saw it. */
+  static async watch(t: TestDatabase): Promise<void> {
+    await t.superuser.query(`
+      create table identity_moves
+        (n bigserial, identity_id uuid, member_id uuid, began timestamptz, at timestamptz);
+      create function note_move() returns trigger language plpgsql security definer as $$
+      begin
+        insert into public.identity_moves (identity_id, member_id, began, at)
+        values (new.id, new.member_id, now(), clock_timestamp());
+        return new;
+      end $$;
+      create trigger note_first after insert on identities for each row
+        execute function note_move();
+      create trigger note_move after update of member_id on identities for each row
+        when (old.member_id is distinct from new.member_id) execute function note_move();
+    `);
   }
 
   private segmentIds() {
