@@ -195,11 +195,10 @@ describe.skipIf(databaseUrl() === null)('members MCP parity', () => {
     });
     const asked: string[][] = [];
     const read = async (auditActorNames?: (ids: string[]) => Promise<Map<string, string>>) =>
-      get_member.output.parse(
-        await get_member.handler(
-          directContext({ db: t.db, workspaceId, ...(auditActorNames ? { auditActorNames } : {}) }),
-          { id: memberId },
-        ),
+      // Unparsed, as REST sends it: parsing would drop a leaked field before the check below.
+      get_member.handler(
+        directContext({ db: t.db, workspaceId, ...(auditActorNames ? { auditActorNames } : {}) }),
+        { id: memberId },
       );
     const named = await read(async (ids) => {
       asked.push(ids);
@@ -222,6 +221,11 @@ describe.skipIf(databaseUrl() === null)('members MCP parity', () => {
     const plain = await read();
     // The names are an extra: without the sign-in database the member still answers.
     expect(await read(() => Promise.reject(new Error('timeout')))).toEqual(plain);
+    const refuse = () => {
+      throw new Error('no pool');
+    };
+    expect(await read(refuse)).toEqual(plain);
+    expect(get_member.output.safeParse(named).success).toBe(true);
     expect(plain.tagAssignments.every((a) => a.addedBy?.name === undefined)).toBe(true);
     for (const view of [named, plain])
       expect(JSON.stringify(view)).not.toMatch(/person-|example\.com/);

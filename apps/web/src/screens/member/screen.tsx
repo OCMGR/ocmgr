@@ -353,11 +353,11 @@ function MemberScreen() {
                   <div className="flex flex-wrap gap-1.5 md:justify-end">
                     {(allTags ? data.tags : data.tags.slice(0, HERO_TAGS)).map((tag, index) => (
                       <span
-                        key={tag}
+                        // biome-ignore lint/suspicious/noArrayIndexKey: two masked tags can read the same.
+                        key={`${index}:${tag}`}
                         className={!allTags && index >= 2 ? 'hidden md:contents' : 'contents'}
                       >
                         <Tag
-                          key={tag}
                           onRemove={
                             !canTag(tag)
                               ? undefined

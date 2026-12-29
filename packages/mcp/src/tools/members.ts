@@ -185,7 +185,12 @@ async function withTaggerNames(
   if (ids.length === 0) return member;
   // Names come from the sign-in database. The member is already read, and an
   // address reveal already audited, so a failure there costs the names only.
-  const names = await ctx.auditActorNames?.(ids).catch(() => undefined);
+  let names: Map<string, string> | undefined;
+  try {
+    names = await ctx.auditActorNames?.(ids);
+  } catch {
+    return member;
+  }
   if (!names?.size) return member;
   return {
     ...member,

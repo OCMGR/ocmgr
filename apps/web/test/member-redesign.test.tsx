@@ -540,8 +540,12 @@ it('credits two tags that read the same to the people who added them', async () 
   );
   mountAt('/members/mem-1');
   const card = await screen.findByTestId('member-segments');
-  expect(await within(card).findByText(/by Mira Sen/)).toBeVisible();
-  expect(within(card).getByText(/by Sam Okafor/)).toBeVisible();
+  await within(card).findByText(/by Mira Sen/);
+  // Order matters: each credit belongs to the tag in the same place.
+  expect(card.textContent?.match(/by (Mira Sen|Sam Okafor)/g)).toEqual([
+    'by Mira Sen',
+    'by Sam Okafor',
+  ]);
 });
 
 it.each([
@@ -558,7 +562,7 @@ it.each([
   mountAt('/members/mem-1');
   const line = await screen.findByTitle('Staff Engineer at Lattice');
   // jsdom has no breakpoints: the phone's half of the line is the one hidden from `md` up.
-  expect(line.querySelector('.md\\:hidden')).toHaveTextContent(
+  expect(line.querySelector('.md\\:hidden')?.textContent).toBe(
     `Staff Engineer at Lattice · ${place}`,
   );
 });
