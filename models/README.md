@@ -110,3 +110,61 @@ What the model leaves out:
 - Holds for a missing credential, a sink that is not verified, and an administrator's confirmation.
 - The rule that skips a write whose fields did not change since the last one that was sent.
 - Time. A retry can come at any moment.
+
+## Graph
+
+Accounts and members while deliveries, the matcher, profile rebuilds, merges and undos by people, an enrichment answer and an erasure all work at the same time.
+Code: `packages/db/src/workspace-lock.ts` and `cluster.ts`; `packages/engine/src/ingest.ts`, `match.ts`, `merge-members.ts`, `unmerge.ts`, `profiles.ts`, `redact.ts`, `erasure-recovery.ts` and `enrichment.ts`.
+Tests: `packages/engine/test/member-erasure-preview.test.ts` runs the faulty order against the real code and a real database.
+
+| Rule | Meaning |
+|---|---|
+| `Partition` | Two accounts have the same member exactly when open links connect them. |
+| `KeptApart` | A "not the same person" decision always wins. |
+| `StaysGone` | Nothing about an erased account is stored, also not by a delivery or an answer that comes later. |
+| `ErasureFinishes` | An erasure that stopped halfway always has somebody left to finish it. |
+| `ProfilesCurrent` | A profile matches the stored facts, unless a rebuild of it is waiting. |
+
+The model found one faulty order:
+
+| | Order | Result before the repair |
+|---|---|---|
+| E1 | The process stops between the two transactions of an erasure. | The matching keys, tags and segments stayed, and no CRM or webhook was told, until somebody erased the same member again. |
+
+Every other order passes. Five more configurations switch off a protection that the code already has, to show what it is for:
+
+- `fail-fence`: people and erasures do not wait for the other writers.
+- `fail-mutex`: two matchers work at the same time.
+- `fail-reread`: a writer does not read again who owns an account after it has locked the member.
+- `fail-tombstone`: a delivery checks for an erasure before it takes the lock and not after.
+- `fail-lookup`: an enrichment answer is saved without a second check.
+
+What the model leaves out:
+
+- More than three accounts, and the same account read by two connections. The concurrency tests cover both.
+- What the matcher decides. The model lets it link any two accounts that have keys.
+- Deadlocks. The code locks members in the order of their IDs. The model takes all of them in one step.
+- Tags, segments, notes and organisations, and which side of an undo gets them.
+- A rebuild of all matching keys after an upgrade. It holds the lock that keeps erasures out, page by page.
+- Pinned links.
+
+## Imports
+
+Two queued imports, an import at a terminal, polls and webhooks for one source. A process can stop, and new posts can come at any moment.
+Code: `packages/engine/src/backfill.ts`, `backfill-jobs.ts` and `runs.ts`; `packages/connectors/slack/src/api.ts` for the marks that a poll keeps.
+
+| Rule | Meaning |
+|---|---|
+| `WholeWalk` | When the last import ends, everything that the source had when somebody last imported from the beginning is in Datum. |
+| `NoGap` | A post that is not in Datum is one that the next poll still reads. |
+| `NoGapAfterLoss` | The same, when the marks are missing and the import history says where to begin. |
+
+`fail-cursor` shows one faulty order. A page that was read before an import started again saves its old position over the new one, and the new import skips pages.
+The repair is a check of who wrote the position, for every page. The concurrency tests found the same order, and the repair and its test (`concurrency-backfill.test.ts`) come with them. The `pass` configurations need that repair, except for a source that keeps marks. Its marks have a version of their own, which already refuses the old page.
+
+What the model leaves out:
+
+- A known limit of Slack: while live messages arrive, a poll moves a channel's mark to its newest live message. A message that Slack did not deliver before that one is not read by a poll. An import from the beginning reads it.
+- More than one page in a channel, replies in threads, and channels that are added later.
+- Changed settings, a paused connection, rate limits, and a page that is saved in more than one part.
+- Rows that change at the source after they were read. The model only counts new ones.

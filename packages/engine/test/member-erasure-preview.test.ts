@@ -9,6 +9,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { finishInterruptedErasures } from '../src/erasure-recovery.js';
 import {
   ingest,
   mergeMembers,
@@ -329,6 +330,35 @@ describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => 
       expect(item).toMatchObject({ status: 'stale', evidence: [] });
       expect(await noticesOf(f.ws, f.target.memberId)).toEqual([[f.target.id]]);
       expect(await remaining(f.ws, f.bystander.id)).toBe('1');
+    });
+
+    it('is finished by the hourly job, once, when nobody runs it again', async () => {
+      const f = await fixture();
+      await t.db.tenant(f.ws, async (tx) => {
+        await rebuildKeys(tx, 'all');
+        await tagMember(tx, { memberId: f.target.memberId, tag: 'champion' });
+      });
+      await expect(
+        redactMember(interrupted(), f.ws, { memberId: f.target.memberId, reason: 'request-3' }),
+      ).rejects.toThrow(/injected/);
+      expect(await noticesOf(f.ws, f.target.memberId)).toEqual([]);
+
+      // It may still be running.
+      expect(await finishInterruptedErasures(t.db, [f.ws])).toMatchObject({ finished: 0 });
+      expect(await noticesOf(f.ws, f.target.memberId)).toEqual([]);
+
+      const later = { now: () => new Date(Date.now() + 20 * 60_000) };
+      expect(await finishInterruptedErasures(t.db, [f.ws], later)).toEqual({
+        finished: 1,
+        failure: undefined,
+      });
+      expect(await noticesOf(f.ws, f.target.memberId)).toEqual([[f.target.id]]);
+      expect(await keysOf(f.ws, f.target.id)).toBe(0);
+      expect(await tagsOf(f.ws, f.target.memberId)).toEqual([]);
+      expect(await remaining(f.ws, f.bystander.id)).toBe('1');
+
+      expect(await finishInterruptedErasures(t.db, [f.ws], later)).toMatchObject({ finished: 0 });
+      expect(await noticesOf(f.ws, f.target.memberId)).toHaveLength(1);
     });
 
     it('reaches the twins and tombstones the interrupted run decided on, and no further', async () => {
