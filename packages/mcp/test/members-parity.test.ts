@@ -220,6 +220,8 @@ describe.skipIf(databaseUrl() === null)('members MCP parity', () => {
     ]);
     // Ids can be addresses, so none leaves, with or without a name to show.
     const plain = await read();
+    // The names are an extra: without the sign-in database the member still answers.
+    expect(await read(() => Promise.reject(new Error('timeout')))).toEqual(plain);
     expect(plain.tagAssignments.every((a) => a.addedBy?.name === undefined)).toBe(true);
     for (const view of [named, plain])
       expect(JSON.stringify(view)).not.toMatch(/person-|example\.com/);

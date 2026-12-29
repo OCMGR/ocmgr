@@ -185,11 +185,14 @@ export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag:
           </PanelRow>
         );
       })}
-      {tags.map((tag) => {
-        const assignment = tagAssignments?.find((a) => a.name === tag);
+      {tags.map((tag, index) => {
+        // By place, not by name: two masked names can read the same.
+        const listed = tagAssignments?.[index];
+        const assignment = listed?.name === tag ? listed : undefined;
         return (
           <PanelRow
-            key={`tag-${tag}`}
+            // biome-ignore lint/suspicious/noArrayIndexKey: two masked names can read the same.
+            key={`tag-${index}-${tag}`}
             icon={
               <span className="text-muted">
                 <TagIcon />

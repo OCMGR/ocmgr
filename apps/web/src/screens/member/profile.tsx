@@ -32,7 +32,8 @@ export function memberPlace(member: MemberView | undefined): string {
   const city = firstOf(member, 'location_city');
   const country = firstOf(member, 'location_country');
   if (city === undefined || country === undefined) return city ?? country ?? '';
-  return city.toLowerCase().endsWith(country.toLowerCase()) ? city : `${city}, ${country}`;
+  const last = city.slice(city.lastIndexOf(',') + 1).trim();
+  return last.toLowerCase() === country.trim().toLowerCase() ? city : `${city}, ${country}`;
 }
 
 /** "Staff Engineer at Lattice". */

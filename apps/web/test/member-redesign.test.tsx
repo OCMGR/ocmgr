@@ -523,10 +523,32 @@ it('says who put each tag on, and does not guess at a name', async () => {
     expect(card).toHaveTextContent(`added 20 Sept 2026 ${words}`);
 });
 
+it('credits two tags that read the same to the people who added them', async () => {
+  const masked = 'a***@example.com';
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        tags: [masked, masked],
+        tagAssignments: ['Mira Sen', 'Sam Okafor'].map((name) => ({
+          name: masked,
+          addedAt: '2026-09-20T12:00:00Z',
+          addedBy: { type: 'user', name },
+        })),
+      }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  const card = await screen.findByTestId('member-segments');
+  expect(await within(card).findByText(/by Mira Sen/)).toBeVisible();
+  expect(within(card).getByText(/by Sam Okafor/)).toBeVisible();
+});
+
 it.each([
   [{ location_city: 'Bengaluru', location_country: 'IN' }, 'Bengaluru, IN'],
   [{ location_city: ['Berlin, Germany'], location_country: 'Germany' }, 'Berlin, Germany'],
   [{ location_country: 'Kenya' }, 'Kenya'],
+  [{ location_city: 'Columbus', location_country: 'US' }, 'Columbus, US'],
 ])('shows where somebody is in the phone header (%o)', async (location, place) => {
   server.use(
     http.get('/v1/members/:id', () =>

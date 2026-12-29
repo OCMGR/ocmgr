@@ -28,6 +28,7 @@ import {
   listMemberReviewItems,
   listMembers,
   listNotes,
+  type MemberView,
   membersToCsv,
   mutateNote,
   NoteOutput,
@@ -39,7 +40,7 @@ import {
   updateNoteWithMentions,
 } from '@ocmgr/engine';
 import { z } from 'zod';
-import { ToolAccessError } from '../context.js';
+import { ToolAccessError, type ToolContext } from '../context.js';
 import {
   AddIdentityFragmentInput,
   AddIdentityFragmentOutput,
@@ -174,6 +175,30 @@ export const search_members = defineTool({
   handler: (ctx, input) => ctx.run((tx) => listMembers(tx, memberListOptions(input))),
 });
 
+/** Names the workspace users who added a member's tags. `taggers` is in the order of `tagAssignments`. */
+async function withTaggerNames(
+  ctx: ToolContext,
+  member: MemberView,
+  taggers: readonly (string | null)[],
+): Promise<MemberView> {
+  const ids = [...new Set(taggers.filter((id) => id !== null))];
+  if (ids.length === 0) return member;
+  // Names come from the sign-in database. The member is already read, and an
+  // address reveal already audited, so a failure there costs the names only.
+  const names = await ctx.auditActorNames?.(ids).catch(() => undefined);
+  if (!names?.size) return member;
+  return {
+    ...member,
+    tagAssignments: member.tagAssignments.map((assignment, index) => {
+      const name = names.get(taggers[index] ?? '')?.trim();
+      // Somebody who signed up with their address as their name stays unnamed.
+      return name && assignment.addedBy && !name.includes('@')
+        ? { ...assignment, addedBy: { ...assignment.addedBy, name } }
+        : assignment;
+    }),
+  };
+}
+
 export const get_member = defineTool({
   name: 'get_member',
   privacy: TOOL_PRIVACY.get_member,
@@ -186,31 +211,20 @@ export const get_member = defineTool({
   write: false,
   cli: 'ocmgr members show',
   route: 'GET /v1/members/{id}',
-  handler: async (ctx, input) => {
+  handler: (ctx, input) => {
     if (input.fields?.includes('emails') && !ctx.writeEnabled)
       throw new ToolAccessError('FORBIDDEN', 'fields=emails needs the write scope');
-    const { member, taggers } = await ctx.run(async (tx) => {
-      const read = await getMemberWithTaggers(tx, input.id, {
-        ...(input.fields !== undefined ? { fields: input.fields } : {}),
-        links: linkSettingsOf(ctx),
-      });
-      if (input.fields?.includes('emails'))
-        await auditEmailReveal(tx, [read.member.memberId], ctx.actor, ctx.surface ?? 'mcp');
-      return read;
-    });
-    const ids = [...new Set(taggers.filter((id) => id !== null))];
-    const names = ids.length > 0 ? await ctx.auditActorNames?.(ids) : undefined;
-    if (!names?.size) return member;
-    return {
-      ...member,
-      tagAssignments: member.tagAssignments.map((assignment, index) => {
-        const name = names.get(taggers[index] ?? '')?.trim();
-        // Somebody who signed up with their address as their name stays unnamed.
-        return name && assignment.addedBy && !name.includes('@')
-          ? { ...assignment, addedBy: { ...assignment.addedBy, name } }
-          : assignment;
-      }),
-    };
+    return ctx
+      .run(async (tx) => {
+        const read = await getMemberWithTaggers(tx, input.id, {
+          ...(input.fields !== undefined ? { fields: input.fields } : {}),
+          links: linkSettingsOf(ctx),
+        });
+        if (input.fields?.includes('emails'))
+          await auditEmailReveal(tx, [read.member.memberId], ctx.actor, ctx.surface ?? 'mcp');
+        return read;
+      })
+      .then(({ member, taggers }) => withTaggerNames(ctx, member, taggers));
   },
 });
 

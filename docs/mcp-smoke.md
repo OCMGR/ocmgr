@@ -173,7 +173,7 @@ $INSPECT --method tools/call --tool-name push_source_data --tool-arg id=<connect
 # Reads
 $INSPECT --method tools/call --tool-name get_setup_status
 $INSPECT --method tools/call --tool-name search_members --tool-arg query=alice
-# Also check tagAssignments: same order as tags, assignment dates, actor types and workspace users' names, no actor ids or addresses.
+# Also check tagAssignments: same order as tags, assignment dates and actor types, no actor ids or addresses. Workspace users' names appear on the hosted endpoint only.
 $INSPECT --method tools/call --tool-name get_member --tool-arg id=<memberId>
 $INSPECT --method tools/call --tool-name get_member --tool-arg id=<memberId> --tool-arg fields='["emails_masked"]'
 $INSPECT --method tools/call --tool-name get_member --tool-arg id=<memberId> --tool-arg fields='["emails"]'

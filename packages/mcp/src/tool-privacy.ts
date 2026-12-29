@@ -516,6 +516,8 @@ export const TOOL_PRIVACY = {
       'firstCameVia.reported.source',
       'firstCameVia.reported.campaign',
     ],
+    // A teammate can be a member too, and a name here would undo their pseudonym.
+    withhold: ['tagAssignments[].addedBy.name'],
   },
   list_member_review: {
     members: [

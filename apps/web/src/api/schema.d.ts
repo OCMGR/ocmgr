@@ -19320,7 +19320,6 @@ export interface operations {
               /** @description Source-reported status on explicit membership. */
               status?: string;
             }[];
-            /** @description Current tag assignments in the same order as tags, with assignment time, actor type and, for a workspace user, their display name. Actor ids and addresses are never returned as names. */
             tagAssignments: {
               name: string;
               /** Format: date-time */
@@ -19328,7 +19327,6 @@ export interface operations {
               addedBy?: {
                 /** @enum {string} */
                 type: 'user' | 'api_key' | 'system' | 'operator';
-                /** @description Display name of the workspace user who added the tag, never an address or an id. Omitted at a terminal, for somebody who has left, and for viewers unless it is their own. */
                 name?: string;
               };
             }[];
