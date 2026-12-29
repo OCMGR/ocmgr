@@ -220,7 +220,7 @@ is the bucket. Then `$COMPOSE up -d` and `ocmgr doctor --json` turns
 `backup_target` from skipped to ok.
 
 Signing is optional and separate. Without it `backup_target` is still `ok` and
-says `new backups are not signed`: a restore cannot tell whether somebody with
+says the backups `are not signed`: a restore cannot tell whether somebody with
 access to the bucket replaced a dump. `deploy/.env.example` has the command that
 prints `OCMGR_BACKUP_SIGNING_KEY` and `OCMGR_BACKUP_VERIFY_KEYS`; the user keeps
 a copy of the second with the age private half.
@@ -271,6 +271,8 @@ With `OCMGR_BACKUP_VERIFY_KEYS` set, a dump from the bucket is refused unless on
 of those keys signed it, and the JSON says `authenticated: true`. "This backup is
 not signed" on a dump from before signing was turned on is expected: clear the
 variable for that one command. On a dump taken since, stop and tell the user.
+A local file is never checked, so restore from the `s3://` URL. Read the date the
+command prints too: an older signed dump is accepted.
 
 For hourly-decision evidence, use the nightly and a later hourly archive:
 

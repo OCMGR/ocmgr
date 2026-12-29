@@ -192,8 +192,28 @@ jsassert "$WORK/restore-test.json" '
   assert.equal(tags?.inserted, 1, "the post-nightly tag was not restored");
   assert.ok(r.checks.some((c) => c.name === "vault" && c.status === "ok" && c.ok === true), "the restored vault was not verified");
   assert.equal(r.authenticated, true, "the signature was not checked");
+  assert.equal(r.decisions?.authenticated, true, "the hourly signature was not checked");
   assert.equal(r.ok, true);
 '
 VERIFY_OUTCOME=success
+
+section "refuse both archives when another key signed them"
+# The success above would look the same if nothing were checked.
+OCMGR_BACKUP_VERIFY_KEYS=$(node -e '
+  const { publicKey } = require("node:crypto").generateKeyPairSync("ed25519");
+  process.stdout.write(publicKey.export({format: "der", type: "spki"}).toString("base64"));
+')
+refused() { # <name> <ocmgr arguments...>
+  local name=$1
+  shift
+  if s3 -e DATABASE_URL -e OCMGR_BACKUP_PRIVKEY -e OCMGR_BACKUP_VERIFY_KEYS -e OCMGR_MASTER_KEYS \
+    "$TAG" "$@" --json > "$WORK/refused.json" 2> "$WORK/refused.err"; then
+    fail "the $name archive was accepted from an untrusted signer"
+  fi
+  grep -q 'not signed by a trusted key' "$WORK/refused.err" ||
+    fail "the $name archive was refused for another reason: $(tail -c 500 "$WORK/refused.err")"
+}
+refused nightly restore-test --dry-run
+refused hourly restore "$DECISIONS_ARCHIVE" --decisions --dry-run --into "$DATABASE_URL"
 log ""
 log "restore: ok"

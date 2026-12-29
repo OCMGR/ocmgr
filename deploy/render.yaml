@@ -162,6 +162,10 @@ services:
         fromDatabase:
           name: ocmgr
           property: connectionString
+      # Sign each backup, so a restore can tell if one was replaced in the
+      # bucket. Set it here and not in the shared group: only this worker takes
+      # backups. deploy/.env.example has the command that makes the pair.
+      # Optional: OCMGR_BACKUP_SIGNING_KEY
 
   # ADR 0028: third-party pieces never consume work in the core worker.
   # Keep the shared group's routing and backup credentials off this worker.
@@ -437,10 +441,8 @@ envVarGroups:
       # a long-lived R2 or S3 key.
       # Optional: AWS_SESSION_TOKEN
 
-      # Sign each backup, so a restore can tell if one was replaced in the
-      # bucket. The private half goes on the worker; the public halves, comma-
-      # separated, go wherever you restore. deploy/.env.example has the command.
-      # Optional: OCMGR_BACKUP_SIGNING_KEY
+      # The public halves a restore trusts, comma-separated, where you restore.
+      # The private half that signs each backup goes on ocmgr-worker alone.
       # Optional: OCMGR_BACKUP_VERIFY_KEYS
 
       # The PRIVATE half, and the one value here worth hesitating over: an

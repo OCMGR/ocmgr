@@ -6,7 +6,7 @@ import {
   signBackupManifest,
   type UnsignedBackupManifest,
 } from '../src/commands/backup-manifest.js';
-import { resolveDump, runRestoreTest } from '../src/commands/restore.js';
+import { resolveDump, runRestoreTest, signatureNote, takenNote } from '../src/commands/restore.js';
 import { CliError } from '../src/errors.js';
 import { backupSigningKey, backupVerifyKey, legacyManifest } from './backup-tools.js';
 
@@ -77,6 +77,7 @@ function signedRemoteManifest(
     snapshot: false,
     remote: {
       url: `https://storage.example.invalid/${key}`,
+      bucket: 'test',
       key,
       verified: true,
       etag: null,
@@ -222,4 +223,23 @@ it('rejects a self-consistent unsigned remote pair before opening the database',
   ).rejects.toThrow('This backup is not signed');
   expect(mocks.connect).not.toHaveBeenCalled();
   expectDownloadedFileRemoved();
+});
+
+it('says when a signature was not checked, for a local file as well', () => {
+  const keys = { OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey };
+  const remote = 's3://test/nightly.dump.age';
+  expect(signatureNote({ origin: remote, authenticated: true }, keys)).toBeNull();
+  expect(signatureNote({ origin: remote, authenticated: false }, {})).toContain('is not set');
+  expect(signatureNote({ origin: '/tmp/a.dump.age', authenticated: false }, keys)).toContain(
+    'applies only to a backup read from the bucket',
+  );
+  // Without trusted keys nobody expects a local file to be checked.
+  expect(signatureNote({ origin: '/tmp/a.dump.age', authenticated: false }, {})).toBeNull();
+});
+
+it('prints when the backup was taken', () => {
+  const now = Date.parse('2026-12-03T03:00:00Z');
+  expect(takenNote({ startedAt: '2026-12-03T01:00:00Z' }, now)).toContain('(2 hour(s) ago)');
+  expect(takenNote({ startedAt: '2026-11-23T03:00:00Z' }, now)).toContain('(10 days ago)');
+  expect(takenNote(null, now)).toBeNull();
 });

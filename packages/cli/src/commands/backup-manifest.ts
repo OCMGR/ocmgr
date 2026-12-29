@@ -46,6 +46,8 @@ export const BackupManifestSchema = z
     remote: z
       .object({
         url: z.string(),
+        /** Signed manifests name their bucket, so two instances with one key cannot swap dumps. */
+        bucket: z.string().min(1).optional(),
         key: z.string(),
         verified: z.boolean(),
         etag: z.string().nullable(),
@@ -63,6 +65,8 @@ export const BackupManifestSchema = z
       }
       if (manifest.remote === null) {
         context.addIssue({ code: 'custom', message: 'version 3 requires an object key' });
+      } else if (manifest.remote.bucket === undefined) {
+        context.addIssue({ code: 'custom', message: 'version 3 requires a bucket' });
       }
       if (manifest.signature === undefined) {
         context.addIssue({ code: 'custom', message: 'version 3 requires a signature' });
@@ -243,7 +247,7 @@ export function backupVerificationKeysProblem(
 }
 
 /**
- * Authenticate a manifest from a bucket and bind it to the object it was chosen for.
+ * Authenticate a manifest from a bucket and bind it to the bucket and object it was chosen for.
  *
  * Only with OCMGR_BACKUP_VERIFY_KEYS set, and then there is no fallback: whoever
  * can replace the dump can also strip the signature, so an unsigned manifest is
@@ -251,7 +255,7 @@ export function backupVerificationKeysProblem(
  */
 export function verifyRemoteBackupManifest(
   manifest: BackupManifest | null,
-  objectKey: string,
+  object: { bucket: string; key: string },
   encodedPublicKeys: string | undefined,
 ): boolean {
   if (!isSet(encodedPublicKeys)) return false;
@@ -281,11 +285,11 @@ export function verifyRemoteBackupManifest(
       'Do not restore this object. Select an intact backup produced by a trusted signing key.',
     );
   }
-  if (manifest.remote?.key !== objectKey) {
+  if (manifest.remote?.bucket !== object.bucket || manifest.remote.key !== object.key) {
     throw new CliError(
       'CONFIG',
-      'The signed backup manifest names a different object key.',
-      'Restore the exact object named by the manifest; signed manifests cannot be moved between archive keys.',
+      'The signed backup manifest names a different bucket or object key.',
+      'A signed backup is accepted only from the bucket and key it was uploaded to. Restore the original object.',
     );
   }
   return true;

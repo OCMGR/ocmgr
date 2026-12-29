@@ -385,6 +385,7 @@ describe.skipIf(!dockerAvailable() || databaseUrl() === null || !tools.all)(
       const result = await runRestoreTest(url, { privkey: identity }, trusting);
       expect(result.dump).toBe(`s3://${minio.target.bucket}/${backup.manifest.remote?.key}`);
       expect(result).toMatchObject({ ok: true, authenticated: true });
+      expect(backup.manifest.remote?.bucket).toBe(minio.target.bucket);
     }, 300_000);
 
     it('says so when the key is not the one the dump was encrypted to', async () => {

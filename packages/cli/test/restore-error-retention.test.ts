@@ -56,6 +56,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore history diagnosti
         format: 'postgresql-custom' as const,
         remote: {
           url: `s3://fixture/${backup.manifest.file}`,
+          bucket: 'fixture',
           key: backup.manifest.file,
           verified: true,
           etag: null,

@@ -995,6 +995,7 @@ async function finishBackup(input: {
         version: 3,
         format: 'postgresql-custom',
         ...fields,
+        remote: fields.remote === null ? null : { ...fields.remote, bucket: target.bucket },
       },
       input.signingKey,
     );

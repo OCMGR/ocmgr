@@ -23,7 +23,10 @@ function signingKeys(): { privateKey: string; publicKey: string } {
   };
 }
 
+const bucket = 'backups';
 const objectKey = 'nightly/ocmgr-20261201T030000.000001Z-0123456789abcdef0123456789abcdef.dump.age';
+
+const object = { bucket, key: objectKey };
 
 function unsignedManifest(): UnsignedBackupManifest {
   return {
@@ -44,6 +47,7 @@ function unsignedManifest(): UnsignedBackupManifest {
     snapshot: true,
     remote: {
       url: `https://storage.example.invalid/backups/${objectKey}`,
+      bucket,
       key: objectKey,
       verified: true,
       etag: null,
@@ -60,7 +64,7 @@ it('accepts a signed manifest from any explicitly trusted rotation key', () => {
   );
 
   expect(
-    verifyRemoteBackupManifest(parsed, objectKey, `${historical.publicKey}, ${producer.publicKey}`),
+    verifyRemoteBackupManifest(parsed, object, `${historical.publicKey}, ${producer.publicKey}`),
   ).toBe(true);
 });
 
@@ -79,6 +83,16 @@ it.each([
     'creation time',
     (manifest: BackupManifest) => ({ ...manifest, startedAt: '2026-12-02T03:00:00.000001Z' }),
   ],
+  ['rows', (manifest: BackupManifest) => ({ ...manifest, rows: { ...manifest.rows, members: 2 } })],
+  ['migrations', (manifest: BackupManifest) => ({ ...manifest, migrations: 399 })],
+  ['snapshot', (manifest: BackupManifest) => ({ ...manifest, snapshot: false })],
+  [
+    'bucket',
+    (manifest: BackupManifest) => ({
+      ...manifest,
+      remote: manifest.remote === null ? null : { ...manifest.remote, bucket: 'other-backups' },
+    }),
+  ],
   [
     'recipient',
     (manifest: BackupManifest) => ({ ...manifest, recipient: `age1pq1${'p'.repeat(60)}` }),
@@ -96,7 +110,7 @@ it.each([
 ] as const)('rejects a signed manifest with a modified %s', (_field, modify) => {
   const producer = signingKeys();
   const signed = signBackupManifest(unsignedManifest(), producer.privateKey);
-  expect(() => verifyRemoteBackupManifest(modify(signed), objectKey, producer.publicKey)).toThrow(
+  expect(() => verifyRemoteBackupManifest(modify(signed), object, producer.publicKey)).toThrow(
     'signature is invalid',
   );
 });
@@ -105,8 +119,24 @@ it('rejects a valid signed archive moved to a different object key', () => {
   const producer = signingKeys();
   const signed = signBackupManifest(unsignedManifest(), producer.privateKey);
   expect(() =>
-    verifyRemoteBackupManifest(signed, `replaced/${objectKey}`, producer.publicKey),
-  ).toThrow('names a different object key');
+    verifyRemoteBackupManifest(
+      signed,
+      { bucket, key: `replaced/${objectKey}` },
+      producer.publicKey,
+    ),
+  ).toThrow('names a different bucket or object key');
+});
+
+it('rejects a valid signed archive copied from another instance’s bucket', () => {
+  const shared = signingKeys();
+  const signed = signBackupManifest(unsignedManifest(), shared.privateKey);
+  expect(() =>
+    verifyRemoteBackupManifest(
+      signed,
+      { bucket: 'other-backups', key: objectKey },
+      shared.publicKey,
+    ),
+  ).toThrow('names a different bucket or object key');
 });
 
 it('rejects unsigned and untrusted remote manifests', () => {
@@ -118,21 +148,19 @@ it('rejects unsigned and untrusted remote manifests', () => {
   delete unsigned.format;
   delete unsigned.signature;
 
-  expect(() => verifyRemoteBackupManifest(unsigned, objectKey, producer.publicKey)).toThrow(
+  expect(() => verifyRemoteBackupManifest(unsigned, object, producer.publicKey)).toThrow(
     'This backup is not signed',
   );
-  expect(() => verifyRemoteBackupManifest(null, objectKey, producer.publicKey)).toThrow(
-    'no manifest',
-  );
-  expect(() => verifyRemoteBackupManifest(signed, objectKey, stranger.publicKey)).toThrow(
+  expect(() => verifyRemoteBackupManifest(null, object, producer.publicKey)).toThrow('no manifest');
+  expect(() => verifyRemoteBackupManifest(signed, object, stranger.publicKey)).toThrow(
     'not signed by a trusted key',
   );
 });
 
 it.each([undefined, '', ' '])('checks nothing, and says so, with no trusted key (%j)', (keys) => {
   const signed = signBackupManifest(unsignedManifest(), signingKeys().privateKey);
-  expect(verifyRemoteBackupManifest(signed, objectKey, keys)).toBe(false);
-  expect(verifyRemoteBackupManifest(null, objectKey, keys)).toBe(false);
+  expect(verifyRemoteBackupManifest(signed, object, keys)).toBe(false);
+  expect(verifyRemoteBackupManifest(null, object, keys)).toBe(false);
 });
 
 it('refuses keys that are set and unusable, and leaves unset ones alone', () => {

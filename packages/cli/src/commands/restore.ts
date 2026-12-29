@@ -65,7 +65,11 @@ import { readIdentity } from './backup-identity.js';
 
 export { readIdentity } from './backup-identity.js';
 
-import { parseBackupManifest, verifyRemoteBackupManifest } from './backup-manifest.js';
+import {
+  backupVerificationConfigured,
+  parseBackupManifest,
+  verifyRemoteBackupManifest,
+} from './backup-manifest.js';
 import { backupNameMatcher, isLegacyDump, newestLocalDump } from './backup-name.js';
 import { checkOutpostOwnership, restoreOutpostOwners } from './backup-outpost.js';
 import { recordBackupRun } from './backup-runs.js';
@@ -243,7 +247,11 @@ async function fetchFromBucket(
     // Whoever can write the archive can write its manifest too, so the two
     // agreeing proves nothing. Authenticate the manifest before age or
     // pg_restore reads the archive: a dump is SQL that runs as the restoring role.
-    const authenticated = verifyRemoteBackupManifest(manifest, key, env.OCMGR_BACKUP_VERIFY_KEYS);
+    const authenticated = verifyRemoteBackupManifest(
+      manifest,
+      { bucket: target.bucket, key },
+      env.OCMGR_BACKUP_VERIFY_KEYS,
+    );
     await verifyArchive(path, manifest, requireManifest);
     return {
       path,
@@ -628,9 +636,35 @@ async function canaryRead(pool: pg.Pool, role: string | null): Promise<VerifyChe
   }
 }
 
-/** Say when a bucket's word was all there was for what is in a dump. */
-const UNAUTHENTICATED =
-  'The signature on this backup was not checked, because OCMGR_BACKUP_VERIFY_KEYS is not set. Anybody who can write to the bucket could have replaced it.';
+/**
+ * Say when nothing vouched for what is in a dump. A local file is never checked,
+ * so with verify keys set that has to be said too: the operator who set them
+ * expects a refusal, and copying the dump down first would skip it in silence.
+ */
+export function signatureNote(
+  dump: { origin: string; authenticated: boolean },
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (dump.authenticated) return null;
+  if (dump.origin.startsWith('s3://'))
+    return `The signature on ${dump.origin} was not checked, because OCMGR_BACKUP_VERIFY_KEYS is not set. Anybody who can write to the bucket could have replaced it.`;
+  if (backupVerificationConfigured(env.OCMGR_BACKUP_VERIFY_KEYS))
+    return `The signature on ${dump.origin} was not checked: OCMGR_BACKUP_VERIFY_KEYS applies only to a backup read from the bucket. Restore from its s3:// URL to have it checked.`;
+  return null;
+}
+
+/**
+ * When the dump was taken. An older signed backup is still a genuine one, so if
+ * somebody deletes the newer ones, its date is the only thing that shows it.
+ */
+export function takenNote(
+  manifest: Pick<BackupManifest, 'startedAt'> | null,
+  now = Date.now(),
+): string | null {
+  if (manifest === null) return null;
+  const hours = Math.max(0, Math.round((now - Date.parse(manifest.startedAt)) / 3_600_000));
+  return `This backup was taken at ${manifest.startedAt} (${hours < 48 ? `${hours} hour(s)` : `${Math.floor(hours / 24)} days`} ago).`;
+}
 
 export interface RestoreTestResult extends VerifyReport {
   /** The database that was made and dropped. */
@@ -640,8 +674,11 @@ export interface RestoreTestResult extends VerifyReport {
   /** The dump came from a bucket and its manifest's signature was checked. */
   authenticated: boolean;
   warnings: string[];
-  /** Hourly overlay proof when an archive was supplied. */
-  decisions?: import('./restore-decisions.js').DecisionOverlayResult;
+  /** Hourly overlay proof when an archive was supplied, with that archive's own signature check. */
+  decisions?: import('./restore-decisions.js').DecisionOverlayResult & {
+    dump: string;
+    authenticated: boolean;
+  };
   /** Seconds from `create database` to `drop database`. */
   seconds: number;
 }
@@ -794,13 +831,17 @@ async function testResolvedDump(
     await restoreAnalyticsOwners(scratchUrl);
     await restoreOutpostOwners(scratchUrl, source.manifest, options.outpostRole);
     const report = await verifyRestore(scratchUrl, source.manifest, env, options.outpostRole);
-    let decisions: import('./restore-decisions.js').DecisionOverlayResult | undefined;
+    let decisions: RestoreTestResult['decisions'];
     if (options.decisions !== undefined && report.ok) {
       const archive = await resolveDump(options.decisions, env);
       try {
         const { overlayDecisions } = await import('./restore-decisions.js');
         const key = archive.encrypted ? await readIdentity(options.privkey, env) : null;
-        decisions = await overlayDecisions(scratchUrl, archive, key);
+        decisions = {
+          ...(await overlayDecisions(scratchUrl, archive, key)),
+          dump: archive.origin,
+          authenticated: archive.authenticated,
+        };
         // Reapplying the archive must be idempotent after the member rebuild.
         const again = await overlayDecisions(scratchUrl, archive, key);
         const ok = again.tables.every((t) => t.inserted === 0 && t.updated === 0);
@@ -1012,7 +1053,8 @@ export function registerRestore(program: Command): void {
           await requireTool('pg_restore');
           const source = await resolveDump(dump);
           if (opts.decisions !== true) await refuseDecisionsArchive(source);
-          if (source.origin.startsWith('s3://') && !source.authenticated) out.note(UNAUTHENTICATED);
+          for (const note of [takenNote(source.manifest), signatureNote(source)])
+            if (note !== null) out.note(note);
           try {
             const identity = source.encrypted ? await readIdentity(opts.privkey) : null;
             if (identity !== null) await requireTool('age', '--version');
@@ -1042,7 +1084,12 @@ export function registerRestore(program: Command): void {
                   ? `Dry run: nothing was written to ${describe(opts.into)}.`
                   : `Applied ${source.origin} to ${describe(opts.into)}. Next, against it, once per workspace (profiles, organisations and segments are derived from the members the restored links make): ${result.next.join('; ')}`,
               );
-              out.result({ dump: source.origin, into: describe(opts.into), ...result });
+              out.result({
+                dump: source.origin,
+                into: describe(opts.into),
+                authenticated: source.authenticated,
+                ...result,
+              });
               return;
             }
             await requireRestoreRoles(opts.into, source, identity);
@@ -1167,7 +1214,17 @@ export function registerRestore(program: Command): void {
             out.note(`${check.ok ? 'ok    ' : 'FAILED'} ${check.name}: ${check.detail}`);
             if (!check.ok && check.hint !== undefined) out.note(`       ${check.hint}`);
           }
-          if (result.dump.startsWith('s3://') && !result.authenticated) out.note(UNAUTHENTICATED);
+          for (const note of [
+            takenNote(result.manifest),
+            signatureNote({ origin: result.dump, authenticated: result.authenticated }),
+            result.decisions === undefined
+              ? null
+              : signatureNote({
+                  origin: result.decisions.dump,
+                  authenticated: result.decisions.authenticated,
+                }),
+          ])
+            if (note !== null) out.note(note);
           out.note(
             result.ok
               ? `${result.dump} restores, and the restored database is the one the manifest describes (${result.seconds}s).`

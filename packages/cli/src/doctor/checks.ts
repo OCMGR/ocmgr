@@ -1448,8 +1448,8 @@ export async function backupTargetCheck(
       target === null
         ? ''
         : backupSigningConfigured(env.OCMGR_BACKUP_SIGNING_KEY)
-          ? ', new backups are signed'
-          : ', new backups are not signed (set OCMGR_BACKUP_SIGNING_KEY so a restore can tell if one was replaced)'
+          ? ', backups taken by this process are signed'
+          : ', backups taken by this process are not signed (set OCMGR_BACKUP_SIGNING_KEY so a restore can tell if one was replaced)'
     }`,
     'backups',
   );
@@ -1662,7 +1662,7 @@ export async function restoreReadyCheck(
     'restore_ready',
     `pg_restore present${createdb === true ? ', the role may create the scratch database' : ''}, and an age identity is configured${
       backupVerificationConfigured(env.OCMGR_BACKUP_VERIFY_KEYS)
-        ? '; only signed backups are accepted'
+        ? '; from the bucket, only signed backups are accepted'
         : '; backup signatures are not checked (OCMGR_BACKUP_VERIFY_KEYS is not set)'
     }`,
     'restore-ready',
