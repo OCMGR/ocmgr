@@ -224,6 +224,10 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
         [guest, 'event_attended', 'signups-only', 2],
         [host, 'session_attended', 'signups-only', 2.5],
         [guest, 'form_submitted', 'signups-only', 2.6],
+        // Circle uses a separate registration and confirmed attendance on the same event.
+        [guest, 'event_rsvp', 'circle-event', 2.7],
+        [guest, 'circle.event_attended', 'circle-event', 2.8],
+        [guest, 'tightknit.event_registered', 'tightknit-event', 2.9],
         // A signup before the first post does not open its thread or answer it.
         [guest, 'event_registered', 'discussed', 3],
         [host, 'issue', 'discussed', 4],
@@ -235,6 +239,7 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
         // Only the signup names this event.
         [guest, 'event_registered', 'event', 10],
         [host, 'comment', 'event', 11],
+        [guest, 'circle.event_attended', 'event', 12],
       ] as const)
         await tx.insert(schema.activityEvents).values({
           connectionId: connection,
@@ -257,7 +262,17 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
         { threadRef: 'event', title: 'event_registered title', replies: 0 },
         { threadRef: 'waiting', title: 'issue title', replies: 0, needsReply: true },
       ]);
-      expect((await listBusyThreads(tx, { initiatedByMember: false })).threads).toHaveLength(3);
+      const all = await listBusyThreads(tx, { initiatedByMember: false });
+      expect(all.threads).toHaveLength(3);
+      expect(all.threads.find((thread) => thread.threadRef === 'event')).toMatchObject({
+        replies: 0,
+        participants: 1,
+      });
+      expect((await listBusyThreads(tx, { type: 'event_rsvp' })).threads).toHaveLength(0);
+      expect(
+        (await listBusyThreads(tx, { type: 'circle.event_attended', initiatedByMember: false }))
+          .threads,
+      ).toHaveLength(0);
       expect((await listActivity(tx, { needsReply: true })).events).toMatchObject([
         { type: 'issue', ref: 'waiting' },
       ]);
