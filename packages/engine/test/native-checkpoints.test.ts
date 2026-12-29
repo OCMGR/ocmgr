@@ -1122,6 +1122,7 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
     expect((await read()).posts).toEqual(['a']);
     const next = queued.shift();
     if (!next) throw new Error('Missing continuation');
+    expect(next).toMatchObject({ continuation: true, cursor: { page: 2 } });
     await run(next);
     expect((await read()).source?.restartRequired).toContain('Restart the import');
     await run({ ...start, cursor: null });

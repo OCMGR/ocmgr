@@ -136,10 +136,9 @@ describe.skipIf(databaseUrl() === null)('when an outcome can be called missed', 
       await contribute(delayed, 1);
       await run(tx, k, 'poll', { pages: 2 }, true);
       expect(await evaluateOutcomes(tx)).toBe(0);
-      // Bring the scheduled recheck forward without changing the original deadlines.
-      await tx.execute(
-        sql`update outcome_cases set next_check=now() where next_check is not null and plan_id=${plan.id}`,
-      );
+      // Only accelerate cases scheduled for the one-day recheck.
+      await tx.execute(sql`update outcome_cases set next_check=now()
+        where plan_id=${plan.id} and next_check=deadline+interval '1 day'`);
       expect(await evaluateOutcomes(tx)).toBe(2);
       expect(await states()).toEqual(['met', 'met', 'missed']);
     }));

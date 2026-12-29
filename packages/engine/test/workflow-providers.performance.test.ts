@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import {
   checkProvider,
   createRoutine,
@@ -304,7 +305,6 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
   const claim = { action: 'claim', workflow_id: '71', execution_id: '501' };
 
   it('retries a lost response at the edited endpoint with a single claimable delivery', async () => {
-    const { createServer } = await import('node:http');
     const { run, id, subscription, call } = await setup('n8n');
     const receipt = () => run((tx) => routineAttempt(tx, id));
     const { eventId } = await receipt();
@@ -333,9 +333,8 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
       const send: typeof fetch = async (url, init) => {
         targets.push(String(url));
         return fetch(`http://127.0.0.1:${addr.port}`, {
-          method: init?.method,
-          body: init?.body,
-          signal: init?.signal,
+          ...init,
+          headers: { 'Content-Type': 'application/json' },
           redirect: 'error',
         });
       };
@@ -343,7 +342,9 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
       const pending = await receipt();
       expect(pending).toMatchObject({ deliveryStatus: 'pending', attemptNumber: 1, eventId });
       if (!pending.nextAttemptAt) throw Error('No retry scheduled');
-      const now = new Date(Date.parse(pending.nextAttemptAt) + 1000);
+      const now = new Date(pending.nextAttemptAt);
+      await deliverRoutine(run, id, { fetch: send, now: new Date(+now - 1) });
+      expect(attempts).toHaveLength(1);
       await deliverRoutine(run, id, { fetch: send, now });
       await deliverRoutine(run, id, { fetch: send, now });
       expect(await receipt()).toMatchObject({

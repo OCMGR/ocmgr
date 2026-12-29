@@ -349,7 +349,9 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
           message: expect.stringContaining('read, search and export'),
         },
       });
-      const { tags } = await h.json<{ tags: { name: string }[] }>(`/v1/tags?query=${prefix}`);
+      const list = await h.request(`/v1/tags?query=${prefix}`);
+      expect(list.status).toBe(200);
+      const { tags } = (await list.json()) as { tags: { name: string }[] };
       expect(tags.map((tag) => tag.name)).toEqual([kept]);
     });
 
