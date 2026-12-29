@@ -244,8 +244,7 @@ export function createBettermodeConnector(
         for (const item of posts.nodes) post(ctx, item);
         return {
           ok: true,
-          message:
-            'Bettermode network and read queries verified; tenant coverage acceptance remains pending.',
+          message: 'Bettermode network and read queries verified. Full coverage was not checked.',
           details: { networkId: network.id, coverageVerified: false, warnings: [warning] },
         };
       } catch (error) {

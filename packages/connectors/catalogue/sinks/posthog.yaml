@@ -27,9 +27,9 @@ sink:
       - {name: projectId, label: Project ID, kind: string, required: true}
     humanSteps:
       - human_url: https://app.posthog.com
-        what_to_say: "Choose the project region and store these keys in the vault. Read one person from the project with the personal key. No capture or person creation; the project capture key is not verified."
+        what_to_say: "Choose the project region and store these keys in the vault."
     verify:
-      description: "Read one person from the project with the personal key. No capture or person creation; the project capture key is not verified."
+      description: Checks the personal API key. The project API key is not checked.
   key_property_check:
     action: posthog
     transport: http

@@ -14,6 +14,8 @@ import { analyticsVerificationFailure } from './analytics-verification.js';
 function connector<T extends Record<string, unknown>>(
   id: string,
   configSchema: z.ZodType<T>,
+  /** Names the key that was checked and the one that was not: a tick must not cover both. */
+  accepted: string,
 ): Connector<T, null> {
   const adapter = analyticsAdapter(id);
   const setup = sinkMappingById(id).sink.setup;
@@ -34,8 +36,7 @@ function connector<T extends Record<string, unknown>>(
         ok: result.status === 'ok',
         message:
           result.status === 'ok'
-            ? (analyticsNotice(result) ??
-              `${id} read-only access check passed. ${setup.verify.description}`)
+            ? (analyticsNotice(result) ?? accepted)
             : analyticsVerificationFailure(adapter.connectionKind, result),
         details: {},
       };
@@ -48,6 +49,18 @@ function connector<T extends Record<string, unknown>>(
     },
   };
 }
-export const segmentConnector = connector('segment', SegmentConnectionConfig);
-export const mixpanelConnector = connector('mixpanel', MixpanelConnectionConfig);
-export const posthogAnalyticsConnector = connector('posthog', PostHogConnectionConfig);
+export const segmentConnector = connector(
+  'segment',
+  SegmentConnectionConfig,
+  'Public API token accepted. The write key was not checked.',
+);
+export const mixpanelConnector = connector(
+  'mixpanel',
+  MixpanelConnectionConfig,
+  'GDPR token accepted. Event import was not checked.',
+);
+export const posthogAnalyticsConnector = connector(
+  'posthog',
+  PostHogConnectionConfig,
+  'Personal API key accepted. The project API key was not checked.',
+);

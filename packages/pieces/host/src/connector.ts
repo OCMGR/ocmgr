@@ -1173,8 +1173,7 @@ export function createPieceConnector(
         const { requests: _requests, ...stats } = first.page.stats;
         return {
           ok: true,
-          message:
-            'Access to form discovery verified. Response access is checked during import; live subscriptions reconcile separately.',
+          message: 'Form discovery verified. Response access is checked during import.',
           details: { formMode: 'all', ...stats, ...typeformCoverage(ctx) },
         };
       }
@@ -1193,18 +1192,14 @@ export function createPieceConnector(
           ok: true,
           message:
             (salesforceLimitsForbidden
-              ? 'Salesforce accepted these credentials but refused the /limits probe (403), which needs View Setup and Configuration; that is expected for a least-privilege user. Object access has not been tested, so run sink verify to test it. '
+              ? 'Salesforce accepted the credentials. The limits check needs View Setup and Configuration, which is optional. To check object access, run sink verify. '
               : mapping.piece.name === '@activepieces/piece-salesforce'
                 ? 'Salesforce API access verified. '
                 : mapping.id === 'snowflake'
-                  ? 'Snowflake SQL API credentials and context accepted. '
+                  ? 'Snowflake accepted the token and SQL context. '
                   : mapping.id === 's3'
-                    ? 'AWS accepted the credentials. Send a test delivery to check write access to the S3 prefix. '
-                    : 'Pinned piece and credentials accepted. ') +
-            'This is a sink-only connection: nothing ' +
-            'ingests from this source, so it has no backfill and no trigger. Write through it ' +
-            'with `ocmgr sink create --mapping ' +
-            `${mapping.id} --connection <this connection>\`.`,
+                    ? 'AWS accepted the credentials. Send a test delivery to check write access. '
+                    : 'Credentials accepted. ') + 'This is a sink-only connection.',
           details: {
             piece: mapping.piece.name,
             version: mapping.piece.version,
