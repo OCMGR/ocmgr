@@ -21,7 +21,12 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { Interleaver, SimulatedCrash, seededRandom } from '../../db/test/interleave.js';
+import {
+  type InterleaveOptions,
+  Interleaver,
+  SimulatedCrash,
+  seededRandom,
+} from '../../db/test/interleave.js';
 import { runBackfill } from '../src/backfill.js';
 import { backfillPageJob } from '../src/backfill-jobs.js';
 import { createConnection, prepareConnectionCreate } from '../src/connections.js';
@@ -90,6 +95,19 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
   beforeAll(async () => {
     t = await freshDatabase();
     i = new Interleaver(t.url, t.superuser);
+    // Every move of a saved position, in the order they were made.
+    await t.superuser.query(`
+      create table position_moves (n bigserial, connection_id uuid, was int, now int);
+      create function note_position() returns trigger language plpgsql security definer as $$
+      begin
+        insert into public.position_moves (connection_id, was, now) values
+          (new.id, (old.backfill_cursor->>'page')::int, (new.backfill_cursor->>'page')::int);
+        return new;
+      end $$;
+      create trigger note_position after update on connections for each row
+        when (old.backfill_cursor is distinct from new.backfill_cursor)
+        execute function note_position();
+    `);
   });
   afterAll(async () => {
     await i?.close();
@@ -191,7 +209,7 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
         },
       });
     log.push(`-- ${source.pages} pages; together: ${ops.map((op) => op.name).join(' | ')}`);
-    const crash =
+    const crash: Partial<InterleaveOptions> =
       random() < 0.3
         ? {
             crash: {
@@ -203,12 +221,15 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
         : {};
     const { results, trace } = await i.run(
       ops.map((op) => op.run),
-      { seed, ...crash },
+      { ...crash, seed },
     );
     let restarted = true;
     for (const [n, result] of results.entries()) {
       if (result.status === 'fulfilled') continue;
       log.push(`${ops[n]?.name}: ${String(result.reason)}`);
+      // Only the session that was cut may fail.
+      if (crash.crash?.op !== n)
+        problems.push({ rule: 'an import failed', detail: String(result.reason) });
       // The person sees a failed restart and runs it again; a stopped worker resumes.
       if (ops[n]?.name === 'restart at a terminal') restarted = false;
     }
@@ -237,6 +258,16 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
         rule: 'BF-3 a full import missed pages',
         stored: rows.map((r) => `${r.external_id}: ${r.name}, ${r.posts}`),
       });
+    // A position goes back to the start, or on by the one page just read.
+    const moves = await t.superuser.query<{ was: number | null; now: number | null }>(
+      'select was, now from position_moves where connection_id = $1 order by n',
+      [id],
+    );
+    const skips = moves.rows.filter(
+      ({ was, now }) => now !== 1 && (now ?? source.pages) !== (was ?? 0) + 1,
+    );
+    if (skips.length)
+      problems.push({ rule: 'BF-1 the saved position skipped pages', moves: moves.rows });
     return { seed, problems, log, trace };
   }
 
@@ -255,25 +286,24 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
           [id],
         )
       ).rows[0]?.cursor;
-    const held = (options: object) => {
-      const backfill = connector.backfill;
-      return runBackfill(
+    const runWith = (read: (page: number) => Promise<unknown>, options: object) =>
+      runBackfill(
         t.db,
         ws,
         id,
         {
           ...connector,
           backfill: async (ctx, cursor) => {
-            const page = await backfill(ctx, cursor);
-            await meanwhile(run);
+            const page = await connector.backfill(ctx, cursor);
+            await read((cursor as { page: number } | null)?.page ?? 0);
             return page;
           },
         },
         {},
-        { ...options, pages: 1 },
+        options,
       );
-    };
-    return { run, held, position };
+    const held = (options: object) => runWith(() => meanwhile(run), { ...options, pages: 1 });
+    return { run, runWith, held, position };
   }
 
   it('keeps the position of an import that restarted while a page was read', async () => {
@@ -289,6 +319,42 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
     await f.run({ pages: 3 });
     await f.held({ cursor: null });
     expect(await f.position()).toEqual({ page: 1 });
+  });
+
+  it('keeps a restart that began after an import from a named page', async () => {
+    const f = await overtaken((run) => run({ cursor: null, pages: 1 }));
+    await f.held({ cursor: { page: 4 } });
+    expect(await f.position()).toEqual({ page: 1 });
+  });
+
+  it('leaves a finished import finished when one page was read during it', async () => {
+    const f = await overtaken(async () => {});
+    const gate = () => {
+      let open!: () => void;
+      const opened = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      return { open, opened };
+    };
+    const [second, resumed, finished] = [gate(), gate(), gate()];
+    // One run saves every position of a full import, so its id never changes.
+    const full = f.runWith(async (page) => {
+      if (page !== 1) return;
+      second.open();
+      await resumed.opened;
+    }, {});
+    await second.opened;
+    const one = f.runWith(
+      async () => {
+        resumed.open();
+        await finished.opened;
+      },
+      { pages: 1 },
+    );
+    await full;
+    finished.open();
+    await one;
+    expect(await f.position()).toBeNull();
   });
 
   it('leaves everything the source has', async () => {

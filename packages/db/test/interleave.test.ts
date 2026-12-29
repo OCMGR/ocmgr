@@ -81,11 +81,26 @@ describe.skipIf(databaseUrl() === null)('seeded interleavings', () => {
     for (let seed = 1; seed <= 12 && refused.length === 0; seed++) {
       await reset();
       const { results } = await i.run([both(1, 2), both(2, 1)], { seed, switchRate: 0.9 });
-      const failed = results.filter((r) => r.status === 'rejected').length;
-      expect(await value()).toBe(2 - failed);
-      if (failed) refused.push(seed);
+      const failed = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
+      expect(await value()).toBe(2 - failed.length);
+      for (const reason of failed)
+        expect((reason.cause as { code?: string }).code ?? reason.code).toBe('40P01');
+      if (failed.length) refused.push(seed);
     }
     expect(refused).toHaveLength(1);
+  });
+
+  it('leaves no session behind when a run does not finish in time', async () => {
+    await reset();
+    const never = () =>
+      i.db.tenant(ws, async (tx) => {
+        await tx.execute(sql`update counters set n = n + 1 where id = 1`);
+        for (;;) await tx.execute(sql`select 1`);
+      });
+    await expect(i.run([never], { seed: 1, timeoutMs: 300 })).rejects.toThrow('did not finish');
+    await reset();
+    expect((await i.run([lockedUpdate], { seed: 1 })).results[0]?.status).toBe('fulfilled');
+    expect(await value()).toBe(1);
   });
 
   it('stops an operation at any statement: its open transaction is gone, its commit is kept', async () => {

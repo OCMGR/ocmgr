@@ -179,10 +179,15 @@ export class Interleaver {
 
   /** Cut every session the operation holds, and wait until Postgres has noticed. */
   private async stop(run: Run, operation: Operation, client: pg.PoolClient): Promise<never> {
+    await this.cut(run, operation, client);
+    throw new SimulatedCrash();
+  }
+
+  private async cut(run: Run, operation: Operation, client?: pg.PoolClient): Promise<void> {
     operation.dead = true;
     run.trace.push(`${operation.index} ** stopped`);
     const sessions = new Set([
-      client,
+      ...(client ? [client] : []),
       ...operation.running.keys(),
       ...operation.waiting.map((turn) => turn.client),
     ]);
@@ -197,7 +202,6 @@ export class Interleaver {
       if (!rowCount) break;
       await sleep(2);
     }
-    throw new SimulatedCrash();
   }
 
   async run<T>(
@@ -255,10 +259,12 @@ export class Interleaver {
     const deadline = Date.now() + (options.timeoutMs ?? 60_000);
     let last = -1;
     while (run.operations.some((operation) => !operation.done)) {
-      if (Date.now() > deadline)
-        throw new Error(
-          `The operations did not finish. Last steps:\n${run.trace.slice(-30).join('\n')}`,
-        );
+      if (Date.now() > deadline) {
+        const steps = run.trace.slice(-30).join('\n');
+        // Nothing of this run may go on into the next one, or hold its locks.
+        for (const operation of run.operations) if (!operation.done) await this.cut(run, operation);
+        throw new Error(`The operations did not finish. Last steps:\n${steps}`);
+      }
       // Everything the last step allowed has to come to rest first: each
       // operation finished, waiting for its turn, or waiting for a lock.
       const quietSince = Date.now();
