@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { assertComparableConfig } from '@ocmgr/core';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { mountAt } from './render.js';
 import { recorded, reset, server } from './server.js';
 import { SOURCE_FIXTURES } from './source-fixtures.js';
@@ -104,6 +107,8 @@ function mappingFixture(initial: Record<string, unknown>) {
       const body = (await request.json()) as { config: Record<string, unknown>; replace?: boolean };
       writes.push(body);
       config = body.replace ? body.config : { ...config, ...body.config };
+      // The connector fills in its default mapping when the key is cleared.
+      if (config.mapping === null) config = { ...config, mapping: 'generic-users-activities' };
       return HttpResponse.json(connection());
     }),
   );
@@ -120,54 +125,75 @@ function mappingFixture(initial: Record<string, unknown>) {
     },
   };
 }
-it('saves a named mapping over an inline mapping with a click attribution column', async () => {
-  const mapping = {
-    id: 'attributed',
-    version: 1,
-    title: 'Attributed events',
-    format: 'json',
-    source_kind: 'generic',
-    streams: {
-      activities: {
-        kind: 'activity',
-        records: '/activities',
-        external_id: { from: ['event_id'], fallback: 'drop' },
-        actor_from: ['id'],
-        activity_id: 'event_id',
-        activity_type: 'type',
-        occurred_at: 'occurred_at',
-        activity_attribution: { click_token_from: 'attribution' },
-        unknown_columns: 'ignore',
-        columns: Object.fromEntries(
-          ['event_id', 'id', 'type', 'occurred_at', 'attribution'].map((k) => [
-            k,
-            { aliases: [k], skip: true },
-          ]),
-        ),
-      },
-    },
-    samples: [
-      {
-        stream: 'activities',
-        name: 'Activity',
-        json: { event_id: '1', id: 'ada', type: 'joined', occurred_at: '2026-09-10T00:00:00Z' },
-        expect: { activity: { externalId: '1', type: 'joined' } },
-      },
-    ],
-  };
+// The mapping as it ships. Its samples name a click token, which the server
+// refuses in `expected`.
+const builtIn = parse(
+  readFileSync(
+    join(
+      import.meta.dirname,
+      '../../../packages/connectors/catalogue/generic-users-activities.yaml',
+    ),
+    'utf8',
+  ),
+) as Record<string, unknown>;
 
-  const { user, writes } = mappingFixture({ mapping });
-  fireEvent.change(await screen.findByLabelText(/^JSON mapping/), {
-    target: { value: 'generic-users-activities' },
-  });
+it.each([
+  ['switching to a named mapping', 'webhook-github-star', 'webhook-github-star'],
+  ['clearing it', '', null],
+])('saves %s when the stored mapping is a copy of the built-in one', async (_, text, sent) => {
+  expect(() => assertComparableConfig({ mapping: builtIn })).toThrow(/sensitive/);
+  const initial = { mapping: builtIn, trusted: true };
+  const { user, writes } = mappingFixture(initial);
+  const input = await screen.findByLabelText(/^JSON mapping/);
+  fireEvent.change(input, { target: { value: text } });
   await user.click(screen.getByRole('button', { name: 'Save mapping settings' }));
   await screen.findByText(/Replay a failed delivery/);
-  expect(writes).toEqual([
-    { config: { mapping: 'generic-users-activities' }, expected: { config: { mapping } } },
-  ]);
-  const [body] = writes as { expected: { config: unknown } }[];
-  assertComparableConfig(body?.expected.config);
+  expect(writes).toEqual([{ config: { mapping: sent }, expectedConfig: initial }]);
+  expect(input).toHaveValue(text || 'generic-users-activities');
 });
+
+it.each([
+  ['a named mapping', 'webhook-github-star', 'webhook-github-star'],
+  ['no mapping', '', null],
+])(
+  'shows a conflict and keeps the edit when the inline mapping moves before %s is saved',
+  async (_, text, sent) => {
+    const theirs = { mapping: { ...builtIn, title: 'Changed by a colleague' } };
+    const { user, writes, changeOnServer } = mappingFixture({ mapping: builtIn });
+    const input = await screen.findByLabelText(/^JSON mapping/);
+    fireEvent.change(input, { target: { value: text } });
+    changeOnServer(theirs);
+    let refused: unknown;
+    server.use(
+      http.patch(
+        '/v1/connections/c-generic',
+        async ({ request }) => {
+          refused = await request.json();
+          return HttpResponse.json(
+            { error: { code: 'CONFLICT', message: 'Connection configuration changed.' } },
+            { status: 409 },
+          );
+        },
+        { once: true },
+      ),
+    );
+    const save = screen.getByRole('button', { name: 'Save mapping settings' });
+    await user.click(save);
+    expect(await screen.findByText(/JSON mapping changed elsewhere/)).toBeVisible();
+    expect(refused).toEqual({ config: { mapping: sent }, expectedConfig: { mapping: builtIn } });
+    expect(input).toHaveValue(text);
+    expect(save).toBeDisabled();
+    expect(writes).toEqual([]);
+
+    // After reviewing theirs, the same edit saves against the refreshed config.
+    await user.click(screen.getByRole('button', { name: 'Reset conflicting edits' }));
+    expect((input as HTMLTextAreaElement).value).toContain('Changed by a colleague');
+    fireEvent.change(input, { target: { value: text } });
+    await user.click(save);
+    await screen.findByText(/Replay a failed delivery/);
+    expect(writes).toEqual([{ config: { mapping: sent }, expectedConfig: theirs }]);
+  },
+);
 
 it('replaces an edited inline mapping as a unit without writing engine metadata', async () => {
   const columns = {

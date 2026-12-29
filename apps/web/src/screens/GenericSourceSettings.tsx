@@ -147,10 +147,16 @@ export function GenericSourceSettings({
       delete next._reauthPriorStatus;
       if (next.dedupeKey === null) delete next.dedupeKey;
     }
+    // An inline mapping's samples can hold values the server refuses in
+    // `expected`, so moving away from one compares the whole config too.
+    const inline =
+      changes.mapping !== undefined && !!config.mapping && typeof config.mapping === 'object';
     void patch(
       replace
         ? { config: next, expectedConfig: config, replace: true }
-        : connectionEdit(config, next),
+        : inline
+          ? { config: next, expectedConfig: config }
+          : connectionEdit(config, next),
       () => {
         form.clearSubmitted();
         setNotice(

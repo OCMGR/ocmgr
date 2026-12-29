@@ -256,7 +256,7 @@ When an edit accepts `expected`, copy the fields you want to guard from the last
 
 A mismatch returns `CONFLICT` (HTTP 409, CLI exit 6) with the changed field names. Read the record again and review the changes before retrying. A preview checks the same fields. Omit `expected` to skip this check. Empty objects, credentials and fields hidden from the caller cannot be used as preconditions.
 
-On a connection, `expected.config` checks just the supplied settings. The separate `expectedConfig` / `--expected-config` still checks the entire saved configuration. Conditional destination edits are available for locally stored routines and automations only.
+On a connection, `expected.config` checks just the supplied settings. The separate `expectedConfig` / `--expected-config` still checks the entire saved configuration. Use it to replace or clear an inline mapping that includes samples, because `expected.config` refuses samples that contain token values. Conditional destination edits are available for locally stored routines and automations only.
 
 Compact MCP lists show a short description of `expected`. In `explore`, use `await ocmgr.help("update_tag")` or substitute the edit tool's name to see which fields it accepts. The full tool list also includes the field schemas.
 

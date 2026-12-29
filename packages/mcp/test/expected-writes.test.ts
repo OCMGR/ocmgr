@@ -61,6 +61,46 @@ describe.skipIf(databaseUrl() === null)('conditional edits', () => {
     expect((await read()).config.mapping).toBe('generic-users-activities');
   });
 
+  it('replaces an unedited copy of the built-in mapping against the whole config', async () => {
+    const tools = sweepTools(h.t, '');
+    const ws = await h.workspace('Built-in mapping copy');
+    const ctx = { ...tools.context(ws, false), surface: 'web' as const };
+    const mapping = structuredClone(mappingById('generic-users-activities'));
+    for (const next of ['webhook-github-star', null]) {
+      const { id } = (await call(ctx, 'create_connection', {
+        kind: 'generic',
+        name: `Events ${next}`,
+        config: { mapping },
+      })) as { id: string };
+      const read = async () =>
+        ((await call(ctx, 'get_connection', { id })) as { config: Input }).config;
+      const saved = await read();
+      // Its samples assert a click token value, so `expected` stays refused.
+      await expect(
+        call(ctx, 'update_connection', {
+          id,
+          config: { mapping: next },
+          expected: { config: { mapping: saved.mapping } },
+        }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(
+        call(ctx, 'update_connection', {
+          id,
+          config: { mapping: next },
+          expectedConfig: { ...saved, dedupeKey: '/stale' },
+        }),
+      ).rejects.toThrow();
+      expect(await read()).toEqual(saved);
+      await call(ctx, 'update_connection', {
+        id,
+        config: { mapping: next },
+        expectedConfig: saved,
+      });
+      // Clearing the setting returns to the connector's default mapping.
+      expect((await read()).mapping).toBe(next ?? 'generic-users-activities');
+    }
+  });
+
   it('checks only named fields in every writer, including preview and missing rows', async () => {
     const tools = sweepTools(h.t, '');
     const { ws, ids } = await tools.fixture('standard');
