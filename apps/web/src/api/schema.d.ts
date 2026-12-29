@@ -24619,6 +24619,11 @@ export interface operations {
               /** @description Set when this event reversed another one; that one’s id. */
               undoOf?: string;
               /**
+               * @description On `link.added`: this merge has since been undone or split.
+               * @enum {boolean}
+               */
+              undone?: true;
+              /**
                * Format: date-time
                * @description When (ISO 8601).
                */

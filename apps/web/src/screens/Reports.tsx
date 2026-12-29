@@ -648,7 +648,13 @@ function ReportDetail({
     const value = draft[key];
     return typeof value === 'string' && /^\d{4}-\d{1,2}-\d{1,2}$/.test(value) && !isDay(value);
   });
-  const incomplete = Object.keys(unfinished).length > 0 || badDate !== undefined;
+  // The end date is excluded, so equal dates cover nothing either.
+  const reversed =
+    Boolean(report.default_key) &&
+    ['1', '2'].every((key) => dateKeys.has(key)) &&
+    [draft['1'], draft['2']].every((value) => typeof value === 'string' && isDay(value)) &&
+    String(draft['1']) >= String(draft['2']);
+  const incomplete = Object.keys(unfinished).length > 0 || badDate !== undefined || reversed;
   const theme = useChartTheme();
   const colorsHint = useId();
   const [palette, setPalette] = useState<ChartPalette>('categorical');
@@ -893,6 +899,7 @@ function ReportDetail({
         {badDate !== undefined && (
           <ErrorLine>{parameterLabel(badDate)}: enter a real date, such as 2026-01-31.</ErrorLine>
         )}
+        {reversed && <ErrorLine>The start date must be before the end date.</ErrorLine>}
         <p className="flex flex-wrap justify-between gap-x-4 text-fine text-muted">
           <span>
             {report.default_key &&

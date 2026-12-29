@@ -59,3 +59,48 @@ it('names the member and the tag a row is about', async () => {
     `/members/${memberId}`,
   );
 });
+
+it('offers Undo only on a merge that still stands, and names the member a split moved', async () => {
+  const account = (label: string, memberId: string, name: string) => ({
+    identityId: label,
+    label,
+    memberId,
+    name,
+  });
+  const row = (id: string, rest: Partial<AuditRow>): AuditRow => ({
+    id,
+    action: 'link.added',
+    actor: { type: 'user', id: 'reviewer-123' },
+    subjects: { linkId: id },
+    createdAt: '2026-10-20T10:00:00Z',
+    ...rest,
+  });
+  const pair = [
+    account('slack:ada', 'mem-ada', 'Ada Lovelace'),
+    account('github:ada', 'mem-ada', 'Ada Lovelace'),
+  ];
+  server.use(
+    http.get('/v1/audit', () =>
+      HttpResponse.json({
+        total: 3,
+        events: [
+          row('split', {
+            action: 'identity.split',
+            subjects: { from: 'mem-ada', to: 'mem-grace', identityId: 'i1' },
+            accounts: [account('github:grace', 'mem-grace', 'Grace Hopper')],
+          }),
+          row('undone', { undone: true, accounts: pair }),
+          row('standing', { accounts: pair }),
+        ],
+      }),
+    ),
+  );
+  mountAt('/history');
+  expect(await screen.findByText(/split an account out: github:grace/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Grace Hopper' })).toHaveAttribute(
+    'href',
+    '/members/mem-grace',
+  );
+  expect(screen.getAllByRole('button', { name: 'Undo this merge…' })).toHaveLength(1);
+  expect(screen.getAllByText('already undone')).toHaveLength(1);
+});

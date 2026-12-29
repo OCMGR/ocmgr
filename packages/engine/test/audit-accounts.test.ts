@@ -13,7 +13,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { listAudit } from '../src/unmerge.js';
+import { listAudit, unmergeLink } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
   let t: TestDatabase;
@@ -53,6 +53,32 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
     const members = new Set((row?.accounts ?? []).map((account) => account.memberId));
     expect(members.size).toBe(1);
     expect([a.memberId, b.memberId]).toContain([...members][0]);
+  });
+  it('says when a merge has since been undone, and only then', async () => {
+    const ws = await seedWorkspace(t.system);
+    const added = await t.db.tenant(ws, async (tx) => {
+      const conn = await seedConnection(tx, 'github');
+      const ids: string[] = [];
+      for (const [a, b] of [
+        ['ada', 'ada-work'],
+        ['grace', 'grace-work'],
+      ] as const) {
+        const one = await seedIdentity(tx, conn, { externalId: a });
+        const two = await seedIdentity(tx, conn, { externalId: b });
+        const made = await link(tx, one.id, two.id, {
+          confidence: 1,
+          method: 'manual',
+          createdBy: { type: 'user' },
+        });
+        ids.push(made.linkId);
+      }
+      return ids;
+    });
+    await t.db.tenant(ws, (tx) => unmergeLink(tx, added[0] as string, { by: { type: 'user' } }));
+    const page = await t.db.tenant(ws, (tx) => listAudit(tx, { action: 'link.added' }));
+    const undone = new Map(page.events.map((e) => [e.subjects.linkId, e.undone]));
+    expect(undone.get(added[0])).toBe(true);
+    expect(undone.get(added[1])).toBeUndefined();
   });
   it('lists workspace creation in the source, or in a terminal root itself', async () => {
     const actor = { type: 'operator' as const, id: 'test-operator' };

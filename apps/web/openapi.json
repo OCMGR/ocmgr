@@ -52092,6 +52092,13 @@
                             "type": "string",
                             "description": "Set when this event reversed another one; that one’s id."
                           },
+                          "undone": {
+                            "type": "boolean",
+                            "enum": [
+                              true
+                            ],
+                            "description": "On `link.added`: this merge has since been undone or split."
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time",

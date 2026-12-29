@@ -12,7 +12,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { mergeMembers } from '../src/merge-members.js';
-import { evaluateOutcomes } from '../src/outcomes.js';
+import { evaluateOutcomes, listOutcomePlans } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 
@@ -336,5 +336,27 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
         ]);
       });
     }
+  });
+
+  it('leaves the surrogate of an erased activity type out of the activity choices', async () => {
+    const ws = await seedWorkspace(t.system);
+    const memberId = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      await seedIdentity(tx, connection, { activity: 1 });
+      const erased = await seedIdentity(tx, connection, { activity: 1 });
+      // A source's own word is replaced on erasure; Datum's vocabulary stays.
+      await tx.execute(
+        sql`insert into activity_events(connection_id,external_id,identity_id,type,occurred_at)
+          values(${connection},'custom',${erased.id},'coffee with Ada',now())`,
+      );
+      return erased.memberId;
+    });
+    const choices = () =>
+      t.db.tenant(ws, async (tx) =>
+        (await listOutcomePlans(tx, true)).activities.map(({ id }) => id),
+      );
+    expect(await choices()).toEqual(['coffee with Ada', 'message']);
+    await redactMember(t.db, ws, { memberId, reason: 'erasure request' });
+    expect(await choices()).toEqual(['message']);
   });
 });

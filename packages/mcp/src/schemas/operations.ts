@@ -59,6 +59,10 @@ export const AuditView = z.object({
     .string()
     .optional()
     .describe('Set when this event reversed another one; that one’s id.'),
+  undone: z
+    .literal(true)
+    .optional()
+    .describe('On `link.added`: this merge has since been undone or split.'),
   createdAt: z.iso.datetime().describe('When (ISO 8601).'),
   surface: RevealSurface.optional().describe('The calling surface for an email reveal.'),
   accounts: z

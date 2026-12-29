@@ -294,7 +294,7 @@ export async function listOutcomePlans(
     milestones: await milestoneOptions(tx),
     journeys: admin || demo ? await journeyOptions(tx) : [],
     activities: await options(
-      sql`select distinct type id,type as name from (select type from activity_events where workspace_id=${tx.workspaceId} order by occurred_at desc limit 5000) a order by name`,
+      sql`select distinct type id,type as name from (select type from activity_events where workspace_id=${tx.workspaceId} and not starts_with(type,'erased:') order by occurred_at desc limit 5000) a order by name`,
     ),
     sources: await options(
       sql`select distinct kind::text id,kind::text as name from connections where status='active' order by name`,
@@ -624,7 +624,7 @@ export async function previewOutcome(
       (result.uncertain
         ? `Audience history was unavailable for ${result.uncertain} of ${result.candidates} matches. These are left out. `
         : '') +
-      'Estimate using the last 60 days. Saving does not send messages or enrol past matches.',
+      'Estimate using the last 60 days. Saving does not send messages or enroll past matches.',
     ...(test && d.groups
       ? {
           forecast: {

@@ -761,6 +761,8 @@ export interface AuditView {
    */
   accounts?: AuditAccount[];
   members?: { memberId: string; name?: string }[];
+  /** On `link.added`: this merge has since been undone, so there is nothing left to undo. */
+  undone?: true;
 }
 
 export interface AuditAccount {
@@ -906,12 +908,21 @@ export async function listAudit(
     ),
   ];
   const endpoints = new Map<string, { a: string; b: string }>();
+  const removedLinks = new Set<string>();
   for (const slice of chunk(relatedLinks)) {
     const found = await tx
-      .select({ id: links.id, a: links.aIdentityId, b: links.bIdentityId })
+      .select({
+        id: links.id,
+        a: links.aIdentityId,
+        b: links.bIdentityId,
+        removed: sql<boolean>`${links.removedAt} is not null`,
+      })
       .from(links)
       .where(inArray(links.id, slice));
-    for (const link of found) endpoints.set(link.id, link);
+    for (const { id, a, b, removed } of found) {
+      endpoints.set(id, { a, b });
+      if (removed) removedLinks.add(id);
+    }
   }
   const decorated = rows.map((row) => ({
     ...row,
@@ -981,6 +992,9 @@ export async function listAudit(
         ...(row.undoOf === null ? {} : { undoOf: row.undoOf }),
         createdAt: preciseIsoTimestamp(row.createdAt),
         ...(surface?.success ? { surface: surface.data } : {}),
+        ...(row.action === 'link.added' && removedLinks.has(String(row.subjects?.linkId))
+          ? { undone: true as const }
+          : {}),
         ...(named.length > 0 ? { accounts: named } : {}),
         members: [
           ...new Set([

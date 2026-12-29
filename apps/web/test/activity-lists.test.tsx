@@ -393,3 +393,49 @@ it('keeps no deliveries and asks for none after a switch to another workspace', 
   expect(kept.filter((q) => q.state.data !== undefined)).toEqual([]);
   expect(asked).toBe(before);
 });
+
+it('names who recorded an action rather than showing an ID', async () => {
+  boxes(1000);
+  const { provider: _, ...reported } = action('a1');
+  server.use(
+    http.get('/v1/workspace-users', () =>
+      HttpResponse.json({ users: [{ userId: 'user-9', name: 'Grace Hopper' }], invitations: [] }),
+    ),
+    http.get('/v1/community-actions', () =>
+      HttpResponse.json({
+        actions: [
+          { ...reported, actor: 'user:user-9' },
+          { ...reported, id: 'a2', actor: 'user:someone-gone' },
+          { ...reported, id: 'a3', actor: 'api:0123456789ab' },
+        ],
+        nextCursor: null,
+      }),
+    ),
+  );
+  mountAt('/automations?view=actions');
+  expect(await screen.findByRole('row', { name: /Grace Hopper/ })).toBeInTheDocument();
+  expect(screen.getByRole('row', { name: /A teammate/ })).toBeInTheDocument();
+  expect(screen.getByRole('row', { name: /Agent 01234567/ })).toBeInTheDocument();
+  expect(
+    within(screen.getByLabelText('Reported by')).getByRole('option', { name: 'Grace Hopper' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/user:/)).toBeNull();
+});
+
+it('says an untitled activity’s type once in a member’s history', async () => {
+  const entry = { type: 'activity', source: 'generic', kind: 'message', at };
+  server.use(
+    http.get('/v1/members/:id/timeline', () =>
+      HttpResponse.json({
+        items: [
+          { ...entry, id: 't1' },
+          { ...entry, id: 't2', title: 'Release notes' },
+        ],
+        nextCursor: null,
+      }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  expect(await screen.findByText(/Push API · Posted a message/)).toBeInTheDocument();
+  expect(screen.getAllByText(/Posted a message/)).toHaveLength(2);
+});
