@@ -173,7 +173,11 @@ it.each(['needs_reauth', 'disconnected'] as const)(
   },
 );
 
-it('distinguishes a successful scheduled sync from an earlier failed import outside the first page', async () => {
+it.each([
+  ['ends with the failed page', '2026-10-20T18:35:00Z'],
+  // A deferred retry that is closed without reading anything ends the group later.
+  ['ends after the failed page', '2026-10-20T18:50:00Z'],
+])('distinguishes a successful sync from an earlier failed import that %s', async (_, groupEnd) => {
   const sync = { kind: 'poll', startedAt: at, finishedAt: at, status: 'succeeded' };
   const startedAt = '2026-10-20T18:34:00Z';
   const failed = {
@@ -211,6 +215,7 @@ it('distinguishes a successful scheduled sync from an earlier failed import outs
                 {
                   ...failed,
                   startedAt: '2026-10-20T18:30:00Z',
+                  finishedAt: groupEnd,
                   id: 'historical',
                   pages: 2,
                   counts: {},

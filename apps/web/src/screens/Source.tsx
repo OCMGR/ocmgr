@@ -2114,19 +2114,16 @@ function Runs({
   const running = rows.some((run) => run.status === 'running');
   const failed = rows.filter((run) => run.status === 'failed').length;
   // Scheduled syncs can fill several pages after a failed historical import.
-  // Surface the failure until its own row (or a newer import) is in view.
+  // Surface the failure until its own row (or a newer import) is in view. A
+  // grouped import spans its pages: it can start before the failed one, and
+  // end after it when a retry recovered or closed without reading anything.
   const olderFailure =
     lastImport?.status === 'failed' &&
     (lastImport.kind === 'backfill' || lastImport.kind === 'import') &&
     !rows.some(
       (row) =>
         (row.kind === 'backfill' || row.kind === 'import') &&
-        // A grouped import can start before its last failed page.
-        (Date.parse(row.startedAt) >= Date.parse(lastImport.startedAt) ||
-          (row.status === 'failed' &&
-            row.finishedAt != null &&
-            lastImport.finishedAt != null &&
-            Date.parse(row.finishedAt) === Date.parse(lastImport.finishedAt))),
+        (row.finishedAt == null || Date.parse(row.finishedAt) >= Date.parse(lastImport.startedAt)),
     );
   return (
     <section aria-label={recent ? 'Recent runs' : 'Runs'} className="flex flex-col gap-3">
