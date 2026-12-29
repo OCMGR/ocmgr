@@ -1,10 +1,18 @@
 -- ocmgr:no-transaction
 -- Preserve first_at for all events. Only the response clock uses first_post_at.
 -- Add the nullable column separately to release the DDL lock before the scan.
+-- The default is set after the column exists, so stored rows stay null. It fails
+-- the check, so a writer must name the column. A refresh that waits behind this
+-- upgrade still runs the previous body: it then fails and rolls back before its
+-- claimed threads lose first_post_at, and the next refresh folds them.
 DO $expand$
 BEGIN
+ IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='analytics_private.thread_firsts'::regclass
+            AND attname='first_post_at' AND NOT attisdropped) THEN RETURN; END IF;
  SET LOCAL ROLE ocmgr_sweeper;
- ALTER TABLE analytics_private.thread_firsts ADD COLUMN IF NOT EXISTS first_post_at timestamptz;
+ ALTER TABLE analytics_private.thread_firsts ADD COLUMN first_post_at timestamptz;
+ ALTER TABLE analytics_private.thread_firsts ALTER COLUMN first_post_at SET DEFAULT 'infinity',
+  ADD CONSTRAINT thread_firsts_first_post_at_named CHECK (first_post_at < 'infinity') NOT VALID;
 END $expand$;--> statement-breakpoint
 -- Serialize with refresh. New activity still dirties its thread and is read
 -- live until refresh handles it. Publication is atomic, so a retry after

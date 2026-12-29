@@ -63,7 +63,7 @@ const LEGACY_KPI_SQL = `with bounds as (
   ), replies as (
     select b.period, s.thread_id, s.started_at, min(a.occurred_at) as replied_at
     from bounds b join starts s on s.started_at >= b.lo and s.started_at < b.hi
-    left join act a on a.thread_id=s.thread_id and a.is_team and a.is_thread_post and a.occurred_at > s.started_at and a.occurred_at < b.hi
+    left join act a on a.thread_id=s.thread_id and a.is_team and a.is_thread_post and a.type <> 'thread_created' and a.occurred_at > s.started_at and a.occurred_at < b.hi
     group by b.period, s.thread_id, s.started_at
   ), reply_stats as (
     select period, count(*)::int as known, count(replied_at)::int as answered,
@@ -1333,6 +1333,8 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       await add('passive', '2026-10-14', 'joined', 'passive-thread');
       await add('passive', '2026-10-20', 'membership');
       await add('team', '2026-01-01', 'issue', 'inside');
+      // Opening a Discord thread on the post is not the first reply to it.
+      await add('team', '2026-10-05T00:10:00Z', 'thread_created', 'previous');
       await add('team', '2026-10-05T01:00:00Z', 'comment', 'previous');
       await add('team', '2026-10-12T02:00:00Z', 'comment', 'inside');
       await add('team', '2026-10-19', 'comment', 'passive-thread');

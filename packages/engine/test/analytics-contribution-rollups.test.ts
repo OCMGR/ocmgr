@@ -80,22 +80,24 @@ describe.skipIf(databaseUrl() === null)('contribution rollups', () => {
            select identity_id, day, contributions, first_at, last_at
              from analytics_private.contribution_days where workspace_id = $1)) d)::int as days,
         (select count(*) from (
-          (select thread_id, identity_id, first_at
+          (select thread_id, identity_id, first_at, first_post_at
              from analytics_private.thread_firsts where workspace_id = $1
            except
-           select md5(connection_id::text || ':' || thread_ref), identity_id, min(occurred_at)
+           select md5(connection_id::text || ':' || thread_ref), identity_id, min(occurred_at),
+             min(occurred_at) filter (where type <> all($3::text[]))
              from activity_events where workspace_id = $1 and thread_ref is not null group by 1, 2)
           union all
-          (select md5(connection_id::text || ':' || thread_ref), identity_id, min(occurred_at)
+          (select md5(connection_id::text || ':' || thread_ref), identity_id, min(occurred_at),
+             min(occurred_at) filter (where type <> all($3::text[]))
              from activity_events where workspace_id = $1 and thread_ref is not null group by 1, 2
            except
-           select thread_id, identity_id, first_at
+           select thread_id, identity_id, first_at, first_post_at
              from analytics_private.thread_firsts where workspace_id = $1)) d)::int as threads,
         (select count(*) from analytics_private.contribution_days_dirty
           where workspace_id = $1)::int as dirty_days,
         (select count(*) from analytics_private.thread_firsts_dirty
           where workspace_id = $1)::int as dirty_threads`,
-      [ws, NON_CONTRIBUTION_TYPES],
+      [ws, NON_CONTRIBUTION_TYPES, NON_POST_TYPES],
     );
     expect(rows[0]).toEqual({ days: 0, threads: 0, dirty_days: 0, dirty_threads: 0 });
   }
@@ -112,6 +114,7 @@ describe.skipIf(databaseUrl() === null)('contribution rollups', () => {
           { ...event(f, 'joined', '2026-08-01T00:00:00Z', 'mixed'), type: 'membership' },
           event(f, 'post', '2026-09-02T09:00:00Z', 'mixed'),
           { ...event(team, 'react', '2026-09-02T09:00:10Z', 'mixed'), type: 'reaction' },
+          { ...event(team, 'opened', '2026-09-02T09:01:00Z', 'mixed'), type: 'thread_created' },
           event(team, 'reply', '2026-09-02T09:05:00Z', 'mixed'),
           { ...event(f, 'signup', '2026-09-02T10:00:00Z', 'event'), type: 'event_registered' },
           { ...event(team, 'checkin', '2026-09-02T10:05:00Z', 'event'), type: 'event_attended' },

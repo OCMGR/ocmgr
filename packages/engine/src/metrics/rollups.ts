@@ -51,7 +51,7 @@ const threadReplies = `with candidates as (
  select thread_id, started_at as at, true as is_start from starts
  union all
  select thread_id, occurred_at, false from analytics.activity
- where is_team and thread_id is not null and is_thread_post
+ where is_team and thread_id is not null and is_thread_post and type <> 'thread_created'
  and occurred_at >= ${LO} and occurred_at < ${HI}
 ), marked as (
  select thread_id, at, is_start,

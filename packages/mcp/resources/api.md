@@ -1828,7 +1828,8 @@ report still uses first seen; it is not yet aligned with digest's first contribu
 Digest-only aggregates: `median_first_reply` applies the responsiveness report's
 SQL definition. It measures the time from the first non-team post to the first
 later team reply before the period ends. Reactions, signups and attendance
-do not start or answer a conversation. The digest reports the median in whole
+do not start or answer a conversation. Opening a Discord thread on a post
+does not answer it. The digest reports the median in whole
 seconds and the number of answered and known threads. Unanswered threads do
 not enter the median. `last_event_at` is
 the latest community activity for stale-data explanations. Newcomers'

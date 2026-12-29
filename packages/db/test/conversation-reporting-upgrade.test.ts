@@ -57,7 +57,39 @@ it.skipIf(databaseUrl() === null)(
         await add('dirty', 'issue', 6);
         await refresh();
         await add('dirty', 'comment', 4);
-        await runMigrations(t.pool);
+        // Hold the refresh lock until the upgrade waits for it and a refresh,
+        // already running the previous body, waits behind the upgrade.
+        const holder = await t.superuser.connect();
+        const waiting = async (count: number) => {
+          for (;;) {
+            const { rows } = await holder.query<{ n: number }>(
+              `select count(*)::int as n from pg_locks l join pg_database d on d.oid = l.database
+               where l.locktype = 'advisory' and not l.granted and l.classid = 20260916
+                 and d.datname = current_database()`,
+            );
+            if (rows[0]?.n === count) return;
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+        };
+        try {
+          await holder.query('begin');
+          await holder.query('select pg_advisory_xact_lock(20260916, 0)');
+          const upgraded = runMigrations(t.pool);
+          await waiting(1);
+          const waited = refresh().then(
+            () => null,
+            (error: unknown) => error,
+          );
+          await waiting(2);
+          await holder.query('commit');
+          await upgraded;
+          // It must not fold a thread without the time of its first post.
+          expect(await waited).toMatchObject({
+            cause: { constraint: 'thread_firsts_first_post_at_named' },
+          });
+        } finally {
+          holder.release();
+        }
         for (const phase of ['upgraded', 'refreshed']) {
           if (phase === 'refreshed') await refresh();
           const { rows } = await t.db.analyst(ws, (tx) =>

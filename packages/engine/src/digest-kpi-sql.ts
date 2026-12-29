@@ -59,7 +59,8 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
     select a.id, a.identity_id, a.connection_id, a.thread_ref, a.occurred_at,
       ${isContributionSql(sql`a.type`)} as is_contribution,
       ${initiatedByMemberSql(sql`a.type`)} as is_initiated,
-      ${conversationTypeSql(sql`a.type`)} as is_conversation
+      ${conversationTypeSql(sql`a.type`)} as is_conversation,
+      a.type = 'thread_created' as is_thread_metadata
     from activity_events a where a.occurred_at >= ${digest.previous.start}::timestamptz
       and a.occurred_at < ${digest.period.end}::timestamptz
   ), recent as materialized (
@@ -92,8 +93,9 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
     -- on the thread keys nested-loops under RLS (both CTEs estimate one row):
     -- 5k starts x 1k team posts was 9.7 s for a quarter on the demo. Team posts
     -- (kind 0) sort before a start at the same instant, so "after" stays strict.
+    -- Opening a Discord thread on somebody's message is not a reply to it.
     select connection_id, thread_ref, occurred_at, 0 as kind from recent
-    where is_team and thread_ref is not null and is_initiated and is_conversation
+    where is_team and thread_ref is not null and is_initiated and is_conversation and not is_thread_metadata
     union all select connection_id, thread_ref, started_at, 1 from starts
   ), next_team as (
     select connection_id, thread_ref, occurred_at as started_at, kind,
