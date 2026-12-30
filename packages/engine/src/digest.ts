@@ -295,12 +295,15 @@ export async function getDigest(
   if (sections.has('kpis')) {
     result.kpis = await digestKpis(runtime, result);
     // Same warning Home uses, including a KPI-only request. A failed health read does not hide KPIs.
+    // Only a source that went quiet between the two periods can explain a drop: one that was
+    // already silent before the earlier period added nothing to either count.
     try {
       const problem = (await sources()).find(
         (source) =>
           sourceProblem(source) &&
           source.lastEventAt != null &&
-          source.lastEventAt < result.period.start,
+          source.lastEventAt >= result.previous.start &&
+          source.lastEventAt < result.previous.end,
       );
       if (problem)
         for (const key of [

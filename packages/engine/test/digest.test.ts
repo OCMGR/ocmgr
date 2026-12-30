@@ -995,7 +995,7 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       connector: 'bigquery',
       direction: 'sink',
       health: { state: 'attention', reason: 'disconnected' },
-      lastEventAt: '2026-10-01T00:00:00.000Z',
+      lastEventAt: '2026-10-18T00:00:00.000Z',
     };
     r.connections = async () => [hidden, { ...hidden, connector: 'judgment', direction: 'source' }];
     const result = await getDigest(r, {}, new Date('2026-10-26T00:00:00Z'));
@@ -1072,31 +1072,60 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
 
   it.each([
     // The October 19 event leaves one active member, down from three.
-    ['2026-10-26T00:00:00Z', 1, 3],
-    ['2026-11-02T00:00:00Z', 0, 1],
-  ] as const)('includes the source warning at %s for a drop to %i', async (at, value, previous) => {
+    ['2026-10-26T00:00:00Z', 1, 3, '2026-10-18T00:00:00.000Z'],
+    ['2026-11-02T00:00:00Z', 0, 1, '2026-10-19T00:00:00.000Z'],
+  ] as const)(
+    'includes the source warning at %s for a drop to %i',
+    async (at, value, previous, quietSince) => {
+      const f = await fixture();
+      const base = required((await runtime(f.ws).connections(now, { counts: false }))[0]);
+      const r = runtime(f.ws);
+      r.connections = async () => [
+        {
+          ...base,
+          name: 'Quiet GitHub',
+          lastEventAt: quietSince,
+          health: { state: 'attention', reason: 'verify_failed' },
+        },
+      ];
+      const result = await getDigest(r, { sections: ['kpis'] }, new Date(at));
+      expect(result.kpis?.active_members).toMatchObject({
+        value,
+        previous,
+        quiet_source: {
+          connection_id: base.id,
+          name: 'Quiet GitHub',
+          last_event_at: quietSince,
+        },
+      });
+      expect(result.needs_you).toBeUndefined();
+    },
+  );
+
+  it('blames only a source that went quiet between the two periods', async () => {
     const f = await fixture();
-    const base = required((await runtime(f.ws).connections(now, { counts: false }))[0]);
     const r = runtime(f.ws);
-    r.connections = async () => [
-      {
-        ...base,
-        name: 'Quiet GitHub',
-        lastEventAt: '2026-10-01T00:00:00.000Z',
-        health: { state: 'attention', reason: 'verify_failed' },
-      },
-    ];
-    const result = await getDigest(r, { sections: ['kpis'] }, new Date(at));
-    expect(result.kpis?.active_members).toMatchObject({
-      value,
-      previous,
-      quiet_source: {
-        connection_id: base.id,
-        name: 'Quiet GitHub',
-        last_event_at: '2026-10-01T00:00:00.000Z',
-      },
+    const base = required((await r.connections(now, { counts: false }))[0]);
+    const failing = (name: string, lastEventAt: string): ConnectionSummaryView => ({
+      ...base,
+      name,
+      lastEventAt,
+      health: { state: 'attention', reason: 'verify_failed' },
     });
-    expect(result.needs_you).toBeUndefined();
+    // Compares 19 to 25 October with 12 to 18 October.
+    const at = new Date('2026-10-26T00:00:00Z');
+    const longSilent = failing('Long silent', '2026-10-11T23:59:59.999Z');
+    const stillSending = failing('Still sending', '2026-10-19T00:00:00.000Z');
+    r.connections = async () => [longSilent, stillSending];
+    const unexplained = await getDigest(r, { sections: ['kpis'] }, at);
+    expect(unexplained.kpis?.active_members).toEqual({ value: 1, previous: 3 });
+    r.connections = async () => [
+      longSilent,
+      stillSending,
+      failing('Went quiet', '2026-10-12T00:00:00.000Z'),
+    ];
+    const explained = await getDigest(r, { sections: ['kpis'] }, at);
+    expect(explained.kpis?.active_members.quiet_source?.name).toBe('Went quiet');
   });
 
   it('tests the exact decline for each KPI before rounding the percentage', async () => {
@@ -1122,7 +1151,7 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       {
         ...base,
         health: { state: 'attention', reason: 'verify_failed' },
-        lastEventAt: '2026-10-01T00:00:00.000Z',
+        lastEventAt: '2026-10-06T00:00:00.000Z',
       },
     ];
     const result = await getDigest(r, { sections: ['kpis'] }, now);
@@ -1160,7 +1189,7 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
     r.connections = async () => [
       {
         ...base,
-        lastEventAt: '2026-10-01T00:00:00.000Z',
+        lastEventAt: '2026-10-06T12:00:00.000Z',
         health: { state: 'attention', reason: 'verify_failed' },
       },
     ];
@@ -1183,7 +1212,7 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
     r.connections = async () => [
       {
         ...base,
-        lastEventAt: '2026-10-01T00:00:00Z',
+        lastEventAt: '2026-12-22T00:00:00.000Z',
         health: { state: 'attention', reason: 'verify_failed' },
       },
     ];
