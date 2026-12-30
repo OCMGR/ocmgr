@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { visibleWorkflowItem } from '@ocmgr/events';
-import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, notInArray, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   conflict,
@@ -37,6 +37,8 @@ type Cause = {
   client: string;
   silent?: boolean;
   request?: boolean;
+  /** The same operation can happen again after it recovered, and then counts again. */
+  repeats?: boolean;
   due?: Date;
   assignee?: string;
 };
@@ -181,11 +183,24 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
   if (!item) return unavailable();
   const episode = item.episode + Number(!!item.closedAt);
   // The occurrence trigger binds the item to its subscription for all writer versions.
-  const [added] = await tx
+  let [added] = await tx
     .insert(links)
     .values({ ...o, itemId: item.id, episode })
     .onConflictDoNothing()
     .returning();
+  // An open occurrence is already counted, and a person closed a reviewed one.
+  if (!added && c.repeats)
+    [added] = await tx
+      .update(links)
+      .set({ state: 'open', episode })
+      .where(
+        and(
+          eq(links.itemId, item.id),
+          eq(links.operation, o.operation),
+          notInArray(links.state, ['open', 'reviewed']),
+        ),
+      )
+      .returning();
   if (!added) return item;
   const reopened = !!item.closedAt;
   const [next] = await tx
@@ -193,7 +208,7 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     .set({
       episode,
       closedAt: null,
-      state: reopened ? 'open' : item.state,
+      state: reopened ? (item.kind === 'request' ? 'needs_input' : 'open') : item.state,
       impact: reopened ? 1 : item.impact + 1,
       version: item.version + Number(!created.length),
       updatedAt: new Date(),

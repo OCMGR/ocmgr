@@ -35,6 +35,18 @@ export async function projectAttention(tx: TenantTx) {
       ),
       'expired',
     );
+  // A run reports only under the newest plan, so nothing else closes a question
+  // that a run asked under an older one.
+  await recoverAttention(
+    tx,
+    sql`item_id in (select id from attention_items where closed_at is null and kind='request' and source='workflow')
+      and exists(select from workflow_dispatches d
+        join workflow_definitions f on f.workspace_id=d.workspace_id and f.id=d.definition_id
+        join workflow_definitions newer on newer.workspace_id=f.workspace_id
+          and newer.subscription_id=f.subscription_id and newer.revision>f.revision
+        where d.workspace_id=issue_occurrences.workspace_id and d.id=issue_occurrences.dispatch_id)`,
+    'superseded',
+  );
   const changes = await tx
     .select()
     .from(signals)

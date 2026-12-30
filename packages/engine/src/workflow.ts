@@ -4,7 +4,7 @@ import { type Actor, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction } from './action-access.js';
 import { openAttention, recoverAttention } from './attention.js';
@@ -843,6 +843,16 @@ export async function reportProgress(
       .set({ state: q.state, updatedAt: new Date() })
       .where(eq(dispatches.id, d.id));
   await recoverSteps(tx, q.steps, r.id, d.id);
+  if (!['running', 'waiting'].includes(q.state)) {
+    // No later report can answer for this run, and nobody can close a request by
+    // hand. Keep only what this last report asks.
+    const asks = q.steps.filter(needsInput).map((s) => `${r.id}:${s.key}:${s.attempt}:request`);
+    await recoverAttention(
+      tx,
+      sql`run_id=${r.id} and operation like '%:request'${asks.length ? sql` and ${notInArray(sql`operation`, asks)}` : sql``}`,
+      'superseded',
+    );
+  }
   for (const step of q.steps) {
     const needs = needsInput(step);
     const prefix = `${r.id}:${step.key}:${step.attempt}:`;
@@ -859,6 +869,7 @@ export async function reportProgress(
           service: definition.name,
           reason: step.reason ?? 'workflow_failed',
           request: needs,
+          repeats: true,
           ...(needs ? { assignee: a.principal } : {}),
         },
         { operation: prefix + (needs ? 'request' : 'failure'), runId: r.id, dispatchId: d.id },
@@ -994,6 +1005,7 @@ async function delegatedProgress(
           service: definition.name,
           request: needs,
           reason: s.reason ?? 'workflow_failed',
+          repeats: true,
         },
         { operation: key + (needs ? ':request' : ':failure'), runId: r.id, dispatchId: d.id },
       );

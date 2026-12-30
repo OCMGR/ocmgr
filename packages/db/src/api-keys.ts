@@ -204,6 +204,28 @@ export class ApiKeyIssuerRoleError extends Error {
 }
 
 /**
+ * Somebody's role in this workspace, or null, held as it is until `tx` commits:
+ * a removal or a change of role waits. `tx` is handed back as `ocmgr_app`.
+ */
+export async function lockedWorkspaceRole(tx: TenantTx, userId: string): Promise<string | null> {
+  await setRole(tx, AUTH_ROLE);
+  // Match membership writers' lock order: organisation, then member. The
+  // organisation lock also keeps SCIM's user lock ahead of a key's user FK.
+  await tx
+    .select({ id: authOrganization.id })
+    .from(authOrganization)
+    .where(eq(authOrganization.id, tx.workspaceId))
+    .for('share');
+  const [member] = await tx
+    .select({ role: authMember.role })
+    .from(authMember)
+    .where(and(eq(authMember.organizationId, tx.workspaceId), eq(authMember.userId, userId)))
+    .for('share');
+  await setRole(tx, APP_ROLE);
+  return member?.role ?? null;
+}
+
+/**
  * Insert a key and return its token. The row id is minted client-side so the
  * prefix can name it, which keeps the token self-describing without a second
  * round trip.
@@ -215,28 +237,10 @@ export async function createApiKey(
   MintedApiKey & { name: string; purpose: ApiKeyPurpose; scopes: string[]; createdAt: Date }
 > {
   if (input.createdByUserId != null) {
-    await setRole(tx, AUTH_ROLE);
-    // Match membership writers' lock order: organisation, then member. The
-    // organisation lock also keeps SCIM's user lock ahead of the key's user FK.
-    await tx
-      .select({ id: authOrganization.id })
-      .from(authOrganization)
-      .where(eq(authOrganization.id, tx.workspaceId))
-      .for('share');
-    const [member] = await tx
-      .select({ role: authMember.role })
-      .from(authMember)
-      .where(
-        and(
-          eq(authMember.organizationId, tx.workspaceId),
-          eq(authMember.userId, input.createdByUserId),
-        ),
-      )
-      .for('share');
-    await setRole(tx, APP_ROLE);
-    if (!member) throw new ApiKeyIssuerMembershipError();
-    if (exceedsRole(input.scopes, member.role)) throw new ApiKeyIssuerRoleError();
-    // Keep the locks until this transaction commits. A removal or demotion must
+    const role = await lockedWorkspaceRole(tx, input.createdByUserId);
+    if (role === null) throw new ApiKeyIssuerMembershipError();
+    if (exceedsRole(input.scopes, role)) throw new ApiKeyIssuerRoleError();
+    // The locks stay until this transaction commits. A removal or demotion must
     // either see this key when it revokes, or finish before these checks.
   }
   const [settings] = await tx

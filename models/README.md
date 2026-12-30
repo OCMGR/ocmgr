@@ -224,3 +224,62 @@ What the model leaves out:
 - An invitation whose sender is not an owner any more. Nobody can accept it, but it can be accepted again if the sender becomes an owner again before it expires.
 - Sessions, two-factor sign-in, and the rule that requires single sign-on.
 - Permission that an owner gives to a workflow or a gateway.
+
+## Runs
+
+One event that an agent handles in one or two runs. The agent reports progress, asks people for a decision, and hands a step to a second executor. Reports can be repeated, delayed or arrive in another order, and the plan of the workflow can change. A request is an entry in Needs attention that asks for a decision. Nobody can close one by hand. Only the run that asked can.
+Code: `packages/engine/src/workflow.ts`, `attention.ts`, `automation-callback.ts` and `attention-job.ts`.
+Tests: `packages/engine/test/approval-orderings.test.ts` runs each faulty order against the real code and a real database.
+
+| Rule | Meaning |
+|---|---|
+| `QuestionIsShown` | While a run waits for an answer, people see the question. |
+| `RequestIsAlive` | An open request is one that its run still asks. After a change of the plan, this is true again when the job has run, within about a minute. |
+| `LastReportWins` | When every report arrived, the run shows what the last one said. |
+| `EndHolds` | A run that ended does not change. |
+
+The model found three faulty orders:
+
+| | Order | Result before the repair |
+|---|---|---|
+| R1 | An agent asks for approval, continues, and asks again on the same attempt of the same step. | The second question was not shown. |
+| R2 | A run ends while a question is open. | The question stayed open, and nobody could close it. |
+| R3 | The plan of a workflow changes while a run waits for an answer. | The run could not report any more, so its question stayed open. |
+
+`fail-new-run`, `fail-live` and `fail-order` switch off protections that the code already had.
+
+What the model leaves out:
+
+- Failures. They use the same code as questions, but a person can close them.
+- A question whose event is older than 14 days. The run cannot answer it any more. The question stays visible on purpose.
+- An agent whose key or subscription ends while it waits. Its questions stay open for the owners.
+- The delivery to the agent, and the claim that n8n, Zapier and Discourse make before they start. `packages/engine/test/workflow-providers.performance.test.ts` tests the claim.
+- More than two runs for one event, and more than three reports for each run.
+
+## Approvals
+
+Permission for agents to use the actions of one protected connection. Agents ask, owners decide, and agents call. A decision and a call each have two steps, and in between owners can lose their role, the connection can move to another account, and the service can change an action.
+Code: `packages/engine/src/gateway-requests.ts`, `gateway-transport.ts`, `gateway-catalogue.ts` and `gateway.ts`.
+Tests: `packages/engine/test/approval-orderings.test.ts`.
+
+| Rule | Meaning |
+|---|---|
+| `OwnerDecides` | Whoever decides is an owner when the decision is saved. |
+| `OneDecision` | A request is decided once, and never after it expired. |
+| `ApprovedAsReviewed` | An approval gives what the owner reviewed, to the account that they saw. |
+| `CallIsAllowed` | A call leaves only while it is allowed. |
+
+The model found one faulty order:
+
+| | Order | Result before the repair |
+|---|---|---|
+| R4 | An owner decides, and loses ownership while Datum asks the service for its actions. | The decision was saved. |
+
+The other `fail` configurations switch off protections that the code already had.
+
+What the model leaves out:
+
+- What a call may read about a member, and what its answer shows. The gateway tests cover both.
+- The moment between a changed action at the service and the next call. Each call compares the action with the approved one, but the service can change it after that.
+- An agent that is disconnected after it asked. An owner can still approve the request, because the permission belongs to the connection and not to the agent.
+- A gateway without a protected policy.
