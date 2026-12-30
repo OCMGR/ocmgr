@@ -47,6 +47,7 @@ import { segmentJobs, singleWorkspaceSegmentRuntime } from '../src/segment-jobs.
 import { createSink, type SinkRuntime, updateSink, verifySink } from '../src/sinks.js';
 import { sinkJobs } from '../src/sinks-jobs.js';
 import { LinkDesk, type Signup } from './concurrency-links.js';
+import { OutcomeDesk } from './concurrency-outcomes.js';
 import { FarAnalytics } from './far-analytics.js';
 import { FarCrm } from './far-crm.js';
 import { FarSlack } from './far-slack.js';
@@ -97,6 +98,8 @@ const WEIGHTS = {
   link: 5,
   trust: 4,
   credit: 4,
+  // And this one outcomes.
+  outcome: 8,
 };
 export type Kind = keyof typeof WEIGHTS;
 export const LINK_KINDS: readonly Kind[] = ['click', 'sign up', 'link', 'trust', 'credit'];
@@ -118,6 +121,8 @@ interface Person {
   history: string[];
   /** Those of them that are sign-ups, with what the source said about each. */
   signups: Map<string, Signup>;
+  /** When they posted, in a world that measures what came after what. */
+  posted: Map<string, string>;
   /** Everything a connector could have written: also what a stopped request sent. */
   sent: Set<string>;
 }
@@ -186,6 +191,7 @@ export class World {
   /** A customer's members table, when this world has one. */
   private warehouse: string | undefined;
   private links: LinkDesk | undefined;
+  private outcomes: OutcomeDesk | undefined;
   private sinks: ReturnType<typeof sinkJobs> | undefined;
   /** Every start a Claude routine accepted, by the event it was for. */
   private runs: Map<string, { answered: boolean }[]> | undefined;
@@ -350,7 +356,7 @@ export class World {
       externalId,
       identityExternalId: person.externalId,
       type: 'message',
-      occurredAt: this.began,
+      occurredAt: person.posted.get(externalId) ?? this.began,
       ref: `https://x.example/${externalId}`,
       payload: { title: `Title ${person.token}`, url: `https://x.example/${person.token}` },
       ...person.signups.get(externalId),
@@ -369,6 +375,7 @@ export class World {
       slack?: boolean;
       routine?: boolean;
       links?: boolean;
+      outcomes?: boolean;
     } = {},
   ): Promise<World> {
     const ws = await seedWorkspaceWithPersonalData(t.system);
@@ -396,6 +403,7 @@ export class World {
         profile: [],
         accepted: new Set(),
         signups: new Map(),
+        posted: new Map(),
         // Nothing imports a file again but the person who has it.
         history:
           at === 3
@@ -440,6 +448,10 @@ export class World {
     for (const person of world.people)
       if (world.random() < 0.8) await world.deliver(person, world.below(3)).run();
     await world.settle();
+    if (options.outcomes) {
+      world.outcomes = new OutcomeDesk(i.db as TenantDb, t.superuser, ws, random);
+      await world.outcomes.open();
+    }
     if (options.links) {
       world.links = new LinkDesk(i.db as TenantDb, t.superuser, ws, tag, random);
       await world.links.open(connections);
@@ -1115,6 +1127,7 @@ export class World {
     if (this.random() < 0.3) await this.drain();
     await this.resume();
     await this.drain();
+    await this.outcomes?.settle();
     if (this.links) {
       await this.links.sweep();
       await this.links.age();
@@ -1241,9 +1254,11 @@ export class World {
         : []),
       ...(this.random() < 0.3 ? [fact('company', `Co ${person.token}`)] : []),
     ];
-    const activities = Array.from({ length: count }, () =>
-      this.activity(person, `act-${this.tag}-${person.n}-${this.serial++}`),
-    );
+    const activities = Array.from({ length: count }, () => {
+      const id = `act-${this.tag}-${person.n}-${this.serial++}`;
+      if (this.outcomes) person.posted.set(id, new Date(Date.now() + this.serial).toISOString());
+      return this.activity(person, id);
+    });
     if (signup !== undefined) activities.push(this.activity(person, signup));
     const raw = Buffer.from(
       // GitHub deliveries that name no repository are housekeeping and are not kept.
@@ -1404,6 +1419,8 @@ export class World {
       if (kind === 'click') return this.links?.click();
       if (kind === 'link') return this.links?.desk();
       if (kind === 'trust') return trust;
+      if (kind === 'outcome')
+        return this.random() < 0.8 ? this.outcomes?.measure() : this.outcomes?.edit();
       if (kind === 'sign up') return signups.pop();
       if (kind === 'credit') {
         const { links } = this;
@@ -1838,6 +1855,11 @@ export class World {
       for (const [basis, n] of Object.entries(await this.links.credited()))
         this.log.push(`credited by ${basis}: ${n}`);
       await this.links.check(bad);
+    }
+    if (this.outcomes) {
+      await this.outcomes.check(bad);
+      for (const [what, n] of Object.entries(await this.outcomes.measured()))
+        this.log.push(`outcome of ${what}: ${n}`);
     }
     if (gone.length) await this.scan(gone.map((p) => p.token));
     await this.checkFacts();
