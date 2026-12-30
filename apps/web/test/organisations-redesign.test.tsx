@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { decodeFilter } from '../src/lib/filter-url.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { recorded, reset, SINKS, server, setAuth } from './server.js';
 
 const companies = ['Acme', 'Beta'].map((name, i) => ({
@@ -795,3 +795,106 @@ it.each(['/organisations', '/organisations/domain:acme.com'])(
     expect(screen.getByRole('radio', { name: /Gone quiet/ })).toBeVisible();
   },
 );
+
+it.each(['Tag', 'Alias…'])(
+  'keeps the %s draft on reload and drops it on a new selection',
+  async (action) => {
+    const { user, queryClient } = mountAt('/organisations');
+    await user.click(await screen.findByRole('checkbox', { name: 'Select loaded organizations' }));
+    const open = () =>
+      user.click(
+        within(screen.getByRole('toolbar')).getByRole('button', {
+          name: action === 'Tag' ? 'Tag' : /Alias…/,
+        }),
+      );
+    const tag = () => screen.getByLabelText('Organization tag name');
+    const beta = () => screen.getByRole('radio', { name: 'Beta' });
+    await open();
+    if (action === 'Tag') await user.type(tag(), 'customer');
+    else await user.click(beta());
+    const gamma = { ...companies[0], name: 'Gamma', id: 'org-2', key: 'domain:gamma.com' };
+    server.use(
+      http.get('/v1/organisations', () =>
+        HttpResponse.json({
+          ...list,
+          organisations: [gamma, ...companies.slice().reverse()],
+          total: 3,
+        }),
+      ),
+    );
+    await act(() => queryClient.refetchQueries({ queryKey: ['organisations'] }));
+    const tick = await screen.findByRole('checkbox', { name: 'Select Gamma' });
+    if (action === 'Tag') expect(tag()).toHaveValue('customer');
+    else expect(beta()).toBeChecked();
+    await user.click(tick);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await open();
+    if (action === 'Tag') expect(tag()).toHaveValue('');
+    else expect(beta()).not.toBeChecked();
+  },
+);
+
+it.each([
+  ['Tag', 'Cancel'],
+  ['Tag', 'Escape'],
+  ['Alias', 'Cancel'],
+  ['Alias', 'Escape'],
+])('clears the company %s draft on %s even for the same companies', async (action, close) => {
+  const { user } = mountAt('/organisations');
+  await user.click(await screen.findByRole('checkbox', { name: 'Select loaded organizations' }));
+  const open = () =>
+    user.click(
+      within(screen.getByRole('toolbar')).getByRole('button', {
+        name: action === 'Tag' ? 'Tag' : /Alias…/,
+      }),
+    );
+  await open();
+  if (action === 'Tag') await user.type(screen.getByLabelText('Organization tag name'), 'customer');
+  else await user.click(screen.getByRole('radio', { name: 'Beta' }));
+  if (close === 'Cancel') await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  else await user.keyboard('{Escape}');
+  await open();
+  if (action === 'Tag') expect(screen.getByLabelText('Organization tag name')).toHaveValue('');
+  else expect(screen.getByRole('radio', { name: 'Acme' })).toBeChecked();
+});
+
+it('keeps the reviewed send across reordered companies and unchanged sink reads', async () => {
+  server.use(http.post('/v1/sinks/:id/send', () => preview()));
+  const { queryClient } = await reviewCompanies();
+  server.use(
+    http.get('/v1/organisations', () =>
+      HttpResponse.json({ ...list, organisations: companies.slice().reverse() }),
+    ),
+  );
+  await act(() => queryClient.refetchQueries({ queryKey: ['organisations'] }));
+  await act(() => queryClient.refetchQueries({ queryKey: ['sinks'] }));
+  expect(screen.getByRole('button', { name: 'Send 1' })).toBeEnabled();
+});
+
+it('reports a pending tag failure once and keeps it out of the next selection', async () => {
+  const held = deferredResponse();
+  server.use(
+    http.post('/v1/organisations/tags', async () => {
+      await held.promise;
+      return HttpResponse.json(
+        { error: { code: 'CONFLICT', message: 'Tag changed elsewhere' } },
+        { status: 409 },
+      );
+    }),
+  );
+  const { user } = mountAt('/organisations');
+  await user.click(await screen.findByRole('checkbox', { name: 'Select Acme' }));
+  const open = () =>
+    user.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'Tag' }));
+  await open();
+  await user.type(screen.getByLabelText('Organization tag name'), 'customer');
+  await user.click(screen.getByRole('button', { name: 'Apply' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Select Beta' }));
+  held.resolve();
+  await screen.findByText(/Tag changed elsewhere/);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await open();
+  const dialog = within(screen.getByRole('dialog', { name: 'Tag companies' }));
+  expect(dialog.getByLabelText('Organization tag name')).toHaveValue('');
+  expect(dialog.queryByRole('alert')).toBeNull();
+});

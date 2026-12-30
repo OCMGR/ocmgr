@@ -119,18 +119,23 @@ function ReviewQueue({
   const [selectionExceptions, setSelectionExceptions] = useState<Set<string>>(new Set());
   const [defaultChecked, setDefaultChecked] = useState(false);
   const isChecked = (id: string) => defaultChecked !== selectionExceptions.has(id);
+  // Only a change made by the reviewer invalidates the collected selection.
+  const [tickRevision, setTickRevision] = useState(0);
+  const holdSelection = useCallback((ids: string[]) => {
+    setDefaultChecked(false);
+    setSelectionExceptions(new Set(ids));
+  }, []);
   const [mergingCount, setMergingCount] = useState(0);
   const batchBusy = mergingCount > 0;
-  const toggle = useCallback(
-    (id: string) =>
-      setSelectionExceptions((previous) => {
-        const next = new Set(previous);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      }),
-    [],
-  );
+  const toggle = useCallback((id: string) => {
+    setTickRevision((n) => n + 1);
+    setSelectionExceptions((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   // Pair links and keyboard navigation share the URL; a missing target is never decided.
   const [selectedId, setSelectedId] = useState<string | undefined>(search.item);
@@ -429,27 +434,30 @@ function ReviewQueue({
                 laneLoaded.filter((item) => selectionExceptions.has(item.id)).length,
             )
       }
+      reviewScope={JSON.stringify([tickRevision, find, filter, pendingReason, canWrite])}
+      holdSelection={holdSelection}
       prepare={async (stillMounted) => {
-        if (!defaultChecked) return visibleLane.filter((item) => checked.has(item.id));
+        if (!defaultChecked) return { items: visibleLane.filter((item) => checked.has(item.id)) };
         let pages = lane.data?.pages;
         const limit = laneTotal ?? 0;
         while (pages?.at(-1)?.nextCursor && queueItems(pages).length < limit) {
           const next = await lane.fetchNextPage();
-          if (!stillMounted()) return [];
+          if (!stillMounted()) return { items: [] };
           if (next.isError) throw next.error;
           pages = next.data?.pages;
         }
-        // Freeze the whole selection, including hidden pages. Only the checked
-        // search results visible at confirmation belong in this request.
-        const prepared = queueItems(pages)
-          .slice(0, limit)
-          .filter((item) => isChecked(item.id));
-        setDefaultChecked(false);
-        setSelectionExceptions(new Set(prepared.map((item) => item.id)));
-        return find ? prepared.filter((item) => checked.has(item.id)) : prepared;
+        // Hold even the hidden ticks, but merge only the search results checked
+        // when collection began. A pair can move between pages during a read.
+        const pairs = new Map(queueItems(pages).map((item) => [item.id, item]));
+        const prepared = [...pairs.values()].slice(0, limit).filter((item) => isChecked(item.id));
+        return {
+          items: find ? prepared.filter((item) => checked.has(item.id)) : prepared,
+          allIds: prepared.map((item) => item.id),
+        };
       }}
       toggle={toggle}
       toggleAll={() => {
+        setTickRevision((n) => n + 1);
         const checking = checked.size !== visibleLane.length;
         if (find) {
           // Only the pairs on screen: a search must not tick the pairs it hides.

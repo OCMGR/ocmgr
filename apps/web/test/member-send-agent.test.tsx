@@ -180,3 +180,34 @@ it('says your agent, not Claude, when a subscription send does not go', async ()
   expect(await screen.findByText('Your agent did not get it.')).toBeVisible();
   expect(screen.queryByText('Claude would not take it.')).toBeNull();
 });
+
+it.each(['tag', 'agent'])(
+  'keeps the member %s draft on reload and discards it on close',
+  async (kind) => {
+    server.use(
+      http.get('/v1/destinations', () =>
+        HttpResponse.json({ configured: false, destinations: [routine('cr_first', 'Onboarding')] }),
+      ),
+    );
+    const { user, queryClient } = mountAt('/members/mem-1');
+    const open = async () => {
+      await user.click(
+        await screen.findByRole('button', { name: kind === 'tag' ? '+ tag' : 'Send to…' }),
+      );
+      if (kind === 'agent') await user.click(screen.getByRole('button', { name: 'Agent' }));
+    };
+    const input = () =>
+      screen.findByRole('textbox', { name: kind === 'tag' ? 'Tag name' : /What should it do/ });
+    await open();
+    await user.type(await input(), 'draft');
+    await act(() => queryClient.refetchQueries({ queryKey: ['member'] }));
+    expect(await input()).toHaveValue('draft');
+    await user.keyboard('{Escape}');
+    await open();
+    expect(await input()).toHaveValue('');
+    await user.type(await input(), 'second');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await open();
+    expect(await input()).toHaveValue('');
+  },
+);
