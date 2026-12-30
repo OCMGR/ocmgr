@@ -246,51 +246,55 @@ describe.skipIf(!live)('held replay through a real Outpost', () => {
     expect(d.deliveries(event)).toBe(1);
   });
 
-  it.each(seeds)('loses nothing in a random order of steps, seed %i', async (seed) => {
-    const next = random(seed);
-    const d = await destination();
-    const events: string[] = [];
-    const steps: string[] = [];
-    let on = true;
-    for (let step = 0; step < 40; step++) {
-      const pick = next();
-      if (pick < 0.5) {
-        const burst = 1 + Math.floor(next() * 4);
-        steps.push(`publish ${burst}`);
-        const sent = Array.from({ length: burst }, d.publish);
-        // Half the time the next step races the publishing.
-        if (next() < 0.5) events.push(...(await Promise.all(sent)));
-        else {
-          const other = on ? d.disable() : d.enable('deliver');
+  it.each(seeds)(
+    'loses nothing in a random order of steps, seed %i',
+    async (seed) => {
+      const next = random(seed);
+      const d = await destination();
+      const events: string[] = [];
+      const steps: string[] = [];
+      let on = true;
+      for (let step = 0; step < 40; step++) {
+        const pick = next();
+        if (pick < 0.5) {
+          const burst = 1 + Math.floor(next() * 4);
+          steps.push(`publish ${burst}`);
+          const sent = Array.from({ length: burst }, d.publish);
+          // Half the time the next step races the publishing.
+          if (next() < 0.5) events.push(...(await Promise.all(sent)));
+          else {
+            const other = on ? d.disable() : d.enable('deliver');
+            on = !on;
+            steps.push(on ? 'enable, racing' : 'disable, racing');
+            events.push(...(await Promise.all(sent)));
+            await other;
+          }
+        } else if (pick < 0.65) {
+          steps.push(on ? 'disable' : 'enable');
+          await (on ? d.disable() : d.enable('deliver'));
           on = !on;
-          steps.push(on ? 'enable, racing' : 'disable, racing');
-          events.push(...(await Promise.all(sent)));
-          await other;
+        } else if (pick < 0.8) {
+          const failing = next() < 0.5;
+          steps.push(failing ? 'receiver fails' : 'receiver works');
+          d.fails(failing);
+        } else if (pick < 0.9) {
+          steps.push('catch-up');
+          await d.settle(0);
+        } else {
+          steps.push('wait');
+          await sleep(Math.floor(next() * 1500));
         }
-      } else if (pick < 0.65) {
-        steps.push(on ? 'disable' : 'enable');
-        await (on ? d.disable() : d.enable('deliver'));
-        on = !on;
-      } else if (pick < 0.8) {
-        const failing = next() < 0.5;
-        steps.push(failing ? 'receiver fails' : 'receiver works');
-        d.fails(failing);
-      } else if (pick < 0.9) {
-        steps.push('catch-up');
-        await d.settle(0);
-      } else {
-        steps.push('wait');
-        await sleep(Math.floor(next() * 1500));
       }
-    }
-    d.fails(false);
-    if (!on) await d.enable('deliver');
-    // Retries of the failed attempts: 30 s, then 60 s, then 120 s.
-    const missing = () => events.filter((event) => d.deliveries(event) === 0);
-    await d.settle();
-    await sleep(35_000);
-    await d.settle(11 * MINUTE);
-    await waitFor(async () => missing().length === 0, 30_000).catch(() => {});
-    expect(missing(), steps.join('; ')).toEqual([]);
-  }, 240_000);
+      d.fails(false);
+      if (!on) await d.enable('deliver');
+      // Retries of the failed attempts: 30 s, then 60 s, then 120 s.
+      const missing = () => events.filter((event) => d.deliveries(event) === 0);
+      await d.settle();
+      await sleep(35_000);
+      await d.settle(11 * MINUTE);
+      await waitFor(async () => missing().length === 0, 30_000).catch(() => {});
+      expect(missing(), steps.join('; ')).toEqual([]);
+    },
+    240_000,
+  );
 });
