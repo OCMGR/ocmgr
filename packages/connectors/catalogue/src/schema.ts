@@ -96,6 +96,8 @@ export const ColumnMapping = z
      */
     aliases: HeaderNames.min(1),
     pointer: JsonPointer.optional(),
+    /** A reviewed piece column whose literal text may be a placeholder such as NA. */
+    keep_placeholder: z.boolean().optional(),
     /** The observation field the value becomes. */
     field: ObservationField.optional(),
     /**

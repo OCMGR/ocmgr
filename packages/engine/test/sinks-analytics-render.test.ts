@@ -1,4 +1,10 @@
-import { AnalyticsErasure, AnalyticsSinkConfig, analyticsAdapter } from '@ocmgr/pieces-host';
+import type { TenantTx } from '@ocmgr/db';
+import {
+  AnalyticsErasure,
+  AnalyticsSinkConfig,
+  analyticsAdapter,
+  sinkMappingById,
+} from '@ocmgr/pieces-host';
 import { describe, expect, it } from 'vitest';
 import {
   analyticsActivityEvent,
@@ -7,6 +13,7 @@ import {
   analyticsUserKey as renderUserKey,
   workflowAnalyticsEvent,
 } from '../src/sinks/analytics-render.js';
+import { validateAnalyticsConfig } from '../src/sinks/configuration.js';
 
 import {
   analyticsErasureWarning,
@@ -441,6 +448,42 @@ describe('descriptive analytics events', () => {
       expect(event.properties?.['Community Is Reply']).toBe(reply);
       expect(JSON.stringify(event)).not.toContain('staff-only');
       expect(event.properties).not.toHaveProperty('Community Forum Category');
+    },
+  );
+  it.each(['classic', 'descriptive'] as const)(
+    'reserves every %s event property as a Mixpanel group type',
+    async (event_format) => {
+      const payloads = [
+        { source: 'slack', payload: { channel: 'C321', channel_name: 'help', thread_ts: '1' } },
+        { source: 'github', type: 'issue', payload: { repo: 'acme/widgets' } },
+        { source: 'discourse', type: 'post_created', payload: { channel: 'support' } },
+      ];
+      const keys = new Set(
+        payloads.flatMap(({ payload, ...activity }) =>
+          Object.keys(
+            analyticsActivityEvent({
+              ...input,
+              ...activity,
+              adapter: 'mixpanel',
+              ref: 'acme/widgets#12',
+              payload: { ...payload, url: 'https://github.com/acme/widgets', title: 'Title' },
+              personal: true,
+              config: AnalyticsSinkConfig.parse({ event_format, include_titles: true }),
+            }).properties ?? {},
+          ),
+        ),
+      );
+      expect(keys.size).toBe(event_format === 'classic' ? 9 : 15);
+      for (const group_type of keys)
+        await expect(
+          validateAnalyticsConfig({} as TenantTx, sinkMappingById('mixpanel'), {
+            user_key: 'member_id',
+            groups: true,
+            group_type,
+            event_format,
+          }),
+          group_type,
+        ).rejects.toThrow(/group_type/);
     },
   );
   it('sends chart dimensions and vendor identifiers through Mixpanel strict import', async () => {

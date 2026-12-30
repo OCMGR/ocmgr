@@ -187,7 +187,10 @@ function keepsPlaceholder(
 ): boolean {
   if (mapping.format !== 'json' || stream.kind !== 'activity' || column.split !== undefined)
     return false;
+  // JSON null and absent fields already arrive as empty cells. A nonempty
+  // title or campaign can literally be "NA". Keep this opt-in out of IDs.
   const value = cell.trim();
+  if (mapping.piece && column.keep_placeholder && value && isEmptyValue(value)) return true;
   const context = stream.activity_context;
   if (value === 'unknown') return columnId === context?.visibility_from;
   if (value.toUpperCase() !== 'NA') return false;

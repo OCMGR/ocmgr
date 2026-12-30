@@ -140,6 +140,46 @@ describe('reviewed analytics adapters', () => {
     );
     expect(payload(amplitude).events[0]).not.toHaveProperty('ip');
   });
+  it('skips only Mixpanel events whose group would overwrite or lose a property', async () => {
+    const fetch = capture('mixpanel');
+    const conflict = [
+      'source',
+      'Community Source',
+      'ip',
+      'time',
+      'distinct_id',
+      '$insert_id',
+      '$user_id',
+      '$ignore',
+    ];
+    const rows = conflict.map((key) =>
+      event({
+        properties: { source: 'generic', 'Community Source': 'YouTube' },
+        groups: { [key]: ['org-1'] },
+      }),
+    );
+    const ok = event({ groups: { company: ['org-1'] } });
+    const outcomes = await analyticsAdapter('mixpanel').track(
+      context(fetch),
+      [ok, ...rows, event({ userId: 'another-user' })],
+      { batch: true },
+    );
+    expect(outcomes).toMatchObject([
+      { status: 'ok' },
+      ...conflict.map(() => ({
+        status: 'skipped',
+        localIssue: 'validation',
+        reason: expect.stringContaining('group_type'),
+      })),
+      { status: 'ok' },
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(payload(fetch)).toMatchObject([
+      { properties: { company: 'org-1', source: 'github' } },
+      { properties: { distinct_id: 'another-user' } },
+    ]);
+  });
+
   it('disables request IP lookup for Mixpanel group sets and unsets', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ status: 1 }));
     await analyticsAdapter('mixpanel').group(context(fetch), [

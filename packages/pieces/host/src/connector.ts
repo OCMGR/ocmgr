@@ -34,7 +34,11 @@ import {
   verificationGuidance,
 } from '@ocmgr/core';
 import { z } from 'zod';
-import { currentCalendlyEvent, listedCalendlyEventId } from './calendly-events.js';
+import {
+  calendlyInviteeRecord,
+  currentCalendlyEvent,
+  listedCalendlyEventId,
+} from './calendly-events.js';
 import { requireCalendlyAccount, resolveCalendlySetup } from './calendly-setup.js';
 import { PIECE_READ_DEADLINE_MS, PIECE_WEBHOOK_ADMISSION_MS } from './capacity.js';
 import type { PieceMapping } from './catalogue.js';
@@ -361,6 +365,10 @@ export function mapPieceResult(
   };
   const presence: NonNullable<BackfillPage['presence']> = [];
   let records = result;
+  if (m.id === 'calendly' && stream === 'invitees')
+    records = Array.isArray(result)
+      ? result.map(calendlyInviteeRecord)
+      : calendlyInviteeRecord(result);
   if (m.id === 'posthog' && stream === 'events' && Array.isArray(result)) {
     records = result.filter((raw) => {
       const event = record(raw),

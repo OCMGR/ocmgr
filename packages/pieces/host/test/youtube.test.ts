@@ -25,7 +25,7 @@ const comment = (id: string, channel: string, text: string, at: string) => ({
   },
 });
 
-function youtubeRuntime() {
+function youtubeRuntime(title = 'Release walkthrough') {
   return fakeRuntime((url, query) => {
     if (url === '/playlistItems') {
       expect(query.playlistId).toBe(PLAYLIST);
@@ -35,7 +35,7 @@ function youtubeRuntime() {
           items: [
             {
               snippet: {
-                title: 'Release walkthrough',
+                title,
                 description: 'SECRET-DESCRIPTION',
                 resourceId: { videoId: 'dQw4w9WgXcQ' },
               },
@@ -142,6 +142,11 @@ describe('piece:youtube', () => {
         payload: { title: 'Release walkthrough', thread_ref: 'youtube:video:dQw4w9WgXcQ' },
       },
     ]);
+  });
+
+  it('keeps a literal video title through both the thread and reply cursors', async () => {
+    const { activities } = await walk(youtubeRuntime('NA'));
+    expect(activities.map((a) => a.payload?.title)).toEqual(['NA', 'NA']);
   });
 
   it('keeps the words transient and stores no description, likes or address', async () => {

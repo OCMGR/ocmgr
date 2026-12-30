@@ -150,10 +150,8 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
     });
   }
 
-  it('honours Mixpanel short exponential waits across paced retries without spending attempts', async () => {
-    const ws = await seedWorkspace(t.system);
-    const connector = mixpanelConnector as unknown as Connector;
-    const connection = await t.db.tenant(ws, (tx) =>
+  async function mixpanelConnection(ws: string) {
+    return t.db.tenant(ws, (tx) =>
       createConnection(
         tx,
         {
@@ -161,9 +159,44 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
           config: { region: 'eu' },
           credentials: { projectToken: 'test-project', gdprToken: 'test-gdpr' },
         },
-        connector,
+        mixpanelConnector as unknown as Connector,
       ),
     );
+  }
+
+  it('checks active Mixpanel group names against the effective format on create and update', async () => {
+    const ws = await seedWorkspace(t.system);
+    const connection = await mixpanelConnection(ws);
+    const create = (group_type: string) =>
+      t.db.tenant(ws, (tx) =>
+        createSink(tx, {
+          name: 'Grouped events',
+          mapping: 'mixpanel',
+          connectionId: connection.id,
+          config: { user_key: 'member_id', groups: true, group_type },
+        }),
+      );
+    for (const key of ['Community Source', 'Community Title', 'ocmgr_activity_id', 'time'])
+      await expect(create(key)).rejects.toThrow(/Mixpanel group_type/);
+    const sink = await create('source');
+    const update = (config: Record<string, unknown>) =>
+      t.db.tenant(ws, (tx) =>
+        updateSink(tx, sink.id, {
+          config: { user_key: 'member_id', groups: true, ...config },
+        }),
+      );
+    await expect(update({ group_type: 'source', event_format: 'classic' })).rejects.toThrow(
+      /Mixpanel group_type/,
+    );
+    await update({ group_type: 'company', event_format: 'classic' });
+    await expect(update({ group_type: 'tags' })).rejects.toThrow(/Mixpanel group_type/);
+    await update({ groups: false, group_type: 'tags' });
+  });
+
+  it('honours Mixpanel short exponential waits across paced retries without spending attempts', async () => {
+    const ws = await seedWorkspace(t.system);
+    const connector = mixpanelConnector as unknown as Connector;
+    const connection = await mixpanelConnection(ws);
     const sink = await t.db.tenant(ws, async (tx) => {
       const sink = await createSink(tx, {
         name: 'Mixpanel retries',

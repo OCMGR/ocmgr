@@ -251,11 +251,37 @@ function mixpanelResults(
   }
   return items.map(() => analyticsFailure('Mixpanel', r, ctx));
 }
+// Mixpanel puts transport fields, event dimensions and group keys in one object.
+// It also reads these names itself: an organisation ID in $user_id would join its
+// members into one user, and an event that carries $ignore is dropped silently.
+const mixpanelFields = new Set([
+  'ip',
+  'time',
+  '$time',
+  'distinct_id',
+  '$distinct_id',
+  '$user_id',
+  '$device_id',
+  '$insert_id',
+  'token',
+  '$ignore',
+  'bucket',
+  '$bucket',
+]);
+export function mixpanelReservedField(key: string): boolean {
+  return mixpanelFields.has(key);
+}
+
 const mixpanelTrack = (ctx: AnalyticsContext, events: readonly AnalyticsEvent[]) => {
   const items = events.map((e) => {
+    const groups = groupKeys(e.groups);
+    // Queued events may use an older format or predate configuration checks.
+    const conflict = Object.keys(groups).some(
+      (key) => mixpanelReservedField(key) || Object.hasOwn(e.properties ?? {}, key),
+    );
     const properties = {
       ...record(truncate(e.properties ?? {})),
-      ...groupKeys(e.groups),
+      ...groups,
       // /import uses the sender's address unless every event opts out.
       ip: 0,
       time: e.time,
@@ -264,7 +290,14 @@ const mixpanelTrack = (ctx: AnalyticsContext, events: readonly AnalyticsEvent[])
     };
     return {
       id: e.userId,
+      ...(conflict
+        ? {
+            validationReason:
+              'Mixpanel group_type conflicts with an event property. Choose a distinct group type or turn off groups.',
+          }
+        : {}),
       valid:
+        !conflict &&
         mixpanelUser(e.userId) &&
         present(e.name) &&
         e.name.length <= 255 &&
