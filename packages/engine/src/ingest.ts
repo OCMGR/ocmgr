@@ -49,7 +49,7 @@ import { recordAttendance } from './attendance.js';
 import { isProvenanceConnection } from './carriers.js';
 import { chunk } from './chunk.js';
 import { deferConnectionHealth } from './connection-health.js';
-import { recordCrmAssertions } from './crm.js';
+import { recordCrmAssertions, supersededCrmFields } from './crm.js';
 import { crmFieldKey, crmReassertions } from './crm-field-states.js';
 import { erasedGuard, erasedSourceIdentities } from './erasedGuard.js';
 import { recordEventRosters } from './event-rosters.js';
@@ -272,9 +272,9 @@ function exactKey(
   field: ObservationField,
   value: string,
   verified: boolean,
-  observedAt: Date,
+  observedAt: string,
 ): string {
-  return `${identityId} ${field} ${verified ? 1 : 0} ${observedAt.getTime()} ${value}`;
+  return `${identityId} ${field} ${verified ? 1 : 0} ${observedAt} ${value}`;
 }
 
 function parseDate(iso: string, what: string): Date {
@@ -748,6 +748,14 @@ export async function ingest(
       ? { ...f, verified: false }
       : f,
   );
+  const crm = Boolean(crmAssertions?.length);
+  const isSuperseded = crmAssertions?.length
+    ? await supersededCrmFields(tx, input.connectionId, crmAssertions)
+    : undefined;
+  // CRM versions within a millisecond can be distinct, including A → B → A.
+  // Leave all other sources on their original replay windows.
+  const replayTime = (source: string, millis: string) =>
+    crm ? microsecondBound(preciseIsoTimestamp(source, millis), 'floor') : millis;
   const ordered = safeFragments.sort((x, y) => compareInstants(x.observedAt, y.observedAt));
   const createdIdentityIds = new Set(result.createdIdentityIds);
   const incoming = new Map<string, IncomingObservation>();
@@ -757,7 +765,10 @@ export async function ingest(
     if (!value.length) continue;
     const identityId = idOf(f.externalId);
     if (createdIdentityIds.has(identityId)) continue;
-    const observedAt = parseDate(f.observedAt, 'fragment observedAt');
+    const observedAt = replayTime(
+      f.observedAt,
+      parseDate(f.observedAt, 'fragment observedAt').toISOString(),
+    );
     incoming.set(exactKey(identityId, f.field, value, f.verified, observedAt), {
       identityId,
       field: f.field,
@@ -766,7 +777,7 @@ export async function ingest(
       observedAt,
     });
   }
-  for (const r of await observationDedupeState(tx, [...incoming.values()])) {
+  for (const r of await observationDedupeState(tx, [...incoming.values()], crm)) {
     const key = obsKey(r.identityId, r.field);
     if (r.latestValue !== null && r.latestVerified !== null && !latest.has(key))
       latest.set(key, { value: r.latestValue, verified: r.latestVerified });
@@ -798,12 +809,18 @@ export async function ingest(
     const value = f.value.trim();
     if (value.length === 0) continue;
     const identityId = idOf(f.externalId);
-    // Keep the existing millisecond replay key but retain the actual time
-    // for profile ordering, field clears and the account's first/last seen.
+    // Retain the actual time for ordering, clears and first/last seen.
     const at = parseDate(f.observedAt, 'fragment observedAt');
     // PostgreSQL would round .1239999 to .124 and miss this key on replay.
     const sourceAt = preciseIsoTimestamp(f.observedAt, at.toISOString());
     let observedAt = microsecondBound(sourceAt, 'floor');
+    const replay = exactKey(
+      identityId,
+      f.field,
+      value,
+      f.verified,
+      crm ? observedAt : at.toISOString(),
+    );
     // A correction or an enrichment lands on a carrier: writing a fact about
     // somebody is not a sign that they were there.
     if (!isProvenanceConnection(connection)) touch(identityId, observedAt);
@@ -820,14 +837,14 @@ export async function ingest(
     if (reassert && compareInstants(observedAt, again.clearedAt) <= 0)
       observedAt = nextMicrosecond(again.clearedAt);
     const multi = multiKey(identityId, f.field, value, f.verified);
-    const replay = exactKey(identityId, f.field, value, f.verified, at);
+    const stale = isSuperseded?.(f.externalId, sourceAt, f.field);
     const prev = latest.get(single);
     const duplicate =
       !reassert &&
       (exact.has(replay) ||
         (MULTI_VALUED_FIELDS.has(f.field)
           ? present.has(multi)
-          : prev !== undefined && prev.value === value && prev.verified === f.verified));
+          : stale || (prev !== undefined && prev.value === value && prev.verified === f.verified)));
     if (reassert) reasserted.delete(reassertion);
     if (duplicate) {
       result.observationsSkipped += 1;

@@ -9,10 +9,15 @@ export interface IncomingObservation {
   field: ObservationField;
   value: string;
   verified: boolean;
-  observedAt: Date;
+  observedAt: string;
 }
 
-export async function observationDedupeState(tx: TenantTx, incoming: IncomingObservation[]) {
+export async function observationDedupeState(
+  tx: TenantTx,
+  incoming: IncomingObservation[],
+  crm: boolean,
+) {
+  const tick = crm ? sql`interval '1 microsecond'` : sql`interval '1 millisecond'`;
   const result: (IncomingObservation & {
     latestValue: string | null;
     latestVerified: boolean | null;
@@ -59,12 +64,12 @@ export async function observationDedupeState(tx: TenantTx, incoming: IncomingObs
     }>(sql`/* ingest observation dedupe state */
       with incoming as materialized (
         select (p.ordinality-1)::int n,${tx.workspaceId}::uuid workspace_id,p.*,
-          p.observed_at+interval '1 millisecond' observed_before
+          p.observed_at+${tick} observed_before
         from unnest(${sql.param(batch.map((f) => f.identityId))}::uuid[],
           ${sql.param(batch.map((f) => f.field))}::observation_field[],
           ${sql.param(batch.map((f) => f.value))}::text[],
           ${sql.param(batch.map((f) => f.verified))}::boolean[],
-          ${sql.param(batch.map((f) => f.observedAt.toISOString()))}::timestamptz[])
+          ${sql.param(batch.map((f) => f.observedAt))}::timestamptz[])
           with ordinality p(identity_id,field,value,verified,observed_at,ordinality)
       ), scopes as (
         select distinct workspace_id,identity_id,field from incoming

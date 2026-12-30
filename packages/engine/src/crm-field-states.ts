@@ -33,12 +33,13 @@ export const crmTimestamp = (at: string) => sql`${microsecondBound(at, 'floor')}
 
 // Older snapshots stored milliseconds, newer ones store microseconds. Compare
 // the common precision first, then the remaining fraction from the validated
-// UTC JSON. Trim trailing zeros so equivalent spellings tie. Reading that JSON
-// for every old snapshot is slow, so select by latestCrmMillisecond first.
-export const latestCrmMillisecond = sql`date_trunc('milliseconds', a.source_updated_at) desc nulls last`;
+// UTC JSON. A missing source clock uses collection time, matching the
+// mapper and newerSnapshot. Trim trailing zeros so equivalent spellings tie.
+// Select by latestCrmMillisecond first to avoid reading JSON for old rows.
+export const latestCrmMillisecond = sql`date_trunc('milliseconds', coalesce(a.source_updated_at, a.fetched_at)) desc`;
 export const latestCrmOrder = sql`
   ${latestCrmMillisecond},
-  rtrim(split_part(a.data->>'sourceUpdatedAt', '.', 2), '0Z') collate "C" desc,
+  rtrim(split_part(coalesce(a.data->>'sourceUpdatedAt', a.data->>'fetchedAt'), '.', 2), '0Z') collate "C" desc,
   date_trunc('milliseconds', a.fetched_at) desc,
   rtrim(split_part(a.data->>'fetchedAt', '.', 2), '0Z') collate "C" desc,
   a.id desc`;
@@ -129,7 +130,7 @@ export interface CrmFieldRead {
   stored: CrmAssertion | null;
 }
 
-function newerSnapshot(a: CrmAssertion, b: CrmAssertion): boolean {
+export function newerSnapshot(a: CrmAssertion, b: CrmAssertion): boolean {
   return (
     compareSourceFieldReads({ ...a, propertyUpdatedAt: null }, { ...b, propertyUpdatedAt: null }) >
     0

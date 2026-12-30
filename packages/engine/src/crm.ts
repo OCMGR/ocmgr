@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { CrmAssertion, compareInstants, preciseIsoTimestamp } from '@ocmgr/core';
+import {
+  CrmAssertion,
+  compareInstants,
+  contactProfileFieldStates,
+  type ObservationField,
+  preciseIsoTimestamp,
+} from '@ocmgr/core';
 import { requireGraphFence as lockGraph, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace } from '@ocmgr/vault';
 import { eq, inArray, sql } from 'drizzle-orm';
@@ -12,6 +18,7 @@ import {
   crmTimestamp,
   latestCrmMillisecond,
   latestCrmOrder,
+  newerSnapshot,
 } from './crm-field-states.js';
 import { maskEmailValues } from './email-masking.js';
 import { erasedGuard } from './erasedGuard.js';
@@ -25,11 +32,92 @@ const canonical = (value: unknown): string =>
       ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
       : v,
   );
-/** What a repeated read compares: field states add no new fact to a snapshot's columns. */
+/** Retain-mode history omits the optional explicit-clear metadata. */
 const withoutFieldStates = <T extends { fieldStates?: unknown }>(record: T) => {
   const { fieldStates: _states, ...rest } = record;
   return rest;
 };
+const keyOf = (r: { objectType: string; externalId: string }) => `${r.objectType}:${r.externalId}`;
+
+async function latestAssertions(tx: TenantTx, connectionId: string, part: readonly CrmAssertion[]) {
+  type Previous = Pick<
+    typeof schema.crmAssertions.$inferSelect,
+    'objectType' | 'externalId' | 'data' | 'digest' | 'redactedAt'
+  > & { confirmedAt: string | null };
+
+  // The same indexed latest-row probe as the single-object path, bounded to
+  // one result per object. Explicit workspace equality keeps the composite
+  // index usable when this tenant has not yet reached planner statistics.
+  const previousRows = (
+    await tx.execute<Previous>(sql`
+      select latest.*, c.confirmed_at as "confirmedAt" from unnest(
+        ${sql.param(part.map((r) => r.objectType))}::text[],
+        ${sql.param(part.map((r) => r.externalId))}::text[]
+      ) wanted(object_type, external_id)
+      cross join lateral (
+        select a.object_type as "objectType", a.external_id as "externalId",
+          a.data, a.digest, a.redacted_at as "redactedAt"
+        from (
+          select a.* from crm_assertions a
+          where a.workspace_id = ${tx.workspaceId}::uuid
+            and a.connection_id = ${connectionId}::uuid
+            and a.object_type = wanted.object_type and a.external_id = wanted.external_id
+          order by ${latestCrmMillisecond} fetch first 1 row with ties
+        ) a
+        order by ${latestCrmOrder} limit 1
+      ) latest
+      left join crm_confirmations c on c.workspace_id=${tx.workspaceId}::uuid
+        and c.connection_id=${connectionId}::uuid and c.object_type=latest."objectType"
+        and c.external_id=latest."externalId" and c.digest=latest.digest
+    `)
+  ).rows;
+  return new Map(
+    previousRows.map((r) => {
+      // A confirmation changes the ordering of the next read, never the
+      // original fetch time exposed in immutable snapshot history.
+      if (r.data && r.confirmedAt) r.data = { ...r.data, fetchedAt: r.confirmedAt };
+      return [keyOf(r), r];
+    }),
+  );
+}
+
+/** A newer CRM read may have confirmed the current value without needing
+ * another observation. A delayed older fragment must not displace it.
+ * Omitted fields and clears still need their historical evidence. */
+export async function supersededCrmFields(
+  tx: TenantTx,
+  connectionId: string,
+  reads: readonly CrmAssertion[],
+) {
+  const superseded = new Map<string, Set<ObservationField>>();
+  const version = (externalId: string, at: string) => `${externalId}:${at}`;
+  const isSuperseded = (externalId: string, at: string, field: ObservationField) =>
+    superseded.get(version(externalId, at))?.has(field) ?? false;
+  // A fragment identifies its source version by contact and observation time.
+  // If that version occurs twice, use the more recent collection time.
+  const contacts = new Map<string, CrmAssertion>();
+  for (const read of reads) {
+    if (read.objectType !== 'contact') continue;
+    const key = version(
+      `id:${read.externalId}`,
+      preciseIsoTimestamp(read.sourceUpdatedAt ?? read.fetchedAt),
+    );
+    const prior = contacts.get(key);
+    if (!prior || newerSnapshot(read, prior)) contacts.set(key, read);
+  }
+  if (!contacts.size) return isSuperseded;
+  const previous = await latestAssertions(tx, connectionId, [...contacts.values()]);
+  for (const [key, read] of contacts) {
+    const stored = previous.get(keyOf(read))?.data;
+    if (!stored || !newerSnapshot(stored, read)) continue;
+    const fields = new Set<ObservationField>();
+    for (const [field, state] of contactProfileFieldStates(stored))
+      if (state.state === 'VALUE') fields.add(field);
+    superseded.set(key, fields);
+  }
+  return isSuperseded;
+}
+
 export async function recordCrmAssertions(
   tx: TenantTx,
   connectionId: string,
@@ -90,8 +178,6 @@ export async function recordCrmAssertions(
     contacts.map((i) => i.memberId),
     'drop',
   );
-  const keyOf = (r: { objectType: string; externalId: string }) =>
-    `${r.objectType}:${r.externalId}`;
   // A repeated object must see the preceding insert's actual database state,
   // including source/fetch time ordering and digest conflicts. Flush before it;
   // different objects can share a read and an insert without changing history.
@@ -112,42 +198,16 @@ export async function recordCrmAssertions(
     seen.add(key);
   }
   if (batch.length) batches.push(batch);
-  type Previous = Pick<
-    typeof schema.crmAssertions.$inferSelect,
-    'objectType' | 'externalId' | 'data' | 'digest' | 'redactedAt'
-  >;
   for (const part of batches) {
-    // The same indexed latest-row probe as the single-object path, bounded to
-    // one result per object. Explicit workspace equality keeps the composite
-    // index usable when this tenant has not yet reached planner statistics.
-    const previousRows = (
-      await tx.execute<Previous>(sql`
-      select latest.* from unnest(
-        ${sql.param(part.map((r) => r.objectType))}::text[],
-        ${sql.param(part.map((r) => r.externalId))}::text[]
-      ) wanted(object_type, external_id)
-      cross join lateral (
-        select a.object_type as "objectType", a.external_id as "externalId",
-          a.data, a.digest, a.redacted_at as "redactedAt"
-        from (
-          select a.* from crm_assertions a
-          where a.workspace_id = ${tx.workspaceId}::uuid
-            and a.connection_id = ${connectionId}::uuid
-            and a.object_type = wanted.object_type and a.external_id = wanted.external_id
-          order by ${latestCrmMillisecond} fetch first 1 row with ties
-        ) a
-        order by ${latestCrmOrder} limit 1
-      ) latest
-    `)
-    ).rows;
-    const previousByKey = new Map(previousRows.map((r) => [keyOf(r), r]));
+    const previousByKey = await latestAssertions(tx, connectionId, part);
+    const confirmations: PgInsertValue<typeof schema.crmConfirmations>[] = [];
     const pending: PgInsertValue<typeof schema.crmAssertions>[] = [];
     const fieldReads: CrmFieldRead[] = [];
     for (const record of part) {
       const identity =
         record.objectType === 'contact' ? byExternal.get(`id:${record.externalId}`) : undefined;
       if (record.objectType === 'contact' && (!identity || erased.has(identity.memberId))) continue;
-      const { fetchedAt, ...stable } = withoutFieldStates(record);
+      const { fetchedAt, ...stable } = retract ? record : withoutFieldStates(record);
       const previous = previousByKey.get(keyOf(record));
       if (previous?.redactedAt) continue;
       // Before the replay checks below: an older read still settles the field,
@@ -157,19 +217,24 @@ export async function recordCrmAssertions(
       // Use the same latest source snapshot as listCrmAssertions, even when
       // a delayed page was fetched before the snapshot it supersedes.
       if (previous?.data) {
-        const source = previous.data.sourceUpdatedAt;
-        const sourceOrder =
-          source && record.sourceUpdatedAt ? compareInstants(source, record.sourceUpdatedAt) : 0;
-        if (
-          sourceOrder > 0 ||
-          (sourceOrder === 0 && compareInstants(previous.data.fetchedAt, fetchedAt) > 0)
-        )
-          continue;
-        const { fetchedAt: _fetched, ...prior } = withoutFieldStates(previous.data);
+        if (newerSnapshot(previous.data, record)) continue;
+        const { fetchedAt: _fetched, ...prior } = retract
+          ? previous.data
+          : withoutFieldStates(previous.data);
         // Old snapshots may store blanks. A change in representation alone
         // must not append a new snapshot or change the digest chain.
         prior.properties = CrmAssertion.shape.properties.parse(prior.properties);
-        if (canonical(prior) === canonical(stable)) continue;
+        if (canonical(prior) === canonical(stable)) {
+          if (compareInstants(fetchedAt, previous.data.fetchedAt) > 0)
+            confirmations.push({
+              connectionId,
+              objectType: record.objectType,
+              externalId: record.externalId,
+              digest: previous.digest,
+              confirmedAt: fetchedAt,
+            });
+          continue;
+        }
       }
       const digest = createHash('sha256')
         .update((previous?.digest ?? '') + canonical(stable))
@@ -186,6 +251,16 @@ export async function recordCrmAssertions(
       });
     }
     if (pending.length) await tx.insert(schema.crmAssertions).values(pending).onConflictDoNothing();
+    if (confirmations.length) {
+      const c = schema.crmConfirmations;
+      await tx
+        .insert(c)
+        .values(confirmations)
+        .onConflictDoUpdate({
+          target: [c.workspaceId, c.connectionId, c.objectType, c.externalId],
+          set: { digest: sql`excluded.digest`, confirmedAt: sql`excluded.confirmed_at` },
+        });
+    }
     if (fieldReads.length) await applyCrmFieldStates(tx, connectionId, fieldReads);
   }
 }
