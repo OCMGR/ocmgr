@@ -208,9 +208,14 @@ export const TRANSFORMS = {
   datetime,
   unix_seconds: (raw: string) => {
     const n = Number(raw);
-    return raw.trim() && Number.isFinite(n) && n > 0 && n < 8640000000000
-      ? new Date(n * 1000).toISOString()
-      : null;
+    if (!(n > 0 && n < 8640000000000)) return null;
+    // Keep decimal digits out of both floating-point multiplication and Date.
+    // A JSON number has already been rendered as text by the record mapper.
+    const decimal = /^\+?(\d*)\.(\d+)$/.exec(raw.trim());
+    if (!decimal) return new Date(n * 1000).toISOString();
+    const [, whole, fraction = ''] = decimal;
+    const second = new Date(Number(whole) * 1000).toISOString().slice(0, -5);
+    return `${second}.${fraction.padEnd(3, '0')}Z`;
   },
   text,
   /**

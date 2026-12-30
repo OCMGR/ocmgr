@@ -84,6 +84,40 @@ async function walk() {
 }
 
 describe('optional recurring webinar history', () => {
+  it('orders close occurrences and selects the earliest join on a participant page', async () => {
+    const prefix = 'x'.repeat(511);
+    const start = '2026-10-19T10:00:00.123456Z';
+    const read = async (path: string) => {
+      if (path === '/users/me/webinars') return { webinars: [webinar] };
+      if (path.endsWith('/instances'))
+        return {
+          webinars: [
+            { uuid: 'later', start_time: '2026-10-19T10:00:00.123457Z' },
+            { uuid: 'first', start_time: start },
+          ],
+        };
+      expect(path).toBe('/past_webinars/first/participants');
+      return {
+        participants: [
+          { ...person, join_time: '2026-10-19T10:01:00.120002Z' },
+          { ...person, id: '', join_time: '2026-10-19T11:01:00.120001+01:00', name: `${prefix}𠮷` },
+        ],
+      };
+    };
+    const listed = await zoomWebinarInstancesPage(read, ctx, null);
+    const ordered = await zoomWebinarInstancesPage(read, ctx, listed.cursor);
+    const { page } = await zoomWebinarInstancesPage(read, ctx, ordered.cursor);
+    const occurredAt = '2026-10-19T10:01:00.120001Z';
+    expect(page.activities).toMatchObject([
+      { type: 'event_attended', occurredAt },
+      {
+        type: 'session_attended',
+        occurredAt,
+        payload: { session_id: 'first', session_starts_at: start },
+      },
+    ]);
+    expect(page.fragments.find((f) => f.field === 'name')?.value).toBe(prefix);
+  });
   it('accepts an undefined initial checkpoint', async () => {
     expect(
       (await zoomWebinarInstancesPage(async () => ({ webinars: [] }), ctx, undefined)).cursor,
@@ -113,7 +147,7 @@ describe('optional recurring webinar history', () => {
     }
   });
 
-  it('keeps the first valid report join when later rows arrive out of order', async () => {
+  it('chooses the earliest valid join on the page and skips the attendee on subsequent pages', async () => {
     const listed = await zoomWebinarInstancesPage(async () => ({ webinars: [webinar] }), ctx, null);
     const found = await zoomWebinarInstancesPage(
       async () => ({ webinars: [instances[0]] }),
@@ -121,12 +155,29 @@ describe('optional recurring webinar history', () => {
       listed.cursor,
     );
     const report = await zoomWebinarInstancesPage(
-      async () => ({ participants: [{ ...person, join_time: '2026-10-19T10:10:00Z' }, person] }),
+      async () => ({
+        participants: [
+          { ...person, join_time: 'invalid' },
+          { ...person, join_time: '2026-10-19T10:10:00Z' },
+          person,
+        ],
+        next_page_token: 'second',
+      }),
       ctx,
       found.cursor,
     );
     expect(report.page.activities.filter((a) => a.type === 'session_attended')).toHaveLength(1);
-    expect(report.page.activities[0]?.occurredAt).toBe('2026-10-19T10:10:00.000Z');
+    expect(report.page.activities.map((a) => a.occurredAt)).toEqual([
+      '2026-10-19T10:01:00.000Z',
+      '2026-10-19T10:01:00.000Z',
+    ]);
+    const next = await zoomWebinarInstancesPage(
+      async () => ({ participants: [{ ...person, join_time: '2026-10-19T10:00:30Z' }] }),
+      ctx,
+      report.cursor,
+    );
+    expect(next.page.activities).toEqual([]);
+    expect(next.page.fragments).toEqual([]);
   });
 
   it('preserves all legacy activities, event IDs and identities when history is enabled', async () => {

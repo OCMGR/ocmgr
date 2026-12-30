@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { pieceMapping } from '../src/catalogue.js';
-import { createPieceConnector, type PieceCursor, runRecipe } from '../src/connector.js';
+import {
+  createPieceConnector,
+  mapPieceResult,
+  type PieceCursor,
+  runRecipe,
+} from '../src/connector.js';
 import { redditTreePage } from '../src/reddit.js';
 import { context, fakeRuntime, stored } from './breadth-fakes.js';
 
@@ -24,6 +29,25 @@ const comment = (id: string, parent: string, author = 'grace') => ({
 const listing = (children: unknown[]) => ({ data: { children } });
 
 describe('Reddit reply collection', () => {
+  it('preserves fractional Unix seconds on posts and replies without changing IDs', () => {
+    const map = pieceMapping('reddit');
+    const ctx = context({ enabled: true, subreddit: 'community' });
+    for (const [stream, row] of [
+      ['posts', post],
+      ['comments', comment('c1', 't3_p1')],
+    ] as const) {
+      const activity = (created_utc: number | string) =>
+        mapPieceResult(map, stream, [{ ...row, data: { ...row.data, created_utc } }], ctx)
+          .activities[0];
+      const whole = activity(1789134398);
+      expect(whole?.occurredAt).toBe('2026-09-11T13:46:38.000Z');
+      expect(activity(1789134398.790606)).toMatchObject({
+        externalId: whole?.externalId,
+        occurredAt: '2026-09-11T13:46:38.790606Z',
+      });
+      expect(activity('1789134398.0000001234')?.occurredAt).toBe('2026-09-11T13:46:38.0000001234Z');
+    }
+  });
   it('resumes nested trees and morechildren beyond 100 IDs without storing text', async () => {
     const parent = comment('c1', 't3_p1', '[deleted]');
     parent.data.replies = listing([comment('c2', 't1_c1')]);

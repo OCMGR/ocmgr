@@ -53,6 +53,47 @@ it('records identified community pageviews separately and discards anonymous and
   ).toEqual([]);
 });
 
+it('matches PostHog profile IDs and checks the precise visit time against the clock', () => {
+  const ctx = {
+    connectionId: 'c',
+    ingestRunId: 'r',
+    credentials: {},
+    config: { enabled: true, presenceEnabled: true, presenceHost: 'forum.example.com' },
+    now: () => '2026-09-02T00:00:00.000Z',
+  };
+  const mapping = pieceMapping('posthog');
+  const id = '\u00a0member-1\t';
+  const profile = mapPieceResult(
+    mapping,
+    'persons',
+    [{ distinct_ids: [id], properties: { name: 'Ada' } }],
+    ctx,
+  );
+  const view = (distinct_id: string, timestamp = ctx.now()) => ({
+    event: '$pageview',
+    distinct_id,
+    timestamp,
+    properties: { $is_identified: true, $current_url: 'https://forum.example.com/topic' },
+  });
+  const page = mapPieceResult(
+    mapping,
+    'events',
+    [
+      view(id),
+      view('  '),
+      view('unknown'),
+      view(id, '2026-09-02T01:00:00.000001+01:00'),
+      view(id, '2026-09-01T23:59:59.999999Z'),
+    ],
+    ctx,
+  );
+  expect(profile.fragments[0]?.externalId).toBe('id:member-1');
+  expect(page.presence).toMatchObject([
+    { externalId: profile.fragments[0]?.externalId, firstAt: ctx.now() },
+    { externalId: 'id:member-1', day: '2026-09-01', lastAt: '2026-09-01T23:59:59.999999Z' },
+  ]);
+});
+
 it('reads a time with no zone as UTC, wherever the process runs', () => {
   vi.stubEnv('TZ', 'America/Los_Angeles');
   try {

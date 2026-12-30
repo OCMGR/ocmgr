@@ -1,4 +1,11 @@
-import { type BackfillPage, type ConnectorContext, PieceCredentialError } from '@ocmgr/core';
+import {
+  type BackfillPage,
+  type ConnectorContext,
+  compareInstants,
+  PieceCredentialError,
+  preciseIsoTimestamp,
+  textPrefix,
+} from '@ocmgr/core';
 import { z } from 'zod';
 import { type PieceConfig, PieceHttpError } from './runtime.js';
 
@@ -118,7 +125,7 @@ const row = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 const text = (value: unknown, max = 512) =>
-  typeof value === 'string' ? value.trim().slice(0, max) : '';
+  typeof value === 'string' ? textPrefix(value.trim(), max) : '';
 const actorId = (value: unknown) =>
   typeof value === 'string' && value.length <= 256 ? value.trim() : '';
 const items = (body: Record<string, unknown>, key: string, max = 300) =>
@@ -262,8 +269,8 @@ export async function zoomWebinarInstancesPage(
         const instance = Instance.parse(value);
         unique.set(instance.uuid, instance);
       }
-      state.instances = [...unique.values()].sort(
-        (a, b) => Date.parse(a.start_time) - Date.parse(b.start_time),
+      state.instances = [...unique.values()].sort((a, b) =>
+        compareInstants(a.start_time, b.start_time),
       );
       state.stage = 'participants';
       if (!state.instances.length) nextSeries();
@@ -287,7 +294,10 @@ export async function zoomWebinarInstancesPage(
       }
       if (!body) return { page, cursor: state };
       state.reads = noteKind(state.reads, 'occurrences');
+      // Earlier pages are already committed. Choose the earliest join on this
+      // page before checkpointing its actors, keeping participant data local.
       const seen = new Set(state.seen);
+      const joins = new Map<string, { person: Record<string, unknown>; at: string }>();
       for (const value of items(body, 'participants')) {
         const person = row(value);
         const registrant = actorId(person.registrant_id),
@@ -299,7 +309,12 @@ export async function zoomWebinarInstancesPage(
           continue;
         }
         if (seen.has(identity)) continue;
-        seen.add(identity);
+        const previous = joins.get(identity);
+        if (!previous || compareInstants(at.data, previous.at) < 0)
+          joins.set(identity, { person, at: at.data });
+      }
+      const startsAt = preciseIsoTimestamp(instance.start_time);
+      for (const [identity, { person, at }] of joins) {
         state.seen.push(identity);
         const email = z.email().max(320).safeParse(person.user_email);
         for (const [field, value] of [
@@ -323,7 +338,7 @@ export async function zoomWebinarInstancesPage(
           connectionId: ctx.connectionId,
           ingestRunId: ctx.ingestRunId,
           identityExternalId: identity,
-          occurredAt: new Date(at.data).toISOString(),
+          occurredAt: preciseIsoTimestamp(at),
         } as const;
         const payload = {
           title: webinar.title,
@@ -347,7 +362,7 @@ export async function zoomWebinarInstancesPage(
             ...payload,
             session_id: instance.uuid,
             ...(instance.occurrence_id ? { occurrence_id: instance.occurrence_id } : {}),
-            session_starts_at: new Date(instance.start_time).toISOString(),
+            session_starts_at: startsAt,
           },
         });
       }

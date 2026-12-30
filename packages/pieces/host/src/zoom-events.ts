@@ -1,4 +1,11 @@
-import type { BackfillPage, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
+import {
+  type BackfillPage,
+  type ConnectorContext,
+  type ConnectorSetup,
+  compareInstants,
+  preciseIsoTimestamp,
+  textPrefix,
+} from '@ocmgr/core';
 import { z } from 'zod';
 import type { PieceConfig } from './runtime.js';
 import {
@@ -66,10 +73,10 @@ const row = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const instant = (value: unknown): string | null => {
   const parsed = z.iso.datetime({ offset: true }).safeParse(value);
-  return parsed.success ? new Date(parsed.data).toISOString() : null;
+  return parsed.success ? preciseIsoTimestamp(parsed.data) : null;
 };
 const text = (value: unknown, max = 512) =>
-  typeof value === 'string' ? value.trim().slice(0, max) : '';
+  typeof value === 'string' ? textPrefix(value.trim(), max) : '';
 const items = (body: Record<string, unknown>, key: string) => {
   const parsed = z.array(z.unknown()).max(300).safeParse(body[key]);
   if (!parsed.success) throw new Error('Invalid Zoom Events response page');
@@ -165,7 +172,7 @@ export async function zoomEventsPage(
         externalId: `events:${event.event_id}`,
         threadRef: `zoom-events:event:${event.event_id}`,
         title: event.name,
-        startsAt: new Date(event.start_time).toISOString(),
+        startsAt: preciseIsoTimestamp(event.start_time),
         endsAt: instant(event.end_time),
         timezone: event.timezone ?? null,
         venue:
@@ -300,17 +307,18 @@ export async function zoomEventsPage(
         .max(1000)
         .parse(person.session_attendance ?? []);
       const joins = new Map<string, { at: string; title: string }>();
+      let eventJoin: string | undefined;
       for (const item of sessions) {
         const session = row(item),
           id = Id.safeParse(session.session_id),
           at = instant(session.session_join_time);
         // Recording views, lobby presence and absent registrations are not a session join.
         if (!id.success || !at || session.session_attendance !== 'attended') continue;
+        if (!eventJoin || compareInstants(at, eventJoin) < 0) eventJoin = at;
         const previous = joins.get(id.data);
-        if (!previous || at < previous.at)
+        if (!previous || compareInstants(at, previous.at) < 0)
           joins.set(id.data, { at, title: text(session.session_name) });
       }
-      const eventJoin = [...joins.values()].map((j) => j.at).sort()[0];
       if (!eventJoin) {
         page.stats.attendanceWithoutJoinTime = (page.stats.attendanceWithoutJoinTime ?? 0) + 1;
         continue;

@@ -375,7 +375,7 @@ streams:
     actor_from: [ registrant, zoom_user ]
     activity_key: [ event ]
     # The report lists a person once per join; the first join is the attendance.
-    dedupe_key: [ event, registrant, zoom_user ]
+    earliest_per_activity: true
     activity_type_default: event_attended
     occurred_at: time
     columns:
