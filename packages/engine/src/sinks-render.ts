@@ -22,6 +22,7 @@
  * from a BYO enrichment provider or from nowhere, and a field called `employees`
  * holding our *member* count would be worse than no field).
  */
+import { normaliseEmail } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eventProfile, eventsIncludePersonalData } from '@ocmgr/events';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
@@ -108,7 +109,7 @@ export async function memberActivityFields(
              min(a.occurred_at) as first_at,
              max(a.occurred_at) as last_at,
              count(*) filter (
-               where a.occurred_at >= now() - ${`${SINK_ACTIVITY_WINDOW_DAYS} days`}::interval
+               where a.occurred_at between now() - ${`${SINK_ACTIVITY_WINDOW_DAYS} days`}::interval and now()
              )::int as recent
       from ${activityEvents} a
       join ${identities} i on i.id = a.identity_id
@@ -182,7 +183,8 @@ export async function renderSinkSubjects(
       const combined = [city, country].filter((v) => v !== undefined && v !== '');
       assign(subject, 'location', first(gated.location));
       if (!subject.location && combined.length > 0) subject.location = combined.join(', ');
-      assign(subject, 'primary_email', first(gated.email));
+      const email = first(gated.email);
+      if (email) subject.primary_email = normaliseEmail(email, { preserveCase: true }) ?? email;
       assign(subject, 'profile_url', first(gated.profile_url));
       assign(subject, 'avatar_url', first(gated.avatar_url));
     }
