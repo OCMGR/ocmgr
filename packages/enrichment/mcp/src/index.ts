@@ -111,10 +111,13 @@ export function mapMcpResult(
     let answered = false;
     if (key.kind === 'domain' && header.organisation?.domain_matched) {
       const rawDomain = jsonPointer(selected, header.organisation.domain);
-      // An employer's email domain can itself start with www. Any other answer
-      // loses that label: `www.acme.com` and `acme.com` are one company.
-      const exact = EnrichmentDomain.safeParse(textValue(rawDomain)).data;
-      const domain = exact === key.value ? exact : companyDomain(rawDomain);
+      // An employer's email domain can itself start with www., and then a bare
+      // answer must equal it. For any other key the answer loses that label:
+      // `www.acme.com` and `acme.com` are one company.
+      const bare = key.value.startsWith('www.')
+        ? EnrichmentDomain.safeParse(textValue(rawDomain)).data
+        : undefined;
+      const domain = bare ?? companyDomain(rawDomain);
       const employees = jsonPointer(selected, header.organisation.employees);
       // Any value the mapping reads counts, a headcount with no domain
       // beside it included: that is still a company answer with nothing
