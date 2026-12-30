@@ -682,14 +682,10 @@ function activityFor(
   const occurredCell = raw(stream.occurred_at);
   const timeColumn =
     stream.occurred_at === undefined ? undefined : stream.columns[stream.occurred_at];
-  const occurredAt =
-    occurredCell.length === 0
-      ? null
-      : TRANSFORMS.datetime(
-          timeColumn?.transform === 'unix_seconds'
-            ? (TRANSFORMS.unix_seconds(occurredCell) ?? '')
-            : occurredCell,
-        );
+  const timestamp =
+    timeColumn?.transform === 'unix_seconds' ? TRANSFORMS.unix_seconds(occurredCell) : occurredCell;
+  if (!timestamp) return null;
+  const occurredAt = TRANSFORMS.datetime(timestamp);
   if (occurredAt === null) return null;
 
   const ref = (() => {
@@ -768,7 +764,7 @@ function activityFor(
     ...(attribution ? { attribution } : {}),
     type,
     // Keep milliseconds in the fallback ID hash above so re-imports retain their IDs.
-    occurredAt: preciseIsoTimestamp(occurredCell, occurredAt),
+    occurredAt: preciseIsoTimestamp(timestamp, occurredAt),
     ...(ref.length > 0 ? { ref } : {}),
     // The columns the mapping names under a `custom_key` become the activity's
     // payload rather than being reported and dropped: on an activity they are

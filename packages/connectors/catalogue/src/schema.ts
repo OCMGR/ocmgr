@@ -384,6 +384,8 @@ export const StreamMapping = z.strictObject({
    * drops the activity.
    */
   activity_key: ColumnIds.default([]),
+  /** Keep the earliest valid row per resolved activity ID on a JSON page. */
+  earliest_per_activity: z.literal(true).optional(),
   /** Column id naming the activity's type (`activity` streams). */
   activity_type: ColumnId.optional(),
   /** Fallback activity type when the column is absent or empty. */

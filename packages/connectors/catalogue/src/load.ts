@@ -341,6 +341,14 @@ function checkReferences(mapping: Mapping, file: string): void {
           fail(`stream ${name}: attribution column ${id} must be skip: true`);
     }
     check('activity_key', stream.activity_key);
+    if (
+      stream.earliest_per_activity &&
+      (mapping.format !== 'json' ||
+        stream.kind !== 'activity' ||
+        !stream.activity_key.length ||
+        stream.dedupe_key.length)
+    )
+      fail(`stream ${name}: earliest_per_activity requires a JSON activity_key and no dedupe_key`);
     for (const [columnId, column] of Object.entries(stream.columns)) {
       if ((column.value !== undefined || column.select !== undefined) && mapping.format !== 'json')
         fail(`stream ${name}: column ${columnId} uses value/select, which only JSON mappings read`);
