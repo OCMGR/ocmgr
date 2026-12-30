@@ -12,11 +12,18 @@ describe('JSON catalogue selectors', () => {
     const page = applyJson(
       mappingById('generic-users-activities'),
       {
-        users: [{ id: 'ada', location_country: 'NA', location_city: 'NA', name: 'NA' }],
+        users: [
+          { id: 'ada', location_country: 'NA', location_city: 'Windhoek' },
+          { id: 'grace', location_country: 'NA', location_city: 'NA', name: 'NA' },
+          { id: 'ines', location_city: 'NA' },
+        ],
       },
       ctx,
     );
-    expect(page.fragments).toMatchObject([{ field: 'location_country', value: 'NA' }]);
+    expect(page.fragments).toMatchObject([
+      { field: 'location_city', value: 'Windhoek' },
+      { field: 'location_country', value: 'NA' },
+    ]);
   });
   it('decodes RFC 6901 escapes and never reads inherited properties', () => {
     expect(jsonPointer({ 'a/b': { '~': 3 } }, '/a~1b/~0')).toBe(3);

@@ -83,6 +83,25 @@ describe('HubSpot field states', () => {
     });
   });
 
+  it.each([
+    ['Na', 'Chen', 'Na Chen', 'VALUE', 'VALUE'],
+    ['Hyun', ' Na ', 'Hyun Na', 'VALUE', 'VALUE'],
+    ['Na', 'N/A', undefined, 'UNAVAILABLE', 'UNAVAILABLE'],
+    ['NA', 'Chen', 'Chen', 'UNAVAILABLE', 'VALUE'],
+  ])('reports the parts of %s %s the way the name used them', (first, last, name, a, b) => {
+    const p = mapHubSpotRecords(
+      mapping,
+      'contact',
+      { ...contact, properties: { firstname: first, lastname: last } },
+      ctx,
+    );
+    expect(p.fragments.map((f) => f.value)).toEqual(name === undefined ? [] : [name]);
+    expect(p.crmAssertions?.[0]?.fieldStates).toMatchObject({
+      firstName: { state: a },
+      lastName: { state: b },
+    });
+  });
+
   it('uses the same clear for field state and provenance and ignores superseded blanks', () => {
     const old = { value: '', timestamp: contact.updatedAt, sourceType: 'IMPORT' };
     const recent = { value: ' \t', timestamp: now, sourceType: 'CRM_UI' };

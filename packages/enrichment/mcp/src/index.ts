@@ -64,9 +64,10 @@ function readableRecord(mapping: Mapping, stream: string, record: unknown) {
     const pointer = column.pointer ?? `/${id.replace(/~/g, '~0').replace(/\//g, '~1')}`;
     if (pointer === '') continue;
     const value = jsonPointer(out, pointer);
-    // Generic JSON cells stringify booleans. They are never a person's name.
-    const booleanName = column.field === 'name' && typeof value === 'boolean';
-    if (!booleanName && !unmappable(value, column.split)) continue;
+    // Generic JSON cells stringify booleans. No enrichment field is one: People
+    // Data Labs' preview answers `true` for a field it holds a value for.
+    const flag = column.field !== undefined && typeof value === 'boolean';
+    if (!flag && !unmappable(value, column.split)) continue;
     const path = pointer
       .slice(1)
       .split('/')
@@ -110,10 +111,10 @@ export function mapMcpResult(
     let answered = false;
     if (key.kind === 'domain' && header.organisation?.domain_matched) {
       const rawDomain = jsonPointer(selected, header.organisation.domain);
-      // A bare employer domain can itself start with www. Only website
-      // values should lose that label, independent of which key we requested.
-      const domain =
-        EnrichmentDomain.safeParse(textValue(rawDomain)).data ?? companyDomain(rawDomain);
+      // An employer's email domain can itself start with www. Any other answer
+      // loses that label: `www.acme.com` and `acme.com` are one company.
+      const exact = EnrichmentDomain.safeParse(textValue(rawDomain)).data;
+      const domain = exact === key.value ? exact : companyDomain(rawDomain);
       const employees = jsonPointer(selected, header.organisation.employees);
       // Any value the mapping reads counts, a headcount with no domain
       // beside it included: that is still a company answer with nothing

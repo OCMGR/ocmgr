@@ -184,10 +184,13 @@ function keepsPlaceholder(
   columnId: string,
   column: ColumnMapping,
   cell: string,
+  row: readonly string[],
 ): boolean {
   // Namibia's ISO code. Keep the exception out of free-form locations and row hashes.
+  // R and similar tools write `NA` in every empty cell, so a second one in the
+  // record means this one is empty too, not that everybody lives in Namibia.
   if (column.field === 'location_country' && column.split === undefined && cell.trim() === 'NA')
-    return true;
+    return row.filter((v) => v.trim() === 'NA').length === 1;
   if (mapping.format !== 'json' || stream.kind !== 'activity' || column.split !== undefined)
     return false;
   // JSON null and absent fields already arrive as empty cells. A nonempty
@@ -205,6 +208,16 @@ function keepsPlaceholder(
     column.custom_key === 'thread_ref' ||
     column.custom_key === 'thread'
   );
+}
+
+/**
+ * The cells of a name split across columns that hold part of it. `Na` is a real
+ * given name and surname, so it stays beside another part. Alone it remains
+ * ambiguous, and is dropped with the placeholders.
+ */
+export function nameParts(cells: readonly string[]): string[] {
+  const named = cells.some((v) => !isEmptyValue(v));
+  return cells.filter((v) => (named && v === 'Na') || !isEmptyValue(v));
 }
 
 /** Cell for a column id, as the file wrote it; `''` when the file has no such column. */
@@ -437,7 +450,7 @@ export function applyRecord(
     if (index === undefined) continue;
     const cell = row[index] ?? '';
     const values: string[] = [];
-    const keepPlaceholder = keepsPlaceholder(mapping, stream, columnId, column, cell);
+    const keepPlaceholder = keepsPlaceholder(mapping, stream, columnId, column, cell, row);
     if (keepPlaceholder) keptPlaceholders.push(columnId);
     for (const raw of rawValuesFor(cell, column, budget)) {
       const value = transformed(raw, column, keepPlaceholder);
@@ -482,8 +495,12 @@ export function applyRecord(
   for (const derived of stream.derived) {
     // `unless` asks whether the column that would have done this job directly
     // produced anything: a file carrying `full_name` should not also assemble a
-    // name out of `first_name` and `last_name`.
-    if (derived.unless !== undefined && mappedByColumn.has(derived.unless)) continue;
+    // name out of `first_name` and `last_name`. A kept `NA` country still yields
+    // to a country the combined location spells out.
+    const overNamibia =
+      derived.field === 'location_country' && keptPlaceholders.includes(derived.unless ?? '');
+    if (derived.unless !== undefined && mappedByColumn.has(derived.unless) && !overNamibia)
+      continue;
     // The join reads the file's *cells*, not other columns' mapped output. A
     // combined `location` maps to the city, and a rule wanting the country out
     // of it would otherwise be handed "Nottingham" and find no country there.
@@ -492,14 +509,17 @@ export function applyRecord(
       budget.text(part, 1);
       return part.trim();
     });
-    // A name such as Na Chen can be split across cells. A lone Na remains ambiguous.
-    const keepNa = derived.field === 'name' && cells.some((v) => !isEmptyValue(v));
-    const parts = cells.filter((v) => (keepNa && v === 'Na') || !isEmptyValue(v));
+    const parts =
+      derived.field === 'name' ? nameParts(cells) : cells.filter((v) => !isEmptyValue(v));
     if (parts.length === 0) continue;
     budget.charge(Buffer.byteLength(derived.separator) * (parts.length - 1));
     const joined = parts.join(derived.separator);
     const value = derived.transform === undefined ? joined : TRANSFORMS[derived.transform](joined);
     if (value === null || value.length === 0) continue;
+    if (overNamibia) {
+      const kept = fragments.findIndex((f) => f.field === derived.field && f.value === 'NA');
+      if (kept >= 0) fragments.splice(kept, 1);
+    }
     emit(derived.field, value, derived.verified);
   }
 

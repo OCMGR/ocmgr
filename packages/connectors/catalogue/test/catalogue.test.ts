@@ -42,6 +42,8 @@ describe('catalogue', () => {
         'country',
         'linkedin',
         'full_name',
+        'city',
+        'location',
       ]);
       const read = (...row: string[]) =>
         applyRecord(
@@ -66,6 +68,22 @@ describe('catalogue', () => {
       expect(read('NA', 'Chen', 'N/A').fragments).toMatchObject([{ field: 'name', value: 'Chen' }]);
       expect(read('Na', 'Chen', '', '', 'Ada').fragments).toMatchObject([
         { field: 'name', value: 'Ada' },
+      ]);
+      const country = (...row: string[]) =>
+        read(...row)
+          .fragments.filter((f) => f.field === 'location_country')
+          .map((f) => f.value);
+      // A second NA is a tool's marker for an empty cell, as R writes one.
+      expect(country('Ada', 'Byron', 'NA', 'NA', '', 'London')).toEqual([]);
+      expect(country('Ada', 'Byron', 'NA', '', '', 'NA')).toEqual([]);
+      expect(country('Ada', 'Byron', 'NA', '', '', 'Windhoek')).toEqual(['NA']);
+      // A country spelled out in the combined location says more than the code.
+      expect(country('Ada', 'Byron', 'NA', '', '', '', 'Bristol, United Kingdom')).toEqual([
+        'United Kingdom',
+      ]);
+      expect(country('Ada', 'Byron', 'NA', '', '', '', 'Windhoek')).toEqual(['NA']);
+      expect(country('Ada', 'Byron', 'France', '', '', '', 'Bristol, United Kingdom')).toEqual([
+        'France',
       ]);
     },
   );
