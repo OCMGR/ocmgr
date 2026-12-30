@@ -301,6 +301,36 @@ describe('browser Slack ZIP reader', () => {
       },
     ]);
   });
+  it('keeps app posts by known people and only the human reactions on bot posts', async () => {
+    const app = { user: 'U1', bot_id: 'B1', text: 'A note', ts: '1700000001.000001' };
+    const unknown = { ...app, user: 'U2', ts: '1700000002.000001' };
+    const parsed = await readSlackArchive(
+      archive({
+        'users.json': [
+          { id: 'U1', is_bot: false },
+          { id: 'UBOT', is_bot: true },
+        ],
+        'channels.json': channels,
+        'general/2026-01-01.json': [
+          app,
+          unknown,
+          {
+            type: 'message',
+            user: 'UBOT',
+            text: 'Bot post',
+            ts: '1700000003.000001',
+            reactions: [{ name: 'wave', users: ['U1', 'UBOT'], count: 2 }],
+          },
+        ],
+      }),
+    );
+    expect((await collect(parsed)).find((b) => b.kind === 'messages')?.records).toEqual([
+      { user: 'U1', text: 'A note', ts: app.ts },
+      unknown,
+      { type: 'message', ts: '1700000003.000001', reactions: [{ name: 'wave', users: ['U1'] }] },
+    ]);
+  });
+
   it('keeps a person who authorised the app, and a bot that did is still a bot', async () => {
     const parsed = await readSlackArchive(
       archive({
