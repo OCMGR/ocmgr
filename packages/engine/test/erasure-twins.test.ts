@@ -60,7 +60,7 @@ import {
   skipDelivery,
 } from '../src/routing/index.js';
 import { segmentPredicate } from '../src/segment-filter.js';
-import { rewriteEventId } from '../src/sinks/selection.js';
+import { rewriteEventId } from '../src/sinks/member-copies.js';
 import { createSink, sweepSinkEvents, updateSink } from '../src/sinks.js';
 import {
   activityOrganisationIds,

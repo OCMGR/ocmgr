@@ -19,6 +19,7 @@
 import {
   fillSinkTokens,
   jsonPointer,
+  nullableSinkColumns,
   type SinkAction,
   type SinkMapping,
   type SinkToken,
@@ -69,8 +70,10 @@ export {
   dissolveSinkFields,
   fillSinkTokens,
   isMemberWarehouse,
+  isSqlWarehouse,
   loadSinkCatalogue,
   loadSinkMappingFile,
+  nullableSinkColumns,
   ORGANISATION_PERSONAL_SINK_FIELDS,
   ORGANISATION_TOPICS,
   parseSinkMapping,
@@ -304,6 +307,9 @@ export async function invokeSinkAction(
   return outcome;
 }
 
+const notNullReason = (vendor: string, columns: string) =>
+  `These ${vendor} columns must accept null, because Datum empties them when a value goes or a person is erased: ${columns}. Drop their NOT NULL constraint, then verify again.`;
+
 /** The pinned run-query action returns the result rows directly. Never retain
  * arbitrary database output or infer a valid key from an HTTP success alone. */
 function postgresCheckResult(result: unknown, key: string, markMerges: boolean): SinkOutcome {
@@ -326,6 +332,8 @@ function postgresCheckResult(result: unknown, key: string, markMerges: boolean):
         ? 'Check all mapped PostgreSQL columns, including the nullable Boolean merged column.'
         : 'The PostgreSQL table is missing required columns. Check the mapped columns and status fields.',
     );
+  if (typeof row.not_null === 'string' && row.not_null !== '')
+    return refused(notNullReason('PostgreSQL', row.not_null));
   if (row.key_ok !== true)
     return refused(
       `PostgreSQL requires a non-deferrable primary key or unique index on ${key} alone, without a WHERE clause.`,
@@ -461,7 +469,12 @@ async function runSinkAction(
             ? { kind: 'group', value: fields.group as AnalyticsGroup }
             : {
                 kind: 'identify',
-                value: { ...stamp, userId: String(fields.userId), set: record(fields.properties) },
+                value: {
+                  ...stamp,
+                  userId: String(fields.userId),
+                  set: record(fields.properties),
+                  ...(Array.isArray(fields.unset) ? { unset: fields.unset as string[] } : {}),
+                },
               };
     if (input.runtime?.analyticsDispatch)
       return input.runtime.analyticsDispatch(adapter, analyticsCtx, write);
@@ -621,7 +634,10 @@ async function runSinkAction(
       ? warehouseSinkProps(
           input.sink.sink.piece,
           ctx.config,
-          body as Record<string, unknown>,
+          {
+            ...(body as Record<string, unknown>),
+            ...(postgresCheck ? { nullable: nullableSinkColumns(input.sink) } : {}),
+          },
           input.delivery,
           input.rows,
           input.deliveryIds,
@@ -756,6 +772,17 @@ async function runSinkAction(
   const result = Object.hasOwn(raw, 'response') ? record(raw.response) : raw;
   const status = Number(result.status ?? 200);
   const batch = record(result.body);
+  if (Array.isArray(batch.notNull)) {
+    const refusing = new Set(batch.notNull.map((name) => String(name).toUpperCase()));
+    const columns = nullableSinkColumns(input.sink).filter((c) => refusing.has(c.toUpperCase()));
+    if (columns.length)
+      return {
+        status: 'skipped',
+        code: 422,
+        repairable: true,
+        reason: notNullReason('Snowflake', columns.map((c) => c.toUpperCase()).join(', ')),
+      };
+  }
   if (
     status === 207 &&
     (Number(batch.numErrors ?? 0) > 0 ||

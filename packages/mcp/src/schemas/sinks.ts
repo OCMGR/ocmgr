@@ -229,7 +229,7 @@ export const SinkDeliveryView = z.object({
   action: z
     .enum(['upsert', 'redact', 'merge', 'dissolve'])
     .describe(
-      'Which of the mapping’s actions ran. `redact` blanks the far record for an erasure; `merge` re-points the loser’s key at the survivor; `dissolve` is the organisation half — an organisation that stopped being derived, whose far record has its key cleared and its community headcount set to 0 so it stops claiming a community that is not there.',
+      'Which of the mapping’s actions ran. `redact` blanks the far record for an erasure; `merge` re-points the loser’s key at the survivor; `dissolve` is the organisation half — an organisation that stopped being derived, whose far record has its key cleared and its community headcount set to 0 so it stops claiming a community that is not there. A member’s `dissolve` in product analytics clears a name that came from somebody since erased.',
     ),
   status: z
     .enum(['pending', 'sent', 'skipped', 'failed'])

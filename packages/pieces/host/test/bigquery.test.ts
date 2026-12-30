@@ -412,9 +412,10 @@ describe('BigQuery reviewed transport', () => {
     expect(methods).toEqual(Array(6).fill('GET'));
     const active = { member_id: 'b', version: 'v2', redacted: false };
     expect(bigqueryMerge(config, members, [active]).query).not.toContain('`merged`');
+    const retired = { ...retiredWarehouseFields(members, 'a'), version: 'v1' };
     const query = bigqueryMerge(config, members, [
-      { ...active, merged: false },
-      { ...retiredWarehouseFields(members, 'a'), version: 'v1' },
+      { ...retired, ...active, merged: false },
+      retired,
     ]);
     expect(query.query).toContain('ON t.`member_id` = s.`member_id`');
     expect(query.query).toContain('`merged` = s.`merged`');
@@ -430,6 +431,16 @@ describe('BigQuery reviewed transport', () => {
       },
       { structValues: { member_id: { value: 'b' }, merged: { value: 'false' } } },
     ]);
+  });
+  it('leaves a column it was not given as it is, and empties one given as null', () => {
+    const members = sinkMappingById('bigquery');
+    const row = { member_id: 'a', version: 'v1', redacted: false, title: null };
+    const { query } = bigqueryMerge(config, members, [row]);
+    expect(query).toContain('UPDATE SET `title` = s.`title`, `version` = s.`version`');
+    expect(query).not.toContain('email');
+    expect(() =>
+      bigqueryMerge(config, members, [row, { ...row, member_id: 'b', email: 'b@example.com' }]),
+    ).toThrow('same columns');
   });
   it('checks existing schemas and creates only on 404', async () => {
     const calls: string[] = [];

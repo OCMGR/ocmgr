@@ -28,7 +28,7 @@ import {
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
-import { and, count, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { HELD_UNTIL_ACTIVE, lockedConnectionStatus } from '../connection-activation.js';
 import { readCredentials, readCredentialsForReceipt } from '../credentials.js';
 import { erasedGuard } from '../erasedGuard.js';
@@ -687,6 +687,12 @@ export async function deliverSink(
       // any corrective delivery created here.
       await scrubWarehouseActivityTypes(tx, row.sinkId, [warehouseActivity]);
     }
+    // Clearing one name in a member's analytics profile replaces earlier
+    // profile updates, not what the member did: those events are still theirs.
+    const profileOnly =
+      row.action === 'dissolve' && subject.kind === 'member'
+        ? and(isNull(sinkDeliveries.activityId), isNull(sinkDeliveries.analyticsEvent))
+        : undefined;
     if (row.action === 'redact' || row.action === 'dissolve') {
       // Cleanup supersedes earlier writes, including ones paused by a spending
       // cap. Waiting for those jobs would make erasure depend on lifting the
@@ -709,10 +715,10 @@ export async function deliverSink(
               ? eq(sinkDeliveries.organisationId, subject.id)
               : eq(sinkDeliveries.memberId, subject.id),
             eq(sinkDeliveries.status, 'pending'),
-            inArray(sinkDeliveries.action, ['upsert', 'merge']),
+            inArray(sinkDeliveries.action, profileOnly ? ['upsert'] : ['upsert', 'merge']),
             warehouseActivity
               ? sql`(${sinkDeliveries.activityId} = ${warehouseActivity}::uuid or ${sinkDeliveries.farId} = ${warehouseActivity})`
-              : undefined,
+              : profileOnly,
             sql`${sinkDeliveries.sequence} < ${row.sequence}`,
             sql`(${sinkDeliveries.leasedUntil} is null or ${sinkDeliveries.leasedUntil} <= ${at.toISOString()}::timestamptz)`,
           ),
@@ -741,6 +747,14 @@ export async function deliverSink(
                 ? isNull(sinkDeliveries.memberId)
                 : eq(sinkDeliveries.memberId, row.memberId),
           eq(sinkDeliveries.status, 'pending'),
+          // Nor does it wait for a merge, which a sink that has to be verified
+          // again holds back: the name would stay until somebody did that.
+          profileOnly
+            ? or(
+                and(profileOnly, ne(sinkDeliveries.action, 'merge')),
+                sql`${sinkDeliveries.leasedUntil} > ${now().toISOString()}::timestamptz`,
+              )
+            : undefined,
           loaded.sink.kind === 'analytics' && row.usageBackfill === true
             ? sql`(${sinkDeliveries.usageBackfill} is true or ${sinkDeliveries.leasedUntil} > ${now().toISOString()}::timestamptz or ${sinkDeliveries.action} in ('redact', 'dissolve'))`
             : undefined,
@@ -979,7 +993,8 @@ export async function deliverSink(
     // Render erasure before any credential check or privacy-budget reservation.
     // Any non-member_id key can be shared with the customer's product data.
     const analyticsErasure =
-      loaded.sink.kind === 'analytics' && row.action === 'redact'
+      loaded.sink.kind === 'analytics' &&
+      (row.action === 'redact' || (row.action === 'dissolve' && subject.kind === 'member'))
         ? await analyticsProperties(tx, loaded, row)
         : undefined;
     if (

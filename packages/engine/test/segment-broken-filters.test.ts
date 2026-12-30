@@ -42,7 +42,7 @@ import {
   tagMember,
   updateSegment,
 } from '../src/index.js';
-import { BROKEN_FILTER_AT } from '../src/segment-membership.js';
+import { BROKEN_FILTER_AT, refreshSegmentPage } from '../src/segment-membership.js';
 
 const HANDLES = ['ada', 'bob', 'cleo'] as const;
 const CHAMPIONS: SegmentFilter = { field: 'contact.tags', op: 'any_of', value: ['champion'] };
@@ -387,6 +387,38 @@ describe.skipIf(databaseUrl() === null)('a segment filter that no longer compile
       ]);
     });
   });
+
+  it('stops a queued walk whose filter broke while it waited', async () => {
+    const waiting = await t.db.tenant(ws, async (tx) => {
+      await createTag(tx, { name: 'queued-walk', actor: userActor });
+      await tagMember(tx, { memberId: memberOf.get('ada') as string, tag: 'queued-walk' });
+      const segment = await createSegment(tx, {
+        name: 'Queued walk',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['queued-walk'] } },
+        actor: userActor,
+      });
+      return segment.id;
+    });
+    expect(await t.db.tenant(ws, (tx) => openMembers(tx, waiting))).toEqual(['ada']);
+    await t.db.tenant(ws, async (tx) => {
+      await deleteTag(tx, { tag: 'queued-walk' });
+      expect(await openMembers(tx, waiting)).toEqual(['ada']);
+      await tx
+        .update(schema.segments)
+        .set({ evaluatedAt: null, refreshQueuedAt: new Date() })
+        .where(eq(schema.segments.id, waiting));
+    });
+    expect(await t.db.tenant(ws, (tx) => staleSegments(tx))).toContain(waiting);
+    expect(await t.db.tenant(ws, (tx) => refreshSegmentPage(tx, waiting))).toMatchObject({
+      complete: true,
+    });
+    await t.db.tenant(ws, async (tx) => {
+      expect(await staleSegments(tx)).not.toContain(waiting);
+      expect(await segmentStatus(tx, waiting)).toMatchObject({ broken: true });
+      expect(await openMembers(tx, waiting)).toEqual(['ada']);
+    });
+  });
+
   // A reference error names the condition's own value, so a condition row
   // can display it; `tags[0]` would belong to no row.
   it('names an unknown tag at the condition it is in', async () => {

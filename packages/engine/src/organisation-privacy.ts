@@ -67,6 +67,11 @@ export async function withholdPersonalOrganisations(
           and a.created_at > coalesce((select max(e.occurred_at) from outbound_events e
             where e.topic = 'member.redacted' and e.payload->>'member_id' = a.subjects->>'memberId'),
             '-infinity'::timestamptz)
+          -- The notice is deleted with every other event after 90 days, so its
+          -- absence says nothing about an older erasure: the hold itself does.
+          and (a.created_at > now() - interval '90 days' or exists (
+            select 1 from organisation_members om
+            where om.member_id::text = twin.id and om.erasure_pending))
       `)
         ).rows.map((row) => row.id),
       )

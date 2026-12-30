@@ -35011,7 +35011,7 @@ export interface operations {
               /** @description That organisation’s name, where it still exists. Absent for a dissolution read back later: the organisation row is deleted when it stops being derived, and this delivery outlives it on purpose — the record of where a copy went has to outlive the copy. */
               organisationName?: string;
               /**
-               * @description Which of the mapping’s actions ran. `redact` blanks the far record for an erasure; `merge` re-points the loser’s key at the survivor; `dissolve` is the organisation half — an organisation that stopped being derived, whose far record has its key cleared and its community headcount set to 0 so it stops claiming a community that is not there.
+               * @description Which of the mapping’s actions ran. `redact` blanks the far record for an erasure; `merge` re-points the loser’s key at the survivor; `dissolve` is the organisation half — an organisation that stopped being derived, whose far record has its key cleared and its community headcount set to 0 so it stops claiming a community that is not there. A member’s `dissolve` in product analytics clears a name that came from somebody since erased.
                * @enum {string}
                */
               action: 'upsert' | 'redact' | 'merge' | 'dissolve';
@@ -35253,7 +35253,7 @@ export interface operations {
             /** @description That organisation’s name, where it still exists. Absent for a dissolution read back later: the organisation row is deleted when it stops being derived, and this delivery outlives it on purpose — the record of where a copy went has to outlive the copy. */
             organisationName?: string;
             /**
-             * @description Which of the mapping’s actions ran. `redact` blanks the far record for an erasure; `merge` re-points the loser’s key at the survivor; `dissolve` is the organisation half — an organisation that stopped being derived, whose far record has its key cleared and its community headcount set to 0 so it stops claiming a community that is not there.
+             * @description Which of the mapping’s actions ran. `redact` blanks the far record for an erasure; `merge` re-points the loser’s key at the survivor; `dissolve` is the organisation half — an organisation that stopped being derived, whose far record has its key cleared and its community headcount set to 0 so it stops claiming a community that is not there. A member’s `dissolve` in product analytics clears a name that came from somebody since erased.
              * @enum {string}
              */
             action: 'upsert' | 'redact' | 'merge' | 'dissolve';
@@ -35381,7 +35381,7 @@ export interface operations {
               /** @description That organisation’s name, where it still exists. Absent for a dissolution read back later: the organisation row is deleted when it stops being derived, and this delivery outlives it on purpose — the record of where a copy went has to outlive the copy. */
               organisationName?: string;
               /**
-               * @description Which of the mapping’s actions ran. `redact` blanks the far record for an erasure; `merge` re-points the loser’s key at the survivor; `dissolve` is the organisation half — an organisation that stopped being derived, whose far record has its key cleared and its community headcount set to 0 so it stops claiming a community that is not there.
+               * @description Which of the mapping’s actions ran. `redact` blanks the far record for an erasure; `merge` re-points the loser’s key at the survivor; `dissolve` is the organisation half — an organisation that stopped being derived, whose far record has its key cleared and its community headcount set to 0 so it stops claiming a community that is not there. A member’s `dissolve` in product analytics clears a name that came from somebody since erased.
                * @enum {string}
                */
               action: 'upsert' | 'redact' | 'merge' | 'dissolve';

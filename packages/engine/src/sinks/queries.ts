@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { type Actor, preciseIsoTimestamp } from '@ocmgr/core';
 import { inSet, movementPaused, type TenantTx, type Tx } from '@ocmgr/db';
 
@@ -10,6 +11,8 @@ import { memberAliasIds } from '../member-resolution.js';
 import { organisationReadySql } from '../organisation-erasure.js';
 
 import { resolveSinkRef } from './configuration.js';
+import { rewriteOtherCopy } from './member-copies.js';
+import { insertSinkDeliveries } from './queue.js';
 import { sinkAuditRow } from './runtime.js';
 import { SINK_SWEEP_BATCH } from './selection.js';
 import {
@@ -224,7 +227,7 @@ export async function closeHeldSinkErasure(
       'Only an analytics erasure awaiting admin confirmation can be confirmed.',
     );
   const subject =
-    row.action === 'dissolve'
+    row.action === 'dissolve' && row.organisationId !== null
       ? 'The organisation’s'
       : sink?.mapping.endsWith('-activities')
         ? 'The activity’s'
@@ -626,17 +629,17 @@ export async function retrySinkDelivery(
 ): Promise<SinkDeliveryView> {
   const now = options.now ?? new Date();
   const [delivery] = await tx
-    .select({ row: sinkDeliveries, mapping: sinks.mapping })
+    .select({ row: sinkDeliveries, sink: sinks })
     .from(sinkDeliveries)
     .innerJoin(sinks, eq(sinks.id, sinkDeliveries.sinkId))
     .where(eq(sinkDeliveries.id, deliveryId))
     .for('update', { of: sinkDeliveries });
   if (delivery === undefined) throw new SinkDeliveryNotFoundError(deliveryId);
-  const { row, mapping } = delivery;
+  const { row, sink } = delivery;
   // A legacy Amplitude skip with a boolean flag is safe to retry: the API
   // refuses that encoding before creating a job.
   const refusedAmplitudeErasure =
-    mapping === 'amplitude' &&
+    sink.mapping === 'amplitude' &&
     row.action === 'redact' &&
     row.status === 'skipped' &&
     row.lastError === 'Amplitude request refused (400)';
@@ -667,5 +670,21 @@ export async function retrySinkDelivery(
     after: { action: row.action, attempts: row.attempts, lastError: row.lastError },
     now,
   });
+  // A record cleared for somebody else's erasure is written again after it
+  // (`rewriteOtherCopy`). That upsert may have gone while this one was failed,
+  // and is about to be cleared: write the member's own record once more.
+  if (
+    (row.action === 'redact' || row.action === 'dissolve') &&
+    row.memberId !== null &&
+    (sink.kind === 'analytics' || sink.subject === 'member')
+  )
+    await rewriteOtherCopy(
+      tx,
+      sink,
+      randomUUID(),
+      row.memberId,
+      { erased: [], whole: [] },
+      insertSinkDeliveries,
+    );
   return deliveryView(requeued as DeliveryRow);
 }

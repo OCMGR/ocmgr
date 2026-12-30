@@ -1,5 +1,14 @@
-import { type ErasureScope, schema, scopeWhere, type TenantTx, wholeScope } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
+import {
+  type ErasureScope,
+  type ErasureWindow,
+  schema,
+  scopeOverlapsWhere,
+  scopeWhere,
+  type TenantTx,
+  wholeScope,
+  widenScope,
+} from '@ocmgr/db';
+import { type SQL, sql } from 'drizzle-orm';
 import { ORGANISATION_IDENTITY_KEYS, ORGANISATION_IDENTITY_TOPICS } from './catalogue.js';
 
 const isScope = (v: ErasureScope | readonly string[]): v is ErasureScope => !Array.isArray(v);
@@ -54,8 +63,15 @@ export async function redactOutboundEvents(
   subjectsOrScope: ErasureScope | readonly string[],
   identityIds: readonly string[],
   now: Date,
+  /**
+   * Spans in which a live member's golden record held a fact this erasure
+   * emptied (`emptiedFactWindows`). Only an event carrying that record is a
+   * copy of it; the member's activity in the same span is its own.
+   */
+  factWindows: readonly ErasureWindow[] = [],
 ): Promise<void> {
   const scope = isScope(subjectsOrScope) ? subjectsOrScope : wholeScope(subjectsOrScope);
+  const records = widenScope(scope, factWindows);
   const events = schema.outboundEvents;
   // Keep these events routable: a dissolution is still owed to every sink
   // holding a copy. Only its four identifying fields are personal. For rows
@@ -65,8 +81,9 @@ export async function redactOutboundEvents(
   const topics = sql`${sql.param([...ORGANISATION_IDENTITY_TOPICS])}::text[]`;
   await tx.execute(sql`
     update outbound_events e set payload = e.payload - ${keys}, organisation_subject_member_id = null
-    where e.organisation_subject_member_id = any(${sql.param(scope.memberIds)}::uuid[])
-      and ${scopeWhere(scope, sql`e.organisation_subject_member_id`, sql`e.created_at`)}
+    where e.organisation_subject_member_id = any(${sql.param(records.memberIds)}::uuid[])
+      and (${scopeWhere(records, sql`e.organisation_subject_member_id`, sql`e.created_at`)}
+        or ${scopeWhere(records, sql`e.organisation_subject_member_id`, sql`e.occurred_at`)})
   `);
   const erased = sql`${sql.param(scope.erased)}::uuid[]`;
   const legacy = await tx.execute<{ id: string }>(sql`
@@ -89,6 +106,10 @@ export async function redactOutboundEvents(
   const retained = sql`array(select jsonb_array_elements_text(${JSON.stringify([...retainedKeys])}::jsonb))`;
   const list = (key: string) =>
     sql`jsonb_array_elements_text(case when jsonb_typeof(${events.payload}->${key}) = 'array' then ${events.payload}->${key} else '[]'::jsonb end)`;
+  // Either time counts here too: a merge that takes a while writes the loser's
+  // last event after the moment its audit row says the fact left.
+  const factCopy = (at: SQL) =>
+    scopeOverlapsWhere({ windows: [...factWindows] }, sql`${events.payload}->>'member_id'`, at, at);
   await tx
     .update(events)
     .set({
@@ -115,6 +136,8 @@ export async function redactOutboundEvents(
            or (${events.topic} not in ${SOURCE_TIMED_TOPICS}
                and ${scopeWhere(scope, sql`named.id`, sql`${events.occurredAt}`)}))
      ))
+    or (${events.payload} ? 'profile' and (${factCopy(sql`${events.createdAt}`)}
+      or (${events.topic} not in ${SOURCE_TIMED_TOPICS} and ${factCopy(sql`${events.occurredAt}`)})))
     or ${events.payload}->>'identity_id' = any(${identities})
     or ${events.payload}->'identity_ids' ?| ${identities}
     or ${events.payload}->>'a_identity_id' = any(${identities})
