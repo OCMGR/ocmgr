@@ -1,8 +1,121 @@
 import { expect, it } from 'vitest';
+import { assertTransientPrivacy } from '../../../core/test/transient-activity.js';
 import { createDevConnector, DevConfig, DevCursor } from '../src/index.js';
 import { publishedArticle } from './fake-dev.js';
 
 const now = '2026-01-01T00:00:00Z';
+it.each(['off', 'budget', 'missing'])(
+  'keeps unresolved authors separate when profile lookup is %s',
+  async (mode) => {
+    const config = DevConfig.parse({
+      organization: 'org',
+      profiles: mode !== 'off',
+      maxProfileCalls: mode === 'budget' ? 0 : 10,
+    });
+    const users = [
+      { username: 'reused', id: 7 },
+      { username: 'reused' },
+      { username: 'reused', user_id: 8 },
+    ];
+    for (const stream of ['articles', 'comments'] as const) {
+      const connector = createDevConnector({
+        sleep: async () => {},
+        fetch: async (input) => {
+          const path = new URL(String(input)).pathname;
+          if (path.endsWith('/by_username')) return Response.json({}, { status: 404 });
+          if (path.endsWith('/articles/1')) return Response.json(publishedArticle());
+          return Response.json(
+            users.map((user, i) =>
+              stream === 'articles'
+                ? { ...publishedArticle(i + 1), user, published_at: now }
+                : { id_code: String(i + 1), user, created_at: now },
+            ),
+          );
+        },
+      });
+      const page = await connector.backfill(
+        {
+          connectionId: 'dev',
+          ingestRunId: 'run',
+          now: () => now,
+          credentials: { apiKey: 'fixture' },
+          config,
+        },
+        DevCursor.parse({
+          scope: JSON.stringify([config.baseUrl, config.organization, config.pageSize]),
+          stream,
+          articles: [{ id: 1, title: 'Article', url: 'https://dev.to/a' }],
+        }),
+      );
+      expect(page.activities.map((a) => a.identityExternalId)).toEqual(['7', '8']);
+      expect(page.stats.profileCalls).toBe(mode === 'missing' ? 1 : 0);
+      expect(page.warnings?.join(' ')).toContain('stable numeric user ID');
+    }
+  },
+);
+
+async function listedArticles(rows: object[]) {
+  const config = DevConfig.parse({ organization: 'org', profiles: false });
+  const connector = createDevConnector({
+    fetch: async () =>
+      Response.json(
+        rows.map((row, i) => ({
+          ...publishedArticle(i + 1),
+          published_at: now,
+          ...row,
+        })),
+      ),
+  });
+  return connector.backfill(
+    {
+      connectionId: 'dev',
+      ingestRunId: 'run',
+      now: () => now,
+      credentials: { apiKey: 'fixture' },
+      config,
+    },
+    DevCursor.parse({
+      scope: JSON.stringify([config.baseUrl, config.organization, config.pageSize]),
+      stream: 'articles',
+    }),
+  );
+}
+
+it.each([true, false])(
+  'keeps complementary fields on repeated DEV listings with name first = %s',
+  async (nameFirst) => {
+    const named = { username: 'ada', id: 7, name: 'Ada' };
+    const linked = { username: 'ada', user_id: 7, website_url: 'https://ada.example/' };
+    const users = nameFirst ? [named, linked] : [linked, named];
+    const page = await listedArticles(users.map((user) => ({ user })));
+    expect(page.fragments.filter((f) => f.field === 'handle')).toHaveLength(1);
+    expect(page.fragments).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ externalId: '7', field: 'name', value: 'Ada' }),
+        expect.objectContaining({ externalId: '7', field: 'url', value: linked.website_url }),
+      ]),
+    );
+  },
+);
+
+it('uses rendered article text only when usable Markdown is absent', async () => {
+  const user = { username: 'ada', id: 7 };
+  const page = await listedArticles(
+    ['Plain', '  ', null, 42].map((body_markdown) => ({
+      user,
+      body_markdown,
+      body_html: '<p>Tea &amp; coffee</p>',
+    })),
+  );
+  assertTransientPrivacy(page);
+  expect(page.activities.map((a) => a.body)).toEqual([
+    'Plain',
+    'Tea & coffee',
+    'Tea & coffee',
+    'Tea & coffee',
+  ]);
+});
+
 for (const stream of ['users', 'articles', 'comments'] as const) {
   it.each([99, undefined])(
     `preserves immutable ${stream} account IDs when hydration reports %s`,

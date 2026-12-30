@@ -37,6 +37,9 @@ interface Comment {
   user?: User;
   children?: Comment[];
 }
+function hasText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
 function list<T>(value: unknown, stream: string): T[] {
   if (!Array.isArray(value)) {
     throw new Error(`DEV returned an invalid ${stream} response: expected an array.`);
@@ -187,7 +190,9 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
       const c = { ...(legacy || cursor === null ? DevCursor.parse({}) : cursor), scope };
       const api = client(ctx);
       // Page-local: no cached profile or budget crosses a connection or cursor boundary.
-      const profiles = new Map<string, User>();
+      // An undefined entry prevents repeat lookups without letting a listing
+      // supply the ID for another row with the same handle.
+      const profiles = new Map<string, User | undefined>();
       const conflictingProfiles = new Set<string>();
       let profileCalls = 0;
       let skippedProfileCalls = 0;
@@ -199,15 +204,32 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
         const id = userId(user);
         return profile && (id === null || userId(profile) === id) ? profile : user;
       };
-      const fragmentsFor = (users: User[]): IdentityFragment[] =>
-        [
-          ...new Map(
-            users.map((user) => {
-              const profile = profileFor(user);
-              return [userId(profile), profile] as const;
-            }),
-          ).values(),
-        ].flatMap((user) => userFragments(ctx, user));
+      const fragmentsFor = (users: User[]): IdentityFragment[] => {
+        // Repeated author listings can carry different subsets of a profile.
+        // Only fill gaps between rows with the same immutable account ID.
+        const accounts = new Map<string, User>();
+        for (const user of users) {
+          const profile = profileFor(user);
+          const id = userId(profile);
+          if (id === null) continue;
+          const account = accounts.get(id);
+          if (!account) {
+            accounts.set(id, { ...profile });
+            continue;
+          }
+          for (const key of [
+            'name',
+            'profile_image',
+            'website_url',
+            'github_username',
+            'twitter_username',
+          ] as const) {
+            const value = profile[key];
+            if (!hasText(account[key]) && hasText(value)) account[key] = value;
+          }
+        }
+        return [...accounts.values()].flatMap((user) => userFragments(ctx, user));
+      };
       const resolveProfiles = async (users: User[]) => {
         for (const user of users) {
           // Forem serialises the author of a deleted or hidden comment as
@@ -215,8 +237,9 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
           // `/users/by_username?url=undefined` either 404s, failing the page
           // and parking the cursor on that article for good, or names a real
           // account called "undefined". The row is skipped by `userId` instead.
-          if (typeof user?.username !== 'string' || !user.username.trim()) continue;
+          if (!hasText(user?.username)) continue;
           if (profiles.has(user.username)) continue;
+          profiles.set(user.username, undefined);
           if (ctx.config.profiles && profileCalls < ctx.config.maxProfileCalls) {
             profileCalls++;
             try {
@@ -230,11 +253,9 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
               // without an ID are still skipped below. Other failures retry.
               if (!(error instanceof ApiError) || error.status !== 404) throw error;
               unavailableProfiles++;
-              profiles.set(user.username, user);
             }
           } else {
             skippedProfileCalls++;
-            profiles.set(user.username, user);
           }
         }
         for (const user of users) {
@@ -300,6 +321,7 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
           activities: articles.flatMap((a) => {
             const id = userId(profileFor(a.user));
             if (id === null) return [];
+            const markdown = hasText(a.body_markdown) ? a.body_markdown : undefined;
             return [
               activity(
                 ctx,
@@ -315,8 +337,8 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
                   public_reactions_count: a.public_reactions_count ?? 0,
                 },
                 a.url,
-                a.body_markdown ?? a.body_html,
-                a.body_markdown == null ? 'html' : 'text',
+                markdown ?? a.body_html,
+                markdown ? 'text' : 'html',
               ),
             ];
           }),

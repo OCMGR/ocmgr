@@ -26,6 +26,46 @@ describe('meetup contract', () => {
     await fake?.close();
   });
   const make = () => createMeetupConnector({ sleep: async () => {} });
+  it('emits hosts through the exact start cutoff, including equivalent offsets', async () => {
+    const edges = [
+      '2026-01-01T00:00:00.123455Z',
+      '2026-01-01T02:00:00.123456+02:00',
+      '2026-01-01T00:00:00.123457Z',
+      'unknown',
+    ].map((dateTime, i) => ({
+      node: {
+        id: String(i + 1),
+        title: 'Meetup',
+        eventUrl: `https://www.meetup.com/group/events/${i + 1}`,
+        dateTime,
+        eventHosts: [{ member: { id: '7', name: 'Ada' } }],
+      },
+    }));
+    const connector = createMeetupConnector({
+      fetch: async () =>
+        Response.json({
+          data: {
+            groupByUrlname: {
+              events: { edges, pageInfo: { hasNextPage: false, endCursor: null } },
+            },
+          },
+        }),
+    });
+    const page = await connector.backfill(
+      {
+        ...ctx,
+        config: { ...ctx.config, pageSize: edges.length },
+        now: () => '2026-01-01T00:00:00.123456Z',
+      },
+      MeetupCursor.parse({
+        stream: 'events',
+        scope: JSON.stringify([ctx.config.baseUrl, ctx.config.urlname]),
+      }),
+    );
+    expect(page.activities.map((a) => a.externalId)).toEqual(['host:1:7', 'host:2:7']);
+    expect(page.nextCursor?.events).toHaveLength(edges.length);
+  });
+
   it('verifies credentials and discovers the selected population', async () => {
     expect((await make().verify(ctx)).ok).toBe(true);
     expect(await make().discover(ctx)).toBeTruthy();
