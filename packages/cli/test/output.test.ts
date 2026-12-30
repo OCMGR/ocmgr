@@ -101,6 +101,19 @@ describe('human output', () => {
       'Ada     "West\\tCo"',
     ]);
   });
+  it('shows control characters escaped, so a stored name cannot steer the terminal', () => {
+    const io = capture();
+    io.out.result([
+      { name: '\x1b[2JAda', title: 'one' },
+      { name: 'Bo\vb\f', title: 'two' },
+      { name: 'Cy\x9b2J\x7f', title: 'three' },
+    ]);
+    expect(io.stdout().split('\n').slice(2, 5)).toEqual([
+      '"\\u001b[2JAda"      one',
+      '"Bo\\u000bb\\f"       two',
+      '"Cy\\u009b2J\\u007f"  three',
+    ]);
+  });
   it('clips to 48 cells without splitting graphemes or shortening an exact fit', () => {
     const io = capture();
     const prefix = 'a'.repeat(46);

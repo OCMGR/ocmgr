@@ -128,9 +128,27 @@ const graphemes = new Intl.Segmenter();
 
 const maxCellWidth = 48;
 
+// Measuring one grapheme is slow, and a long table repeats the same few.
+const widthOf = new Map<string, number>();
+
+function graphemeWidth(segment: string): number {
+  let width = widthOf.get(segment);
+  if (width === undefined) {
+    width = stringWidth(segment);
+    widthOf.set(segment, width);
+  }
+  return width;
+}
+
 function displayCell(value: string, bounded: boolean) {
-  // Quote values that would span lines or blend into column padding.
-  const text = /[\r\n\t]|^\s|\s$/.test(value) ? JSON.stringify(value) : value;
+  // Quote values that would span lines, move the cursor or blend into column padding.
+  // JSON leaves DEL and the C1 controls raw, and a terminal acts on those too.
+  const text = /^\s|\p{Cc}|\s$/u.test(value)
+    ? JSON.stringify(value).replace(
+        /\p{Cc}/gu,
+        (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+      )
+    : value;
   if (/^[ -~]*$/.test(text)) {
     if (!bounded || text.length <= maxCellWidth) return { text, width: text.length };
     return { text: `${text.slice(0, maxCellWidth - 1)}…`, width: maxCellWidth, clipped: true };
@@ -142,7 +160,7 @@ function displayCell(value: string, bounded: boolean) {
   let end = 0;
   let kept = 0;
   for (const { segment, index } of graphemes.segment(text)) {
-    width += segment.length === 1 && /^[ -~]$/.test(segment) ? 1 : stringWidth(segment);
+    width += graphemeWidth(segment);
     if (width > maxCellWidth)
       return { text: `${text.slice(0, end)}…`, width: kept + 1, clipped: true };
     if (width < maxCellWidth) {
