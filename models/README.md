@@ -1,0 +1,122 @@
+# Formal models
+
+These TLA+ models describe the parts of Datum where the order of events matters most.
+A model checker (TLC) tries every order of steps that the model allows, within small limits, and reports the first one that breaks a rule.
+
+A model that passes does not prove that the code is correct. It proves that the design in the model is correct, for the limits in its configuration. The tests named below connect each model to the real code.
+
+## Run them
+
+1. Install Java 11 or later.
+2. Download `tla2tools.jar` from the [TLA+ releases](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0).
+3. Run `TLA2TOOLS_JAR=/path/to/tla2tools.jar models/check.sh`.
+
+To run some of the configurations, give the start of their names, for example `models/check.sh HeldReplay.fail`.
+Each file in `configs/` sets the limits for one run. A name with `.pass` must finish with nothing found. A name with `.fail` switches one repair off, and must find the faulty order again. This shows that the model can see the fault.
+
+These models are not part of CI. Run them when you change the code that they describe.
+
+## HeldReplay
+
+A destination that is switched off and on again while events are recorded, published, delivered and retried.
+Code: `packages/events/src/held.ts`, `packages/events/src/publish.ts` and Outpost 1.11.1.
+Tests: `packages/events/test/held-orderings.test.ts` runs each faulty order against the real code and a real database.
+
+| Rule | Meaning |
+|---|---|
+| `NoEventLost` | When all work has finished and the destination is on, every event arrived, unless a person chose "skip" for it. |
+| `SkipHolds` | An event that a person skipped never arrives later. |
+| `NoRepeatOfOneId` | One delivery ID is delivered at most once. |
+
+The model found five faulty orders:
+
+| | Order | Result before the repair |
+|---|---|---|
+| M1 | An event waits more than 15 minutes to be published. It is published just before the destination is switched off. | The event was lost. |
+| M2 | A second disable comes before the catch-up of the first one finishes. | The events that were still waiting were lost. |
+| M3 | A person chooses "skip". Later they switch the destination off and on again and choose "deliver". | Skipped events were delivered. |
+| M4 | Nothing is held, so Datum does not ask. An event that was already being written is committed a moment later. | The event was lost. |
+| M5 | A delivery fails. Its automatic retry comes due while the destination is off. | The event was lost, also after "deliver". |
+
+What the model leaves out:
+
+- More than one event at a time, more than two disables, and more than one destination. Paging through a large backlog in commit order is not modelled.
+- Outpost work that waits in its queue for more than 15 minutes before a disable (`QuietPass`). An event in that state can still be lost.
+- The end of an automatic retry schedule, the 72-hour limit, erasure, and the one-hour limit of Outpost's duplicate check.
+- Retries by a person.
+- A second copy of one event with a different delivery ID. This can happen when ordinary publishing and catch-up run at the same time. The two copies have the same `event_id`. The model can show it with the `NoRepeatOfOneEvent` rule, which no configuration requires.
+- A changed retry schedule in Outpost. The code assumes the default one.
+- When the window opens back to a failed delivery (M5). The model does this in the disable step. The code does it when the catch-up job runs, or when a person switches the destination on, so that a disable does not wait for the delivery history. The job looks again for ten minutes, because a failure can reach the history late.
+- A delivery history that takes more than ten seconds to read. The catch-up job then sends nothing in that run.
+- Two clocks. The code compares retry times from Outpost with its own time for the enable. When a retry came due within the last ten minutes, or is due within two minutes of the enable, it waits for the delivery history to show if the retry ran.
+- An attempt that is not in the delivery history yet when a person switches the destination off and on quickly. The model finds this repeat only with `NoRepeatOfOneEvent`. The code waits: for one minute after a disable, catch-up sends no event that Outpost already has and that has no attempt in the history.
+- An event whose transaction stays open for more than 15 minutes (`TimePasses`).
+- Rows from an older release: a window that was opened, and receipts that were recorded, before the repairs.
+
+## Publish
+
+One recorded event on its way to Outpost. Two drain jobs, the retry job and a person who publishes by hand all compete for it. Any of them can die at any step.
+Code: `packages/events/src/log.ts`, `publish-batch.ts`, `publish.ts`, `jobs.ts` and `recovery.ts` in the same folder.
+Tests: `packages/events/test/publish-drain.test.ts` runs the faulty order against the real code and a real database.
+
+| Rule | Meaning |
+|---|---|
+| `SomebodyLeft` | An event that is not published has an owner, can be claimed, used all its attempts, or shows a permanent refusal. |
+| `OncePerHour` | Outpost accepts one event at most once in each hour of its duplicate check. |
+| `PublishedMeansAccepted` | Datum marks an event as published only after Outpost accepted it. |
+| `AttemptLimit` | Automatic publishing does not use more than its attempt limit, whichever process dies. |
+
+The model found one faulty order:
+
+| | Order | Result before the repair |
+|---|---|---|
+| P1 | A person publishes an event by hand before automatic publishing reaches it. The call fails, or the process dies. | Automatic publishing never tried the event again. |
+
+One more configuration switches off a rule that the code already keeps, to show what the rule is for.
+`fail-attempt-after` counts an attempt after the call instead of before it.
+
+What the model leaves out:
+
+- The body of the event, and erasure while it is being sent. `publish-batch.test.ts` tests both.
+- More than one event, the order of events, and the limits on how many events are sent at the same time.
+- A paused subscription, a switched-off event service, and publishing again events that were recorded before the event service was set up.
+- Time. A retry can come at any moment, and an owner can become stale at any moment after its last claim.
+- The receipts for MCP and for Common Room, which have their own state.
+- An event that Outpost accepted, but whose answer was lost for more than one hour. A new attempt then sends it again with the same ID. Receivers must ignore an ID that they already know.
+
+## Sink
+
+One person or company, and its one record in a CRM or warehouse. The sweep reads events, two workers send, the destination fails or answers too late, a person switches the sink off and on, retries a failed delivery or replaces the sink with a new one for the same record, and the person is erased or the company goes away and comes back.
+Code: `packages/engine/src/sinks/selection.ts`, `delivery.ts`, `queries.ts` and `configuration.ts` in the same folder.
+Tests: `packages/engine/test/sinks-orderings.test.ts` runs each faulty order against the real code and a real database.
+
+| Rule | Meaning |
+|---|---|
+| `EndsCurrent` | When all work has finished and the sink is on, the destination has the latest state, unless the last write shows as failed. |
+| `EndsClean` | When all work has finished, an erased person or a dissolved company has no live record left, and nobody had to press anything. |
+| `NeverBack` | An older state never replaces a newer one. |
+
+The model found three faulty orders:
+
+| | Order | Result before the repair |
+|---|---|---|
+| K1 | A change is waiting to be sent. The sink is switched off and later on again. | That change was never sent. Changes recorded while the sink was off were sent. |
+| K2 | A person is erased, or a company is dissolved, while the destination is down for more than about half an hour. | The erasure stopped after six attempts. The record stayed until somebody retried it. |
+| K3 | After K2 the company comes back and its new record is sent, by the same sink or by one that replaced it. Then the old cleanup is sent: somebody retries it, or the archived sink still owes it. | The live record was cleared. |
+
+`pass-old-version` lets a cleanup fail as an older release did, and `pass-replaced` has two sinks for one record.
+Two more configurations switch off a rule that the code already keeps, to show what the rule is for.
+`fail-lease` lets a call last longer than its lease, and `fail-order` sends a delivery before an earlier one for the same subject.
+
+What the model leaves out:
+
+- A destination that carries out a request after our call to it has ended. A late write can then replace a newer one.
+- A company that returns without a change event, for example when the last community member stops being team. Another sink that writes it through a row from before the cleanup can then have its write cleared, until the company next changes.
+- A sink that is replaced while a call of the old one is still running, and two live sinks that write the same record at the same time. Two connections to the same table do not see each other.
+- Other rows of the same person. For a warehouse of activities, each activity is a record of its own, and the rules compare rows of one activity.
+- Merges. A merge that fails six times stays failed until a person retries it.
+- Filters, backfills, batches of rows in one statement, and analytics destinations, which receive events and not one record.
+- S3, where each delivery is an object of its own. A cleanup there clears only the objects of its own sink, and is never skipped.
+- Holds for a missing credential, a sink that is not verified, and an administrator's confirmation.
+- The rule that skips a write whose fields did not change since the last one that was sent.
+- Time. A retry can come at any moment.

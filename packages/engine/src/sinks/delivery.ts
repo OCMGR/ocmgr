@@ -1,5 +1,5 @@
 import { OAuthClientError } from '@ocmgr/connector-oauth';
-import { type ConnectorContext, PieceCredentialError } from '@ocmgr/core';
+import { type ConnectorContext, PieceCredentialError, SegmentFilterError } from '@ocmgr/core';
 import {
   type ErasureScope,
   lockWorkspace,
@@ -28,7 +28,7 @@ import {
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
-import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { HELD_UNTIL_ACTIVE, lockedConnectionStatus } from '../connection-activation.js';
 import { readCredentials, readCredentialsForReceipt } from '../credentials.js';
 import { erasedGuard } from '../erasedGuard.js';
@@ -44,7 +44,7 @@ import { resolveMemberId } from '../member-resolution.js';
 import { organisationReadySql } from '../organisation-community.js';
 import { ORGANISATION_NAME_PERSONAL_AT_MOST } from '../organisation-privacy-threshold.js';
 import { memberActivityMapping } from './activity-refresh.js';
-import { analyticsProperties } from './analytics-render.js';
+import { analyticsGroupSelected, analyticsProperties } from './analytics-render.js';
 import { retargetAnalyticsActivity } from './analytics-retarget.js';
 import {
   analyticsBackoffAttempt,
@@ -79,6 +79,7 @@ import {
   type DeliveryRow,
   erasureRefusal,
   heldDeliverySql,
+  isCleanupAction,
   iso,
   isTimedErasureHold,
   localErasureHold,
@@ -87,12 +88,15 @@ import {
   members,
   organisations,
   SINK_APP_CREDENTIALS_ERROR,
+  SINK_COMPANY_RETURNED,
   SINK_DELIVERY_LOCK_CLASS,
   SINK_ERASURE_AWAITING_ADMIN,
   SINK_LEASE_SECONDS,
   SINK_RECONNECT_ERROR,
   SINK_REFUSED_ERASURE_WAIT_SECONDS,
   SINK_SHARED_TABLE_ERROR,
+  SINK_SWITCHED_OFF_ERROR,
+  SINK_UNANSWERED_ERASURE_PREFIX,
   SINK_UNVERIFIED_ERROR,
   SINK_UNVERIFIED_FIRST_WAIT_SECONDS,
   type SinkActionName,
@@ -273,9 +277,103 @@ export async function skipSinkDelivery(
   const changed = await tx
     .update(sinkDeliveries)
     .set({ status: 'skipped', lastError: reason.slice(0, 2000), leasedUntil: null, updatedAt: now })
-    .where(claimed ? ownsSinkAttempt(claimed) : eq(sinkDeliveries.id, deliveryId))
+    .where(
+      claimed
+        ? ownsSinkAttempt(claimed)
+        : // An owner can close an erasure while this claim is being decided.
+          and(eq(sinkDeliveries.id, deliveryId), eq(sinkDeliveries.status, 'pending')),
+    )
     .returning({ id: sinkDeliveries.id });
   return changed.length > 0;
+}
+
+type OrganisationSink = Pick<
+  typeof sinks.$inferSelect,
+  'id' | 'name' | 'kind' | 'filter' | 'config' | 'deletedAt'
+>;
+
+/**
+ * The sinks that write the same company record as this one, itself included:
+ * one connection and one mapping, and for an analytics group one group type,
+ * except at Segment, whose groups have no type.
+ * None for S3, where every delivery is an object of its own and a cleanup
+ * clears only the objects of its own sink.
+ */
+async function sharedOrganisationSinks(tx: TenantTx, sinkId: string): Promise<OrganisationSink[]> {
+  const found = await tx
+    .select({
+      id: sinks.id,
+      name: sinks.name,
+      kind: sinks.kind,
+      mapping: sinks.mapping,
+      filter: sinks.filter,
+      config: sinks.config,
+      deletedAt: sinks.deletedAt,
+    })
+    .from(sinks)
+    .where(
+      sql`(${sinks.connectionId}, ${sinks.mapping}) = (select s.connection_id, s.mapping from sinks s where s.id = ${sinkId})`,
+    );
+  const own = found.find((sink) => sink.id === sinkId);
+  if (!own || own.mapping === 's3-organisations') return [];
+  if (own.kind !== 'analytics' || own.mapping === 'segment') return found;
+  const groupType = (sink: OrganisationSink) => AnalyticsSinkConfig.parse(sink.config).group_type;
+  return found.filter((sink) => groupType(sink) === groupType(own));
+}
+
+/**
+ * Whether one of these sinks sent the company again after this dissolve. In
+ * its own sink the sequence says so. Another sink reads events at its own
+ * speed, so the order of its rows says nothing: a row it was given after the
+ * company was dissolved is the newer write. Both times are the database's, and
+ * a row from before the dissolve does not count, however late it was sent: if
+ * the company is back, that sink gets a row for its return as well.
+ */
+async function organisationWrittenSince(
+  tx: TenantTx,
+  row: DeliveryRow,
+  organisationId: string,
+  writers: readonly OrganisationSink[],
+): Promise<boolean> {
+  const others = writers.filter((sink) => sink.id !== row.sinkId).map((sink) => sink.id);
+  // A cleanup that no event asked for has only the time of its own row.
+  const dissolvedAt = sql`coalesce(
+    (select e.created_at from outbound_events e where e.id = ${row.eventId}::uuid),
+    (select d.created_at from sink_deliveries d where d.id = ${row.id}::uuid))`;
+  const [written] = writers.length
+    ? await tx
+        .select({ id: sinkDeliveries.id })
+        .from(sinkDeliveries)
+        .where(
+          and(
+            eq(sinkDeliveries.organisationId, organisationId),
+            eq(sinkDeliveries.action, 'upsert'),
+            eq(sinkDeliveries.status, 'sent'),
+            or(
+              and(eq(sinkDeliveries.sinkId, row.sinkId), gt(sinkDeliveries.sequence, row.sequence)),
+              others.length
+                ? and(
+                    inArray(sinkDeliveries.sinkId, others),
+                    sql`${sinkDeliveries.createdAt} > ${dissolvedAt}`,
+                  )
+                : undefined,
+            ),
+          ),
+        )
+        .limit(1)
+    : [];
+  return written !== undefined;
+}
+
+/** Whether this sink would write the company as it is now. */
+async function organisationSelected(
+  tx: TenantTx,
+  sink: OrganisationSink,
+  organisationId: string,
+): Promise<boolean> {
+  return sink.kind === 'analytics'
+    ? analyticsGroupSelected(tx, sink, organisationId)
+    : organisationSinkSelects(tx, SinkFilter.parse(sink.filter), organisationId);
 }
 
 /** Attempts are refundable; the exact lease deadline also distinguishes claims. */
@@ -506,6 +604,59 @@ export async function deliverSink(
         .where(and(eq(sinkDeliveries.id, row.id), eq(sinkDeliveries.status, 'pending')));
       return { wait: hold.seconds, sweepWakes: true as const };
     };
+    if (subject.kind === 'organisation' && subject.id) {
+      // Several sinks can write one record, and an archived one still owes the
+      // cleanup of what it sent. A dissolve claims under the exclusive fence, so
+      // nobody else can claim, and the company cannot come back, between these
+      // checks and its lease.
+      const writers = await sharedOrganisationSinks(tx, row.sinkId);
+      const others = writers.filter((sink) => sink.id !== row.sinkId).map((sink) => sink.id);
+      // The company came back and was written again. Clearing the record now
+      // would undo that write, and nothing would send it again. A company that
+      // is still gone is cleared, whatever was written before.
+      if (
+        row.action === 'dissolve' &&
+        (await organisationWrittenSince(tx, row, subject.id, writers))
+      ) {
+        let broken: string | undefined;
+        for (const sink of writers) {
+          if (sink.deletedAt !== null) continue;
+          let selected = false;
+          try {
+            selected = await organisationSelected(tx, sink, subject.id);
+          } catch (error) {
+            // It names a tag or a segment that is gone, so nobody can say
+            // whether this sink still keeps the record.
+            if (!(error instanceof SegmentFilterError)) throw error;
+            broken ??= sink.name;
+          }
+          if (selected) {
+            await skipSinkDelivery(tx, deliveryId, SINK_COMPANY_RETURNED, now());
+            return { skipped: SINK_COMPANY_RETURNED };
+          }
+        }
+        if (broken !== undefined)
+          return holdLocal(
+            `Correct the filter of the sink "${broken}", which writes this record too.`,
+          );
+      }
+      if (others.length) {
+        const [busy] = await tx
+          .select({ id: sinkDeliveries.id })
+          .from(sinkDeliveries)
+          .where(
+            and(
+              eq(sinkDeliveries.organisationId, subject.id),
+              inArray(sinkDeliveries.sinkId, others),
+              eq(sinkDeliveries.status, 'pending'),
+              row.action === 'dissolve' ? undefined : eq(sinkDeliveries.action, 'dissolve'),
+              gt(sinkDeliveries.leasedUntil, now()),
+            ),
+          )
+          .limit(1);
+        if (busy) return { wait: 30 };
+      }
+    }
     if (cleanup && !subject.id)
       return holdLocal('No subject key is available. Review the destination manually.');
     let loaded: Awaited<ReturnType<typeof loadSink>>;
@@ -812,12 +963,17 @@ export async function deliverSink(
       row.action !== 'redact' &&
       row.action !== 'dissolve'
     ) {
-      await skipSinkDelivery(
-        tx,
-        deliveryId,
-        'the sink was switched off or archived before this could be delivered',
-        now(),
-      );
+      // Re-read under a share lock. Switching the sink on puts back the rows
+      // skipped here, so one that committed after the load would miss this row,
+      // and one still running waits for this transaction and finds it.
+      const [fresh] = await tx
+        .select({ enabled: sinks.enabled, deletedAt: sinks.deletedAt })
+        .from(sinks)
+        .where(eq(sinks.id, row.sinkId))
+        .for('share');
+      if (fresh?.enabled && fresh.deletedAt === null)
+        return { done: 'switched on since; delivered next sweep' as const };
+      await skipSinkDelivery(tx, deliveryId, SINK_SWITCHED_OFF_ERROR, now());
       return { done: 'the sink is no longer live' as const };
     }
     // Render erasure before any credential check or privacy-budget reservation.
@@ -937,7 +1093,7 @@ export async function deliverSink(
       );
       return { done: 'the mapping has no such action' as const };
     }
-    if (row.attempts + 1 > MAX_SINK_ATTEMPTS) {
+    if (row.attempts + 1 > MAX_SINK_ATTEMPTS && !isCleanupAction(row.action)) {
       await tx
         .update(sinkDeliveries)
         .set({
@@ -2046,7 +2202,26 @@ export async function deferSinkDelivery(
   retainLease = false,
 ): Promise<SinkDeliveryOutcome> {
   const attempts = row.attempts + 1;
-  const final = attempts >= MAX_SINK_ATTEMPTS && !retainLease;
+  const spent = attempts >= MAX_SINK_ATTEMPTS;
+  // An outage longer than the attempts would leave the record in the vendor for
+  // good, and a person retrying it later would clear a company that came back.
+  // Held instead, it also keeps later writes for its subject behind it.
+  if (spent && isCleanupAction(row.action))
+    return releasePacedSinkDelivery(
+      db,
+      workspaceId,
+      row,
+      {
+        reason: `${SINK_UNANSWERED_ERASURE_PREFIX}; retried hourly. ${reason}`.slice(0, 500),
+        seconds: Math.max(SINK_REFUSED_ERASURE_WAIT_SECONDS, minimum),
+        sweepWakes: true,
+        mayHaveWritten: true,
+      },
+      now,
+      false,
+      retainLease,
+    );
+  const final = spent && !retainLease;
   // Cap our exponential backoff, not the vendor's requested delay. Daily quota
   // limits can ask for hours; retrying hourly would exhaust the attempt budget
   // before the source is willing to accept a write again.

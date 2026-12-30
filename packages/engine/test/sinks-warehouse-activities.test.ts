@@ -1075,4 +1075,54 @@ describe.skipIf(databaseUrl() === null)('Postgres activity warehouse end to end'
         .rows[0].member_id,
     ).toBe(survivor);
   });
+
+  it('sends an unrelated activity that being switched off skipped, after a split account is erased', async () => {
+    const f = await fixture();
+    await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, true));
+    await activity(f, 2); // The holder's larger component keeps its member ID.
+    const merged = await t.db.tenant(f.ws, async (tx) => {
+      const other = await seedIdentity(tx, f.connection.id);
+      const joined = await mergeMembers(tx, {
+        memberId: f.memberId,
+        otherMemberId: other.memberId,
+      });
+      expect(joined.memberId).toBe(f.memberId);
+      return { identityId: other.id, linkId: joined.linkId as string };
+    });
+    const erased = await activity({ ...f, identityId: merged.identityId }, 3);
+    const [write] = await enqueue(f, erased);
+    if (!write) throw new Error('Missing merged activity');
+    expect((await deliverSink(t.db, f.ws, write.deliveryId, f.runtime)).status).toBe('sent');
+    const erasedMember = await t.db.tenant(f.ws, async (tx) => {
+      await unmergeLink(tx, merged.linkId, {
+        by: { type: 'user', id: 'tester' },
+        reason: 'Different people',
+        allowPinned: true,
+      });
+      const [moved] = await tx
+        .select()
+        .from(schema.identities)
+        .where(eq(schema.identities.id, merged.identityId));
+      if (!moved) throw new Error('Missing split account');
+      expect(moved.memberId).not.toBe(f.memberId);
+      return moved.memberId;
+    });
+    const [later] = await enqueue(f, await activity(f, 5));
+    if (!later) throw new Error('Missing surviving activity');
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: false }));
+    expect((await deliverSink(t.db, f.ws, later.deliveryId, f.runtime)).status).toBe('noop');
+    await redactMember(t.db, f.ws, { memberId: erasedMember, reason: 'Warehouse split account' });
+    const cleanup = await t.db.tenant(f.ws, (tx) =>
+      enqueueSinkDeliveries(tx, {
+        eventId: randomUUID(),
+        topic: 'member.redacted',
+        payload: { member_id: erasedMember, identity_ids: [merged.identityId] },
+      }),
+    );
+    // The merged activity was sent under the member that stays.
+    expect(cleanup.length).toBeGreaterThan(0);
+    for (const d of cleanup) await deliverSink(t.db, f.ws, d.deliveryId, f.runtime);
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: true }));
+    expect((await deliverSink(t.db, f.ws, later.deliveryId, f.runtime)).status).toBe('sent');
+  });
 });

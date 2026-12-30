@@ -205,6 +205,7 @@ export interface EventsClient {
       until?: Date;
       pageLimit?: number;
       eventIds?: string[];
+      oldestFirst?: boolean;
     },
   ): Promise<{ attempts: AttemptView[]; nextCursor?: string }>;
   attempt(
@@ -892,6 +893,7 @@ function createOutpostClientImpl(
       until?: Date;
       pageLimit?: number;
       eventIds?: string[];
+      oldestFirst?: boolean;
     },
     requestOptions?: RequestOptions,
   ) => {
@@ -919,7 +921,7 @@ function createOutpostClientImpl(
           status: options.status,
           // Callers read attempts[0] as the latest, so ask for that order explicitly.
           orderBy: 'time',
-          dir: 'desc',
+          dir: options.oldestFirst ? 'asc' : 'desc',
           ...(options.since
             ? {
                 time: {

@@ -37,6 +37,7 @@ export {
   DeliveryStats,
   DeliveryWindowDays,
   emptyDeliveryStats,
+  HELD_ERASURE_PREFIXES,
   HELD_UNTIL_ACTIVE_ISO,
   sortDeliveryReasons,
 } from './delivery-stats.js';

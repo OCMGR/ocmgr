@@ -1,4 +1,9 @@
-import { HELD_UNTIL_ACTIVE_ISO, instantMillis, subMillisecondDigits } from '@ocmgr/core';
+import {
+  HELD_ERASURE_PREFIXES,
+  HELD_UNTIL_ACTIVE_ISO,
+  instantMillis,
+  subMillisecondDigits,
+} from '@ocmgr/core';
 import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -138,7 +143,13 @@ const baseEvent = sql`case when split_part(d.event_id,'.',1) ~* '^[a-f0-9]{8}(-[
 const routineTopic = sql`case when starts_with(d.event_id,${ROUTINE_OUTCOME_EVENT_PREFIX}) then ${OUTCOME_STARTED_TRIGGER} else (select e.topic from outbound_events e where e.id=${baseEvent}) end`;
 // Verification, reconnects and manual holds all park pending deliveries at
 // the same deadline. A hold has no scheduled retry to show on the receipt.
-const sinkHeld = sql`d.next_attempt_at >= ${HELD_UNTIL_ACTIVE_ISO}::timestamptz`;
+const sinkParked = sql`d.next_attempt_at >= ${HELD_UNTIL_ACTIVE_ISO}::timestamptz`;
+// An erasure that its destination does not complete is tried again by itself,
+// so it keeps its next retry time, but a person should look at it.
+const sinkHeld = sql`(coalesce(${sinkParked}, false) or (d.action in ('redact','dissolve') and coalesce(${sql.join(
+  Object.values(HELD_ERASURE_PREFIXES).map((prefix) => sql`starts_with(d.last_error,${prefix})`),
+  sql` or `,
+)}, false)))`;
 const branches = {
   remote: {
     table: 'outbox_deliveries',
@@ -167,7 +178,7 @@ const branches = {
  when ${sinkHeld} then 'held' else 'waiting' end else d.status end`,
     updated: sql`d.updated_at`,
     attempts: sql`d.attempts`,
-    next: sql`case when d.status='pending' and not (${sinkHeld}) then d.next_attempt_at end`,
+    next: sql`case when d.status='pending' and not coalesce(${sinkParked}, false) then d.next_attempt_at end`,
   },
   routine: {
     table: 'routine_deliveries',

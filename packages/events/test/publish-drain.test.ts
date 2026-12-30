@@ -9,8 +9,10 @@ import {
   databaseUrl,
   freshDatabase,
   pauseHosting,
+  seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { recordEventsDeliverySince } from '../src/availability.js';
 import { type EventsPublishPayload, eventsJobs } from '../src/jobs.js';
 import {
   claimPublishBatch,
@@ -34,6 +36,7 @@ import {
   EVENTS_PUBLISH_BATCH_SIZE,
   type EventsPublishBatchPayload,
 } from '../src/publish-batch.js';
+import { publishRecordedEvents } from '../src/recovery.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
 const fixture = (n: number) =>
@@ -401,6 +404,65 @@ describe.skipIf(databaseUrl() === null)('workspace drains', () => {
       publishJobId: null,
     });
   });
+  // models/Publish.tla, finding P1.
+  it.each([
+    'a failed call',
+    'a failed call before the start of delivery is known',
+    'a crash during the call',
+  ] as const)(
+    'keeps an event automatic after a person publishes it by hand and it ends in %s',
+    async (ending) => {
+      const known = ending !== 'a failed call before the start of delivery is known';
+      const ws = known ? await seedDeliveryWorkspace(t) : await seedWorkspace(t.system);
+      const [event, stopped] = await t.db.tenant(ws, (tx) => recordEvents(tx, fixture(2)));
+      if (!event || !stopped) throw Error('missing event');
+      await t.superuser.query(
+        'update outbound_publications set attempts=1, publish_stopped_at=now() where id=$1',
+        [stopped.id],
+      );
+      if (ending !== 'a crash during the call') {
+        const offline = {
+          publish: async () => {
+            throw new OutpostPublishError('offline', true);
+          },
+          health: async () => ({ ok: known }),
+        } as unknown as EventsClient;
+        const byHand = (id: string) =>
+          publishRecordedEvents((run) => t.db.tenant(ws, run), ws, offline, {
+            event_id: id,
+            // Before the start is known, only a request for older events sends.
+            ...(known ? {} : { since: '2000-01-01T00:00:00Z' }),
+          });
+        expect(await byHand(event.id)).toMatchObject({ published: 0 });
+        await byHand(stopped.id);
+      } else {
+        await t.db.tenant(ws, async (tx) => {
+          await markAttempted(tx, event.id);
+          await markAttempted(tx, stopped.id);
+        });
+      }
+      expect((await rows(ws)).find((r) => r.id === event.id)).toMatchObject({
+        attempts: 1,
+        publishJobId: null,
+        publishedAt: null,
+      });
+
+      if (!known)
+        await t.db.tenant(ws, (tx) => recordEventsDeliverySince(tx, new Date(Date.now() - 60_000)));
+      const publish = vi.fn(async (_e: { id: string }) => {}),
+        c = context();
+      const jobs = eventsJobs({ client: () => ({ publish }) as unknown as EventsClient });
+      await jobs.publishDrain.run({ workspaceId: ws, lane: 0 }, c.ctx);
+      // A spent row is handed to its own retry job instead of the drain's chunk.
+      for (const child of c.sent)
+        await jobs.publish.run(child.payload, { ...c.ctx, jobId: child.id });
+      expect(publish.mock.calls.map(([e]) => e.id)).toEqual([event.id]);
+      const after = await rows(ws);
+      expect(after.find((r) => r.id === event.id)?.publishedAt).not.toBeNull();
+      // One a permanent failure stopped stays with the person.
+      expect(after.find((r) => r.id === stopped.id)?.publishedAt).toBeNull();
+    },
+  );
   it.each(['enqueue failure', 'crash'] as const)(
     'resumes the same owner after a retryable send and %s without another drain attempt',
     async (failure) => {

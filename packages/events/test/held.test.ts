@@ -342,7 +342,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     ]);
     await t.superuser.query(
       'update outbound_publications set created_at = $1, published_at = $2, attempts = 1 where id = $3',
-      [fiveHoursAgo, now, id],
+      [fiveHoursAgo, new Date(now.getTime() - 16 * 60_000), id],
     );
     let d: DestinationView = {
       id: 'operator',
@@ -361,6 +361,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
         d = { ...d, disabledAt: enabled ? null : now.toISOString() };
         return d;
       },
+      attempts: async () => ({ attempts: [] }),
     } as unknown as EventsClient;
     const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
     await setDestinationHeld(
@@ -374,7 +375,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
       () => now,
     );
     const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
-    expect(hold?.since).toEqual(new Date(now.getTime() - 15 * 60_000));
+    expect(hold?.since).toEqual(new Date(now.getTime() - 30 * 60_000));
   });
   it('includes accepted events for promptly or belatedly discovered disables despite clock skew', async () => {
     const ws = await seedWorkspace(t.system);
@@ -439,6 +440,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     const mutations: string[] = [];
     const client = {
       destination: async () => d,
+      attempts: async () => ({ attempts: [] }),
       setDestinationFence: async () => {
         mutations.push('filter');
         entered();
@@ -561,6 +563,7 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
         d = { ...d, disabledAt: null };
         return d;
       },
+      attempts: async () => ({ attempts: [] }),
     } as unknown as EventsClient;
     let release!: () => void;
     let inserted!: (id: string) => void;

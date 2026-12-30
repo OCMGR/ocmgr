@@ -386,4 +386,66 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
       domain: null,
     });
   });
+
+  it.each([
+    ['its replacement', true],
+    ['nobody', false],
+  ])(
+    'K3: an archived sink’s cleanup scrubs its own object when %s wrote the company again',
+    async (_l, replaced) => {
+      const f = await fixture('s3-organisations');
+      const organisationId = randomUUID();
+      const prior = randomUUID();
+      const cleanup = randomUUID();
+      const common = { subjectKind: 'organisation', organisationId } as const;
+      await t.db.tenant(f.ws, async (tx) => {
+        await tx.insert(schema.organisations).values({
+          id: organisationId,
+          key: 'domain:acme.io',
+          kind: 'email_domain',
+          name: 'Acme',
+          domain: 'acme.io',
+          memberCount: 1,
+        });
+        const own = { ...common, sinkId: f.sink.id, eventId: randomUUID() };
+        await tx.insert(schema.sinkDeliveries).values([
+          {
+            ...own,
+            id: prior,
+            action: 'upsert',
+            status: 'sent',
+            organisationHeadcount: 1,
+            createdAt: new Date('2025-12-02T01:30:00Z'),
+          },
+          { ...own, id: cleanup, eventId: randomUUID(), action: 'dissolve' },
+        ]);
+        await tx
+          .update(schema.sinks)
+          .set({ enabled: false, deletedAt: new Date() })
+          .where(eq(schema.sinks.id, f.sink.id));
+        if (!replaced) return;
+        const next = await createSink(tx, {
+          name: 'Export 2',
+          mapping: 's3-organisations',
+          connectionId: f.connection.id,
+        });
+        await tx
+          .update(schema.sinks)
+          .set({ enabled: true, verifiedAt: new Date() })
+          .where(eq(schema.sinks.id, next.id));
+        await tx.insert(schema.sinkDeliveries).values({
+          ...common,
+          sinkId: next.id,
+          eventId: randomUUID(),
+          action: 'upsert',
+          status: 'sent',
+          sentAt: new Date(Date.now() + 60_000),
+          organisationHeadcount: 1,
+        });
+      });
+      const result = await f.run(cleanup);
+      const key = `private/test/sink=${f.sink.id}/dt=2025-12-02/${prior}.jsonl.gz`;
+      expect([result.status, f.puts.includes(key)]).toEqual(['sent', true]);
+    },
+  );
 });
