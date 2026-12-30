@@ -1015,6 +1015,41 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
     expect(result.needs_you).toBeUndefined();
   });
 
+  it.each([
+    // A 49.5% drop rounds to 50%, but Home and the digest warn from half.
+    [51, 101, false],
+    [50, 100, true],
+  ] as const)('warns of a quiet source from %i against %i: %s', async (value, previous, warned) => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const person = await seedIdentity(tx, connection);
+      const rows = (count: number, day: string) =>
+        Array.from({ length: count }, (_, n) => ({
+          identityId: person.id,
+          connectionId: connection,
+          externalId: `${day}-${n}`,
+          type: 'issue',
+          occurredAt: new Date(`${day}T12:00:00Z`),
+        }));
+      await tx
+        .insert(schema.activityEvents)
+        .values([...rows(value, '2026-10-13'), ...rows(previous, '2026-10-06')]);
+    });
+    const base = required((await runtime(ws).connections(now, { counts: false }))[0]);
+    const r = runtime(ws);
+    r.connections = async () => [
+      {
+        ...base,
+        lastEventAt: '2026-10-01T00:00:00.000Z',
+        health: { state: 'attention', reason: 'verify_failed' },
+      },
+    ];
+    const kpi = required((await getDigest(r, { sections: ['kpis'] }, now)).kpis).contributions;
+    expect(kpi).toMatchObject({ value, previous });
+    expect(kpi.quiet_source !== undefined).toBe(warned);
+  });
+
   it('does not blame a never-connected source or a zero-to-zero KPI', async () => {
     const f = await fixture();
     const base = required((await runtime(f.ws).connections(now, { counts: false }))[0]);
