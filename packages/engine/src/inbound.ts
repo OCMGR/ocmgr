@@ -1803,6 +1803,18 @@ async function lockSameBytes(
         .for('update');
     for (const member of added) locked.add(member);
   }
+  // A replay accepted after the comparison has the body of the one it copied.
+  const raw = new Set(sameRaw);
+  for (let known = 0; raw.size > known; ) {
+    known = raw.size;
+    for (const batch of chunk([...locked])) {
+      const copies = await tx
+        .select({ id: e.id })
+        .from(e)
+        .where(and(inArray(e.id, batch), inSet(e.replayedFrom, [...raw], 'uuid')));
+      for (const row of copies) raw.add(row.id);
+    }
+  }
   const same = new Set([id]);
   for (const batch of chunk([...locked])) {
     const { rows } = await tx.execute<{ id: string }>(sql`
@@ -1811,8 +1823,7 @@ async function lockSameBytes(
         and r.adapter = d.adapter
         and (r.payload = d.payload
           or (d.payload is null and r.payload is null and r.redacted_at is null
-            and (r.id = any(${sql.param([...sameRaw])}::uuid[])
-              or r.replayed_from = any(${sql.param([...sameRaw])}::uuid[]))))`);
+            and r.id = any(${sql.param([...raw])}::uuid[])))`);
     for (const row of rows) same.add(row.id);
   }
   return [...same];
@@ -1854,15 +1865,18 @@ async function eraseDroppedPayload(
       payload: e.payload,
       redactedAt: e.redactedAt,
       connectionId: e.connectionId,
+      adapter: e.adapter,
       effects: e.effects,
+      connection: { kind: schema.connections.kind, config: schema.connections.config },
     })
     .from(e)
+    .innerJoin(schema.connections, eq(schema.connections.id, e.connectionId))
     .where(eq(e.id, id));
   if (!row) return;
   let payload: unknown = null;
   // How the delivery was read when its records were dropped. The connection's
-  // mapping may have changed since.
-  if (row.effects?.erasedFromStandardPush) {
+  // mapping may have changed since. A release before the flag did not say.
+  if (row.effects?.erasedFromStandardPush ?? isStandardPush(row.connection, row.adapter)) {
     const externalIds = new Set<string>();
     for (const keys of chunk(standardPushAccountKeys(row.payload))) {
       const accounts = await tx
@@ -1892,7 +1906,7 @@ async function eraseDroppedPayload(
 /** The clean-up a delivery owes once it dropped records of an erased account. */
 const droppedRecords = (standard: boolean) => ({
   erasedRecords: true,
-  ...(standard ? { erasedFromStandardPush: true } : {}),
+  erasedFromStandardPush: standard,
 });
 
 /** Complete durable erasure cleanup before returning effects for dispatch. */

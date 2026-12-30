@@ -583,7 +583,7 @@ export async function clearMemberLabels(
               as removed(member_id uuid, segment_id uuid))`);
       await tx.execute(sql`
         update ${segmentMemberships} sm
-        set left_at = now(), left_reason = jsonb_build_object('by', 'redacted'), status = null, set_by_type = null, set_by_id = null, snoozed_until = null
+        set left_at = clock_timestamp(), left_reason = jsonb_build_object('by', 'redacted'), status = null, set_by_type = null, set_by_id = null, snoozed_until = null
         where sm.left_at is null and sm.kind = 'explicit'
           and (sm.member_id, sm.segment_id) in (
             select member_id, segment_id from jsonb_to_recordset(${JSON.stringify(gone)}::jsonb)
@@ -602,12 +602,13 @@ export async function clearMemberLabels(
    * A segment's history is the community's record of its own shape, and an
    * erasure is owed the person's data — not a hole where a member count used
    * to be. What is left is two ids and a timestamp, which is what the member row
-   * itself is after `redact_member()` has run. A status somebody set on the
+   * itself is after `redact_member()` has run. They close by the clock: now() is
+   * when the erasure began to wait for its lock, and one can open after that. A status somebody set on the
    * membership (ADR 0036) is somebody's words about this person, so it goes.
    */
   await tx.execute(sql`
     update ${segmentMemberships} sm
-    set left_at = now(), left_reason = jsonb_build_object('by', 'redacted'), status = null, set_by_type = null, set_by_id = null, snoozed_until = null
+    set left_at = clock_timestamp(), left_reason = jsonb_build_object('by', 'redacted'), status = null, set_by_type = null, set_by_id = null, snoozed_until = null
     where sm.left_at is null and sm.member_id = any(${sql.param(ids)}::uuid[])
   `);
   /*
@@ -637,7 +638,7 @@ export async function clearMemberLabels(
         and sm.member_id = any(${sql`array(select jsonb_array_elements_text(${JSON.stringify(scope.memberIds)}::jsonb))::uuid[]`})
         and case when ${written} is not null
           then ${scopeWhere(scope, sql`sm.member_id`, written)}
-          else ${scopeOverlapsWhere(scope, sql`sm.member_id`, sql`sm.entered_at`, sql`coalesce(sm.left_at, now())`)}
+          else ${scopeOverlapsWhere(scope, sql`sm.member_id`, sql`sm.entered_at`, sql`coalesce(sm.left_at, clock_timestamp())`)}
         end
     `);
   }

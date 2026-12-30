@@ -6,6 +6,7 @@
  * and a merge, a split or a new label could land in between.
  */
 import { schema } from '@ocmgr/db';
+import { lockWorkspace } from '@ocmgr/vault';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -19,7 +20,7 @@ import {
 } from '../../db/test/harness.js';
 import { ingest } from '../src/ingest.js';
 import { rebuildKeys } from '../src/keys.js';
-import { tagMember } from '../src/labels.js';
+import { addToSegment, createSegment, tagMember } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
@@ -159,32 +160,43 @@ describe.skipIf(databaseUrl() === null)('an erasure is one transaction', () => {
           return value;
         }),
       );
+    const request = { memberId: f.ada.memberId, reason: 'erasure request' };
+    const db = whileErasing(t.db, {
+      after: async () => {
+        queue(() =>
+          t.db.tenant(f.ws, (tx) =>
+            mergeMembers(tx, {
+              memberId: f.holder,
+              otherMemberId: f.dee.memberId,
+              reason: 'synthetic merge',
+            }),
+          ),
+        );
+        queue(() =>
+          t.db.tenant(f.ws, (tx) => tagMember(tx, { memberId: f.dee.memberId, tag: 'since' })),
+        );
+        queue(() => redactMember(t.db, f.ws, request));
+        await new Promise((r) => setTimeout(r, 200));
+      },
+    });
     await redactMember(
-      whileErasing(t.db, {
-        after: async () => {
-          queue(() =>
-            t.db.tenant(f.ws, (tx) =>
-              mergeMembers(tx, {
-                memberId: f.holder,
-                otherMemberId: f.dee.memberId,
-                reason: 'synthetic merge',
-              }),
-            ),
-          );
-          queue(() =>
-            t.db.tenant(f.ws, (tx) => tagMember(tx, { memberId: f.dee.memberId, tag: 'since' })),
-          );
-          await new Promise((r) => setTimeout(r, 200));
-          expect(seen).toEqual([]);
-          // From here to the commit nothing yields to them.
-          finished = true;
-        },
-      }),
+      {
+        ...db,
+        erasure: (ws, redact, finish) =>
+          db.erasure(ws, redact, async (tx, redacted) => {
+            // Two transactions would let them in here.
+            await new Promise((r) => setTimeout(r, 200));
+            const done = await finish(tx, redacted);
+            // From here to the commit nothing yields to them.
+            finished = true;
+            return done;
+          }),
+      },
       f.ws,
-      { memberId: f.ada.memberId, reason: 'erasure request' },
+      request,
     );
     await Promise.all(waiting);
-    expect(seen).toEqual([true, true]);
+    expect(seen).toEqual([true, true, true]);
     const [cy, dee, keys] = await t.db.tenant(f.ws, async (tx) => [
       await memberOf(tx, f.cy.id),
       await memberOf(tx, f.dee.id),
@@ -193,5 +205,50 @@ describe.skipIf(databaseUrl() === null)('an erasure is one transaction', () => {
     expect(cy).toBe(dee);
     expect(keys.filter((k) => [f.ada.id, f.twin.id].includes(k.identityId))).toEqual([]);
     expect(JSON.stringify(await everything(f.ws))).not.toContain('Ada Private');
+  });
+
+  it('closes a segment membership after it opened, when it had to wait', async () => {
+    const f = await world();
+    await t.db.tenant(f.ws, (tx) => createSegment(tx, { name: 'Vips', definition: {} }));
+    let release!: () => void;
+    const go = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let page!: Promise<void>;
+    // An import page that the erasure waits for. A change to a segment does not.
+    const pid = await new Promise<number>((entered) => {
+      page = t.db.tenant(f.ws, async (tx) => {
+        await lockWorkspace(tx, 'shared', 'inbound.commit');
+        const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+        entered(rows[0]?.pid as number);
+        await go;
+      });
+    });
+    const erasing = redactMember(t.db, f.ws, { memberId: f.ada.memberId, reason: 'request' });
+    try {
+      await expect
+        .poll(
+          async () =>
+            (
+              await t.superuser.query(
+                'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+                [pid],
+              )
+            ).rowCount,
+          { timeout: 10_000 },
+        )
+        .toBe(1);
+      await t.db.tenant(f.ws, (tx) =>
+        addToSegment(tx, { segment: 'Vips', memberIds: [f.ada.memberId] }),
+      );
+    } finally {
+      release();
+    }
+    await Promise.all([page, erasing]);
+    const { rows } = await t.superuser.query(
+      'select left_at >= entered_at as ordered from segment_memberships where workspace_id = $1',
+      [f.ws],
+    );
+    expect(rows).toEqual([{ ordered: true }]);
   });
 });

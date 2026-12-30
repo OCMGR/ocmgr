@@ -529,6 +529,41 @@ describe.skipIf(databaseUrl() === null)('a replayed webhook races', () => {
       expect((await s.receipt(original))?.status).toBe('processed');
     });
 
+    it('reaches a replay of a replay that arrive before the clean-up', async () => {
+      const s = await erased();
+      const original = await s.receive({ users: [{ ...person, bio: '\u0000' }] });
+      const copy = await s.replay(t.db, original);
+      let late: string[] = [];
+      await s.process(
+        {
+          ...t.db,
+          redactor: async (ws, fn) => {
+            if (!late.length) {
+              const first = await s.replay(t.db, original);
+              late = [first, await s.replay(t.db, first)];
+            }
+            return t.db.redactor(ws, fn);
+          },
+        },
+        copy,
+      );
+      expect(late).toHaveLength(2);
+      for (const id of [original, copy, ...late])
+        expect((await s.receipt(id))?.rawPayload).toBeNull();
+    });
+
+    it('keeps the others in a batch that an older release left waiting', async () => {
+      const s = await erased();
+      const copy = await s.receive({ users: [person, bystander] });
+      await expect(s.process(stopping(0), copy)).rejects.toThrow('stopped');
+      await t.superuser.query(
+        "update inbound_events set effects = effects - 'erasedFromStandardPush' where id = $1",
+        [copy],
+      );
+      await s.process(t.db, copy);
+      expect(await s.body(copy)).toEqual({ users: [bystander] });
+    });
+
     it('is cleaned as it was read, whatever the mapping says by then', async () => {
       const s = await erased();
       await s.map(custom('/users'));
