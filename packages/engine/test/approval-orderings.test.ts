@@ -121,7 +121,13 @@ describe.skipIf(databaseUrl() === null)('decisions that agents wait for', () => 
             await listAttention(tx, owner, { state: 'closed', kind: 'request', limit: 40 })
           ).items.map((item) => item.state),
         );
-      return { ws, report, asked, closed, configure, start, run, second };
+      const failures = () =>
+        t.db.tenant(ws, async (tx) =>
+          (await listAttention(tx, owner, { state: 'active', kind: 'issue', limit: 40 })).items.map(
+            (item) => item.reason,
+          ),
+        );
+      return { ws, report, asked, closed, failures, configure, start, run, second };
     }
     const question = {
       key: 'invite',
@@ -282,6 +288,19 @@ describe.skipIf(databaseUrl() === null)('decisions that agents wait for', () => 
       expect(await f.asked()).toEqual(['needs_input']);
       await executor(2, 'running');
       expect(await f.asked()).toEqual([]);
+    });
+
+    it('a run that fails with a late result of an earlier attempt still shows a failure', async () => {
+      const f = await fixture();
+      await f.report({
+        state: 'running',
+        steps: [{ key: 'invite', attempt: 2, state: 'running' }],
+      });
+      await f.report({
+        state: 'failed',
+        steps: [{ key: 'invite', attempt: 1, state: 'failed' }],
+      });
+      expect(await f.failures()).toEqual(['workflow_failed']);
     });
 
     it('the job closes a question that an ended run left behind', async () => {

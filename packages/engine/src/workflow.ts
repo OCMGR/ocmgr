@@ -906,7 +906,8 @@ export async function reportProgress(
   }
   if (['completed', 'skipped'].includes(q.state))
     await recoverAttention(tx, sql`dispatch_id=${d.id} and operation like '%:failed'`);
-  if (q.state === 'failed' && !q.steps.some((s) => s.state === 'failed'))
+  // Only a failure that was shown above can stand for the failure of the run.
+  if (q.state === 'failed' && !changes.some((s) => s.state === 'failed'))
     await openAttention(
       tx,
       {
