@@ -97,8 +97,6 @@ const withoutMatching = (column: unknown, match: ResourceMatch) =>
   sql`(select coalesce(jsonb_agg(r.value), '[]'::jsonb) from jsonb_array_elements_text(${column}) as r(value) where not ${match(sql`r.value`)})`;
 const containsWorkspaceResource = (column: unknown, resource: string) =>
   containsMatching(column, (value) => workspaceResourceMatch(value, resource));
-const withoutWorkspaceResource = (column: unknown, resource: string) =>
-  withoutMatching(column, (value) => workspaceResourceMatch(value, resource));
 
 /** What one grant reaches in a workspace, as the Access list shows it. */
 interface EndpointTargets {
@@ -193,9 +191,9 @@ export async function listConnectors(
     .innerJoin(t.oauthClient, eq(t.oauthClient.clientId, t.oauthConsent.clientId))
     .innerJoin(t.user, eq(t.user.id, t.oauthConsent.userId))
     /*
-     * Only people who are still in this workspace. A consent outlives the
-     * membership that allowed it — nothing deletes it when somebody is removed —
-     * and the resource server already refuses that person's agent on every
+     * Only people who are still in this workspace. Ending a
+     * membership deletes its consents, but a row from before that rule can
+     * remain, and the resource server already refuses that person's agent on every
      * request (`memberRole` in `apps/api/src/mcp.ts`). Listing it would show an
      * owner an agent that cannot act, beside a Disconnect button the revoke
      * route refuses with "that person is not a member of this workspace".
@@ -733,70 +731,15 @@ export async function revokeConnector(
  * The rows are the ones `revokeConnector` touches (consent deleted, refresh and
  * access tokens marked revoked), without narrowing to one workspace's resource:
  * like sessions, the policy belongs to the address, not to a workspace. API keys
- * are workspace credentials and are not touched.
+ * are workspace credentials and are not touched. Ending one membership ends one
+ * workspace's grants instead: `endWorkspaceAgentGrants` in `@ocmgr/db`.
  */
 export async function revokeUserGrants(
   tx: Pick<OcmgrAuth['db'], 'update' | 'delete'>,
   tables: OcmgrAuth['tables'],
   userIds: ReturnType<typeof sql>,
-  workspace?: { publicUrl: string; workspaceId: string },
 ): Promise<{ connections: number }> {
   const now = new Date();
-  if (workspace) {
-    const resource = mcpResource(workspace.publicUrl, workspace.workspaceId);
-    for (const table of [tables.oauthAccessToken, tables.oauthRefreshToken]) {
-      const remaining = withoutWorkspaceResource(table.resources, resource);
-      await tx
-        .update(table)
-        .set({
-          resources: sql`case when jsonb_array_length(${remaining}) = 0 then ${table.resources} else ${remaining} end`,
-          revoked: sql`case when jsonb_array_length(${remaining}) = 0 then ${now}::timestamptz else ${table.revoked} end`,
-        })
-        .where(
-          and(
-            sql`${table.userId} in ${userIds}`,
-            isNull(table.revoked),
-            containsWorkspaceResource(table.resources, resource),
-          ),
-        );
-    }
-    const remaining = withoutWorkspaceResource(tables.oauthConsent.resources, resource);
-    const deleted = await tx
-      .delete(tables.oauthConsent)
-      .where(
-        and(
-          sql`${tables.oauthConsent.userId} in ${userIds}`,
-          containsWorkspaceResource(tables.oauthConsent.resources, resource),
-          sql`jsonb_array_length(${remaining}) = 0`,
-        ),
-      );
-    const narrowed = await tx
-      .update(tables.oauthConsent)
-      .set({ resources: remaining })
-      .where(
-        and(
-          sql`${tables.oauthConsent.userId} in ${userIds}`,
-          containsWorkspaceResource(tables.oauthConsent.resources, resource),
-        ),
-      );
-    // Enterprise grants are fenced by generation, as an issuer disable fences
-    // them: tokens and subscriptions minted before this cannot revive when the
-    // person is re-provisioned. Not a Disconnect; a fresh assertion may mint.
-    const enterprise = schema.authEnterpriseGrant;
-    const fenced = await tx
-      .update(enterprise)
-      .set({ revokedAt: now, generation: sql`${enterprise.generation} + 1` })
-      .where(
-        and(
-          eq(enterprise.organizationId, workspace.workspaceId),
-          sql`${enterprise.userId} in ${userIds}`,
-          isNull(enterprise.revokedAt),
-        ),
-      );
-    return {
-      connections: (deleted.rowCount ?? 0) + (narrowed.rowCount ?? 0) + (fenced.rowCount ?? 0),
-    };
-  }
   await tx
     .update(tables.oauthAccessToken)
     .set({ revoked: now })

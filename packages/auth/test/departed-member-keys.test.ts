@@ -346,14 +346,14 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
     };
   }
 
-  async function waitForBlocked(pid: number, count = 1) {
+  async function waitForBlocked(pid: number) {
     await vi.waitFor(
       async () => {
         const waiting = await h.t.superuser.query(
           'select 1 from pg_stat_activity where datname = current_database() and $1 = any(pg_blocking_pids(pid))',
           [pid],
         );
-        expect(waiting.rowCount).toBe(count);
+        expect(waiting.rowCount).toBe(1);
       },
       { timeout: 5000 },
     );
@@ -393,12 +393,22 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
     const { id, cancel, history } = await invitation('pending');
     let results: Promise<unknown[]> | undefined;
     await h.t.system.transaction(async (tx) => {
-      // Allow both reads, but hold both writes until they are competing.
-      await tx.execute(sql`lock table auth_invitation in share mode`);
-      const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() pid`);
+      // Allow both reads, but hold both at the workspace lock until they compete.
+      await tx.execute(
+        sql`select id from auth_organization
+            where id = (select organization_id from auth_invitation where id = ${id}) for update`,
+      );
       results = Promise.all([cancel(), cancel()]);
-      expect.assert(rows[0]);
-      await waitForBlocked(rows[0].pid, 2);
+      await vi.waitFor(
+        async () => {
+          const waiting = await h.t.superuser.query(
+            `select 1 from pg_stat_activity where datname = current_database()
+             and wait_event_type = 'Lock' and query like '%auth_organization%for update%'`,
+          );
+          expect(waiting.rowCount).toBe(2);
+        },
+        { timeout: 5000 },
+      );
     });
     expect(await results).toMatchObject([
       { id, status: 'canceled' },
@@ -506,8 +516,13 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
     ).toHaveLength(0);
     const remove = () =>
       h.auth.db.transaction((tx) => endWorkspaceMembership(tx as unknown as Tx, input));
-    expect(await remove()).toEqual({ ended: true, role: 'owner', apiKeysRevoked: 3 });
-    expect(await remove()).toEqual({ ended: false, apiKeysRevoked: 0 });
+    expect(await remove()).toEqual({
+      ended: true,
+      role: 'owner',
+      apiKeysRevoked: 3,
+      agentConnectionsEnded: 0,
+    });
+    expect(await remove()).toEqual({ ended: false, apiKeysRevoked: 0, agentConnectionsEnded: 0 });
     await expectRevoked(f, { type: 'system', id: null });
   });
 

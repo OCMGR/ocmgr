@@ -27,6 +27,7 @@ import {
   joinDemoWorkspace,
   needsWorkspaceFactor,
   readHostingState,
+  revokeKeysAboveRole,
   setRole,
   type TenantDb,
 } from '@ocmgr/db';
@@ -238,11 +239,18 @@ export async function changeWorkspaceUser(
           userId: member.userId,
           actor: { type: 'operator', id: 'terminal' },
         });
-      else
+      else {
         await tx
           .update(schema.authMember)
           .set({ role: input.role })
           .where(eq(schema.authMember.id, member.id));
+        await revokeKeysAboveRole(tx, {
+          workspaceId,
+          userId: member.userId,
+          role: input.role,
+          actor: { type: 'operator', id: 'terminal' },
+        });
+      }
       await audit(
         input.action === 'remove' ? 'workspace_user.removed' : 'workspace_user.role_changed',
         { userId: member.userId },

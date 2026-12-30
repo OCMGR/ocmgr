@@ -260,7 +260,7 @@ it('revokes session tokens sequentially before the membership trigger ends the s
         else if (text.includes('from "auth_member"'))
           rows = [row(authSchema.member, { id: 'member-1', role: 'member' })];
         else if (text.includes('from "auth_session"')) rows = [[1]];
-      }
+      } else if (text.startsWith('delete from "auth_member"')) rows = [['member']];
       return { rows, rowCount: rows.length };
     } finally {
       inFlight--;
@@ -312,7 +312,7 @@ it('revokes session tokens sequentially before the membership trigger ends the s
   expect(enterprise).toHaveLength(1);
   expect(enterprise[0]?.text).toContain('"generation" = "auth_enterprise_grant"."generation" + 1');
   expect(enterprise[0]?.text).toContain(
-    'where ("auth_enterprise_grant"."organization_id" = $2 and "auth_enterprise_grant"."user_id" in ($3) and "auth_enterprise_grant"."revoked_at" is null)',
+    'where ("auth_enterprise_grant"."organization_id" = $2 and "auth_enterprise_grant"."user_id" = $3 and "auth_enterprise_grant"."revoked_at" is null)',
   );
   expect(enterprise[0]?.params).toEqual([expect.any(String), 'workspace-1', 'user-1']);
 });

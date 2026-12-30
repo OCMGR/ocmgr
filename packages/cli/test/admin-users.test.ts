@@ -321,7 +321,7 @@ describe.skipIf(databaseUrl() === null)('operator workspace access', () => {
       t.db.tenant(workspaceId, (tx) =>
         createApiKey(tx, {
           name: 'k',
-          scopes: ['admin'],
+          scopes: ['write'],
           createdBy: { type: 'operator' },
           createdByUserId: userId,
         }),
@@ -366,6 +366,41 @@ describe.skipIf(databaseUrl() === null)('operator workspace access', () => {
       },
     ]);
   });
+  it('a lower role revokes the keys that can do more, and a preview does not', async () => {
+    const email = 'lowered@example.com';
+    await createAdminUser(t.pool, auth, { workspaceId: ws, email });
+    const [user] = (await t.superuser.query('select id from auth_user where email=$1', [email]))
+      .rows as { id: string }[];
+    expect.assert(user);
+    const mint = (scope: 'read' | 'admin') =>
+      t.db.tenant(ws, (tx) =>
+        createApiKey(tx, {
+          name: scope,
+          scopes: [scope],
+          createdBy: { type: 'user', id: user.id },
+          createdByUserId: user.id,
+        }),
+      );
+    const admin = await mint('admin');
+    const read = await mint('read');
+    const working = async () => [
+      (await resolveApiKey(t.db, admin.token)).ok,
+      (await resolveApiKey(t.db, read.token)).ok,
+    ];
+    const lower = { action: 'role', email, role: 'member' } as const;
+    await changeWorkspaceUser(t.pool, ws, lower, true);
+    expect(await working()).toEqual([true, true]);
+    await changeWorkspaceUser(t.pool, ws, lower);
+    expect(await working()).toEqual([false, true]);
+    const { rows } = await t.superuser.query(
+      "select actor_type, after from audit_events where action='api_key.revoked' and subjects->>'apiKeyId'=$1",
+      [admin.id],
+    );
+    expect(rows).toEqual([
+      { actor_type: 'operator', after: { reason: 'issuer_role_lowered', userId: user.id } },
+    ]);
+  });
+
   it('runs restored operator invite, role, cancel-invite and remove commands with viewer roles', async () => {
     const call = (...args: string[]) => {
       const result = spawnSync(

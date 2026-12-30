@@ -65,6 +65,7 @@ import {
 } from './connectors.js';
 import { type AssertionRefusalLogger, enterpriseOAuth } from './enterprise-oauth.js';
 import { createFormCsrf } from './form-csrf.js';
+import { requireInviterOwner } from './live-access.js';
 import { authLogger } from './logger.js';
 import { createMailer, type LogFn, type MagicLink } from './mailer.js';
 import {
@@ -1547,22 +1548,7 @@ export function createAuth(options: CreateAuthOptions) {
             return { data: { ...member, role: requireKnownRole(member.role) } };
           },
           async beforeAcceptInvitation({ invitation }) {
-            const [inviter] = await db
-              .select({ role: schema.authMember.role })
-              .from(schema.authMember)
-              .where(
-                and(
-                  eq(schema.authMember.organizationId, invitation.organizationId),
-                  eq(schema.authMember.userId, invitation.inviterId),
-                ),
-              )
-              .limit(1);
-            if (inviter?.role !== 'owner')
-              throw new APIError('FORBIDDEN', {
-                code: 'FORBIDDEN',
-                message:
-                  'An invitation must be accepted while its inviter is still a workspace owner. Ask a current owner for a new invitation.',
-              });
+            await requireInviterOwner(db, invitation.organizationId, invitation.inviterId);
           },
           async beforeCreateInvitation({ invitation }) {
             return { data: { ...invitation, role: requireKnownRole(invitation.role) } };

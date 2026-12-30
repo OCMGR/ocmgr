@@ -61,11 +61,13 @@ describe.skipIf(!databaseUrl())('two owners changing at once', () => {
     });
 
   it.each([
-    ['both leave', leave, leave],
-    ['each removes the other', remove, remove],
-    ['each demotes the other', demote, demote],
-    ['one removes the other, who demotes them', remove, demote],
-  ] as const)('%s', async (_name, first, second) => {
+    // The last owner cannot go: 409.
+    ['both leave', leave, leave, 409],
+    // The second person no longer owns the workspace when their turn comes: 403.
+    ['each removes the other', remove, remove, 403],
+    ['each demotes the other', demote, demote, 403],
+    ['one removes the other, who demotes them', remove, demote, 403],
+  ] as const)('%s', async (_name, first, second, refused) => {
     const suffix = randomUUID();
     const workspaceId = await h.workspace(`Two owners ${suffix}`);
     const a = await owner(workspaceId, `a-${suffix}@example.com`);
@@ -105,6 +107,6 @@ describe.skipIf(!databaseUrl())('two owners changing at once', () => {
         and(eq(schema.authMember.organizationId, workspaceId), eq(schema.authMember.role, 'owner')),
       );
     expect(owners).toHaveLength(1);
-    expect(statuses).toEqual([200, 409]);
+    expect(statuses).toEqual([200, refused]);
   });
 });

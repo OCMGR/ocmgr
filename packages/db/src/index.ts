@@ -45,11 +45,13 @@ export { withAuditActorVia } from './tenant.js';
 export { unnestRows } from './unnest.js';
 export * from './usage.js';
 export {
+  endWorkspaceAgentGrants,
   endWorkspaceMembership,
   joinDemoWorkspace,
   type MembershipEndActor,
   needsWorkspaceFactor,
   recordWorkspaceUserChange,
+  revokeKeysAboveRole,
   type SessionFactorEvidence,
 } from './workspace-access.js';
 export { readFamilyUsage, readWorkspaceFacts } from './workspace-family.js';
