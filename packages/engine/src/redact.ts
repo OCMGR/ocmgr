@@ -1212,12 +1212,13 @@ export async function redactMember(
       returning id`);
     // Somebody else's result that rested on what the erased person did while
     // the two were merged: look again. A reply by the team did answer them.
-    await tx.execute(sql`
+    const reopened = await tx.execute<{ id: string }>(sql`
       update outcome_cases set state='pending',observed_id=null,observed_at=null,next_check=now()
       where workspace_id = ${tx.workspaceId}::uuid and member_id is not null and state='met'
         and definition->>'goal' not in ('segment','team_reply')
         and observed_id in (select a.id from activity_events a
-          where a.identity_id = any(${sql.param(identityIds)}::uuid[]))`);
+          where a.identity_id = any(${sql.param(identityIds)}::uuid[]))
+      returning id`);
     await tx.execute(
       sql`update signal_deliveries set member_id=null,related_members=null,data='{}',next_try=null,state='erased'
         where (member_id = any(${sql.param(scope.memberIds)}::uuid[]) and (
@@ -1231,6 +1232,9 @@ export async function redactMember(
           -- Another erasure may already have stripped the triggering event.
           or (data ? 'identity_ref' and data->>'identity_ref' in (
             select outcome_ref(hook_id, account, 'identity:') from unnest(${sql.param(identityIds)}::uuid[]) account))))
+        -- What was said of a result that rested on their activity.
+        or (topic like 'outcome.%' and data->>'state' = 'met'
+          and data->>'case_id' = any(${sql.param(reopened.rows.map((c) => c.id))}::text[]))
         or (related_members is not null and related_members && ${sql.param(scope.memberIds)}::uuid[]
           and exists(select from unnest(related_members) r(id)
           where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,

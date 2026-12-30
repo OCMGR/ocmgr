@@ -262,7 +262,12 @@ export class OutcomeDesk {
       const shown = entries.map((e) => e.id).sort();
       if (JSON.stringify(shown) !== JSON.stringify(theirs) && entries.length < 40)
         bad('OC-4 a report leaves out or adds an entry', { member, shown, theirs });
-      if (entries.some((e) => e.name === null))
+      const [known] = await this.rows<{ name: string | null }>(
+        `select coalesce(attrs->>'name', attrs->>'handle') as name from member_profiles
+         where workspace_id = $1 and member_id = $2`,
+        member,
+      );
+      if (known?.name && entries.some((e) => e.name === null))
         bad('OC-4 a report names nobody', { member, entries });
       if (entries.some((e) => e.member !== member))
         bad('OC-4 a report links to somebody else', { member, entries });

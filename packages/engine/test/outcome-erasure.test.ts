@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { TenantTx } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
+import { lockWorkspace } from '@ocmgr/vault';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -77,6 +78,7 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
       let erasing: ReturnType<typeof redactMember> | undefined;
       try {
         await t.db.tenant(ws, async (tx) => {
+          if (lock === 'case') await lockWorkspace(tx, 'shared');
           const held = await tx.execute(
             lock === 'case'
               ? sql`select id from outcome_cases where next_check<=now() for update skip locked`

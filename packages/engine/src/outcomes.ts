@@ -1,6 +1,7 @@
 import { outcomeMilestone } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { allPieceMappings, isSinkOnlyPiece } from '@ocmgr/pieces-host';
+import { lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
@@ -797,6 +798,8 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
 // Evaluate once at the deadline. Recheck missing evidence after one and
 // seven days, so the cost does not scale with the observation window.
 export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
+  // Nobody is merged, split off or erased between here and the results.
+  await lockWorkspace(tx, 'shared');
   const { rows } = await tx.execute<{ id: string }>(
     sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
   );

@@ -131,6 +131,8 @@ describe.skipIf(databaseUrl() === null)('who an outcome entry is about', () => {
     const { known, plan } = await t.db.tenant(ws, async (tx) => {
       const known = await person(tx, 'github');
       const other = await person(tx, 'discourse');
+      await tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Analytics','des_test',array['outcome.evaluated'],'{}',true)`);
       const first = await post(tx, other, 25);
       const plan = await entry(tx, other, first, { goal: 'contribution' });
       await merge(tx, known, other);
@@ -152,7 +154,16 @@ describe.skipIf(databaseUrl() === null)('who an outcome entry is about', () => {
           )
         ).rows[0];
       expect(await read()).toEqual({ state: 'pending', observed: null });
-      expect(await state(tx, plan)).not.toBe('met');
+      const told = async () =>
+        (
+          await tx.execute<{ state: string; result: string | null }>(
+            sql`select state, data->>'state' as result from signal_deliveries order by created_at`,
+          )
+        ).rows;
+      expect(await told()).toEqual([{ state: 'erased', result: null }]);
+      const result = await state(tx, plan);
+      expect(result).not.toBe('met');
+      expect((await told()).at(-1)).toMatchObject({ result });
     });
   });
 
