@@ -843,7 +843,9 @@ export class World {
       // What staff typed is theirs until Datum has a value of its own to write.
       const have = live.datums(member, live.contacts.get(member) ?? {});
       const { company: _company, ...said } = want;
-      if (Object.entries(said).some(([name, value]) => have[name] !== value))
+      // A copy made moments after an erasure can be blanked first, so a property
+      // set to nothing and one never set are the same.
+      if (Object.entries(said).some(([name, value]) => (have[name] ?? '') !== (value ?? '')))
         bad('SK-2 the CRM contact is not the latest', { member, have, want });
       // Whatever else a fresh copy would not write was Datum's, and came from
       // somebody who has since been split off.
