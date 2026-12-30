@@ -26,6 +26,18 @@ describe('discord contract', () => {
     await fake?.close();
   });
   const make = () => createDiscordConnector({ sleep: async () => {} });
+  it('keys joins by instant, including fractions beyond milliseconds', async () => {
+    const join = async (joined_at: string) => {
+      const connector = createDiscordConnector({
+        fetch: async () => Response.json([{ user: { id: '7', username: 'Ada' }, joined_at }]),
+      });
+      return (await connector.backfill(ctx, null)).activities[0];
+    };
+    const first = await join('2026-01-01T01:00:00.123450+01:00');
+    expect(first?.occurredAt).toBe('2026-01-01T00:00:00.12345Z');
+    expect(first?.externalId).toBe((await join('2026-01-01T00:00:00.12345Z'))?.externalId);
+    expect(first?.externalId).not.toBe((await join('2026-01-01T00:00:00.123451Z'))?.externalId);
+  });
   it('verifies credentials and discovers the selected population', async () => {
     expect((await make().verify(ctx)).ok).toBe(true);
     expect(await make().discover(ctx)).toBeTruthy();

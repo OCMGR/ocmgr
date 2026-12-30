@@ -15,6 +15,7 @@ import {
   gainsightWebhookReferences,
   gainsightContentHidden as hidden,
   type IdentityFragment,
+  preciseIsoTimestamp,
   ssoReference,
   stripTrailingCharacters,
   verificationFailure,
@@ -26,7 +27,9 @@ import { z } from 'zod';
 const Id = z.union([z.string().regex(/^\d+$/), z.number().int().nonnegative()]).transform(String);
 const Timestamp = z
   .string()
-  .refine((v) => Number.isFinite(Date.parse(v)), 'Invalid provider timestamp');
+  .refine((v) => filterInstant(v) !== undefined, 'Invalid provider timestamp');
+// A bad topic date must not strand its replies or hide another valid date.
+const TopicTime = Timestamp.optional().catch(undefined);
 const Kind = z.enum(['conversation', 'question', 'article', 'idea', 'productUpdate']);
 type Kind = z.infer<typeof Kind>;
 const paths: Record<Kind, string> = {
@@ -107,10 +110,10 @@ const Topic = z.object({
   publicId: Id,
   author: Author,
   contentType: Kind.optional(),
-  createdAt: Timestamp.optional(),
-  startedAt: Timestamp.optional(),
-  askedAt: Timestamp.optional(),
-  submittedAt: Timestamp.optional(),
+  createdAt: TopicTime,
+  startedAt: TopicTime,
+  askedAt: TopicTime,
+  submittedAt: TopicTime,
   categoryId: Id.optional(),
   answer: Id.nullable().optional(),
   seoCommunityUrl: z.string().optional(),
@@ -207,7 +210,7 @@ const own = (ctx: Ctx) => ({
  * without it, absolute HTTP(S) URLs on other origins are allowed for avatars.
  */
 function safeUrl(value: string | undefined, base?: string): string | undefined {
-  if (!value) return undefined;
+  if (!value?.trim()) return undefined;
   try {
     const u = new URL(value, base);
     if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return undefined;
@@ -224,7 +227,7 @@ function profile(ctx: Ctx, user: z.infer<typeof User>): IdentityFragment[] {
   if (user.userid === '0') return [];
   const values: [IdentityFragment['field'], string | undefined | null][] = [
     ['handle', user.username],
-    ['name', (user.displayName ?? user.display_name)?.trim()],
+    ['name', user.displayName?.trim() || user.display_name?.trim()],
     ['email', user.email],
     ['profile_url', `${ctx.config.baseUrl}/members/${user.userid}`],
     ['avatar_url', safeUrl(user.avatar ?? undefined)],
@@ -276,7 +279,7 @@ function activity(
     identityExternalId: actor,
     type: `gainsight-cc.${type}`,
     // A timestamp with no zone is UTC, whatever zone this process runs in.
-    occurredAt: (filterInstant(at)?.at ?? new Date(at)).toISOString(),
+    occurredAt: preciseIsoTimestamp(at),
     ...transientHtmlBody(body),
     payload,
     ...(ref ? { ref } : {}),

@@ -1,5 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
-import { verificationFailure, verificationGuidance } from '@ocmgr/core';
+import { preciseIsoTimestamp, verificationFailure, verificationGuidance } from '@ocmgr/core';
 import { ApiError, type ClientOptions } from './client.js';
 import { DiscordConfig, DiscordCursor, DiscordPollState } from './config.js';
 import { DiscordInstanceAppError, discordClient } from './instance-app.js';
@@ -317,21 +317,16 @@ export function createDiscordConnector(
           throw new Error('Discord member cursor did not advance.');
         return {
           fragments: members.flatMap((m) => userFragments(ctx, m.user)),
-          activities: members.flatMap((m) =>
-            m.joined_at
-              ? [
-                  activity(
-                    ctx,
-                    'discord',
-                    `joined:${m.user.id}:${m.joined_at}`,
-                    m.user.id,
-                    'joined',
-                    m.joined_at,
-                    { guild_id: ctx.config.guildId },
-                  ),
-                ]
-              : [],
-          ),
+          activities: members.flatMap((m) => {
+            if (!m.joined_at) return [];
+            // A replay may spell the same join with a different UTC offset.
+            const at = preciseIsoTimestamp(m.joined_at);
+            return [
+              activity(ctx, 'discord', `joined:${m.user.id}:${at}`, m.user.id, 'joined', at, {
+                guild_id: ctx.config.guildId,
+              }),
+            ];
+          }),
           stats: { members: members.length },
           nextCursor:
             rows.length === ctx.config.pageSize && after

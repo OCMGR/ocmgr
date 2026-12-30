@@ -380,6 +380,42 @@ async function writeCommunityEvents(
   }
 }
 
+// Older Discord join keys included the source's literal offset and fractional
+// padding. Find possible spellings by the indexed account and instant, then
+// compare the original timestamp too (Postgres keeps only six decimal places).
+async function discordJoinReplays(
+  tx: TenantTx,
+  connectionId: string,
+  activities: readonly ActivityEvent[],
+  idOf: (account: string) => string,
+) {
+  const joins = activities.filter((a) => a.type === 'joined' && a.source === 'discord');
+  const replayed = new Set<string>();
+  for (const batch of chunk(joins)) {
+    const { rows } = await tx.execute<{ key: string; previous: string; account: string }>(sql`
+      select input.event_key as key, a.external_id as previous, input.account
+      from ${unnestRows(batch, [
+        ['event_key', 'text', (a) => a.externalId],
+        ['account', 'text', (a) => a.identityExternalId],
+        ['identity_id', 'uuid', (a) => idOf(a.identityExternalId)],
+        ['occurred_at', 'timestamptz', (a) => a.occurredAt],
+      ])}
+      join activity_events a on a.workspace_id=${tx.workspaceId}::uuid
+        and a.connection_id=${connectionId}::uuid and a.identity_id=input.identity_id
+        and a.occurred_at=input.occurred_at and a.type='joined' and a.external_id<>input.event_key`);
+    for (const { key, previous, account } of rows) {
+      const prefix = `joined:${account}:`;
+      if (
+        previous.startsWith(prefix) &&
+        key.startsWith(prefix) &&
+        compareInstants(previous.slice(prefix.length), key.slice(prefix.length)) === 0
+      )
+        replayed.add(key);
+    }
+  }
+  return replayed;
+}
+
 export async function ingest(
   tx: TenantTx,
   rawInput: IngestInput,
@@ -961,10 +997,12 @@ export async function ingest(
       );
     for (const row of rows) storedUnderPrevious.add(row.externalId);
   }
-  const gradual =
+  const replays =
     connection.kind === 'gradual'
       ? await gradualReplays(tx, input.connectionId, activities, idOf)
-      : undefined;
+      : connection.kind === 'discord'
+        ? await discordJoinReplays(tx, input.connectionId, activities, idOf)
+        : undefined;
   const changedAliases = new Set<string>();
   const activityRows: (Omit<typeof activityEvents.$inferInsert, 'occurredAt'> & {
     occurredAt: string;
@@ -978,7 +1016,7 @@ export async function ingest(
   for (const a of activities) {
     if (seenActivity.has(a.externalId)) continue;
     seenActivity.add(a.externalId);
-    if (gradual?.has(a.externalId) || previousFor(a).some((id) => storedUnderPrevious.has(id))) {
+    if (replays?.has(a.externalId) || previousFor(a).some((id) => storedUnderPrevious.has(id))) {
       if (a.source === 'slack') {
         const key = aliasKey(a.externalId.split(':')[1] as string);
         const names = aliases.get(key) ?? new Set<string>();
