@@ -107,26 +107,35 @@ export async function eraseActivityAttributions(
  * recipient until the click commits. A click already inserted makes the recipient
  * update wait, and is then visible to the clicks update below; a click arriving
  * after the recipient update waits for this transaction and records no identity.
+ *
+ * `cited` names the conversions credited to one of those clicks. Somebody else's
+ * can be among them (a form that reported the click's token, an account since
+ * split off) and can still have an answer without it, so the caller resolves
+ * them again before it commits: the sweep would not, once they are a week old.
  */
 export async function eraseLinkIdentities(
   tx: TenantTx,
   identityIds: readonly string[],
   now: Date,
-): Promise<{ recipients: number; clicks: number }> {
+): Promise<{ recipients: number; clicks: number; cited: string[] }> {
+  const cited = new Set<string>();
   let recipients = 0;
   let clicks = 0;
   for (const slice of chunk([...identityIds])) {
-    // A conversion inferred from one of their personal clicks is theirs too.
-    await tx.execute(sql`delete from conversion_attributions where click_id in
-      (select id from link_clicks where identity_id = any(${sql.param(slice)}::uuid[]))`);
     const r =
       await tx.execute(sql`update link_recipients set identity_id = null, redacted_at = ${now}::timestamptz
       where redacted_at is null and identity_id = any(${sql.param(slice)}::uuid[])`);
     recipients += r.rowCount ?? 0;
-    const c =
-      await tx.execute(sql`update link_clicks set identity_id = null, redacted_at = ${now}::timestamptz
-      where redacted_at is null and identity_id = any(${sql.param(slice)}::uuid[])`);
-    clicks += c.rowCount ?? 0;
+    const c = await tx.execute<{ id: string }>(sql`
+      update link_clicks set identity_id = null, redacted_at = ${now}::timestamptz
+      where redacted_at is null and identity_id = any(${sql.param(slice)}::uuid[]) returning id`);
+    clicks += c.rows.length;
+    for (const erased of chunk(c.rows)) {
+      const credited = await tx.execute<{ id: string }>(sql`
+        select activity_event_id as id from conversion_attributions
+        where click_id = any(${sql.param(erased.map((row) => row.id))}::uuid[])`);
+      for (const row of credited.rows) cited.add(row.id);
+    }
   }
-  return { recipients, clicks };
+  return { recipients, clicks, cited: [...cited] };
 }

@@ -15,7 +15,7 @@ import { appendFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
-import { KINDS, type Kind, World } from './concurrency-world.js';
+import { KINDS, type Kind, LINK_KINDS, World } from './concurrency-world.js';
 
 const range = process.env.CONCURRENCY_SEEDS?.split('-').map(Number);
 const SEEDS =
@@ -42,6 +42,8 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
   };
   beforeAll(async () => {
     vi.stubEnv('OCMGR_MASTER_KEYS', `orders:${randomBytes(32).toString('base64')}`);
+    // Sign-ups are credited, and who made them looked at again, only while links are on.
+    vi.stubEnv('OCMGR_LINKS', 'on');
     await open();
   });
   afterAll(async () => {
@@ -64,7 +66,10 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
       }
       ran += 1;
       const random = seededRandom(seed);
-      const world = await World.create(t, i, random, `s${seed}`, {
+      // An import from Common Room tells nobody, so nothing here listens to it.
+      const migration =
+        process.env.CONCURRENCY_MIGRATION || sure === 'migrate' ? true : seed % 7 === 5;
+      const listeners = {
         // Every third seed also writes a customer's warehouse.
         warehouse: process.env.CONCURRENCY_WAREHOUSE ? true : seed % 3 === 0,
         // And every third another one their product analytics.
@@ -73,7 +78,21 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
         routine: process.env.CONCURRENCY_ROUTINE ? true : seed % 4 === 2,
         // The rest write their CRM.
         crm: process.env.CONCURRENCY_CRM ? true : seed % 3 === 2,
-      });
+        links:
+          process.env.CONCURRENCY_LINKS || (sure && LINK_KINDS.includes(sure))
+            ? true
+            : seed % 4 >= 2,
+        outcomes: process.env.CONCURRENCY_OUTCOMES || sure === 'outcome' ? true : seed % 4 < 2,
+        enrichment:
+          process.env.CONCURRENCY_ENRICH || sure === 'enrich' ? true : (seed % 4) % 2 === 1,
+      };
+      const world = await World.create(
+        t,
+        i,
+        random,
+        `s${seed}`,
+        migration && !(sure && sure !== 'migrate') ? { migration } : listeners,
+      );
       const bursts = 2 + Math.floor(random() * 2);
       const traces: string[][] = [];
       for (let burst = 0; burst < bursts; burst++) {
@@ -109,6 +128,12 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
         if (kind) ended.set(`${kind}: ${how}`, (ended.get(`${kind}: ${how}`) ?? 0) + 1);
       }
       await world.check();
+      for (const line of world.log.filter((line) =>
+        /^(credited by|outcome of|enrichment|migration) /.test(line),
+      )) {
+        const [what, n] = line.split(': ') as [string, string];
+        ended.set(what, (ended.get(what) ?? 0) + Number(n));
+      }
       if (world.problems.length) {
         const failure = { seed, sure, problems: world.problems.slice(0, 6), log: world.log };
         failures.push(failure);

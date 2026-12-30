@@ -61,8 +61,6 @@ import { finalUrl, linkBase } from './link-url.js';
 import { findSegmentRow } from './segment-store.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
 
-export { finalUrl, linkBase };
-
 type LinkRow = typeof schema.trackedLinks.$inferSelect;
 
 /** Who holds a slug on a host, across every workspace. */
@@ -738,7 +736,9 @@ export async function updateTrackedLink(
   const held = wanted === undefined ? new Map() : await runtime.holders(before.host, [wanted]);
   const dryRun = options.dryRun === true;
   return writeThenView(db, workspaceId, settings, dryRun, async (tx) => {
-    if (!dryRun) await lockWorkspace(tx, 'exclusive', 'links.update');
+    // A new event settles registrations too, in the order every other writer uses.
+    if (!dryRun || input.event_id !== undefined)
+      await lockWorkspace(tx, 'exclusive', 'links.update');
     const link = await loadLink(tx, input.id);
     checkExpected(
       input.expected,
@@ -871,15 +871,9 @@ export async function updateTrackedLink(
         pick(link as unknown as Record<string, unknown>),
         pick(patch as Record<string, unknown>),
       );
-      // Only the event association changes which personal clicks qualify.
-      // The write already holds the exclusive graph lock. Dry runs take none.
-      if (
-        !dryRun &&
-        patch.communityEventId !== undefined &&
-        patch.communityEventId !== link.communityEventId
-      )
-        await reresolveLinkEvent(tx, link.id, patch.communityEventId);
     }
+    if (patch.communityEventId !== undefined && patch.communityEventId !== link.communityEventId)
+      await reresolveLinkEvent(tx, link.id);
     return link.id;
   });
 }

@@ -634,12 +634,10 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       expect(test).toMatchObject({ joined: 22, leftOut: { merged: 2 } });
       // Someone left out later still joined, so the test did not start any later.
       expect(test?.started).toBe(started);
-      expect(
-        rows
-          .filter((r) => r.merged)
-          .map((r) => r.member)
-          .sort(),
-      ).toEqual([a, b].sort());
+      expect(rows.filter((r) => r.merged).map((r) => r.member)).toEqual([
+        merged.memberId,
+        merged.memberId,
+      ]);
       expect((await report(tx, plan.id, { measured: 'no' })).entries).toHaveLength(2);
       if (!merged.linkId) throw new Error('Expected a merge');
       await unmergeLink(tx, merged.linkId, {

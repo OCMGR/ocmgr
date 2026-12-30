@@ -739,33 +739,27 @@ export async function reresolveActivities(
 }
 
 /**
- * After an event edit, a registration can lose this link or gain it in
- * preference to another link. Revisit both sets under the edit's graph lock,
- * including registrations older than the sweep window. Exact credits and
- * non-event conversions do not depend on the event association.
+ * A link now leads to another community event, or to none, which is what
+ * `member_time` matches a registration on. Settles what is credited to the link
+ * and every conversion its personal clicks could explain. The sweep would not:
+ * it never revisits an answer, nor a conversion more than a week old.
  */
-export async function reresolveLinkEvent(tx: TenantTx, linkId: string, eventId: string | null) {
-  const affected = await tx.execute<{ id: string }>(sql`
-    select a.id from conversion_attributions ca
-    join activity_events a on a.id = ca.activity_event_id
-    join identities i on i.id = a.identity_id
+export async function reresolveLinkEvent(tx: TenantTx, linkId: string): Promise<void> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    select ca.activity_event_id as id from conversion_attributions ca
     where ca.link_id = ${linkId}::uuid and ca.basis = 'member_time'
-      and ${conversionSql(EVENT_CONVERSION_TYPES)}
     union
-    select a.id from community_events ce
-    join activity_events a on a.connection_id = ce.connection_id and a.thread_ref = ce.thread_ref
-    join identities i on i.id = a.identity_id
-    where ce.id = ${eventId}::uuid and ${conversionSql(EVENT_CONVERSION_TYPES)}
-      and not exists (select 1 from conversion_attributions ca
-        where ca.activity_event_id = a.id and ca.basis <> 'member_time')
-      and exists (
-        select 1 from link_clicks c join identities ci on ci.id = c.identity_id
-        where c.link_id = ${linkId}::uuid and ci.member_id = i.member_id
-          and ${personalClickInWindow(sql`a.occurred_at`, EVENT_WINDOW)}
-      )`);
+    select a.id from link_clicks c
+    join identities ci on ci.id = c.identity_id
+    join identities i on i.member_id = ci.member_id
+    join activity_events a on a.identity_id = i.id
+      and a.occurred_at >= c.clicked_at
+      and a.occurred_at < c.clicked_at + ${EVENT_WINDOW}
+      and ${conversionSql(EVENT_CONVERSION_TYPES)}
+    where c.link_id = ${linkId}::uuid and ${personalClick(sql`c`)}`);
   await reresolveActivities(
     tx,
-    affected.rows.map((row) => row.id),
+    rows.rows.map((row) => row.id),
   );
 }
 

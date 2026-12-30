@@ -145,6 +145,7 @@ export * from './link-icons.js';
 export { QR_QUIET_ZONE, renderQr } from './link-qr.js';
 export * from './link-reads.js';
 export * from './link-redirect.js';
+export * from './link-url.js';
 export * from './links.js';
 export * from './load.js';
 export { activityShapes, type MatchOptions, type MatchReport, matchIdentities } from './match.js';

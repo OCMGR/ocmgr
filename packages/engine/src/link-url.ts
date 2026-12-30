@@ -1,4 +1,4 @@
-/** The public URLs shared by tracked-link writes and attribution reads. */
+/** What a tracked link's addresses are: its own, and the one it sends a visitor to. */
 import { type LinkSettings, setQueryValue } from '@ocmgr/core';
 
 export function linkBase(settings: LinkSettings, host: string, slug: string): string {
