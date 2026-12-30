@@ -21,6 +21,7 @@ import {
 import { createPortal } from 'react-dom';
 import { workspaceDownloadHref } from '../api/browser-session.js';
 import { BASE_URL } from '../api/client.js';
+import { firstCharacter } from '../lib/characters.js';
 import { SourceIcon } from './SourceIcon.js';
 import { usePopover } from './usePopover.js';
 
@@ -642,7 +643,7 @@ export function Avatar({
   const url = path ? new URL(path, BASE_URL) : undefined;
   if (url && identityId) url.searchParams.set('identity', identityId);
   const src = url ? workspaceDownloadHref(url.href) : undefined;
-  const initial = (name ?? '?').trim().slice(0, 1).toUpperCase();
+  const initial = firstCharacter((name ?? '?').trim()).toUpperCase();
   return (
     <span
       className={cx(

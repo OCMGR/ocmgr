@@ -52,7 +52,7 @@ import {
 import { EnrichmentDomain } from '@ocmgr/enrichment-core';
 import type { RecordEventInput } from '@ocmgr/events';
 import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
-import { NON_CONTRIBUTION_SQL, RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
+import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { observationRetractedSql } from './crm-field-states.js';
 import { csvCell } from './csv.js';
@@ -80,7 +80,11 @@ import {
   resolveOrganisationKey,
   resolveOrganisationKeys,
 } from './organisation-alias-resolution.js';
-import { organisationReadySql, staffOnlyOrganisationSql } from './organisation-community.js';
+import {
+  organisationReadySql,
+  recentOrganisationActivity,
+  staffOnlyOrganisationSql,
+} from './organisation-community.js';
 import { organisationCustomFields } from './organisation-custom-fields.js';
 import {
   deleteAllOrphanedOrganisations,
@@ -133,13 +137,6 @@ const growthCounts = sql`count(*) filter (
     where first_seen >= statement_timestamp() - interval '${sql.raw(String(GROWTH_DAYS * 2))} days'
       and first_seen < statement_timestamp() - interval '${sql.raw(String(GROWTH_DAYS))} days'
   )::int as prev12`;
-
-function recentOrganisationActivity(activityErasure?: SQL) {
-  return sql`a.type not in ${RECORDED_MILESTONE_SQL}
-    and a.occurred_at >= statement_timestamp() - interval '90 days'
-    and a.occurred_at <= statement_timestamp()
-    ${activityErasure ? sql`and ${activityErasure}` : sql``}`;
-}
 
 /** Connections created before GitHub membership evidence shipped keep the legacy rule. */
 const LEGACY_GITHUB_ORG_BEFORE = '2026-11-14T00:00:00Z';

@@ -26,6 +26,19 @@ const { organisationMembers, organisations } = schema;
 export { organisationReadySql } from './organisation-erasure.js';
 
 /**
+ * An activity `a` an organisation's ninety-day count includes. The rebuild, the
+ * live lists, the sinks' recount and the saved sets all read this one, so a
+ * company cannot show one number in Datum and another in a CRM. The window ends
+ * now: an activity dated in the future has not happened yet.
+ */
+export function recentOrganisationActivity(activityErasure?: SQL): SQL {
+  return sql`a.type not in ${RECORDED_MILESTONE_SQL}
+    and a.occurred_at >= statement_timestamp() - interval '90 days'
+    and a.occurred_at <= statement_timestamp()
+    ${activityErasure ? sql`and ${activityErasure}` : sql``}`;
+}
+
+/**
  * `org` is an organisation only the workspace's own staff are in (ADR 0036): at
  * least one membership, and every one of them team. No list shows it unless
  * `team: true` is asked for, no organisation sink sends it, and a sink that
@@ -103,8 +116,7 @@ export async function communityOrganisationsRelation(
       from community c
       join ${schema.identities} i on i.member_id = c.member_id
       join ${schema.activityEvents} a on a.identity_id = i.id
-      where a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days'
-        and ${activityErasure ?? sql`true`}
+      where ${recentOrganisationActivity(activityErasure)}
       group by c.organisation_id
     )
     select org.id, org.workspace_id, org.key, org.kind, org.name, org.domain,

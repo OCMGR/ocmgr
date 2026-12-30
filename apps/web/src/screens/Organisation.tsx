@@ -23,6 +23,7 @@ import {
 } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { eventVerb } from '../lib/activity-types.js';
+import { firstCharacter } from '../lib/characters.js';
 import { docsUrl } from '../lib/docs.js';
 import { errorCopy } from '../lib/error-copy.js';
 import { dayMonthYear, sourceName } from '../lib/language.js';
@@ -908,7 +909,7 @@ function KeyPeople({
                           aria-hidden="true"
                           className="flex size-7 shrink-0 items-center justify-center rounded-full bg-clay text-fine font-semibold text-solid-ink"
                         >
-                          {p.name?.slice(0, 1)}
+                          {p.name && firstCharacter(p.name)}
                         </span>
                       }
                       secondary={

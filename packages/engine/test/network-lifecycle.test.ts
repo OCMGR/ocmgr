@@ -13,6 +13,7 @@ import {
   userActor,
 } from '../../db/test/harness.js';
 import { recordActivityContexts } from '../src/activity-contexts.js';
+import { InvalidCursorError } from '../src/errors.js';
 import { ingest } from '../src/ingest.js';
 import { tagMember } from '../src/labels.js';
 import { mergeMembers } from '../src/merge-members.js';
@@ -252,6 +253,10 @@ describe.skipIf(databaseUrl() === null)('network member lifecycle', () => {
       const rest = await networkEvidence(tx, { ...query, limit: 3, cursor: first.nextCursor });
       expect(rest.events.map((e) => e.activityId)).toEqual([rows[1]?.id, rows[0]?.id, rows[3]?.id]);
       expect(rest.nextCursor).toBeUndefined();
+      // An empty page would read as the end of the evidence.
+      await expect(networkEvidence(tx, { ...query, cursor: randomUUID() })).rejects.toThrow(
+        InvalidCursorError,
+      );
     });
   });
 

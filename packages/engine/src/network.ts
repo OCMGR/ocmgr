@@ -9,11 +9,11 @@ import {
   preciseIsoTimestamp,
   subMillisecondDigits,
 } from '@ocmgr/core';
-import { anyEstimateDisproved, type TenantTx, withPlanRecovery } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
+import { anyEstimateDisproved, schema, type TenantTx, withPlanRecovery } from '@ocmgr/db';
+import { eq, sql } from 'drizzle-orm';
 import { contextScopes } from './activity-contexts.js';
 import { notErasedActivitySql } from './erasedGuard.js';
-import { MemberNotFoundError, RequestRefusedError } from './errors.js';
+import { InvalidCursorError, MemberNotFoundError, RequestRefusedError } from './errors.js';
 import { cursorInstant } from './link-sql.js';
 import { resolveMemberIds } from './member-resolution.js';
 import { networkSourceCoverage } from './network-coverage.js';
@@ -317,6 +317,19 @@ export async function networkEvidence(
   const memberId = resolved.get(input.memberId);
   const peerId = input.peerId === undefined ? undefined : resolved.get(input.peerId);
   if (memberId === peerId) return { events: [] };
+  // The cursor is an activity ID and its position is that activity's time. An
+  // ID nobody has gives no position, and an empty page would read as the end.
+  if (input.cursor !== undefined) {
+    const [position] = await tx
+      .select({ id: schema.activityEvents.id })
+      .from(schema.activityEvents)
+      .where(eq(schema.activityEvents.id, input.cursor));
+    if (position === undefined)
+      throw new InvalidCursorError(
+        input.cursor,
+        'cursor is not one this list returned; restart from the first page',
+      );
+  }
   const events = (
     await withPlanRecovery(tx, (await networkPlanRecovery(tx)) && 'joins', () =>
       tx.execute<{

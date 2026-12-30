@@ -15,6 +15,7 @@ import { refreshAnalytics } from '../src/analytics.js';
 import { exportOrganisationPages } from '../src/exports.js';
 import { ingest } from '../src/ingest.js';
 import { tagMember } from '../src/labels.js';
+import { communityOrganisationsRelation } from '../src/organisation-community.js';
 import {
   getOrganisation,
   listOrganisations,
@@ -22,7 +23,7 @@ import {
   organisationsToCsv,
   rebuildOrganisations,
 } from '../src/organisations.js';
-import { setWorkspaceSettings } from '../src/team.js';
+import { getWorkspaceSettings, setWorkspaceSettings } from '../src/team.js';
 
 function must<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('missing test fixture value');
@@ -104,7 +105,9 @@ describe.skipIf(databaseUrl() === null)('organisation contribution metrics', () 
     await t.db.tenant(ws, async (tx) => {
       const connectionId = await seedConnection(tx, 'github');
       const ingestRunId = await seedIngestRun(tx, connectionId);
-      const future = new Date(Date.now() + 40 * 86400000).toISOString();
+      // From the database's clock, which is the one the windows compare against.
+      const clock = await tx.execute<{ at: Date }>(sql`select now() + interval '40 days' as at`);
+      const future = new Date(must(clock.rows[0]).at).toISOString();
       await ingest(tx, {
         connectionId,
         ingestRunId,
@@ -143,6 +146,23 @@ describe.skipIf(databaseUrl() === null)('organisation contribution metrics', () 
         expect(page.newThisMonth).toBe(0);
         expect(await getOrganisation(tx, org.id, { team })).toMatchObject(counts);
       }
+    });
+  });
+
+  it('leaves future activity out of the count a CRM is sent when a company has staff in it', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const { org, people } = await seed(tx, 'Staffed', 2);
+      const person = must(people[0]);
+      await tagMember(tx, { memberId: must(people[1]).memberId, tag: 'team' });
+      await event(tx, person);
+      await event(tx, person, sql`now() + interval '40 days'`);
+      const relation = await communityOrganisationsRelation(tx, await getWorkspaceSettings(tx), [
+        org.id,
+      ]);
+      const sent = await tx.execute(sql`select o.member_count, o.activity_90d from ${relation} o`);
+      expect(sent.rows).toEqual([{ member_count: 1, activity_90d: 1 }]);
+      expect((await getOrganisation(tx, org.id, { team: false })).activity90d).toBe(1);
     });
   });
 

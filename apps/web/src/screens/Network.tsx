@@ -8,6 +8,7 @@ import {
 } from '../api/queries/network.js';
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { firstCharacter, firstCharacters } from '../lib/characters.js';
 import { counted } from '../lib/counted.js';
 import { webHref } from '../lib/href.js';
 import { sourceName as sourceLabel } from '../lib/language.js';
@@ -762,21 +763,9 @@ function Metric({
   );
 }
 
-const graphemes =
-  typeof Intl.Segmenter === 'function'
-    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    : undefined;
-function nameCharacters(name: string, limit: number) {
-  const characters: string[] = [];
-  for (const part of graphemes?.segment(name) ?? name) {
-    characters.push(typeof part === 'string' ? part : part.segment);
-    if (characters.length === limit) break;
-  }
-  return characters;
-}
 function graphLabel(name: string) {
   if (name.length <= 24) return name;
-  const characters = nameCharacters(name, 25);
+  const characters = firstCharacters(name, 25);
   return characters.length > 24 ? `${characters.slice(0, 23).join('')}…` : name;
 }
 
@@ -794,7 +783,7 @@ function MemberAvatar({ name, selected = false }: { name: string; selected?: boo
       {name
         .trim()
         .split(/\s+/, 2)
-        .map((part) => nameCharacters(part, 1)[0])
+        .map((part) => firstCharacter(part))
         .join('')
         .toUpperCase()}
     </span>
