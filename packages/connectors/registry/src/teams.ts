@@ -334,9 +334,10 @@ const calendarDate = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
 });
 function line(text: string) {
+  const accounts = /^(?:Accounts|Also) {2}/.test(text);
   return text
     .split(/(<[^<>]+>)/g)
-    .map((part) => {
+    .map((part, index) => {
       const link = /^<(https?:\/\/[^|<>]+)\|([^<>]*)>$/i.exec(part);
       if (link?.[1]) return `<a href="${html(link[1])}">${visible(link[2] ?? '')}</a>`;
       const date = /^<!date\^([^^|]+)\^([^|]+)\|([^<>]*)>$/.exec(part);
@@ -348,9 +349,11 @@ function line(text: string) {
           ? `${day} at ${at.toISOString().slice(11, 16)} UTC`
           : day;
       }
-      return visible(part)
-        .replace(/\*([^*]+)\*/g, '<strong>$1</strong>')
-        .replace(/`([^`]+)`/g, '<code>$1</code>');
+      // Datum emits emphasis only at the start of a line and code spans
+      // only for accounts. Literal titles like 5*8*7 must keep their stars.
+      const literal = visible(part);
+      if (accounts) return literal.replace(/`([^`]+)`/g, '<code>$1</code>');
+      return index === 0 ? literal.replace(/^\*([^*]+)\*(?=\s|$)/, '<strong>$1</strong>') : literal;
     })
     .join('');
 }

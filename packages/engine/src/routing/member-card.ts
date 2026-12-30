@@ -1,4 +1,4 @@
-import { looksLikeEmail, type SourceKind } from '@ocmgr/core';
+import { looksLikeEmail } from '@ocmgr/core';
 
 import type { TenantTx } from '@ocmgr/db';
 
@@ -68,16 +68,13 @@ export const attr = (attrs: Record<string, unknown>, key: string): string | unde
  * appear, and "we only put some of what we fetched on the card" is a weaker
  * guarantee than not fetching it.
  *
- * `headline` is the source the card's headline is about — the account that did
- * the thing — and is excluded from the chips, because *that* account is not
- * "another account". An ad-hoc card about a member has no such account and
- * passes `undefined`, so every account is a chip and the name falls back to any
- * handle the graph has rather than one source's.
+ * Activity cards exclude just the acting account. Profile and segment cards
+ * have no actor, so every account is eligible for a chip.
  */
 export async function memberCardOf(
   tx: TenantTx,
   memberId: string,
-  headline: SourceKind | undefined,
+  actorIdentityId: string | undefined,
 ): Promise<RoutingMessageSubject['member']> {
   // Callers hold the graph fence. A live holder can retain erased source twins;
   // their storage identifiers and dates are not card facts about that holder.
@@ -102,23 +99,26 @@ export async function memberCardOf(
   // Per account, not per source: a member with two GitHub accounts has two
   // handles, and keying them by source would label both chips with whichever
   // was observed last, linking each to the same profile.
+  // Let Postgres order the latest observations at their stored precision.
+  // The first handle is the profile fallback (alphabetical source, newest account).
   const handles = await tx.execute<{
     identity_id: string;
-    source_kind: SourceKind;
     value: string;
     field: string;
-    observed_at: Date | string;
   }>(sql`
-    select distinct on (i.id, o.field) i.id as identity_id, i.source_kind, o.value, o.field,
-           o.observed_at
-    from observations o
-    join ${identities} i on i.id = o.identity_id
-    where i.member_id = ${memberId}::uuid
-      and ${notErasedIdentitySql(sql`i.id`)}
-      and o.field in ('handle', 'profile_url')
-      and o.value is not null
-      and not ${legacyGithubCommitLoginSql(sql`i`, sql`o`)}
-    order by i.id, o.field, o.observed_at desc
+    select identity_id, value, field from (
+      select distinct on (i.id, o.field) i.id as identity_id, i.source_kind, o.value, o.field,
+             o.observed_at
+      from observations o
+      join ${identities} i on i.id = o.identity_id
+      where i.member_id = ${memberId}::uuid
+        and ${notErasedIdentitySql(sql`i.id`)}
+        and o.field in ('handle', 'profile_url')
+        and o.value is not null
+        and not ${legacyGithubCommitLoginSql(sql`i`, sql`o`)}
+      order by i.id, o.field, o.observed_at desc, o.id desc
+    ) latest
+    order by source_kind::text collate "C", observed_at desc, identity_id
   `);
   /*
    * ADR 0007, at the places on a card where a value nobody here chose ends up.
@@ -139,21 +139,6 @@ export async function memberCardOf(
     if (h.field === 'profile_url') urlByIdentity.set(h.identity_id, h.value);
     else handleByIdentity.set(h.identity_id, h.value);
   }
-  // A source's handle, for the name fallback: the one observed last across its
-  // accounts, sources in the order the chips are listed.
-  const newest = new Map<string, { value: string; at: number }>();
-  for (const h of handles.rows) {
-    if (h.field !== 'handle') continue;
-    const at = new Date(h.observed_at).getTime();
-    const seen = newest.get(h.source_kind);
-    if (seen === undefined || at > seen.at) newest.set(h.source_kind, { value: h.value, at });
-  }
-  const handleBySource = new Map(
-    [...newest.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([source, h]) => [source, h.value]),
-  );
-
   /*
    * A chip whose only label is an address is left off the card entirely.
    *
@@ -164,7 +149,7 @@ export async function memberCardOf(
    * address. ADR 0007's answer is not to print it, and the account is counted
    * into `moreIdentities` rather than silently disappearing.
    */
-  const shown = identityRows.filter((i) => i.source !== headline);
+  const shown = identityRows.filter((i) => i.id !== actorIdentityId);
   const chips: IdentityChip[] = [];
   for (const i of shown) {
     const handle =
@@ -185,8 +170,11 @@ export async function memberCardOf(
   // `'Somebody'` is the honest answer when every candidate is an address.
   const name =
     notAnAddress(attr(attrs, 'name')) ??
-    notAnAddress(headline === undefined ? undefined : handleBySource.get(headline)) ??
-    notAnAddress([...handleBySource.values()][0]) ??
+    notAnAddress(
+      actorIdentityId === undefined
+        ? handleByIdentity.values().next().value
+        : handleByIdentity.get(actorIdentityId),
+    ) ??
     'Somebody';
   // Company and job title are golden-record strings a source chose too, so an
   // address in either is left off rather than printed (ADR 0007).

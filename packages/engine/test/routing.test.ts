@@ -1126,6 +1126,12 @@ describe.skipIf(!hasDb)('routing', () => {
 
     it('shows the accounts other than the one that acted', async () => {
       await dbx.db.tenant(ws, async (tx) => {
+        await tx.insert(schema.identities).values({
+          connectionId: sourceConnection,
+          sourceKind: 'github',
+          externalId: 'ada-work',
+          memberId,
+        });
         const slackConn = await seedConnection(tx, 'slack');
         const [i] = await tx
           .insert(schema.identities)
@@ -1149,9 +1155,32 @@ describe.skipIf(!hasDb)('routing', () => {
       });
       const deliveryId = await deliveryFor();
       const { subject } = await dbx.db.tenant(ws, (tx) => loadDeliverySubject(tx, deliveryId));
-      // The GitHub account did the thing, so the chip is the Slack one.
-      expect(subject.member.identities.map((i) => i.source)).toEqual(['slack']);
-      expect(subject.member.identities[0]?.handle).toBe('ada');
+      // Only the acting account is excluded, even when a sibling uses the same connector.
+      expect(subject.member.name).toBe('Ada Lovelace');
+      expect(subject.member.identities).toHaveLength(2);
+      expect(subject.member.identities).toEqual(
+        expect.arrayContaining([
+          { source: 'github', handle: 'ada-work' },
+          { source: 'slack', handle: 'ada' },
+        ]),
+      );
+      await dbx.db.tenant(ws, async (tx) => {
+        await tx
+          .update(schema.memberProfiles)
+          .set({ attrs: {} })
+          .where(eq(schema.memberProfiles.memberId, memberId));
+        // An actor without a handle should never be credited to the other account.
+        expect((await loadDeliverySubject(tx, deliveryId)).subject.member.name).toBe('Somebody');
+        await tx.insert(schema.observations).values({
+          identityId,
+          field: 'handle',
+          value: 'ada-home',
+          valueNorm: 'ada-home',
+          observedAt: new Date(),
+          ingestRunId: await seedIngestRun(tx, sourceConnection),
+        });
+        expect((await loadDeliverySubject(tx, deliveryId)).subject.member.name).toBe('ada-home');
+      });
     });
 
     it('never puts an email address on the card', async () => {
