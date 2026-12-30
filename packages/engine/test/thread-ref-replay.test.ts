@@ -23,6 +23,45 @@ describe.skipIf(databaseUrl() === null)('thread reference repair on replay', () 
   afterAll(async () => {
     await t?.close();
   });
+  it('recognises legacy Discord join offsets without dropping distinct joins', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'discord');
+      const ingestRunId = await seedIngestRun(tx, connectionId);
+      const join = (at: string, account = '7'): ActivityEvent => ({
+        source: 'discord',
+        connectionId,
+        ingestRunId,
+        identityExternalId: account,
+        externalId: `joined:${account}:${at}`,
+        type: 'joined',
+        occurredAt: at,
+        payload: {},
+      });
+      const input = { connectionId, ingestRunId, fragments: [] };
+      const legacy = join('2024-03-01T02:00:00.123450+05:30');
+      expect((await ingest(tx, { ...input, activities: [legacy] })).activityEvents).toBe(1);
+      const at = '2024-02-29T20:30:00.12345Z';
+      // The first new join shares the legacy row's PostgreSQL microsecond.
+      const fresh = [
+        join('2024-02-29T20:30:00.1234501Z'),
+        join(at, '8'),
+        join('2024-02-29T20:30:00.123451Z'),
+      ];
+      const replay = await ingest(tx, {
+        ...input,
+        activities: [join(at), ...fresh],
+      });
+      expect(replay.activityEvents).toBe(fresh.length);
+      expect(replay.activityEventsSkipped).toBe(1);
+      const rows = await tx
+        .select({ id: schema.activityEvents.externalId })
+        .from(schema.activityEvents);
+      expect(rows.map((r) => r.id).sort()).toEqual(
+        [legacy, ...fresh].map((event) => event.externalId).sort(),
+      );
+    });
+  });
   it('repairs missing derived refs without rewriting history, duplicating events, or crossing connections', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

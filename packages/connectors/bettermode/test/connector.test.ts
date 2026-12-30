@@ -118,6 +118,60 @@ describe('Bettermode native connector', () => {
     expect(h.connector.polling).toBeUndefined();
     expect(h.connector.durableState).toBe(true);
   });
+  it('keeps the post and walks its replies when the embedded member is incomplete', async () => {
+    const incomplete = {
+      ...parent,
+      repliesCount: 1,
+      createdBy: { member: { ...member, updatedAt: null } },
+    };
+    const reply = { ...parent, id: 'r', createdById: 'author', createdBy: null };
+    const h = harness([
+      { members: page([]) },
+      { posts: page([incomplete]) },
+      { replies: page([reply]) },
+    ]);
+    const members = await h.connector.backfill(ctx, null);
+    const posts = await h.connector.backfill(ctx, members.nextCursor);
+    expect(posts.fragments).toEqual([]);
+    expect(posts.stats.skipped).toBe(1);
+    expect(posts.warnings?.join(' ')).toContain('incomplete author profile');
+    expect(posts.activities[0]?.identityExternalId).toBe('us:n:m');
+    const replies = await h.connector.backfill(ctx, posts.nextCursor);
+    expect(replies.activities[0]).toMatchObject({
+      type: 'bettermode.reply.published',
+      payload: { parentPostId: 'p', thread_ref: 'bettermode:post:p' },
+    });
+    expect(() => post(ctx, { ...reply, repliedToId: 'other' }, 'p')).toThrow('different post');
+    // A draft is never imported, so its parent cannot stop the walk.
+    const draft = { ...reply, status: 'DRAFT', publishedAt: null, repliedToId: 'other' };
+    expect(post(ctx, draft, 'p')?.activities).toEqual([]);
+  });
+  it('keeps the post when its author object has no member', () => {
+    const parsed = post(ctx, { ...parent, createdBy: {} });
+    expect(parsed?.skippedAuthor).toBe(false);
+    expect(parsed?.activities).toHaveLength(1);
+  });
+
+  it('uses the same reply key for an embedded parent, a reply page and an explicit ID', async () => {
+    const reply = { ...parent, id: 'r', publishedAt: '2026-09-13T14:00:00.000174+02:00' };
+    const nested = { ...reply, repliedTo: { id: 'p', createdById: 'other', isAnonymous: false } };
+    const scalar = post(ctx, { ...reply, repliedToId: 'p' })?.activities[0];
+    expect(scalar?.occurredAt).toBe('2026-09-13T12:00:00.000174Z');
+    expect(post(ctx, reply, 'p')?.activities[0]?.externalId).toBe(scalar?.externalId);
+    const oldPost = post(ctx, { ...reply, publishedAt: now })?.activities[0];
+    expect(scalar?.previousExternalIds).toContain(oldPost?.externalId);
+    const h = harness([{ post: parent }]);
+    const live = await h.connector.handleWebhook?.(ctx, signed(hook('post.published', nested)));
+    expect(live?.activities[0]).toMatchObject({
+      externalId: scalar?.externalId,
+      payload: {
+        parentPostId: 'p',
+        parentIdentityExternalId: 'us:n:other',
+        thread_ref: 'bettermode:post:p',
+      },
+    });
+  });
+
   it('resumes a child page before continuing parents; walks replies and reaction participants without invented dates', async () => {
     const reply = {
       ...parent,

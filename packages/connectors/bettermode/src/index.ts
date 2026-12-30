@@ -217,7 +217,17 @@ export function createBettermodeConnector(
                 { id },
               )
             ).post,
-          envelope.data.name === 'post.published' ? [object, ...(parent ? [parent] : [])] : [],
+          envelope.data.name === 'post.published'
+            ? [
+                {
+                  id,
+                  networkId: envelope.networkId,
+                  spaceId: event.payload.spaceId,
+                  repliedToId: event.payload.parentPostId,
+                },
+                ...(parent ? [parent] : []),
+              ]
+            : [],
         );
         if (thread) event.payload.thread_ref = thread;
       }
@@ -376,6 +386,7 @@ export function createBettermodeConnector(
       // reaction participant, are counted rather than thrown. The cursor only
       // advances on a page that returns; throwing would replay the page forever.
       let skipped = 0;
+      let skippedAuthors = 0;
       for (const node of page.nodes) {
         if (work.stream === 'members') {
           const fragments = profile(ctx, node);
@@ -393,18 +404,16 @@ export function createBettermodeConnector(
           if (fragments === null) skipped++;
           else output.fragments.push(...fragments);
         } else {
-          const parsed = post(ctx, node);
+          const parsed = post(ctx, node, work.stream === 'replies' ? work.postId : undefined);
           if (!parsed) {
             skipped++;
             continue;
           }
-          if (parsed.skippedAuthor) skipped++;
+          if (parsed.skippedAuthor) skippedAuthors++;
           output.fragments.push(...parsed.fragments);
           output.activities.push(...parsed.activities);
           const p = parsed.row;
           if (p.status !== 'PUBLISHED' || !p.publishedAt) continue;
-          if (work.stream === 'replies' && p.repliedToId && p.repliedToId !== work.postId)
-            throw new Error('Bettermode returned a reply for a different post.');
           const thread =
             !ctx.config.spaceIds.length && work.threadRootId !== undefined
               ? work.threadRootId
@@ -443,13 +452,15 @@ export function createBettermodeConnector(
               );
         }
       }
-      if (skipped) {
-        output.stats.skipped = skipped;
-        output.warnings = [
-          ...(output.warnings ?? []),
-          `Bettermode returned ${skipped} ${work.stream} record(s) with no usable identity or timestamp; they were skipped.`,
-        ];
-      }
+      if (skipped || skippedAuthors) output.stats.skipped = skipped + skippedAuthors;
+      if (skipped)
+        output.warnings?.push(
+          `Bettermode skipped ${skipped} ${work.stream} record(s) with no usable identity or timestamp.`,
+        );
+      if (skippedAuthors)
+        output.warnings?.push(
+          `Bettermode skipped ${skippedAuthors} incomplete author profile(s) and kept the associated posts.`,
+        );
       const tasks = [
         ...children,
         ...(page.next

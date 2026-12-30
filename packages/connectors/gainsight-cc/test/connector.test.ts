@@ -281,6 +281,7 @@ describe('Gainsight CC API contract', () => {
               { userid: 21, username: 'ada_l', displayName: 'Ada Lovelace' },
               { userid: 22, username: 'grace', display_name: ' Grace Hopper ' },
               { userid: 23, username: 'quiet' },
+              { userid: 24, displayName: '  ', display_name: ' Ada ' },
             ],
           },
     );
@@ -292,6 +293,7 @@ describe('Gainsight CC API contract', () => {
     expect(of('22', 'name')).toEqual(['Grace Hopper']);
     expect(of('23', 'handle')).toEqual(['quiet']);
     expect(of('23', 'name')).toEqual([]);
+    expect(of('24', 'name')).toEqual(['Ada']);
   });
   it('imports all users without activity/role filters, never claims verified email, and scopes SSO IDs', async () => {
     const t = transport((url) =>
@@ -824,21 +826,75 @@ describe('Gainsight CC stranded records and truncated streams are visible, never
     expect(page.nextCursor?.pending).toEqual([]);
   });
 
-  it('keeps a topic with no creation timestamp from poisoning its own page', async () => {
+  it('preserves microsecond ordering and falls back from blank links', async () => {
     const { connector } = server((url) =>
       url.pathname.endsWith('/replies')
-        ? { result: [reply] }
-        : { result: { ...topic('conversation'), createdAt: undefined } },
+        ? { result: [{ ...reply, permalink: '\t', repliedAt: '2024-02-29T09:00:00.056175Z' }] }
+        : {
+            result: {
+              ...topic('question'),
+              seoCommunityUrl: '  ',
+              createdAt: '2024-02-29T10:00:00.056174+01:00',
+            },
+          },
     );
     const page = await connector.backfill(
-      small(),
-      curse({ pending: [{ id: '1', publicId: '100', kind: 'conversation' }] }, { pageSize: 2 }),
+      context(),
+      cursor({ pending: [{ id: '1', publicId: '100', kind: 'question' }] }),
     );
-    assertTransientPrivacy(page);
-    expect(page.activities.map((a) => a.externalId)).toContain('reply:200');
-    expect(page.activities.some((a) => a.externalId === 'topic:100')).toBe(false);
-    expect((page.warnings ?? []).join(' ')).toContain('creation timestamps');
+    expect(page.activities).toMatchObject([
+      {
+        occurredAt: '2024-02-29T09:00:00.056174Z',
+        ref: 'https://community.example.com/questions/1',
+      },
+      {
+        occurredAt: '2024-02-29T09:00:00.056175Z',
+        ref: 'https://community.example.com/questions/1/replies/2',
+      },
+      {
+        occurredAt: '2024-02-29T09:00:00.056175Z',
+        ref: 'https://community.example.com/questions/1/replies/2',
+      },
+    ]);
   });
+
+  it('uses another documented topic date when the first is invalid', async () => {
+    const { connector } = server((url) =>
+      url.pathname.endsWith('/replies')
+        ? { result: [] }
+        : {
+            result: {
+              ...topic('question'),
+              createdAt: '2025-02-29T00:00:00Z',
+              askedAt: '2025-02-28T23:00:00Z',
+            },
+          },
+    );
+    const page = await connector.backfill(
+      context(),
+      cursor({ pending: [{ id: '1', publicId: '100', kind: 'question' }] }),
+    );
+    expect(page.activities[0]?.occurredAt).toBe('2025-02-28T23:00:00.000Z');
+  });
+
+  it.each([undefined, '2025-02-31T00:00:00Z'])(
+    'reads replies despite an unusable topic date (%s)',
+    async (createdAt) => {
+      const { connector } = server((url) =>
+        url.pathname.endsWith('/replies')
+          ? { result: [reply] }
+          : { result: { ...topic('conversation'), createdAt } },
+      );
+      const page = await connector.backfill(
+        small(),
+        curse({ pending: [{ id: '1', publicId: '100', kind: 'conversation' }] }, { pageSize: 2 }),
+      );
+      assertTransientPrivacy(page);
+      expect(page.activities.map((a) => a.externalId)).toContain('reply:200');
+      expect(page.activities.some((a) => a.externalId === 'topic:100')).toBe(false);
+      expect((page.warnings ?? []).join(' ')).toContain('creation timestamps');
+    },
+  );
 
   it('keeps a topics page when one row has a content type it does not map', async () => {
     const { connector } = server(() => ({
