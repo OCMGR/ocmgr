@@ -258,6 +258,37 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
       });
     });
   });
+  it('stores the email, company, bio and website of a contact exported with column labels', async () => {
+    const { ws, run } = await setup(['contacts']);
+    const record = normalizeMigrationRecord(
+      {
+        ID: 'c_1',
+        Name: 'Ada',
+        'Primary Email': 'ada@example.test',
+        'Organization Name': 'Engines',
+        Bio: 'Mathematician',
+        Website: 'ada.example',
+      },
+      { dataset: 'contacts', dialect: 'product', extractedAt: time, fallbackId: 'unused' },
+    );
+    await t.db.tenant(ws, (tx) =>
+      commitMigrationPage(tx, {
+        id: run.id,
+        dataset: 'contacts',
+        cursor: null,
+        page: page([record]),
+      }),
+    );
+    const observed = await t.db.tenant(ws, (tx) => tx.select().from(schema.observations));
+    expect(Object.fromEntries(observed.map((o) => [o.field, o.value]))).toMatchObject({
+      name: 'Ada',
+      email: 'ada@example.test',
+      company: 'Engines',
+      bio: 'Mathematician',
+      url: 'https://ada.example/',
+    });
+    expect(observed.every((o) => !o.verified)).toBe(true);
+  });
   it('keeps precise coverage endpoints and imports one event per Activity ID', async () => {
     const { ws, run } = await setup();
     const oldest = '2026-09-01T12:34:56.123Z';

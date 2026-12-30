@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
+import { mappingById } from '@ocmgr/connector-catalogue';
 import { describe, expect, it, vi } from 'vitest';
 import { openMigrationBundle } from '../src/migration/bundle.js';
 import { inspectMigration } from '../src/migration/inspect.js';
@@ -190,6 +191,124 @@ describe('Common Room migration extraction', () => {
       });
     },
   );
+  it('reads every contact and activity header that the CSV importer reads', () => {
+    const { streams } = mappingById('commonroom-export');
+    const contacts = streams.contacts?.columns ?? {};
+    const unread: string[] = [];
+    for (const [column, { aliases }] of Object.entries(contacts))
+      for (const header of aliases) {
+        const value =
+          /_date$/.test(column) || column === 'primary_email' ? extractedAt : 'https://a.example/b';
+        const { warnings } = normalizeMigrationRecord(
+          { id: 'c_1', [header]: value },
+          { dataset: 'contacts', dialect: 'product', extractedAt, fallbackId: 'row' },
+        );
+        if (warnings.some((w) => w.startsWith('Column not imported'))) unread.push(header);
+      }
+    // A username names no platform, and a user ID need not be a contact ID.
+    // Both stay available through `customColumns`.
+    expect(unread).toEqual([
+      ...['user_id', 'User ID'],
+      ...['username', 'Username', 'handle', 'Handle', 'identifier', 'Identifier'],
+    ]);
+
+    const activities = streams.activities?.columns ?? {};
+    const base = { activity_id: 'a_1', contact_id: 'c_1' };
+    const values = {
+      activity_timestamp: ['occurredAt', extractedAt],
+      activity_type: ['activityType', 'message'],
+      service_name: ['provider', 'Slack'],
+      url: ['url', 'https://example.test/1'],
+    } as const;
+    for (const [column, [field, value]] of Object.entries(values))
+      for (const header of activities[column]?.aliases ?? []) {
+        const row: Record<string, string> = {
+          ...base,
+          ...(column === 'activity_timestamp' ? {} : { activity_timestamp: extractedAt }),
+          ...(column === 'activity_type' ? {} : { activity_type: 'message' }),
+          [header]: value,
+        };
+        const record = normalizeMigrationRecord(row, {
+          dataset: 'activities',
+          dialect: 'product',
+          extractedAt,
+          fallbackId: 'row',
+        });
+        expect(record[field], header).toBe(value);
+      }
+  });
+  it('keeps the details of a contact exported with column labels', () => {
+    const context = {
+      dataset: 'contacts',
+      dialect: 'product',
+      extractedAt,
+      fallbackId: 'row',
+    } as const;
+    const record = normalizeMigrationRecord(
+      {
+        'Contact ID': 'c_1',
+        'First Name': 'Annie',
+        'Last Name': 'Easley',
+        'Full Name': ' ',
+        'Primary Email': 'annie@example.test',
+        'Other Emails': 'a@example.test;b@example.test',
+        'Organization Name': 'Orbit',
+        'Organization Domain': 'orbit.test',
+        'GitHub URL': 'github.com/annie',
+        LinkedIn: 'https://www.linkedin.com/in/annie',
+        'Discord Username': 'annie.easley',
+        'Website URL': 'annie.example',
+        Bio: 'Engineer',
+        City: 'Cleveland',
+        Location: 'Cleveland, Ohio',
+        Country: 'United States',
+        'First Activity Date': '2024-03-11',
+        'NPS Score': '9',
+        'Renewal Quarter': 'Q3',
+        Team: '',
+        'Phone Numbers': 'PRIVATE',
+        'Common Room URL': 'https://app.commonroom.io/x',
+      },
+      { ...context, customColumns: ['NPS Score'] },
+    );
+    expect(record).toMatchObject({
+      name: 'Annie Easley',
+      attributes: {
+        company: 'Orbit',
+        company_domain: 'orbit.test',
+        website: 'https://annie.example/',
+        bio: 'Engineer',
+        location_city: 'Cleveland',
+        location_country: 'United States',
+        joined_at: '2024-03-11T00:00:00.000Z',
+      },
+      accounts: [
+        { provider: 'github', url: 'https://github.com/annie' },
+        { provider: 'discord', handle: 'annie.easley' },
+        { provider: 'linkedin', url: 'https://www.linkedin.com/in/annie' },
+      ],
+      customFields: { 'NPS Score': '9' },
+    });
+    expect(record.attributes.location).toBeUndefined();
+    expect([...record.emails].sort()).toEqual([
+      'a@example.test',
+      'annie@example.test',
+      'b@example.test',
+    ]);
+    expect(record.warnings).toEqual([
+      'Column not imported: Renewal Quarter. Add it to customColumns in manifest.json to keep it.',
+    ]);
+    expect(JSON.stringify(record)).not.toContain('PRIVATE');
+  });
+  it('never names a contact after their company, and bounds the column warnings', () => {
+    const wide = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`Column ${i}`, 'x']));
+    const record = contact({ contact_tokens: 't1', organization_name: 'Orbit', ...wide }, 's3');
+    expect(record.name).toBeUndefined();
+    expect(record.attributes.company).toBe('Orbit');
+    expect(record.warnings).toHaveLength(51);
+    // API objects have fields that nobody chose to export.
+    expect(contact({ id: 'c_1', whatever: 'x' }).warnings).toEqual([]);
+  });
   it('uses the membership row ID or fallback independently of the organization', () => {
     const row = {
       organizationId: 'o_1',

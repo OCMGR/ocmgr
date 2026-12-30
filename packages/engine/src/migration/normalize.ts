@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { foldHeader, url as webAddress } from '@ocmgr/connector-catalogue';
 import { filterInstant, preciseIsoTimestamp } from '@ocmgr/core';
 import { z } from 'zod';
 import { withoutNul } from '../without-nul.js';
@@ -16,7 +17,41 @@ const iso = (v: unknown): string | undefined => {
     return undefined;
   return preciseIsoTimestamp(instant.text, instant.at.toISOString());
 };
+/** `github.com/ada` is an address written without its scheme, not a handle. */
+const withScheme = (value: string) =>
+  /^(?:[a-z0-9-]+\.)+[a-z]{2,}\/\S/i.test(value) ? `https://${value}` : value;
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+/** Columns that are never stored: message text, contact numbers and sales output. */
+const PRIVATE_COLUMN = /content|body|phone|spark|lead.?score|token|secret|password/i;
+/** Columns left out on purpose: Common Room's own links and derived figures. */
+const LEFT_OUT = new Set(
+  [
+    'url',
+    'common_room_url',
+    'common_room_member_url',
+    'first_activity_source',
+    'last_activity_source',
+    'activity_count',
+    'activity_count_all',
+    'activity_level',
+  ].map(foldHeader),
+);
+/** Below `MigrationRecord.warnings`' own limit, which would reject the record. */
+const MAX_COLUMN_WARNINGS = 50;
+/** A file repeats its headers on every row, so each is folded once. */
+const folded = new Map<string, string>();
+const fold = (header: string): string => {
+  let value = folded.get(header);
+  if (value === undefined) {
+    if (folded.size >= 10_000) folded.clear();
+    value = foldHeader(header);
+    folded.set(header, value);
+  }
+  return value;
+};
+/** A blank cell is an empty one, and must not hide another spelling of its column. */
+const present = (v: unknown) =>
+  v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '');
 export interface NormalizeContext {
   dataset: MigrationDataset;
   dialect: 's3' | 'product' | 'api' | 'cli';
@@ -28,8 +63,25 @@ export interface NormalizeContext {
 /** Vendor data is never spread into stored records: bodies and sales output are excluded. */
 export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): MigrationRecord {
   const r = obj(withoutNul(raw));
-  const pick = (...keys: string[]) =>
-    keys.map((k) => r[k]).find((v) => v !== undefined && v !== null && v !== '');
+  /*
+   * Exports spell one column several ways (`Primary Email`, `primary_email`,
+   * `primaryEmail`), so a header is compared folded, as the CSV importer does.
+   * An exact spelling wins over a folded one.
+   */
+  const byFold = new Map<string, unknown[]>();
+  for (const [header, value] of Object.entries(r))
+    if (present(value)) byFold.set(fold(header), [...(byFold.get(fold(header)) ?? []), value]);
+  const read = new Set<string>();
+  /** Every value under these headers, for a column that may repeat. */
+  const every = (...keys: string[]) => {
+    const names = new Set(keys.map(fold));
+    for (const name of names) read.add(name);
+    return [...names].flatMap((name) => byFold.get(name) ?? []);
+  };
+  const pick = (...keys: string[]) => {
+    const values = every(...keys);
+    return keys.map((k) => r[k]).find(present) ?? values[0];
+  };
   const str = (...keys: string[]) => string(pick(...keys));
   const list = (v: unknown): string[] => {
     if (v === undefined || v === null || v === '') return [];
@@ -40,15 +92,16 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       .filter(Boolean);
   };
   const warnings: string[] = [];
-  const tokenKeys = ['contact_token', 'Contact Token', 'contactToken'];
-  const tokens = list(pick('contact_tokens', 'contactTokens', 'Contact Tokens', ...tokenKeys));
-  const contactId = str('contactId', 'contact_id', 'Contact ID');
-  const contactToken = str(...tokenKeys);
-  const organizationId = str('organizationId', 'organization_id');
+  const isContact = ctx.dataset === 'contacts';
+  const isActivity = ctx.dataset === 'activities';
+  const tokens = list(pick('contact_tokens', 'contact_token'));
+  const contactId = str('contact_id');
+  const contactToken = str('contact_token');
+  const organizationId = str('organization_id');
   // A membership's organization is its target. Without a row ID, keep the
   // bundle row key so different contacts can belong to the same organization.
-  let vendorId = str('id', 'ID');
-  if (ctx.dataset === 'activities') vendorId ??= str('activityId', 'activity_id', 'Activity ID');
+  let vendorId = str('id');
+  if (ctx.dataset === 'activities') vendorId ??= str('activity_id');
   if (ctx.dataset === 'contacts') vendorId ??= contactId;
   if (ctx.dataset === 'organizations') vendorId ??= organizationId;
   // Tokens are a separate namespace; they are never mistaken for API contact IDs.
@@ -56,9 +109,9 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
     vendorId ?? (ctx.dataset === 'contacts' && tokens[0] ? `token:${tokens[0]}` : ctx.fallbackId);
   if (!vendorId && !(ctx.dataset === 'contacts' && tokens.length))
     warnings.push('No vendor ID; identity is scoped to this immutable bundle row.');
-  const emails = list(pick('emails', 'Emails', 'All Emails')).concat(
-    str('primaryEmail', 'primary_email', 'Email', 'email') ?? [],
-  );
+  const emails = every('emails', 'all_emails', 'other_emails', 'additional_emails')
+    .flatMap(list)
+    .concat(every('primary_email', 'email', 'email_address').flatMap((v) => string(v) ?? []));
   const validEmails = [
     ...new Set(emails.flatMap((x) => (z.email().safeParse(x).success ? [x.toLowerCase()] : []))),
   ];
@@ -72,10 +125,22 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
     const v = str(...keys);
     if (v) attrs[key] = v;
   };
-  attr('title', 'title', 'job_title', 'Job Title', 'titleAtCompany');
+  // An activity's own title can hold message text, so only a contact has these.
+  if (isContact) {
+    attr('title', 'title', 'job_title', 'title_at_company', 'role', 'role_at_company');
+    const bio = str('bio', 'about', 'description');
+    if (bio && bio.length > 16_384) warnings.push('Bio over the length limit excluded.');
+    else if (bio) attrs.bio = bio;
+    const website = str('website', 'website_url', 'personal_website');
+    if (website) {
+      const address = z.httpUrl().safeParse(webAddress(website));
+      if (address.success) attrs.website = address.data;
+      else warnings.push('Invalid website excluded.');
+    }
+  }
   attr('company', 'companyName', 'organization_name', 'Company', 'Organization', 'company');
-  attr('company_domain', 'companyWebsite', 'organization_domain', 'Company Domain');
-  attr('avatar_url', 'avatarUrl', 'avatar_url', 'Avatar URL');
+  attr('company_domain', 'companyWebsite', 'organization_domain', 'company_domain');
+  attr('avatar_url', 'avatar_url', 'avatar');
   const dateAttr = (key: string, ...keys: string[]) => {
     const raw = pick(...keys);
     if (raw === undefined) return;
@@ -83,20 +148,39 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
     if (value) attrs[key] = value;
     else warnings.push(`Invalid ${key} excluded.`);
   };
-  dateAttr('joined_at', 'first_activity_date', 'firstActivityDate', 'First Active');
-  dateAttr('reported_last_activity', 'last_activity_date', 'lastActivityDate', 'Last Active');
-  const location = pick('location', 'Location');
-  if (typeof location === 'string') attrs.location = location;
-  else
+  const contactOnly = (...keys: string[]) => (isContact ? keys : []);
+  dateAttr(
+    'joined_at',
+    'first_activity_date',
+    'first_active',
+    ...contactOnly('first_seen', 'joined', 'joined_at', 'signed_up_at', 'created_at'),
+  );
+  dateAttr(
+    'reported_last_activity',
+    'last_activity_date',
+    'last_active',
+    ...contactOnly('last_seen'),
+  );
+  if (isContact) {
+    attr('location_city', 'city');
+    attr('location_region', 'region', 'state');
+    attr('location_country', 'country');
+  }
+  const location = pick('location', 'raw_location');
+  if (typeof location === 'string') {
+    // Both are read as the city, and a column of its own is the exact one.
+    if (!attrs.location_city) attrs.location = location;
+  } else
     for (const key of ['city', 'region', 'country']) {
       const v = string(obj(location)[key]);
       if (v) attrs[`location_${key}`] = v;
     }
-  const profiles = pick('profiles', 'Profiles', 'Social Profiles');
+  const profiles = pick('profiles', 'social_profiles', 'external_profiles');
   const accounts: MigrationRecord['accounts'] = [];
   for (const p of Array.isArray(profiles) ? profiles : list(profiles)) {
     const profile = obj(p),
-      value = string(profile.value ?? profile.url ?? p);
+      raw = string(profile.value ?? profile.url ?? p);
+    const value = raw && withScheme(raw);
     const provider = string(profile.type ?? profile.provider);
     if (!value) continue;
     const url = z.httpUrl().safeParse(value);
@@ -110,20 +194,32 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
     } else if (provider) accounts.push({ provider, handle: value });
     else warnings.push('Unrecognized account reference excluded.');
   }
-  for (const provider of ['github', 'slack', 'discord', 'linkedin', 'twitter']) {
-    const value = str(provider, provider[0]?.toUpperCase() + provider.slice(1), `${provider}_url`);
-    if (value)
-      accounts.push({
-        provider,
-        ...(z.httpUrl().safeParse(value).success ? { url: value } : { handle: value }),
-      });
+  for (const [provider, ...names] of [
+    ['github', 'GitHub'],
+    ['slack'],
+    ['discord'],
+    ['linkedin', 'LinkedIn'],
+    ['twitter', 'x'],
+  ] as const) {
+    const raw = str(
+      ...[provider, ...names].flatMap((name) => [
+        name,
+        `${name} URL`,
+        `${name} Handle`,
+        `${name} Username`,
+        `${name} URL/Handle`,
+      ]),
+    );
+    if (!raw) continue;
+    const value = withScheme(raw);
+    accounts.push({
+      provider,
+      ...(z.httpUrl().safeParse(value).success ? { url: value } : { handle: raw }),
+    });
   }
   const custom: Record<string, z.infer<ReturnType<typeof z.json>>> = {};
-  for (const [key, value] of Object.entries(obj(pick('customFields', 'custom_fields')))) {
-    if (
-      ctx.dataset === 'activities' ||
-      /content|body|phone|spark|lead.?score|token|secret|password/i.test(key)
-    ) {
+  for (const [key, value] of Object.entries(obj(pick('custom_fields')))) {
+    if (isActivity || PRIVATE_COLUMN.test(key)) {
       warnings.push('Excluded private or sales-specific custom field.');
       continue;
     }
@@ -132,7 +228,7 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
   }
   if (ctx.dataset !== 'activities')
     for (const key of ctx.customColumns ?? []) {
-      if (/content|body|phone|spark|lead.?score|token|secret|password/i.test(key)) {
+      if (PRIVATE_COLUMN.test(key)) {
         warnings.push('Excluded private or sales-specific custom column.');
         continue;
       }
@@ -156,27 +252,27 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       if (typeof v === 'number' || typeof v === 'string') custom[`reported_${key}`] = v;
     }
   }
-  const timestamp = str(
-    'activityTime',
-    'activity_timestamp',
-    'occurredAt',
-    'timestamp',
-    'Date',
-    'Activity Timestamp',
-    'activityTimestamp',
-    'activity_time',
-    'Timestamp',
-    'occurred_at',
-  );
+  const timestamp = isActivity
+    ? str(
+        'activityTime',
+        'activity_timestamp',
+        'occurredAt',
+        'timestamp',
+        'Date',
+        'activity_time',
+        'occurred_at',
+      )
+    : undefined;
   const activityTime =
     timestamp && /^\d{4}-\d{2}-\d{2}/.test(timestamp) ? iso(timestamp) : undefined;
-  const url = str('url', 'URL', 'activity_url', 'Activity URL');
+  const url = isActivity ? str('url', 'activity_url', 'link', 'permalink') : undefined;
   const domainRaw = str(
     'primaryDomain',
     'organization_domain',
     'domain',
     'companyWebsite',
-    'Company Domain',
+    'company_domain',
+    ...(ctx.dataset === 'organizations' ? ['website', 'website_url'] : []),
   );
   let domain: string | undefined;
   if (domainRaw) {
@@ -188,24 +284,32 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       warnings.push('Invalid organization domain.');
     }
   }
-  const record = MigrationRecord.parse({
+  // A company is never the name of the person who works there.
+  const name = isContact
+    ? (str('fullName', 'name', 'contact', 'contact_name', 'member') ??
+      ([str('first_name', 'given_name'), str('last_name', 'surname', 'family_name')]
+        .filter(Boolean)
+        .join(' ') ||
+        undefined))
+    : str('fullName', 'name', 'organization_name', 'company_name');
+  const fields = {
     version: 1,
     dataset: ctx.dataset,
     id: recordId,
     aliases: ctx.dataset === 'contacts' ? tokens.map((x) => `token:${x}`) : [],
     extractedAt: ctx.extractedAt,
-    name: str('fullName', 'full_name', 'Full Name', 'name', 'Name', 'organization_name'),
+    name,
     emails: validEmails,
     accounts,
     attributes: attrs,
     customFields: ctx.dataset === 'activities' ? {} : custom,
     tags:
       ctx.dialect === 'api' || ctx.dialect === 'cli'
-        ? list(pick('tags', 'Tags')).filter((t) => !/^l_/.test(t))
-        : list(pick('tags', 'Tags')),
+        ? list(pick('tags')).filter((t) => !/^l_/.test(t))
+        : list(pick('tags')),
     tagIds:
       ctx.dialect === 'api' || ctx.dialect === 'cli'
-        ? list(pick('tags', 'Tags')).filter((t) => /^l_/.test(t))
+        ? list(pick('tags')).filter((t) => /^l_/.test(t))
         : [],
     segmentIds: Array.isArray(r.segments) ? r.segments.flatMap((v) => string(obj(v).id) ?? []) : [],
     ...(['customFields', 'segments'].includes(ctx.dataset)
@@ -220,28 +324,13 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
           },
         }
       : {}),
-    segments: [
-      ...new Set(
-        list(pick('segments', 'segment_names', 'Segments', 'Segment Names')).concat(
-          ctx.segment ?? [],
-        ),
-      ),
-    ],
+    segments: [...new Set(list(pick('segments', 'segment_names')).concat(ctx.segment ?? []))],
     ...(ctx.dataset === 'activities'
       ? {
           contactId: contactId ?? (contactToken ? `token:${contactToken}` : undefined),
           occurredAt: activityTime,
-          activityType: str('type', 'activity_type', 'activityType', 'Activity Type', 'Type'),
-          provider: str(
-            'providerName',
-            'service_name',
-            'provider',
-            'source',
-            'serviceName',
-            'Service Name',
-            'Provider',
-            'Source',
-          ),
+          activityType: str('type', 'activity_type'),
+          provider: str('providerName', 'service_name', 'provider', 'source'),
           sourceEventId: str('sourceEventId', 'source_event_id'),
           sourceContainer: str('sourceContainer', 'source_container', 'providerId'),
           subSources: list(r.subSourceNames),
@@ -257,7 +346,32 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
         }
       : {}),
     warnings,
-  });
+  };
+  // A file's own columns are kept only when its manifest names them, so say
+  // which were not. An API object has fields of its own that nobody chose.
+  if (
+    (isContact || ctx.dataset === 'organizations') &&
+    (ctx.dialect === 's3' || ctx.dialect === 'product')
+  ) {
+    const kept = new Set(ctx.customColumns);
+    const unread = Object.keys(r).filter(
+      (header) =>
+        header.trim() &&
+        present(r[header]) &&
+        !kept.has(header) &&
+        !read.has(fold(header)) &&
+        !LEFT_OUT.has(fold(header)) &&
+        !PRIVATE_COLUMN.test(header) &&
+        header !== 'jobHistory',
+    );
+    for (const header of unread.slice(0, MAX_COLUMN_WARNINGS))
+      warnings.push(
+        `Column not imported: ${header.slice(0, 100)}. Add it to customColumns in manifest.json to keep it.`,
+      );
+    if (unread.length > MAX_COLUMN_WARNINGS)
+      warnings.push('More columns were not imported. Check the file against customColumns.');
+  }
+  const record = MigrationRecord.parse(fields);
   if (
     ctx.dataset === 'activities' &&
     (!record.occurredAt || !record.contactId || !record.activityType)

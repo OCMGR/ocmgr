@@ -50,6 +50,8 @@ export const MigrationRecord = z
               'company',
               'company_domain',
               'avatar_url',
+              'bio',
+              'website',
               'joined_at',
               'reported_last_activity',
               'location',
