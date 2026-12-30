@@ -32,28 +32,47 @@ export function memberActivityMapping(sink: SinkRow) {
   );
 }
 
-export type Expiry = NonNullable<SinkRow['activityExpiryPosition']>;
-/** The oldest-feed index pages past the cutoff even when the event ledger is quiet.
- * Advance only over actual rows, preserving microseconds and ties. A late insert
- * behind this cursor is handled by its own activity.created at current values. */
-export function expiryPage(sink: SinkRow, limit: number) {
+export type WindowCrossing = NonNullable<SinkRow['activityExpiryPosition']> & {
+  kind: 'expiry' | 'entry' | 'historical' | 'skip';
+};
+/** Merge two bounded index walks on the existing expiry timeline. An activity
+ * already present before its occurrence enters at occurred_at (represented
+ * here as occurred_at - window) and expires one window later. Ordinary rows
+ * get their own activity.created and only advance the entry scan. Applying
+ * the page limit before dropping those rows bounds the work on quiet sinks.
+ * Both streams keep the exact timestamp and UUID, including ties. */
+export function windowPage(sink: SinkRow, limit: number) {
   const cursor = sink.activityExpiryPosition;
   const window = sql`${`${SINK_ACTIVITY_WINDOW_DAYS} days`}::interval`;
   const lower = cursor
     ? sql`(occurred_at, id) > (${cursor.at}::timestamptz, ${cursor.id}::uuid)`
     : sql`occurred_at >= ${sink.activityRefreshFrom.toISOString()}::timestamptz - ${window}`;
+  const start = sql`${sink.activityRefreshFrom.toISOString()}::timestamptz`;
+  const entryLower = cursor
+    ? sql`(occurred_at,id) > (${cursor.at}::timestamptz + ${window}, ${cursor.id}::uuid)`
+    : sql`occurred_at >= ${start}`;
   return sql`to_jsonb(array(
-    select jsonb_build_object('at',occurred_at::text,'id',id) from ${schema.activityEvents}
-    where type not in ${RECORDED_MILESTONE_SQL} and ${lower} and occurred_at < now() - ${window}
-    order by occurred_at, id limit ${limit}))`;
+    select jsonb_build_object('at',boundary::text,'id',id,'kind',kind) from (
+      (select occurred_at as boundary, id, 'expiry' as kind from ${schema.activityEvents}
+       where type not in ${RECORDED_MILESTONE_SQL} and ${lower} and occurred_at < now() - ${window}
+       order by occurred_at,id limit ${limit})
+      union all
+      (select occurred_at - ${window} as boundary, id,
+          case when created_at >= occurred_at or type in ${RECORDED_MILESTONE_SQL} then 'skip'
+               when created_at < ${start} then 'historical'
+               else 'entry' end as kind
+       from ${schema.activityEvents}
+       where ${entryLower} and occurred_at < now()
+       order by occurred_at,id limit ${limit})
+    ) crossings order by boundary,id limit ${limit}))`;
 }
-export async function expiredActivities(tx: TenantTx, sink: SinkRow, rows: Expiry[]) {
+export async function advanceWindow(tx: TenantTx, sink: SinkRow, rows: WindowCrossing[]) {
   const cursor = sink.activityExpiryPosition;
   const last = rows.at(-1);
   if (!last) return [];
   // A competing settings edit can hold this row. Leave the page for next time.
   const moved = await tx.execute(sql`
-    update ${sinks} s set activity_expiry_position = ${JSON.stringify(last)}::jsonb
+    update ${sinks} s set activity_expiry_position = ${JSON.stringify({ at: last.at, id: last.id })}::jsonb
     from (select id from ${sinks} where id = ${sink.id}::uuid for no key update skip locked) l
     where s.id = l.id and s.activity_expiry_position is not distinct from ${cursor ? JSON.stringify(cursor) : null}::jsonb returning s.id`);
   return moved.rows.length ? rows : [];
@@ -68,7 +87,7 @@ export async function activityRefreshes(
   tx: TenantTx,
   sink: SinkRow,
   events: readonly Trigger[],
-  expired: readonly Expiry[],
+  crossings: readonly WindowCrossing[],
 ): Promise<PendingSinkDelivery[]> {
   const fields = memberActivityMapping(sink);
   if (!fields.length) return [];
@@ -77,7 +96,12 @@ export async function activityRefreshes(
     const id = event.payload?.activity_id;
     if (typeof id === 'string' && isWorkspaceId(id)) triggers.set(id.toLowerCase(), event.id);
   }
-  const ids = [...new Set([...triggers.keys(), ...expired.map((e) => e.id)])];
+  for (const e of crossings) {
+    if (e.kind === 'entry' && !triggers.has(e.id))
+      triggers.set(e.id, deterministicId('member-activity-entry', e.id));
+  }
+  const historical = new Set(crossings.filter((e) => e.kind === 'historical').map((e) => e.id));
+  const ids = [...new Set([...triggers.keys(), ...crossings.map((e) => e.id)])];
   if (!ids.length) return [];
   const guard = await notErasedActivitySql(tx);
   const owners = await tx.execute<{ id: string; member_id: string }>(sql`
@@ -91,7 +115,12 @@ export async function activityRefreshes(
     if (live || !candidates.has(owner.member_id))
       candidates.set(
         owner.member_id,
-        live ?? deterministicId('member-activity-expiry', owner.id, owner.member_id),
+        live ??
+          deterministicId(
+            historical.has(owner.id) ? 'member-activity-entry' : 'member-activity-expiry',
+            owner.id,
+            owner.member_id,
+          ),
       );
   }
   if (!candidates.size) return [];
@@ -124,7 +153,7 @@ export async function activityRefreshes(
     const eventId = candidates.get(id);
     const values = current.get(id);
     if (!eventId || !values) continue;
-    // An expiry alone may update a previously exported count, never create a new copy.
+    // Expiries and pre-subscription arrivals may only refresh an existing count.
     if (
       !in_flight &&
       !fields.some(

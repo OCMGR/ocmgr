@@ -1,16 +1,19 @@
 import { applySinkFields, loadSinkCatalogue } from '@ocmgr/connector-catalogue';
 import { schema } from '@ocmgr/db';
+import { AnalyticsSinkConfig, analyticsAdapter } from '@ocmgr/pieces-host';
 import { eq, sql } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
   seedConnection,
+  seedIdentity,
   seedIngestRun,
   seedWorkspace,
 } from '../../db/test/harness.js';
 import { ingest } from '../src/ingest.js';
 import { recomputeProfiles } from '../src/profiles.js';
+import { analyticsUserKey } from '../src/sinks/analytics-render.js';
 import { DEFAULT_SINK_TOPICS } from '../src/sinks/shared.js';
 import { sweepSinkEvents } from '../src/sinks.js';
 import { renderSinkSubject } from '../src/sinks-render.js';
@@ -36,7 +39,7 @@ it.skipIf(databaseUrl() === null)(
               connectionId,
               externalId: 'probe',
               field: 'email',
-              value: 'probe@activity.example.com',
+              value: '<mailto:Probe@activity.example.com|Probe@activity.example.com>',
               verified: true,
               observedAt: new Date().toISOString(),
               ingestRunId,
@@ -50,6 +53,24 @@ it.skipIf(databaseUrl() === null)(
         await recomputeProfiles(tx, [memberId]);
         return { connectionId, memberId };
       });
+      const profile = await t.db.tenant(ws, (tx) =>
+        renderSinkSubject(tx, memberId, { includePersonalData: true }),
+      );
+      expect(profile).toMatchObject({
+        primary_email: 'Probe@activity.example.com',
+        email_verified: true,
+      });
+      if (!profile) throw Error('missing profile');
+      for (const lowercase_email of [true, false]) {
+        expect(
+          analyticsUserKey(
+            AnalyticsSinkConfig.parse({ lowercase_email }),
+            profile,
+            analyticsAdapter('segment'),
+            true,
+          ),
+        ).toBe(lowercase_email ? 'probe@activity.example.com' : 'Probe@activity.example.com');
+      }
       const sinks = await t.db.tenant(ws, async (tx) =>
         tx
           .insert(schema.sinks)
@@ -149,6 +170,52 @@ it.skipIf(databaseUrl() === null)(
       await acknowledge();
       expect(await sweep()).toEqual([]);
 
+      // An event ingested early must enter the window on a quiet ledger.
+      // Simulate time passing by seeding its two timestamps either side of
+      // the previous sweep and preserving the already acknowledged count.
+      await t.db.tenant(ws, async (tx) => {
+        const [owner] = await tx
+          .select()
+          .from(schema.identities)
+          .where(eq(schema.identities.memberId, memberId));
+        if (!owner) throw Error('missing identity');
+        await tx.insert(schema.activityEvents).values({
+          connectionId,
+          identityId: owner.id,
+          type: 'message',
+          externalId: 'early',
+          createdAt: new Date(daysAgo(1)),
+          occurredAt: new Date(daysAgo(0.5)),
+        });
+      });
+      expect((await count())?.activity_90d).toBe(4);
+      expect(await sweep()).toEqual(names);
+      await acknowledge();
+      expect(await sweep()).toEqual([]);
+      // A pre-subscription event can refresh an existing exported count but
+      // must not create a copy for a different member. Page through a tie.
+      await t.db.tenant(ws, async (tx) => {
+        const other = await seedIdentity(tx, connectionId);
+        const [owner] = await tx
+          .select()
+          .from(schema.identities)
+          .where(eq(schema.identities.memberId, memberId));
+        if (!owner) throw Error('missing identity');
+        const occurredAt = new Date(daysAgo(0.25));
+        await tx.insert(schema.activityEvents).values(
+          [owner.id, other.id].map((identityId, i) => ({
+            connectionId,
+            identityId,
+            type: 'message',
+            externalId: `historical-${i}`,
+            createdAt: new Date(daysAgo(3)),
+            occurredAt,
+          })),
+        );
+      });
+      expect([...(await sweep(1)), ...(await sweep(1))].sort()).toEqual(names);
+      await acknowledge();
+      expect(await sweep()).toEqual([]);
       // Exercise source and destination allow-lists, disabled sinks, opt-outs
       // and a nonmatching audience in the same page.
       const hub = sinks.find((s) => s.mapping === 'hubspot');
@@ -185,6 +252,7 @@ it.skipIf(databaseUrl() === null)(
       expect(await sweep()).toEqual(['bigquery', 'hubspot']);
       await acknowledge();
       await send(daysAgo(-1));
+      expect((await count())?.activity_90d).toBe(7);
       await t.db.tenant(ws, (tx) =>
         tx.execute(sql`insert into outbound_events(topic,payload)
       values ('member.updated',jsonb_build_object('member_id',${memberId}::text))`),
