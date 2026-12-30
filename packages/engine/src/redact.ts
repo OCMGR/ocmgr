@@ -38,10 +38,15 @@
  *
  * The derived data — blocking keys, the member's tags, segment memberships and
  * custom-field values (ADR 0023), and the evidence on any review item naming
- * them, open or decided — goes in a second, ordinary transaction as
- * `ocmgr_app`. The key drop is `rebuildKeys`, the same call every ingest
- * makes: erased identities cannot accept fresh facts between the phases. The
- * redactor's limited DELETE allowlist is asserted by `migrations.test.ts`.
+ * them, open or decided — goes as `ocmgr_app`, at the end of the same
+ * transaction. The key drop is `rebuildKeys`, the same call every ingest
+ * makes. The redactor's limited DELETE allowlist is asserted by
+ * `migrations.test.ts`.
+ *
+ * One transaction (`db.erasure`), so an erasure has happened or it has not. A
+ * restart or a timeout anywhere in it leaves the member as they were, for
+ * whoever asked to ask again, and nothing can be written between what it
+ * decides and what it removes.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
@@ -57,11 +62,9 @@ import {
   emptiedFactWindows,
   erasureSubjects,
   type LabelRestoration,
-  labelMovesNaming,
   labelRestorations,
   lockWorkspace as lockGraph,
   readFactWindows,
-  rebaseAttributedLabels,
   type StoredFactWindow,
   schema,
   scopeCovers,
@@ -97,7 +100,7 @@ import {
   twinOnlyHolders,
   windowedProvenanceObservations,
 } from './erasure-provenance.js';
-import { RequestRefusedError } from './errors.js';
+import { pgError, RequestRefusedError } from './errors.js';
 import { addMemberDeltas, tagDeltas } from './event-deltas.js';
 import {
   recordMemberRedacted,
@@ -372,8 +375,8 @@ export interface MemberErasurePreview {
   memberId: string;
   /**
    * The member's erasure is already recorded. Confirming runs it again, which
-   * finishes cleanup and tells downstream if an earlier run stopped between its
-   * two transactions, and changes nothing else.
+   * tells downstream again, finishes one that an older version left half done
+   * (`UnfinishedErasure`), and changes nothing else.
    */
   alreadyErased: boolean;
   ownIdentities: number;
@@ -384,8 +387,9 @@ export interface MemberErasurePreview {
 }
 
 /**
- * An erasure whose redactor transaction committed and whose second transaction
- * did not (a timeout, a restart). The second is the only writer of the
+ * An erasure that an older version left half done. It used two transactions,
+ * and a timeout or a restart could stop it between them: the redactor's
+ * committed, the second one did not. The second was the only writer of the
  * `member.redacted` notice, dated with the audit row, so an audit row newer than
  * the member's last notice never finished. Its row is what a re-run needs:
  * `sourceTwins` no longer finds a twin on a holder it tombstoned, and
@@ -586,7 +590,8 @@ export async function previewMemberErasure(
 }
 
 /**
- * Redact one member, in one transaction, as `ocmgr_redactor`.
+ * Redact one member, in one transaction, as `ocmgr_redactor` and then as
+ * `ocmgr_app`.
  *
  * Takes a `TenantDb` rather than a `TenantTx` because the *role* is the
  * boundary: running this inside a caller's `db.tenant()` transaction would run
@@ -649,7 +654,7 @@ export async function redactMember(
      * id swap, the other person's notes and labels from before the erased
      * person ever held it — go back to the member holding those accounts now
      * rather than staying on, or going with, the erased record.
-     * Decided here; moved by the second transaction, as the app role.
+     * Decided here; moved at the end, as the app role.
      */
     await tx
       .delete(schema.mcpSubscriptionMembers)
@@ -948,7 +953,7 @@ export async function redactMember(
     const records = widenScope(scope, factWindows);
     if (provenance.since.size > 0) await eraseCorrectedFrom(tx, records, provenance.said);
     // Who holds those identities now: their profile, keys and organisations are
-    // derived again in the second transaction, and held back until then.
+    // derived again at the end, as the app role.
     const factHolders =
       windowedProvenance.length === 0
         ? []
@@ -1053,7 +1058,7 @@ export async function redactMember(
       result.segments = labels.segments.length;
       result.customValues = labels.customValues.length;
 
-      // Counted here and cleared in the second transaction, the same split the
+      // Counted here and cleared by the app role, the same split the
       // blocking keys use, and for the same reason: the redactor has no UPDATE
       // grant on review items.
       const reviewIds = new Set<string>();
@@ -1131,7 +1136,7 @@ export async function redactMember(
      * none of which is this person's, or a twin whose values were just nulled;
      * it is blanked here when it was built while it held
      * theirs, or from an override or a fact just emptied, and rebuilt from
-     * what it holds in the second transaction.
+     * what it holds at the end.
      */
     const rebuilt = new Set(
       overrides.map((o) => o.memberId).filter((id) => !erasedIds.includes(id)),
@@ -1157,7 +1162,7 @@ export async function redactMember(
       )
       .returning({ memberId: memberProfiles.memberId });
     result.profileCleared = profile.length > 0;
-    // Ids rebuilt in the second transaction: never an erased or tombstoned one.
+    // Ids rebuilt at the end: never an erased or tombstoned one.
     const others = [...new Set([...records.memberIds, ...factHolders])].filter(
       (id) => !erasedIds.includes(id),
     );
@@ -1227,7 +1232,7 @@ export async function redactMember(
           identityIds: ownIds,
           // Ids only. `erasedTwinIdentities` reads `twinIdentityIds`.
           ...(twins.length > 0 ? { twinIdentityIds: twinIds } : {}),
-          // Members whose organisations are held until the second transaction
+          // Members whose organisations are held until the app role
           // derives them again (migration 0280): holders of a twin, and of a
           // fact emptied above.
           ...(twins.length > 0 || factHolders.length > 0
@@ -1295,16 +1300,8 @@ export async function redactMember(
         createdAt: now,
       });
     const twinMembers = [...new Set([...twins.map((t) => t.memberId), ...factHolders])];
-    /*
-     * What the second transaction checks its rows against: the label moves
-     * known now for the members the rows on other ids are on, and
-     * the moment up to which this transaction decided.
-     */
-    const knownMoves = await labelMovesNaming(tx, labels, erasedIds);
     return {
       result,
-      knownMoves,
-      decidedAt,
       identityIds,
       scope,
       labels,
@@ -1316,41 +1313,29 @@ export async function redactMember(
       announced: [...ownIds, ...twinIds],
     };
   };
-  // Read what is waiting before the first locked pass. That pass works the
-  // scope out again, and asks for any account this one did not see.
-  const expected = await db.tenant(workspaceId, async (tx) => {
-    const plan = await erasurePlan(tx, await resolveMemberId(tx, input.memberId));
-    return inboundAccountsOf(tx, [...plan.ownIds, ...plan.twinIds, ...plan.holderIds]);
-  });
-  await findUnattributedInbound(db, workspaceId, expected, namedReceipts);
-  let result = await db.redactor(workspaceId, redact);
-  while ('inspect' in result || 'accounts' in result) {
-    if ('inspect' in result)
-      await rawInboundAccountKeys(db, workspaceId, result.inspect, rawAccounts);
-    else await findUnattributedInbound(db, workspaceId, result.accounts, namedReceipts);
-    result = await db.redactor(workspaceId, redact);
-  }
-
-  // The second transaction, as the app role, removes derived data outside
+  type Redacted = Exclude<
+    Awaited<ReturnType<typeof redact>>,
+    { inspect: unknown } | { accounts: unknown }
+  >;
+  // The rest, as the app role, removes derived data outside
   // `ocmgr_redactor`'s limited DELETE grants.
   //
   // Blocking keys are the erased values in another shape: an email's local
   // part, a name's phonetic key, an avatar band. Leaving them would leave the
   // member matchable — and partly reconstructable — on data that is supposed
   // to be gone. Rebuild from what remains: erased observations contribute no
-  // keys, and the permanent tombstone refuses new observations between phases.
+  // keys, and the permanent tombstone refuses new ones.
   //
   // Labels are the community's current opinion about the person — a tag, a
   // segment they were put in, a custom field somebody filled in. None of it is
   // history, and all of it is about a person we have been asked to forget, so
   // it goes with the values (ADR 0023). The tag and segment *definitions* stay:
   // they belong to the workspace, not to this member.
-  const ids = result.identityIds;
-  const memberId = result.result.memberId;
-  const erasedIds = [memberId, ...result.tombstoned.map((h) => h.memberId)];
-  const erasedList = sql`select unnest(${sql.param(erasedIds)}::uuid[])`;
-  const derived = await db.tenant(workspaceId, async (tx) => {
-    await lockGraph(tx, 'exclusive', 'redact');
+  const finish = async (tx: TenantTx, result: Redacted) => {
+    const ids = result.identityIds;
+    const memberId = result.result.memberId;
+    const erasedIds = [memberId, ...result.tombstoned.map((h) => h.memberId)];
+    const erasedList = sql`select unnest(${sql.param(erasedIds)}::uuid[])`;
     await eraseSlackActorCaches(tx, ids);
     // Derived from reads of these accounts, and no use to anyone once they are gone.
     await tx
@@ -1368,32 +1353,20 @@ export async function redactMember(
     `);
     /*
      * The restoration is a write onto the member it gives rows back to, and
-     * is dated like one: by a clock read here, under this transaction's lock,
-     * not by `now`, read before the first transaction queued
-     * for its locks. A merge onto that member can commit in between, and a
-     * carry or a status dated before that merge's window would survive an
-     * erasure of the merged-in person. `now` stays the erasure's own time.
+     * is dated like one: by a clock read here, under the graph lock, not by
+     * `now`, read before this erasure queued for its locks. A merge onto that
+     * member can commit while it waits, and a carry or a status dated before
+     * that merge's window would survive an erasure of the merged-in person.
+     * `now` stays the erasure's own time.
      */
     const restoredAt = new Date();
-    /*
-     * Between the two transactions a merge may have carried a decided row
-     * onto another member, or carried somebody else's row of the same key and
-     * stamp onto the member a decided one was removed from; and a row written
-     * in that gap on a member whose window was still open (a twin's holder)
-     * was written after the erasure. So the decided rows are followed to
-     * where they are now, and open windows close where the first transaction
-     * stopped deciding. Read before the restoration's own moves.
-     */
-    const decided = await rebaseAttributedLabels(tx, result.labels, erasedIds, result.knownMoves);
-    const scope = closeScopeAt(result.scope, result.decidedAt);
     // Before the counts: what goes back to somebody else is not removed.
     // The redactor has already cleared the journal. Do not reconstruct a
     // legacy tag interval while deleting the corresponding live label.
     await tx.execute(sql`select set_config('ocmgr.outcome_erasing','on',true)`);
     await restoreLabels(tx, memberId, result.restorations, restoredAt);
-    // The audit/response counts describe what the destructive phase observed.
-    // Another erasure or label/review mutation can commit before this phase,
-    // so verify cleanup against a new snapshot under its own graph fence.
+    // The audit/response counts are what the redactor observed. Check the
+    // clean-up against what is there now: rows given back above are not owed.
     const [expected] = (
       await tx.execute<{ labels: number; review: number; judgments: number }>(sql`
         with erased_identities as (select id from ${identities} where id = any(${sql.param(ids)}::uuid[]))
@@ -1401,7 +1374,7 @@ export async function redactMember(
           ((select count(*) from ${memberTags} where member_id in (${erasedList})) +
            (select count(*) from ${segmentMembers} where member_id in (${erasedList})) +
            (select count(*) from ${memberCustomValues} where member_id in (${erasedList})) +
-           ${attributedElsewhere(decided, erasedIds)})::int as labels,
+           ${attributedElsewhere(result.labels, erasedIds)})::int as labels,
           (select count(*)::int from ${reviewItems} where status in ('open', 'skipped') and
             (a_identity_id in (select id from erased_identities) or b_identity_id in (select id from erased_identities))) as review,
           (select count(*)::int from ${schema.judgments} where redacted_at is null and
@@ -1425,7 +1398,10 @@ export async function redactMember(
       if (remaining.rows.length)
         throw new Error('redaction left blocking keys on an erased identity');
     }
-    const labels = await clearMemberLabels(tx, erasedIds, { scope, labels: decided });
+    const labels = await clearMemberLabels(tx, erasedIds, {
+      scope: result.scope,
+      labels: result.labels,
+    });
     await tx.execute(sql`select set_config('ocmgr.outcome_erasing','off',true)`);
     /*
      * The golden records of the other active ids that held this person's
@@ -1481,12 +1457,11 @@ export async function redactMember(
           and ${logoEligibleOrganisationSql(imageSettings)})`);
     }
     /*
-     * `member.redacted` (ADR 0017), here rather than in the transaction above,
+     * `member.redacted` (ADR 0017), here rather than above,
      * and that is the grant talking: `ocmgr_redactor` holds SELECT on
      * `outbound_events` plus column-scoped erasure UPDATE, but no INSERT, so the role that
-     * erases cannot also announce. This transaction is the app role's, runs
-     * only if the erasure committed, and carries ids and nothing else — an
-     * event about a deletion must not be a surviving copy of what was deleted.
+     * erases cannot also announce. It carries ids and nothing else — an event
+     * about a deletion must not be a surviving copy of what was deleted.
      */
     await recordMemberRedacted(tx, memberId, result.announced, now);
     // A tombstoned holder's own erasure, owed downstream like this member's:
@@ -1509,12 +1484,39 @@ export async function redactMember(
         .set({ evidence: [], breakdown: SCRUBBED_BREAKDOWN })
         .where(decidedReviewOf(slice));
     }
-    // Here rather than in the redactor's transaction for the same reason the
+    // Here rather than as the redactor for the same reason the
     // review items are: `judgments` is written by the app role and the two
     // columns erasure touches are the only ones it may update at all.
     const judgments = await eraseJudgments(tx, ids, now);
-    return { labels, review, judgments, expected };
+    return { result: result.result, labels, review, judgments, expected };
+  };
+  // Read what is waiting before the first locked pass. That pass works the
+  // scope out again, and asks for any account this one did not see.
+  const expected = await db.tenant(workspaceId, async (tx) => {
+    const plan = await erasurePlan(tx, await resolveMemberId(tx, input.memberId));
+    return inboundAccountsOf(tx, [...plan.ownIds, ...plan.twinIds, ...plan.holderIds]);
   });
+  await findUnattributedInbound(db, workspaceId, expected, namedReceipts);
+  const erase = async (retries = 2) => {
+    for (;;) {
+      try {
+        return await db.erasure(workspaceId, redact, async (tx, redacted) =>
+          'inspect' in redacted || 'accounts' in redacted ? redacted : finish(tx, redacted),
+        );
+      } catch (error) {
+        // Nothing was written. It holds many rows, so a deadlock with a writer
+        // outside the fences is most likely to pick on this one.
+        if (retries-- <= 0 || pgError(error)?.code !== '40P01') throw error;
+      }
+    }
+  };
+  let derived = await erase();
+  while ('inspect' in derived || 'accounts' in derived) {
+    if ('inspect' in derived)
+      await rawInboundAccountKeys(db, workspaceId, derived.inspect, rawAccounts);
+    else await findUnattributedInbound(db, workspaceId, derived.accounts, namedReceipts);
+    derived = await erase();
+  }
   const counted = derived.expected.labels;
   const removed = derived.labels.tags + derived.labels.segments + derived.labels.customValues;
   if (removed !== counted) {
@@ -1530,7 +1532,7 @@ export async function redactMember(
       `redaction counted ${derived.expected.review} review items but cleared ${derived.review}`,
     );
   }
-  return result.result;
+  return derived.result;
 }
 
 /**
@@ -1540,7 +1542,7 @@ export async function redactMember(
  * link is drawn between two of the members' first accounts and its evidence
  * names the members, so a link whose `members` names a member while it held
  * the person's accounts (the scope's window, the rule labels are attributed
- * by) is theirs too. In the redactor's transaction, beside the values it
+ * by) is theirs too. As the redactor, beside the values it
  * quotes; the rows, their ids and their shape stay.
  */
 async function eraseMatchEvidence(
@@ -1989,7 +1991,7 @@ export async function rewriteActivityEventRefs(
 }
 
 /**
- * Give back what the first transaction found on the erased id written about
+ * Give back what the redactor found on the erased id written about
  * somebody else (`labelRestorations`): notes with their
  * revisions and authors, tags, explicit memberships and custom values, moved
  * to the member that holds the accounts they were written against, through
@@ -2067,9 +2069,9 @@ async function restoreLabels(
 
 /**
  * How many of the rows `attributedLabels` put on ids other than the erased
- * member's are still there, still carrying the write stamp the first
- * transaction decided on: the second transaction's expectation,
- * from the same keys `clearMemberLabels` removes by.
+ * member's are still there, still carrying the write stamp they were decided
+ * on: what the clean-up must remove, from the same keys `clearMemberLabels`
+ * removes by.
  */
 function attributedElsewhere(labels: AttributedLabels, erased: readonly string[]) {
   const keyed = <T extends { memberId: string; stamp: string }>(

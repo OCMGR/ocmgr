@@ -437,12 +437,16 @@ describe.skipIf(databaseUrl() === null)('label pages under the shared graph fenc
     let pid = 0;
     const observed: TenantDb = {
       ...h.db,
-      redactor: (workspaceId, run) =>
-        h.db.redactor(workspaceId, async (tx) => {
-          pid = await pidOf(tx);
-          started.release();
-          return run(tx);
-        }),
+      erasure: (workspaceId, run, finish) =>
+        h.db.erasure(
+          workspaceId,
+          async (tx) => {
+            pid = await pidOf(tx);
+            started.release();
+            return run(tx);
+          },
+          finish,
+        ),
     };
     const first = h.db.tenant(p.ws, async (tx) => {
       await shared(tx);

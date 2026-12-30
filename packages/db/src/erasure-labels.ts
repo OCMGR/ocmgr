@@ -52,10 +52,9 @@ export type LabelKind = 'tags' | 'segments' | 'customFields' | 'notes';
 
 /**
  * A row's write time in microseconds: `created_at` for a tag or a
- * membership, `updated_at` for a value. The erasure's second transaction
- * removes a row only while it still carries the stamp the first one decided
- * on, so a tag removed and added again in between — a new row
- * with the same key — is not taken for the one that was attributed.
+ * membership, `updated_at` for a value. The erasure removes a row only while
+ * it still carries the stamp it decided on, so a tag removed and added again —
+ * a new row with the same key — is not taken for the one that was attributed.
  */
 export const WRITE_STAMP = (column: string) =>
   sql.raw(`(extract(epoch from ${column}) * 1000000)::bigint`);
@@ -619,135 +618,5 @@ export function withoutRestored(
     tags: labels.tags.filter((r) => !tags.has(`${r.memberId}|${r.tagId}`)),
     segments: labels.segments.filter((r) => !segments.has(`${r.memberId}|${r.segmentId}`)),
     customValues: labels.customValues.filter((r) => !values.has(`${r.memberId}|${r.fieldId}`)),
-  };
-}
-
-/** `audit_events` ids of the `member.labels_adopted` rows naming any of `members`. */
-async function labelMovesNamingRows(
-  tx: TenantTx,
-  members: readonly string[],
-): Promise<{ id: string; subjects: unknown; created_at: Date }[]> {
-  if (members.length === 0) return [];
-  const probes = members.flatMap((id) => [{ moves: [{ from: id }] }, { moves: [{ to: id }] }]);
-  // Through `audit_events_label_snapshot_idx`, as `carriedMoves` reads them.
-  return (
-    await tx.execute<{ id: string; subjects: unknown; created_at: Date }>(sql`
-      select id, subjects, created_at from audit_events
-      where action = 'member.labels_adopted'
-        and subjects @> any(array(select jsonb_array_elements(${JSON.stringify(probes)}::jsonb)))
-    `)
-  ).rows;
-}
-
-/**
- * The label moves an erasure's first transaction knew of, for the members
- * its attributed rows on other ids are on: what `rebaseAttributedLabels`
- * reads the moves made since against. Ids only.
- */
-export async function labelMovesNaming(
-  tx: TenantTx,
-  labels: AttributedLabels,
-  erased: readonly string[],
-): Promise<string[]> {
-  const own = new Set(erased);
-  const members = [
-    ...new Set(
-      [...labels.tags, ...labels.segments, ...labels.customValues]
-        .map((r) => r.memberId)
-        .filter((id) => !own.has(id)),
-    ),
-  ].sort();
-  return (await labelMovesNamingRows(tx, members)).map((r) => r.id).sort();
-}
-
-/**
- * Where the rows the first transaction attributed on other ids are now.
- * Between the erasure's two transactions a merge can carry
- * such a row onto another member, and a row of the same key and the same
- * stamp can be carried onto the member the attributed one was removed from.
- * Removed by (member, key, stamp) as they were decided, the first would stay
- * where the merge put it and the second, somebody else's, would go. So each
- * row is followed through the `member.labels_adopted` moves recorded since
- * (`known` are the ones the first transaction read): a row a move carried
- * goes from where it is now (a carried value with the carry's stamp, which a
- * carry writes), and a key a move carried onto the row's member after it was
- * decided is the carried row, not the decided one, which was removed before:
- * that one is left alone. The erased members' own rows go wholesale anyway.
- */
-export async function rebaseAttributedLabels(
-  tx: TenantTx,
-  labels: AttributedLabels,
-  erased: readonly string[],
-  known: readonly string[],
-): Promise<AttributedLabels> {
-  const own = new Set(erased);
-  const tracked = new Set(
-    [...labels.tags, ...labels.segments, ...labels.customValues]
-      .map((r) => r.memberId)
-      .filter((id) => !own.has(id)),
-  );
-  if (tracked.size === 0) return labels;
-  const seen = new Set(known);
-  const moves: {
-    from: string;
-    to: string;
-    at: number;
-    ids: Partial<Record<LabelKind, Set<string>>>;
-  }[] = [];
-  let frontier = [...tracked];
-  while (frontier.length > 0) {
-    const next: string[] = [];
-    for (const row of await labelMovesNamingRows(tx, frontier)) {
-      if (seen.has(row.id)) continue;
-      seen.add(row.id);
-      const listed = ((row.subjects as { moves?: unknown })?.moves ?? []) as Record<
-        string,
-        unknown
-      >[];
-      for (const m of listed) {
-        if (typeof m.from !== 'string' || typeof m.to !== 'string') continue;
-        const ids: Partial<Record<LabelKind, Set<string>>> = {};
-        for (const kind of ['tags', 'segments', 'customFields'] as const)
-          ids[kind] = new Set(
-            (Array.isArray(m[kind]) ? (m[kind] as unknown[]) : []).filter(
-              (x): x is string => typeof x === 'string',
-            ),
-          );
-        moves.push({ from: m.from, to: m.to, at: new Date(row.created_at).getTime(), ids });
-        if (tracked.has(m.from) && !tracked.has(m.to)) {
-          tracked.add(m.to);
-          next.push(m.to);
-        }
-      }
-    }
-    frontier = next;
-  }
-  if (moves.length === 0) return labels;
-  moves.sort((a, b) => a.at - b.at);
-  const rebase = <T extends { memberId: string; stamp: string }>(
-    rows: readonly T[],
-    kind: 'tags' | 'segments' | 'customFields',
-    key: (r: T) => string,
-  ): T[] =>
-    rows.flatMap((r) => {
-      if (own.has(r.memberId)) return [r];
-      let at = r.memberId;
-      let stamp = r.stamp;
-      let carried = false;
-      for (const m of moves)
-        if (m.from === at && m.ids[kind]?.has(key(r))) {
-          at = m.to;
-          carried = true;
-          // A carry rewrites a value's `updated_at` with its own instant.
-          if (kind === 'customFields') stamp = String(BigInt(m.at) * 1000n);
-        }
-      if (!carried && moves.some((m) => m.to === r.memberId && m.ids[kind]?.has(key(r)))) return [];
-      return [{ ...r, memberId: at, stamp }];
-    });
-  return {
-    ...labels,
-    tags: rebase(labels.tags, 'tags', (r) => r.tagId),
-    segments: rebase(labels.segments, 'segments', (r) => r.segmentId),
-    customValues: rebase(labels.customValues, 'customFields', (r) => r.fieldId),
   };
 }

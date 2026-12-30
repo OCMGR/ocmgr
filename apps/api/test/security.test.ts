@@ -1033,6 +1033,7 @@ describe.skipIf(databaseUrl() === null)('failures say little and cost little', (
         analyst: () => Promise.reject(new Error('database unavailable')),
         tenant: () => Promise.reject(new Error('password authentication failed for "app"')),
         redactor: () => Promise.reject(new Error('password authentication failed for "app"')),
+        erasure: () => Promise.reject(new Error('password authentication failed for "app"')),
         keyResolution: () =>
           Promise.reject(new Error('connect ECONNREFUSED 10.0.0.7:5432 as ocmgr_key_resolver')),
         eventSweep: () =>
