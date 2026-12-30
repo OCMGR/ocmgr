@@ -129,6 +129,35 @@ export class Interleaver {
     await this.pool.end();
   }
 
+  /**
+   * Also decide the turns of another pool, one that the code under test was
+   * given. Call it before that pool makes its first connection.
+   */
+  gate(pool: pg.Pool): void {
+    pool.on('connect', (client) => this.instrument(client));
+    const direct = pool.query.bind(pool) as (...args: unknown[]) => unknown;
+    // A pool's own query() uses callbacks, which would pass the gate untouched.
+    const gated = async (...args: unknown[]) => {
+      const client = await pool.connect();
+      try {
+        const answer = await (client.query as (...args: unknown[]) => Promise<unknown>)(...args);
+        client.release();
+        return answer;
+      } catch (error) {
+        client.release(error instanceof SimulatedCrash);
+        throw error;
+      }
+    };
+    Object.defineProperty(pool, 'query', {
+      configurable: true,
+      writable: true,
+      value: (...args: unknown[]) =>
+        this.slot.getStore() === undefined || typeof args.at(-1) === 'function'
+          ? direct(...args)
+          : gated(...args),
+    });
+  }
+
   /** True inside an operation that has been stopped: a fake provider asks this. */
   stopped(): boolean {
     return this.slot.getStore()?.operation.dead === true;

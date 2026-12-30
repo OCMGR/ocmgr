@@ -36,6 +36,8 @@ export interface ScimAudit {
   credentialId?: string;
 }
 const LAST_USED_INTERVAL_SECONDS = 300;
+const memberWhere = (member: Record<string, unknown>) =>
+  ['organizationId', 'userId'].map((field) => ({ field, value: String(member[field]) }));
 /** Requests that only an owner may make. Each is refused before it gets here, too. */
 const OWNER_PATHS = new Set([
   '/organization/invite-member',
@@ -570,6 +572,10 @@ export function createScimRuntime(
         const workspaceId = String(args.data.organizationId);
         const userId = String(args.data.userId);
         await lockMember({ organizationId: workspaceId, userId }, false);
+        // Joined another way, such as by the company's directory, since the
+        // invitation was sent. Without this the unique index answers, as a 500.
+        if (!request && (await base.findOne({ model: 'member', where: memberWhere(args.data) })))
+          throw new APIError('CONFLICT', { message: 'You are already a user of this workspace.' });
         const context = tryGetCurrentAuthEndpointContext();
         const path = context?.path;
         if (path === '/organization/accept-invitation') {
