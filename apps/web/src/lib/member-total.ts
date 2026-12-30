@@ -17,6 +17,11 @@ export function memberTotalLabel(page: MemberTotal, estimate = true, withTime = 
   return `${grouped(page.total)}${page.totalCapped ? '+' : ''}`;
 }
 
+/** The count inside a sentence, "25 of about 18,402 loaded": the header says when it was counted. */
+export function memberTotalInText(page: MemberTotal): string {
+  return memberTotalLabel(page, true, false).replace(/^About/, 'about');
+}
+
 /** "as of 20:00", on the reader's clock, for an hourly size, or undefined when the total is live. */
 export function memberTotalAsOf(page: MemberTotal): string | undefined {
   if (page.estimatedTotal === undefined || page.estimatedAt === undefined) return undefined;

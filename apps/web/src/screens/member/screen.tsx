@@ -43,7 +43,7 @@ import { MemberNotes } from './notes.js';
 import { NotifyMember } from './notify.js';
 import { Organisations } from './organisations.js';
 import { railHeading, railSection, Skeleton, textAction } from './parts.js';
-import { headline, Profile } from './profile.js';
+import { headline, memberPlace, Profile } from './profile.js';
 import { MemberDeliveryHistory, MemberEnrichment, MemberRouting } from './routing.js';
 import { MemberSegments } from './segments.js';
 import { agentSendToast, SendCard } from './send-card.js';
@@ -139,8 +139,8 @@ function MemberScreen() {
   const erased = data?.erasedAt !== undefined;
   const name = erased ? 'Erased member' : (data?.name ?? data?.handle ?? 'Member');
   const company = data?.organisations?.[0];
-  const locationValue = data?.profile?.location;
-  const place = Array.isArray(locationValue) ? locationValue[0] : locationValue;
+  const role = headline(data);
+  const place = memberPlace(data);
   const links = explain.data?.links ?? [];
   const open = links.filter((l) => l.removedAt === undefined);
   const removed = links.filter((l) => l.removedAt !== undefined);
@@ -274,7 +274,7 @@ function MemberScreen() {
                 {/* The name owns the row: it takes the width, and the chips on
                     the right are capped (DESIGN.md rule 9), so a member
                     with twenty candidates still has a readable hero. */}
-                <div className="flex min-w-0 flex-1 items-center gap-4">
+                <div className="flex min-w-0 flex-1 items-center gap-4 max-md:w-full">
                   <Avatar
                     name={name}
                     size={56}
@@ -284,13 +284,20 @@ function MemberScreen() {
                   />
                   <div className="flex min-w-0 flex-col gap-1">
                     <h2 className="truncate text-hero font-semibold">{name}</h2>
-                    {headline(data) && (
-                      <p className="truncate text-row text-ink/80" title={headline(data)}>
-                        <span className="hidden md:inline">{headline(data)}</span>
+                    {(role || place) && (
+                      // It wraps on a phone, which has no tooltip to read a cut line in.
+                      <p
+                        className={cx(
+                          'text-row text-ink/80 max-md:[overflow-wrap:anywhere] md:truncate',
+                          !role && 'md:hidden',
+                        )}
+                        title={role || place}
+                      >
+                        <span className="hidden md:inline">{role}</span>
                         <span className="md:hidden">
-                          {company?.name && headline(data).endsWith(company.name) ? (
+                          {company?.name && role.endsWith(company.name) ? (
                             <>
-                              {headline(data).slice(0, -company.name.length)}
+                              {role.slice(0, -company.name.length)}
                               <Link
                                 to="/organisations/$key"
                                 params={{ key: company.key ?? company.id }}
@@ -300,9 +307,10 @@ function MemberScreen() {
                               </Link>
                             </>
                           ) : (
-                            headline(data)
+                            role
                           )}
-                          {place ? ` · ${place}` : ''}
+                          {role && place ? ' · ' : ''}
+                          {place}
                         </span>
                       </p>
                     )}
@@ -345,11 +353,11 @@ function MemberScreen() {
                   <div className="flex flex-wrap gap-1.5 md:justify-end">
                     {(allTags ? data.tags : data.tags.slice(0, HERO_TAGS)).map((tag, index) => (
                       <span
-                        key={tag}
+                        // biome-ignore lint/suspicious/noArrayIndexKey: two masked tags can read the same.
+                        key={`${index}:${tag}`}
                         className={!allTags && index >= 2 ? 'hidden md:contents' : 'contents'}
                       >
                         <Tag
-                          key={tag}
                           onRemove={
                             !canTag(tag)
                               ? undefined

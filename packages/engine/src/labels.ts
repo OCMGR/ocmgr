@@ -1310,7 +1310,10 @@ export interface MemberLabels {
   tags: ({ id: string; name: string } & Pick<
     typeof memberTags.$inferSelect,
     'createdAt' | 'createdByType'
-  >)[];
+  > & {
+      /** The workspace user who added it, to look their name up by. Never returned: an id can be an address. */
+      createdByUserId: string | null;
+    })[];
   segments: { id: string; name: string }[];
   customFields: {
     id: string;
@@ -1382,6 +1385,9 @@ export async function memberLabels(
           name: tags.name,
           createdAt: memberTags.createdAt,
           createdByType: memberTags.createdByType,
+          createdByUserId: sql<
+            string | null
+          >`case when ${memberTags.createdByType} = 'user' then ${memberTags.createdById} end`,
         })
         .from(memberTags)
         .innerJoin(tags, eq(tags.id, memberTags.tagId))
@@ -1394,6 +1400,7 @@ export async function memberLabels(
         name: r.name,
         createdAt: r.createdAt,
         createdByType: r.createdByType,
+        createdByUserId: r.createdByUserId,
       });
 
     const segmentRows = await withPlanRecovery(tx, boundedSegments && 'joins', async () =>

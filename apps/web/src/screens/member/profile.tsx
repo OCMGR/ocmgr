@@ -21,15 +21,27 @@ import { CrmFacts } from '../CrmFacts.js';
 import { profileCard } from './parts.js';
 import { ProfileLink, ProfileRow, Sources } from './profile-row.js';
 
-/** "Staff Engineer at Lattice · Bengaluru, IN · first seen Nov 2019". */
+/** The first value of one profile attribute; a blank one counts as absent. */
+function firstOf(member: MemberView, key: string): string | undefined {
+  const v = member.profile?.[key];
+  const s = Array.isArray(v) ? v[0] : v;
+  return s === undefined || s.trim() === '' ? undefined : s;
+}
+
+/** "Bengaluru, IN". A source with one location field puts all of it in the city. */
+export function memberPlace(member: MemberView | undefined): string {
+  if (member === undefined) return '';
+  const city = firstOf(member, 'location_city');
+  const country = firstOf(member, 'location_country');
+  if (city === undefined || country === undefined) return city ?? country ?? '';
+  const last = city.slice(city.lastIndexOf(',') + 1).trim();
+  return last.toLowerCase() === country.trim().toLowerCase() ? city : `${city}, ${country}`;
+}
+
+/** "Staff Engineer at Lattice". */
 export function headline(member: MemberView | undefined): string {
   if (member === undefined) return '';
-  const profile = member.profile ?? {};
-  const one = (key: string): string | undefined => {
-    const v = profile[key];
-    const s = Array.isArray(v) ? v[0] : v;
-    return s === undefined || s.trim() === '' ? undefined : s;
-  };
+  const one = (key: string) => firstOf(member, key);
   const title = one('title');
   // `?.` because an older server — or a fixture — may not carry the field,
   // and a member page that throws is worse than one without a company line.

@@ -789,6 +789,9 @@ describe('capped member view totals', () => {
     expect(
       await screen.findByRole('radio', { name: /All\s*About 553,214 · as of 20:00/ }),
     ).toBeInTheDocument();
+    // Inside a sentence the number carries no time: "1 of about 553,214 loaded".
+    expect(screen.getByText('1 of about 553,214 loaded')).toBeInTheDocument();
+    expect(screen.getByText('About 553,214 people')).toBeInTheDocument();
   });
   it('shows a plus when a capped filtered total has no estimate', async () => {
     server.use(

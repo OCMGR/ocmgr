@@ -114,7 +114,11 @@ describe.skipIf(databaseUrl() === null)('member tag assignment read plans', () =
       if (!read) throw Error('missing assignment read');
       expect(read.text).toContain('"member_tags"."created_at"');
       expect(read.text).toContain('"member_tags"."created_by_type"');
-      expect(read.text).not.toContain('created_by_id');
+      // Only a workspace user's id is read, to look their name up by; no other actor's leaves the row.
+      expect(read.text.match(/"created_by_id"/g)).toHaveLength(1);
+      expect(read.text).toContain(
+        `case when "member_tags"."created_by_type" = 'user' then "member_tags"."created_by_id" end`,
+      );
       expect(read.recovery).toBe(state !== 'healthy');
 
       if (!benchmark) return;
