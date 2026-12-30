@@ -113,9 +113,14 @@ describe.skipIf(databaseUrl() === null)('restore verification as the restricted 
     await t.superuser.query(
       `alter function analytics_private.activity_rollups_updated() owner to ${MIGRATOR}`,
     );
+    // The refresh runs as the sweeper, which can call this only as its owner.
+    await t.superuser.query(
+      `alter function analytics_private.is_thread_post(text) owner to ${MIGRATOR}`,
+    );
     expect((await verifyAnalyticsOwners(t.pool)).sort()).toEqual([
       'analytics_private.activity_rollups_updated()',
       'analytics_private.contribution_days_dirty',
+      'analytics_private.is_thread_post(text)',
     ]);
     await restoreAnalyticsOwners(t.url);
     expect(await verifyAnalyticsOwners(t.pool)).toEqual([]);

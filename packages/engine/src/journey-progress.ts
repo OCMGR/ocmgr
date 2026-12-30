@@ -5,6 +5,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
 import { erasedGuard, erasedSourceIdentities } from './erasedGuard.js';
+import { displayInstant } from './instant.js';
 
 /** The kind of a run read from Tightknit: one member working through one journey. */
 export const JOURNEY_KIND = 'tightknit_journey';
@@ -235,7 +236,7 @@ export async function readJourney(tx: TenantTx, id: string) {
     state: string;
     milestones: { id: string; name: string; completed_at: string | null }[];
   }>(sql`select w.name,${journeyState} as state,
-    coalesce((select jsonb_agg(jsonb_build_object('id',x.step->>'id','name',x.step->>'name','completed_at',to_char(e.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) order by x.place)
+    coalesce((select jsonb_agg(jsonb_build_object('id',x.step->>'id','name',x.step->>'name','completed_at',${displayInstant(sql`e.created_at`)}) order by x.place)
       from jsonb_array_elements(w.steps) with ordinality x(step,place)
       left join community_action_evidence e on e.action_id=a.id and e.source='milestone_completed' and e.evidence_key=x.step->>'id'),'[]'::jsonb) as milestones
     from community_actions a join provider_workflows w on w.id=a.provider_workflow_id

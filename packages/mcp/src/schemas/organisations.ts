@@ -211,6 +211,7 @@ export const TagOrganisationOutput = z.object({
 export const UntagOrganisationInput = TagOrganisationInput.extend({
   tag: z
     .string()
+    .trim()
     .min(1)
     .describe('The existing tag to remove, by name or id. This never creates a tag.'),
 });

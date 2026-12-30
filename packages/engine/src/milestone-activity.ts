@@ -8,6 +8,7 @@ import {
 import type { TenantTx } from '@ocmgr/db';
 import { pieceMappings } from '@ocmgr/pieces-host';
 import { type SQL, sql } from 'drizzle-orm';
+import { instantKey } from './instant.js';
 import { activityWhere, type ListActivityOptions } from './query.js';
 import { getWorkspaceSettings } from './team-state.js';
 
@@ -22,10 +23,6 @@ import { getWorkspaceSettings } from './team-state.js';
  * announces them (recorded-milestones.ts) is left out here, and out of every
  * contribution count.
  */
-
-/** Where in time a row sits, to the microsecond, in text that sorts as time does. */
-export const instantKey = (at: SQL) =>
-  sql<string>`to_char(${at} at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /** Literals, not parameters, so that the partial index matches. The values are constants. */
 const typeList = (kind?: string) =>

@@ -668,6 +668,26 @@ async function status(
     response: { vendorStatus: allowed.includes(String(value)) ? value : 'UNKNOWN' },
   };
 }
+const mixpanelTaskStatus = z.enum([
+  'PENDING',
+  'STAGING',
+  'STARTED',
+  'SUCCESS',
+  'FAILURE',
+  'REVOKED',
+  'NOT_FOUND',
+  'UNKNOWN',
+]);
+/** The documented body of each verification probe. A sign-in page or another
+ * service can also answer 200, and that proves nothing about the credential. */
+const verified = {
+  segment: z.object({ data: z.object({ regulations: z.array(z.unknown()) }) }),
+  mixpanel: z.union([
+    z.object({ results: z.object({ status: mixpanelTaskStatus }) }),
+    z.object({ status: z.literal('NOT_FOUND') }),
+  ]),
+  posthog: z.object({ results: z.array(z.unknown()) }),
+};
 async function verify(
   ctx: AnalyticsContext,
   vendor: 'segment' | 'mixpanel' | 'posthog',
@@ -691,18 +711,24 @@ async function verify(
         ? mixpanelDeletionPath(ctx, '00000000-0000-4000-8000-000000000000')
         : `${posthogPersons(ctx)}?limit=1`;
   const r = await requiredRequest(ctx, vendor, key, url, bearer(ctx, key));
+  if (r.status === 200)
+    return verified[vendor].safeParse(r.data).success
+      ? ok()
+      : {
+          status: 'skipped',
+          code: 200,
+          reason: `${vendor} verification returned an unexpected response`,
+        };
   // The probe uses a nonexistent task. Match the task-specific response;
   // a generic proxy or route 404 cannot establish project access.
   const data = record(r.data);
   const notFound =
     vendor === 'mixpanel' &&
-    (r.status === 200 || r.status === 404) &&
+    r.status === 404 &&
     (data.status === 'NOT_FOUND' ||
       record(data.results).status === 'NOT_FOUND' ||
-      (r.status === 404 &&
-        data.status === 'error' &&
-        data.error === 'Could not find task matching given task id'));
-  return r.status === 200 || notFound ? ok() : analyticsFailure(vendor, r, ctx);
+      (data.status === 'error' && data.error === 'Could not find task matching given task id'));
+  return notFound ? ok() : analyticsFailure(vendor, r, ctx);
 }
 export const segmentAdapter: AnalyticsAdapter = {
   id: 'segment',

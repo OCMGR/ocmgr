@@ -1,5 +1,7 @@
 import {
   type Actor,
+  checkExpected,
+  expectedFields,
   ORGANISATION_FIELDS,
   type OrganisationFilter,
   parseOrganisationFilter,
@@ -14,7 +16,7 @@ import { notErasedActivitySql } from './erasedGuard.js';
 import { OrganisationSetNotFoundError } from './errors.js';
 import { communityOrganisationsRelation, organisationReadySql } from './organisation-community.js';
 import { organisationPredicate } from './organisation-filter.js';
-import { filterReferences } from './segment-filter-references.js';
+import { expectedFilterReferences, filterReferences } from './segment-filter-references.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js';
 
 const sets = schema.organisationSets;
@@ -58,9 +60,12 @@ export const OrganisationSetCreateInput = z
     filter: Filter,
   })
   .strict();
-export const OrganisationSetUpdateInput = OrganisationSetCreateInput.partial()
+const OrganisationSetUpdateInputFields = OrganisationSetCreateInput.partial()
   .extend({ id: z.uuid() })
   .strict();
+export const OrganisationSetUpdateInput = OrganisationSetUpdateInputFields.extend({
+  expected: expectedFields(OrganisationSetUpdateInputFields.shape, 'name', 'description', 'filter'),
+});
 export const OrganisationSetIdInput = z.object({ id: z.uuid() }).strict();
 export const OrganisationSetPreviewInput = z.object({ filter: Filter }).strict();
 export const OrganisationSetPreviewOutput = z.object({
@@ -360,6 +365,13 @@ export async function updateOrganisationSet(
 ) {
   await lockWorkspace(tx, 'exclusive', 'organisation.sets.update');
   const old = await getSet(tx, input.id);
+  if (input.expected) {
+    const expected = await expectedFilterReferences(tx, input.expected, parseOrganisationFilter);
+    // A legacy set may still store names. Resolve it for comparison only.
+    const filter =
+      expected.filter == null ? old.filter : await filterReferences(tx, 'legacy')(old.filter);
+    checkExpected(expected, { ...old, filter });
+  }
   const filter = input.filter ? await savedFilter(tx, input.filter) : old.filter;
   const changed = JSON.stringify(filter) !== JSON.stringify(old.filter);
   await tx

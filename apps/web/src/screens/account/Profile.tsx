@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import type { PhotoSource } from '../../api/auth.js';
 import { activeWorkspace, useProfile, useSession } from '../../api/session.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control, cx } from '../../ui/primitives.js';
@@ -33,8 +35,14 @@ export function Profile() {
   const file = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
   const [details, setDetails] = useState(false);
-  const [name, setName] = useState('');
+
   const user = session.data?.user;
+  const form = useEditForm(
+    editing ? (user?.id ?? '') : '',
+    { name: user?.name ?? '' },
+    { pending: profile.rename.isPending },
+  );
+  const { value: name, setValue: setName } = form.field('name');
   if (user === undefined) return null;
   const workspace = activeWorkspace(session.data);
   const source = user.imageSource ?? null;
@@ -145,6 +153,7 @@ export function Profile() {
               <TextInput
                 autoFocus
                 aria-label="Name"
+                disabled={profile.rename.isPending}
                 maxLength={120}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -158,7 +167,18 @@ export function Profile() {
               >
                 Save
               </Control>
-              <Control variant="ghost" onClick={() => setEditing(false)}>
+              <EditConflicts
+                conflicts={form.conflicts}
+                labels={{ name: 'Name' }}
+                disabled={profile.rename.isPending}
+                reset={form.resetConflicts}
+                overwrite
+              />
+              <Control
+                variant="ghost"
+                disabled={profile.rename.isPending}
+                onClick={() => setEditing(false)}
+              >
                 Cancel
               </Control>
             </form>
@@ -167,7 +187,6 @@ export function Profile() {
               <span className="truncate text-base">{user.name || 'Not set'}</span>
               <Control
                 onClick={() => {
-                  setName(user.name);
                   setEditing(true);
                 }}
               >

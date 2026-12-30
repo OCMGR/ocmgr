@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { memberTotalAsOf, memberTotalLabel } from '../src/lib/member-total.js';
+import { memberTotalAsOf, memberTotalInText, memberTotalLabel } from '../src/lib/member-total.js';
 
 describe('member view count labels', () => {
   it('distinguishes exact and capped counts at the boundary', () => {
@@ -17,6 +17,8 @@ describe('member view count labels', () => {
     expect(memberTotalLabel(page, false)).toBe('10,000+');
     expect(memberTotalLabel(page, true, false)).toBe('About 553,214');
     expect(memberTotalAsOf(page)).toBe('as of 20:00');
+    expect(memberTotalInText(page)).toBe('about 553,214');
+    expect(memberTotalInText({ total: 10000, totalCapped: true })).toBe('10,000+');
   });
   it('has no as-of time without both estimate fields', () => {
     expect(memberTotalAsOf({ total: 10000, totalCapped: true })).toBeUndefined();

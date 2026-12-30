@@ -1,8 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-import { ApiError, api, type Json200, unwrap } from '../api/client.js';
+import { useState } from 'react';
+import { api, type Json200 } from '../api/client.js';
+import { connectionEdit, unwrapEdit } from '../api/edit.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { docsUrl } from '../lib/docs.js';
+import { useEditForm } from '../lib/use-edit-form.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { DoneLine, ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -16,25 +19,11 @@ const mappingText = (mapping: unknown) =>
       ? mapping
       : JSON.stringify(mapping, null, 2);
 
-// Untouched fields follow refetches. A draft remembers the value it was
-// based on so a concurrent edit to the same field can be reviewed.
-function useMappingField(label: string, saved: string) {
-  const [edit, setEdit] = useState<{ from: string; value: string }>();
-  // A refresh can also bring the server into agreement with this draft.
-  useEffect(() => {
-    if (edit?.value === saved) setEdit(undefined);
-  }, [edit, saved]);
-  const value = edit?.value ?? saved;
-  return {
-    label,
-    value,
-    changed: value !== saved,
-    conflict: edit !== undefined && edit.from !== saved && value !== saved,
-    change: (next: string) =>
-      setEdit(next === saved ? undefined : { from: edit?.from ?? saved, value: next }),
-    reset: () => setEdit(undefined),
-  };
-}
+const labels = {
+  mapping: 'JSON mapping',
+  dedupeKey: 'Delivery ID JSON pointer',
+  trusted: 'Trust pushed email verification',
+};
 
 const randomSecret = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
@@ -61,12 +50,6 @@ export function GenericSourceSettings({
   const currentScreen = useScreenScope();
   const signature = (config.signature ?? {}) as { algorithm?: string };
   const secretUrl = signature.algorithm === 'none';
-  const mapping = useMappingField('JSON mapping', mappingText(config.mapping));
-  const dedupeKey = useMappingField('Delivery ID JSON pointer', String(config.dedupeKey ?? ''));
-  const trusted = useMappingField(
-    'Trust pushed email verification',
-    config.trusted === true ? 'true' : 'false',
-  );
   const [secret, setSecret] = useState('');
   const [shown, setShown] = useState(false);
   const [notice, setNotice] = useState('');
@@ -74,9 +57,16 @@ export function GenericSourceSettings({
   const [error, setError] = useState('');
   // Beside the control it answers: the mapping form is a screen above the rest.
   const [saying, setSaying] = useState<'mapping' | 'secret'>('secret');
-  const fields = [mapping, dedupeKey, trusted];
-  const dirty = fields.some((field) => field.changed);
-  const conflicts = fields.filter((field) => field.conflict);
+  const form = useEditForm(
+    connectionId,
+    {
+      mapping: mappingText(config.mapping),
+      dedupeKey: String(config.dedupeKey ?? ''),
+      trusted: String(config.trusted === true),
+    },
+    { pending: busy },
+  );
+  const { dirty, conflicts, patch: edited } = form;
   const refresh = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: ['connection', connectionId] }),
@@ -89,6 +79,7 @@ export function GenericSourceSettings({
     body: {
       config: Record<string, unknown>;
       expectedConfig?: Record<string, unknown>;
+      expected?: { config: Record<string, unknown> };
       replace?: boolean;
       credentials?: { secret: string };
     },
@@ -97,7 +88,9 @@ export function GenericSourceSettings({
     setBusy(true);
     setError('');
     try {
-      const result = unwrap(
+      const result = await unwrapEdit(
+        client,
+        ['connection', connectionId],
         await api.PATCH('/v1/connections/{id}', {
           params: { path: { id: connectionId } },
           body,
@@ -105,7 +98,7 @@ export function GenericSourceSettings({
       );
       if (!currentScreen()) return;
       // Keep the server's normalized mapping even if the subsequent read fails.
-      if (body.expectedConfig && result.config) {
+      if ((body.expectedConfig || body.expected) && result.config) {
         client.setQueryData<Json200<'get_connection'>>(
           ['connection', connectionId],
           (current) => current && { ...current, config: result.config },
@@ -115,9 +108,6 @@ export function GenericSourceSettings({
       if (currentScreen()) onSaved();
     } catch (err) {
       if (!currentScreen()) return;
-      if (body.expectedConfig && err instanceof ApiError && err.code === 'CONFLICT') {
-        await refresh();
-      }
       setError(
         body.credentials
           ? 'Could not replace the webhook secret. Check connection access and retry.'
@@ -135,8 +125,8 @@ export function GenericSourceSettings({
     setNotice('');
     if (conflicts.length) return;
     const changes: Record<string, unknown> = {};
-    if (mapping.changed) {
-      const text = mapping.value.trim();
+    if (edited.mapping !== undefined) {
+      const text = edited.mapping.trim();
       try {
         changes.mapping = text.startsWith('{') ? JSON.parse(text) : text || null;
       } catch {
@@ -145,8 +135,8 @@ export function GenericSourceSettings({
       }
     }
     // A trailing space is part of a JSON key. Only an empty input clears it.
-    if (dedupeKey.changed) changes.dedupeKey = dedupeKey.value || null;
-    if (trusted.changed) changes.trusted = trusted.value === 'true';
+    if (edited.dedupeKey !== undefined) changes.dedupeKey = edited.dedupeKey || null;
+    if (edited.trusted !== undefined) changes.trusted = edited.trusted === 'true';
 
     // The engine recursively merges objects. An inline mapping is a whole
     // document, so replace it against the exact config the form just read.
@@ -157,10 +147,18 @@ export function GenericSourceSettings({
       delete next._reauthPriorStatus;
       if (next.dedupeKey === null) delete next.dedupeKey;
     }
+    // An inline mapping's samples can hold values the server refuses in
+    // `expected`, so moving away from one compares the whole config too.
+    const inline =
+      changes.mapping !== undefined && !!config.mapping && typeof config.mapping === 'object';
     void patch(
-      { config: next, expectedConfig: config, ...(replace ? { replace: true } : {}) },
+      replace
+        ? { config: next, expectedConfig: config, replace: true }
+        : inline
+          ? { config: next, expectedConfig: config }
+          : connectionEdit(config, next),
       () => {
-        for (const field of fields) field.reset();
+        form.clearSubmitted();
         setNotice(
           'Saved. New deliveries use these settings. Replay a failed delivery from the Intake log to import it again.',
         );
@@ -170,14 +168,17 @@ export function GenericSourceSettings({
   const switchAuthentication = () => {
     setSaying('secret');
     setNotice('');
-    void patch({ config: { signature: { algorithm: secretUrl ? 'hmac-sha256' : 'none' } } }, () => {
-      setNotice(
-        secretUrl
-          ? 'HMAC-SHA256 signing is enabled. To retire the previous secret URL, replace the webhook secret, refresh the webhook URL and configure the sender with the new address and signing secret.'
-          : 'Deliveries are now authenticated by a secret URL. Refresh the webhook URL below and give the new address to the sender.',
-      );
-      onUrlChanged();
-    });
+    void patch(
+      connectionEdit(config, { signature: { algorithm: secretUrl ? 'hmac-sha256' : 'none' } }),
+      () => {
+        setNotice(
+          secretUrl
+            ? 'HMAC-SHA256 signing is enabled. To retire the previous secret URL, replace the webhook secret, refresh the webhook URL and configure the sender with the new address and signing secret.'
+            : 'Deliveries are now authenticated by a secret URL. Refresh the webhook URL below and give the new address to the sender.',
+        );
+        onUrlChanged();
+      },
+    );
   };
   const replaceSecret = () => {
     setSaying('secret');
@@ -225,28 +226,28 @@ export function GenericSourceSettings({
             mono
             rows={5}
             id="generic-mapping"
-            value={mapping.value}
+            value={form.values.mapping}
             disabled={busy}
             placeholder="generic-users-activities"
-            onChange={(event) => mapping.change(event.target.value)}
+            onChange={(event) => form.change('mapping', event.target.value)}
           />
         </Field>
         <Field label="Delivery ID JSON pointer" className="w-full">
           <TextInput
             mono
             id="generic-dedupe"
-            value={dedupeKey.value}
+            value={form.values.dedupeKey}
             disabled={busy}
             placeholder="/id"
-            onChange={(event) => dedupeKey.change(event.target.value)}
+            onChange={(event) => form.change('dedupeKey', event.target.value)}
           />
         </Field>
         <Field label="Trust pushed email verification">
           <Select
             id="generic-trusted"
-            value={trusted.value}
+            value={form.values.trusted}
             disabled={busy}
-            onChange={(event) => trusted.change(event.target.value)}
+            onChange={(event) => form.change('trusted', event.target.value)}
           >
             <option value="false">No</option>
             <option value="true">
@@ -257,25 +258,16 @@ export function GenericSourceSettings({
         <Control type="submit" disabled={!dirty || busy || conflicts.length > 0}>
           {busy ? 'Saving…' : 'Save mapping settings'}
         </Control>
-        {!busy && conflicts.length > 0 ? (
-          <>
-            <ErrorLine>
-              {conflicts.map((field) => field.label).join(', ')} changed elsewhere. Reset the
-              conflicting edits to review the latest values.
-            </ErrorLine>
-            <Control
-              type="button"
-              onClick={() => {
-                for (const field of conflicts) field.reset();
-                if (saying === 'mapping') setError('');
-              }}
-            >
-              Reset conflicting edits
-            </Control>
-          </>
-        ) : (
-          saying === 'mapping' && feedback
-        )}
+        <EditConflicts
+          conflicts={conflicts}
+          labels={labels}
+          disabled={busy}
+          reset={() => {
+            form.resetConflicts();
+            if (saying === 'mapping') setError('');
+          }}
+        />
+        {!conflicts.length && saying === 'mapping' && feedback}
       </form>
 
       <div className="flex flex-col items-start gap-2">

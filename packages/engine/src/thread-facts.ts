@@ -22,6 +22,7 @@ import {
   notErasedActivitySetSql,
 } from './erasedGuard.js';
 import { messageReceiptKey } from './message-receipt.js';
+import { trimmedTextSql } from './trim-sql.js';
 
 export interface ThreadFactsResult {
   /** Facts inserted or changed. */
@@ -179,10 +180,25 @@ export async function writeThreadFacts(
   return result;
 }
 
+// Discord's title lives on thread metadata. The starter message may sort
+// first, even for identical timestamps. Only borrow from the same opening.
+export function discordThreadTitleSql(connection: SQL, thread: SQL, asOf?: SQL) {
+  return sql`case when ${thread} like 'discord:thread:%' then (
+    select nullif(${trimmedTextSql(sql`meta.payload->>'title'`)}, '')
+    from activity_events meta join identities owner_account on owner_account.id=meta.identity_id
+    where meta.connection_id=${connection} and meta.thread_ref=${thread}
+      and meta.type='thread_created' and owner_account.source_kind='discord'
+      and meta.external_id='thread:' || substr(${thread},16)
+      ${asOf ? sql`and meta.created_at <= ${asOf}::timestamptz` : sql``}
+      and ${notErasedActivitySetSql(sql`owner_account.member_id`, sql`meta.identity_id`)}
+    limit 1
+  ) end`;
+}
+
 /** A thread fact is shared by the root and replies on the same connection. */
 export function threadFactTitleSql(alias: string, _bounded = false): SQL {
   const a = sql.raw(alias);
-  return sql`(select nullif(btrim(tf.title), '') from thread_facts tf
+  return sql`(select nullif(${trimmedTextSql(sql`tf.title`)}, '') from thread_facts tf
     where tf.workspace_id = ${a}.workspace_id and tf.connection_id = ${a}.connection_id
       and tf.thread_ref = ${a}.thread_ref and tf.redacted_at is null)`;
 }
@@ -191,15 +207,16 @@ export function threadFactTitleSql(alias: string, _bounded = false): SQL {
 export function titleWithFactSql(alias: string, bounded = false): SQL {
   const a = sql.raw(alias);
   return sql`coalesce(
-    case when jsonb_typeof(${a}.payload->'title') = 'string' and btrim(${a}.payload->>'title') <> ''
+    case when jsonb_typeof(${a}.payload->'title') = 'string' and ${trimmedTextSql(sql`${a}.payload->>'title'`)} <> ''
       then ${a}.payload->'title' end,
-    (select case when jsonb_typeof(root.payload->'title') = 'string' and btrim(root.payload->>'title') <> ''
+    (select case when jsonb_typeof(root.payload->'title') = 'string' and ${trimmedTextSql(sql`root.payload->>'title'`)} <> ''
         and ${notErasedActivitySetSql(sql`root_identity.member_id`, sql`root.identity_id`)} then root.payload->'title' end
       from activity_events root join identities root_identity on root_identity.workspace_id = root.workspace_id and root_identity.id = root.identity_id
       where ${a}.thread_ref is not null and root.workspace_id = ${a}.workspace_id
         and root.connection_id = ${a}.connection_id and root.thread_ref = ${a}.thread_ref
         and (${a}.thread_ref not like 'slack:%' or root.external_id = 'msg:' || substr(${a}.thread_ref, 7))
       order by root.occurred_at, root.id limit 1),
+    to_jsonb(${discordThreadTitleSql(sql`${a}.connection_id`, sql`${a}.thread_ref`)}),
     to_jsonb(${threadFactTitleSql(alias, bounded)}))`;
 }
 

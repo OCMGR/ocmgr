@@ -147,10 +147,12 @@ interface Resolution {
   chosen: Chosen | null;
 }
 
-const tupleKey = (values: readonly (string | null | undefined)[]): string | null =>
-  values.every((v) => v === null || v === undefined)
-    ? null
-    : JSON.stringify(values.map((v) => v ?? null));
+// Destinations such as Luma trim UTM labels and omit blanks. Compare both
+// sides that way, keeping all holders so collisions stay ambiguous.
+function tupleKey(values: readonly (string | null | undefined)[]): string | null {
+  const labels = values.map((value) => value?.trim() || null);
+  return labels.every((v) => v === null) ? null : JSON.stringify(labels);
+}
 
 /** What a reported UTM can name: the links by first slug, and by their whole tuple. */
 interface LinkKeyPeriod {
@@ -162,6 +164,11 @@ interface LinkKeys {
   tuples: Map<string, LinkKeyPeriod[]>;
   slugs: Map<string, LinkKeyPeriod[]>;
   unknown: Map<string, LinkKeyPeriod[]>;
+  legacyTuples: Map<string, LinkKeyPeriod[]>;
+}
+
+function emptyLinkKeys(): LinkKeys {
+  return { tuples: new Map(), slugs: new Map(), unknown: new Map(), legacyTuples: new Map() };
 }
 
 /** The first random slug riding at the end of a `utm_content`, if that is what it carries. */
@@ -209,12 +216,23 @@ function recordLinkKeys(
   const content = params.get('utm_content');
   const slug = !overridden && content === fields.utmContent ? contentSlug(content) : null;
   if (slug !== null) addKey(keys.slugs, slug, period);
-  const key = tupleKey(
-    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'].map((k) =>
-      params.get(k),
-    ),
-  );
+  const keyFor = (campaign: string | null) =>
+    tupleKey([
+      params.get('utm_source'),
+      params.get('utm_medium'),
+      campaign,
+      content,
+      params.get('utm_term'),
+    ]);
+  const key = keyFor(params.get('utm_campaign'));
   if (key !== null) addKey(keys.tuples, key, period);
+
+  // Before v7, override with no campaign let the target's campaign through.
+  // Keep evidence for existing answers, never assign a new one from it.
+  if (fields.utmPolicy === 'override' && fields.utmCampaign === null) {
+    const prior = keyFor(new URL(fields.targetUrl).searchParams.get('utm_campaign'));
+    if (prior !== null && prior !== key) addKey(keys.legacyTuples, prior, period);
+  }
 }
 
 /**
@@ -242,7 +260,7 @@ async function linkKeys(tx: TenantTx): Promise<LinkKeys> {
       utmContentOverridden: schema.trackedLinks.utmContentOverridden,
     })
     .from(schema.trackedLinks);
-  const keys: LinkKeys = { tuples: new Map(), slugs: new Map(), unknown: new Map() };
+  const keys = emptyLinkKeys();
   // Start with the URL the link emits today, then undo each audited edit, back
   // to the link's creation. Only the fields used by finalUrl matter; omitted
   // fields were unchanged and an explicit null clears a label.
@@ -444,9 +462,7 @@ async function resolve(
           ],
     );
   const reported = conversions.filter((c) => open(c) && reportedUtms(c) !== null);
-  const keys: LinkKeys = reported.length
-    ? await linkKeys(tx)
-    : { tuples: new Map(), slugs: new Map(), unknown: new Map() };
+  const keys: LinkKeys = reported.length ? await linkKeys(tx) : emptyLinkKeys();
   const heldUtm = new Map<string, string>();
   const holders = reported.map((c) => c.id);
   for (const slice of chunk(holders)) {
@@ -471,12 +487,16 @@ async function resolve(
           ? []
           : keysHeldBy(keys.tuples.get(key), c.occurredAt);
     const held = heldUtm.get(c.id);
-    // Stored answers may credit a campaign that postdates the conversion.
-    // They supply evidence only for an unresolved historical period.
+    // Retain only evidence from an unresolved period, or from a URL sent by then.
     const retained =
       matched.length === 0 &&
       held !== undefined &&
-      keys.unknown.get(held)?.some((period) => containsInstant(period, c.occurredAt)) === true;
+      (keys.unknown.get(held)?.some((period) => containsInstant(period, c.occurredAt)) === true ||
+        (key !== null &&
+          // As in keysHeldBy, a visitor may carry UTMs from before a later edit.
+          keys.legacyTuples
+            .get(key)
+            ?.some((period) => period.id === held && period.from <= c.occurredAt) === true));
     const links = retained ? [held] : matched;
     if (key === null) settle(c, step('utm_link', 'no_key', 'The source reported no UTMs.'));
     else if (links.length === 0)
@@ -508,8 +528,8 @@ async function resolve(
   for (const { c, linkId, retained } of utmMatches) {
     const clickId = upgrades.get(c.id) ?? null;
     const reason = retained
-      ? 'The stored UTM attribution names this link, whose historical UTMs could not be reconstructed.'
-      : 'The reported UTMs are exactly this link’s.';
+      ? 'The stored UTM attribution names this link for a historical URL that may differ from the current one.'
+      : 'The reported UTMs match this link.';
     settle(
       c,
       step(

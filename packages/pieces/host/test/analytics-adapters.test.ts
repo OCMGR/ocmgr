@@ -42,6 +42,13 @@ const success = (id: string, body: unknown): unknown =>
   id === 'mixpanel'
     ? { code: 200, num_records_imported: (body as unknown[]).length, status: 'OK' }
     : {};
+/** What each vendor answers to its read-only verification request. */
+const probe = (id: string): unknown =>
+  id === 'segment'
+    ? { data: { regulations: [{ id: 'private' }], pagination: { current: 'private' } } }
+    : id === 'mixpanel'
+      ? { status: 'ok', results: { status: 'NOT_FOUND', requesting_user: 'private' } }
+      : { next: null, previous: null, results: [{ email: 'private' }] };
 function capture(id: string) {
   return vi
     .fn<typeof fetch>()
@@ -656,7 +663,9 @@ describe('analytics deletion and read-only verification', () => {
   ])(
     'verifies Segment with writeKey="$writeKey" and publicApiToken="$publicApiToken"',
     async ({ writeKey, publicApiToken, status, requests }) => {
-      const fetch = capture('segment');
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockImplementation(async () => Response.json(probe('segment')));
       const result = await analyticsAdapter('segment').verify({
         ...context(fetch),
         config: { region: 'us' },
@@ -985,9 +994,7 @@ describe('analytics deletion and read-only verification', () => {
   it.each(['segment', 'mixpanel', 'posthog'])(
     '%s verification only GETs and never exposes response data',
     async (id) => {
-      const fetch = vi
-        .fn<typeof globalThis.fetch>()
-        .mockResolvedValue(Response.json({ results: [{ email: 'private' }] }));
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(probe(id)));
       const result = await analyticsAdapter(id).verify(context(fetch));
       expect(result).toEqual({ status: 'ok', response: {} });
       expect(fetch.mock.calls[0]?.[1]?.method).toBe('GET');
@@ -1007,6 +1014,42 @@ describe('analytics deletion and read-only verification', () => {
       });
     },
   );
+  it.each(['segment', 'mixpanel', 'posthog'])(
+    '%s verification refuses a 200 that is not its own response',
+    async (id) => {
+      const page = () =>
+        new Response('<!doctype html><title>private sign-in</title>', {
+          headers: { 'Content-Type': 'text/html' },
+        });
+      const others = ['segment', 'mixpanel', 'posthog'].filter((other) => other !== id);
+      for (const response of [
+        page(),
+        new Response(''),
+        Response.json({}),
+        Response.json([]),
+        Response.json({ status: 'ok' }),
+        Response.json({ data: {}, results: {} }),
+        ...others.map((other) => Response.json(probe(other))),
+      ]) {
+        const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response);
+        const result = await analyticsAdapter(id).verify(
+          context(
+            fetch,
+            id === 'posthog' ? { region: 'custom', host: 'https://posthog.example.com' } : {},
+          ),
+        );
+        expect(result).toMatchObject({ status: 'skipped', code: 200 });
+        expect(JSON.stringify(result)).not.toContain('private');
+      }
+    },
+  );
+  it('accepts an empty PostHog project and an empty Segment regulation list', async () => {
+    const empty = { segment: { data: { regulations: [] } }, posthog: { results: [] } };
+    for (const [id, body] of Object.entries(empty)) {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(body));
+      expect(await analyticsAdapter(id).verify(context(fetch))).toMatchObject({ status: 'ok' });
+    }
+  });
   it('accepts the missing-task response returned by the Mixpanel EU GDPR API', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()

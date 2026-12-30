@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { expectedFields } from './expected.js';
 import { TrustedIssuerGrant } from './trusted-issuer.js';
 
 export const EnterpriseClientAuthMethod = z.enum([
@@ -33,18 +34,25 @@ export const AddEnterpriseClientInput = z
     path: ['jwksUri'],
     message: 'Only private_key_jwt uses a JWKS URL. Leave it out for a client secret.',
   });
-export const UpdateEnterpriseClientInput = z
-  .strictObject({
-    name: fields.name.optional(),
-    allowedGrants: fields.allowedGrants.optional(),
-    enabled: fields.enabled.optional(),
-    jwksUri: jwksUri.optional(),
-  })
-  .refine(
-    ({ name, allowedGrants, enabled, jwksUri }) =>
-      [name, allowedGrants, enabled, jwksUri].some((v) => v !== undefined),
-    'Supply a client setting.',
-  );
+const UpdateEnterpriseClientInputFields = z.strictObject({
+  name: fields.name.optional(),
+  allowedGrants: fields.allowedGrants.optional(),
+  enabled: fields.enabled.optional(),
+  jwksUri: jwksUri.optional(),
+});
+export const UpdateEnterpriseClientInput = UpdateEnterpriseClientInputFields.extend({
+  expected: expectedFields(
+    UpdateEnterpriseClientInputFields.shape,
+    'name',
+    'allowedGrants',
+    'enabled',
+    'jwksUri',
+  ),
+}).refine(
+  ({ name, allowedGrants, enabled, jwksUri }) =>
+    [name, allowedGrants, enabled, jwksUri].some((v) => v !== undefined),
+  'Supply a client setting.',
+);
 export const EnterpriseClientView = z.strictObject({
   id: z.string(),
   workspaceId: z.uuid(),

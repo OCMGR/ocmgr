@@ -8,6 +8,7 @@ import {
   JourneyDefinition,
   JourneyProgress,
   ProviderOutcome,
+  textPrefix,
 } from '@ocmgr/core';
 import { fetchForKind, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
 import { z } from 'zod';
@@ -161,7 +162,7 @@ function profileFragments(ctx: ConnectorContext<TK>, member: Record<string, unkn
         ? ctx.config.matchEmail
           ? member.email
           : null
-        : member.display_name || member.name;
+        : (typeof member.display_name === 'string' && member.display_name.trim()) || member.name;
     if (typeof value !== 'string' || !value.trim() || value.length > 320) continue;
     fields.push({
       source: 'generic',
@@ -213,7 +214,7 @@ async function readJourneys(ctx: ConnectorContext<TK>, probe = false) {
   return { journeys, requests };
 }
 const label = (value: unknown, fallback: string) =>
-  (typeof value === 'string' && value.trim().slice(0, 256).trim()) || fallback;
+  (typeof value === 'string' && textPrefix(value.trim(), 256).trimEnd()) || fallback;
 
 /**
  * Who finished which milestone or journey. The activity log says that somebody
@@ -534,12 +535,16 @@ async function slackPage(ctx: ConnectorContext<Slack>, c: Cursor | null, probe =
             : null;
     if (!state) continue;
     if (step && typeof payload.data.function_execution_id !== 'string') continue;
+    // Slack supplies integer microseconds. Keep the remainder beyond Date's
+    // millisecond clock so action lists and their time filters agree.
+    const millis = new Date(Math.floor(t / 1000)).toISOString();
+    const micros = t % 1000;
     const parsed = ProviderOutcome.safeParse({
       provider: 'slack-workflows',
       key: row.trace_id,
       kind: row.event_type,
       state,
-      at: new Date(Math.floor(t / 1000)).toISOString(),
+      at: micros ? `${millis.slice(0, -1)}${String(micros).padStart(3, '0')}Z` : millis,
       micros: t,
       ...(step
         ? {

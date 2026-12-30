@@ -322,7 +322,7 @@ export const apiSetup: ConnectorSetup = {
       kind: 'boolean',
       required: false,
       description:
-        'Off by default. On, message metadata and the references a message carries are ingested; the text is not (ADR 0007).',
+        'Off by default. On, Datum imports past messages, and scheduled polls pick up new ones when live events stop. It keeps message metadata and the references a message carries, not the text (ADR 0007). Live events from the selected public channels are ingested whether this is on or off.',
     },
     {
       name: 'channels',

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
+import { checkExpected, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -15,6 +16,7 @@ import {
 } from './automation-providers.js';
 import {
   ROUTINE_TOPICS,
+  ROUTINE_TYPE,
   RoutineConfig,
   RoutineCredentials,
   RoutineSelection,
@@ -357,12 +359,27 @@ export async function createRoutine(
 export async function updateRoutine(
   tx: TenantTx,
   id: string,
-  patch: z.infer<typeof DestinationPatch>,
+  { expected, ...patch }: z.infer<typeof DestinationPatch>,
   actor: Actor,
 ) {
   // Vault fence shared: only excludes erasure and rotation; the row serializes edits (ADR 0053).
   await lockWorkspace(tx, 'shared');
   const row = await routineRow(tx, id, { lockForUpdate: true });
+  if (expected?.config) {
+    const type = isAutomation(row.provider)
+      ? AUTOMATION_TYPES.find((t) => t.type === row.provider)
+      : ROUTINE_TYPE;
+    if (
+      Object.keys(expected.config).some(
+        (key) => !type?.configFields.some((field) => field.key === key && !field.sensitive),
+      )
+    )
+      throw new RequestRefusedError('FORBIDDEN', 'Cannot compare sensitive configuration.');
+  }
+  if (expected)
+    checkExpected(expected, await routineDestination(tx, id), ['topics'], (key, v) =>
+      key === 'topics' && Array.isArray(v) && v.includes('*') ? '*' : v,
+    );
   if (isAutomation(row.provider)) return saveAutomation(tx, row.provider, patch, actor, row);
   const value = settings({
     type: 'claude_routine',

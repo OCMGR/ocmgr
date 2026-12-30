@@ -147,7 +147,9 @@ export function parseGuest(
   // type any address: no identity, name or email exists for it at all.
   if (!g.registered_at && !checkIn && !g.joined_at) return { fragments: [], activities: [] };
   const identity = g.user_id || `guest:${g.id}`;
-  const name = g.user_name || [g.user_first_name, g.user_last_name].filter(Boolean).join(' ');
+  const name =
+    g.user_name?.trim() ||
+    [g.user_first_name?.trim(), g.user_last_name?.trim()].filter(Boolean).join(' ');
   const fragments: IdentityFragment[] = [];
   for (const [field, value] of [
     ['name', name],

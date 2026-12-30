@@ -6,7 +6,7 @@
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayPolicy } from '../src/api/gateways.js';
@@ -174,6 +174,44 @@ describe('gateways', () => {
     expect(screen.getAllByRole('button', { name: /Add gateway/ }).length).toBeGreaterThan(0);
   });
 
+  const contact = [
+    'email',
+    'email_sha256',
+    'email_md5',
+    'phone',
+    'title',
+    'name',
+    'first_name',
+    'last_name',
+    'company',
+  ];
+  it.each([
+    { action: 'allows', initial: [], expected: contact },
+    { action: 'removes', initial: [...contact, 'custom.plan'], expected: ['custom.plan'] },
+  ])('$action the entire contact group in one click', async ({ initial, expected }) => {
+    withPrivacy('pseudonymous');
+    withGateways([gateway({ policy: { ...POLICY, fields: initial } })]);
+    const puts: unknown[] = [];
+    server.use(
+      http.put('/v1/gateway-servers/:id/policy', async ({ request }) => {
+        puts.push(await request.json());
+        return HttpResponse.json(gateway({ policy: { ...POLICY, fields: expected } }));
+      }),
+    );
+    const { user } = mountAt('/settings?section=agents');
+    await user.click(await screen.findByRole('button', { name: 'Open Swag store' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('checkbox', { name: 'All contact' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts).toEqual([
+      {
+        expected: { policy: { ...POLICY, fields: initial } },
+        policy: { ...POLICY, fields: expected },
+      },
+    ]);
+  });
+
   it('saves the data access policy with the fields, tools and limits chosen', async () => {
     withPrivacy('pseudonymous');
     withGateways([gateway()]);
@@ -200,6 +238,7 @@ describe('gateways', () => {
 
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toEqual({
+      expected: { policy: POLICY },
       policy: {
         ...POLICY,
         fields: ['email', 'custom.plan', 'company'],
@@ -295,7 +334,9 @@ describe('gateway sheet tabs', () => {
     await refetch(reduced);
     await user.click(button('Save'));
     await screen.findByText(/^Saved\./);
-    expect(writes).toEqual([{ policy: { ...reduced, max_members_per_call: 20 } }]);
+    expect(writes).toEqual([
+      { expected: { policy: reduced }, policy: { ...reduced, max_members_per_call: 20 } },
+    ]);
     expect(button('Save')).toBeDisabled();
   });
 
@@ -313,7 +354,10 @@ describe('gateway sheet tabs', () => {
     await user.click(button('Save'));
     await screen.findByText(/^Saved\./);
     expect(writes).toEqual([
-      { policy: { ...POLICY, fields: ['title', 'company'], tools: ['ship', 'create_order'] } },
+      {
+        expected: { policy: { ...POLICY, fields: ['name', 'title'], tools: ['refund', 'ship'] } },
+        policy: { ...POLICY, fields: ['title', 'company'], tools: ['ship', 'create_order'] },
+      },
     ]);
     expect(button('Save')).toBeDisabled();
   });
@@ -325,7 +369,7 @@ describe('gateway sheet tabs', () => {
     await refetch();
     await user.click(button('Save'));
     await screen.findByText('Saved.');
-    expect(writes).toEqual([{ slug: 'swag-shop' }]);
+    expect(writes).toEqual([{ slug: 'swag-shop', expected: { slug: 'swag' } }]);
     expect(button('Save')).toBeDisabled();
   });
 
@@ -789,4 +833,14 @@ describe('the field vocabulary', () => {
       previewVerdict({ references: [], would_call: true, distinct_members: 0, reason: null }),
     ).toBe('Would go through. No references to resolve.');
   });
+});
+
+it('ignores Enter during composition in the tool input', async () => {
+  const { user, sheet } = await openGateway();
+  const input = sheet.getByLabelText('Add tool');
+  await user.type(input, 'ship');
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+  expect(input).toHaveValue('ship');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(sheet.getByRole('button', { name: 'Remove ship' })).toBeVisible();
 });

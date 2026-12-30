@@ -25,7 +25,7 @@ classified bots by default; `get_metric team:true` includes staff and bots.
 - **new vs returning** — Active people split by first_seen within the period or before it; joining alone is not activity. SQL: [sql/new-vs-returning.sql](sql/new-vs-returning.sql).
 - **retention cohort** — First-seen UTC month defines the whole cohort; retention is its people active in the selected UTC month, including zero-activity cohorts. SQL: [sql/retention-cohort.sql](sql/retention-cohort.sql).
 - **reactivated** — Active in this period after a whole inactive prior period and at least one contribution before the gap; new arrivals cannot reactivate. SQL: [sql/reactivated.sql](sql/reactivated.sql).
-- **responsiveness** — Median seconds from the first non-team event in each known thread to its first later team reply; only answered threads enter the median, and coverage is reported. SQL: [sql/responsiveness.sql](sql/responsiveness.sql).
+- **responsiveness** — Median seconds from the first non-team post in each known thread to its first later team reply. Only answered threads enter the median. Coverage excludes reactions, registrations and attendance. SQL: [sql/responsiveness.sql](sql/responsiveness.sql).
 - **contributor funnel** — At least one event, at least two events, and activity in at least three distinct UTC weeks in the period; sustained is a documented threshold. SQL: [sql/contributor-funnel.sql](sql/contributor-funnel.sql).
 - **segment movement** — Distinct non-team people entering or leaving each segment in a UTC week; repeated transitions of the same kind that week count once. SQL: [sql/segment-movement.sql](sql/segment-movement.sql).
 - **organisation coverage** — All non-team people grouped by derived organisation, including an unknown bucket; active counts rank organisations and coverage is the sum outside unknown divided by all people. SQL: [sql/organisation-coverage.sql](sql/organisation-coverage.sql).
@@ -145,7 +145,9 @@ start and end. Events group by UTC week of `starts_at` and venue, exclude
 cancelled and future events, and include zero-registration events. Registrations
 and attendees are distinct canonical non-team people **within each week/venue**,
 so somebody attending two events in that group counts once in each people column.
-Attendance rate divides these two people counts; no registrations means null.
+Attendance rate divides these two people counts. No registrations means null.
+Circle attendance counts workflow confirmations linked to the event, even when
+received later. Coverage depends on the configured workflows and may be incomplete.
 A Circle member counts only while `analytics.event_rsvps` says they are registered: their latest observed answer is yes, and a complete read of an upcoming event's roster has not stopped listing them.
 Registrations may predate the week: the event start selects them. These are
 cumulative facts, not a replay of what was known at report time. Venue follows

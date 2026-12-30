@@ -452,6 +452,21 @@ it('pins through PATCH then verifies and requires confirmation before re-pinning
   await waitFor(() => expect(recorded.some((r) => r.method === 'PATCH')).toBe(true));
 });
 
+it('says that live Slack messages still count while channel history is off', async () => {
+  mountAt('/sources/c1');
+  const status = await screen.findByText('Channel joins · history off');
+  keyboardFocus(within(status.closest('li') as HTMLElement).getByText('Activity'));
+  expect(
+    await screen.findByText(
+      /past Slack messages aren't imported\. New messages in the selected public channels still count if Slack sends live events/,
+    ),
+  ).toBeVisible();
+  keyboardFocus(screen.getByText('Contributions, 30 days'));
+  expect(
+    await screen.findByText(/live events and anything already imported still count/),
+  ).toBeVisible();
+});
+
 it('updates the checklist from Verify now, and exposes tooltips through keyboard focus', async () => {
   const { user, queryClient } = mountAt('/sources/c1');
   const grant = await screen.findByRole('button', { name: 'Grant email scope' });
@@ -636,7 +651,10 @@ it('imports a newer file by saving its path then resetting the backfill cursor',
   await user.click(screen.getByRole('button', { name: 'Import newer export' }));
   expect(await screen.findByText('Run queued.')).toBeVisible();
   expect(calls).toEqual([
-    { method: 'PATCH', body: { config: { path: '/imports/new.csv' } } },
+    {
+      method: 'PATCH',
+      body: { config: { path: '/imports/new.csv' }, expected: { config: { path: null } } },
+    },
     { method: 'POST', body: { cursor: null } },
   ]);
 });

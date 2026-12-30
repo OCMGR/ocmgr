@@ -35,6 +35,7 @@ import {
   asciiDnsSeparators,
   companyDomainFromEmail,
   emailDomain,
+  samePageKey,
   type WhyRecord,
 } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
@@ -109,8 +110,11 @@ function head(ref: string, field: string): string {
   return noun === undefined ? name : `${name} ${noun}`;
 }
 
-function sameValue(a: string, b: string): boolean {
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+function comparisonKey(field: string, value: string): string {
+  // The links row combines url and profile_url, both normalized as URLs.
+  if (field === 'links' || field === 'url' || field === 'profile_url')
+    return samePageKey(valueNorm('url', value));
+  return value.trim().toLowerCase();
 }
 
 export interface ProvenanceContext {
@@ -180,16 +184,18 @@ function rendered(
   const verified = context.verifiedObs?.has(winner.obs) === true;
   if (verified) return `${subject}, verified`;
 
-  const winnerValue = winner.value;
+  const winnerValue = comparisonKey(field, winner.value);
   const agreeing = others.find(
-    (o) => sameValue(o.value, winnerValue) && named(o.source) !== named(winner.source),
+    (o) =>
+      comparisonKey(field, o.value) === winnerValue && named(o.source) !== named(winner.source),
   );
   if (agreeing !== undefined) return `${subject}, agrees with ${named(agreeing.source)}`;
 
-  const conflicting = others.find((o) => !sameValue(o.value, winnerValue));
+  const conflicting = others.find((o) => comparisonKey(field, o.value) !== winnerValue);
   if (conflicting !== undefined) {
     const other = named(conflicting.source);
-    if (why.rule === 'observed_at') return `${subject}, newer than ${other}`;
+    // The overall rule compares the runner-up, who may agree with the winner.
+    if (conflicting.lost_on === 'observed_at') return `${subject}, newer than ${other}`;
     return `${subject} · ${other} says “${conflicting.value}”`;
   }
 

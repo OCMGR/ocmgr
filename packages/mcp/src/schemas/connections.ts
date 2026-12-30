@@ -1,10 +1,10 @@
-import { ConnectionAuthScopes, ConnectionHealth } from '@ocmgr/core';
+import { ConnectionAuthScopes, ConnectionHealth, expectedFields } from '@ocmgr/core';
 
 import { CredentialPatch, ProviderId } from '@ocmgr/engine';
 
 import { z } from 'zod';
 
-export const UpdateConnectionInput = z.strictObject({
+const UpdateConnectionInputFields = z.strictObject({
   status: z
     .enum(['active', 'paused'])
     .optional()
@@ -33,6 +33,18 @@ export const UpdateConnectionInput = z.strictObject({
     .describe(
       'Apply the update only if the stored config still equals this complete config from get_connection. On conflict, read it again before retrying.',
     ),
+});
+export const UpdateConnectionInput = UpdateConnectionInputFields.extend({
+  expected: expectedFields(
+    {
+      status: z.string(),
+      config: UpdateConnectionInputFields.shape.config
+        .removeDefault()
+        .refine((v) => Object.keys(v).length > 0),
+    },
+    'status',
+    'config',
+  ),
 });
 
 export const UpdateConnectionOutput = z.object({

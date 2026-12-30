@@ -1,5 +1,5 @@
 {
-  "version": 19,
+  "version": 20,
   "forms": [
     "handle \"jsmith\" -> handle_stem:jsmith",
     "handle \"@Jane_Doe-dev99\" -> handle_stem:janedoe",
@@ -15,6 +15,10 @@
     "name \"John Smith\" -> name_key:john smith | name_phon:SM0j",
     "name \"José García\" -> name_key:garcia jose | name_phon:KRXj",
     "name \"Dr. John Smith Jr.\" -> name_key:john smith | name_phon:SM0j",
+    "name \"Prof. Dr. Ada Lovelace, M.D., Ph.D.\" -> name_key:ada lovelace | name_phon:LFLSa",
+    "name \"Ada Lovelace ❤️\" -> name_key:ada lovelace | name_phon:LFLSa",
+    "name \"❤️ 🛠️\" -> ",
+    "handle \"pilot🛠️\" -> handle_stem:pilot",
     "name \"अमित शर्मा\" -> name_key:अमित शर्मा",
     "name \"ปิติ สุข\" -> name_key:ปิติ สุข",
     "name \"குமார் ராஜ்\" -> name_key:குமார் ராஜ்",

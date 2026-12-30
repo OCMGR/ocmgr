@@ -8,7 +8,9 @@ import {
   type SinkVerification,
   unwrap,
 } from '../client.js';
+import { expectedFor, unwrapEdit } from '../edit.js';
 import type { operations } from '../schema.js';
+import { useSessionScope } from '../screen-request.js';
 import { SINKS_KEY } from './keys.js';
 
 export type CreateSinkBody =
@@ -232,15 +234,36 @@ export function useCreateSink() {
 }
 
 export function useUpdateSink() {
+  const current = useSessionScope();
   const client = useQueryClient();
-  return useMutation<CreatedSink, Error, { id: string } & Partial<SinkDraft>>({
-    mutationFn: async ({ id, ...rest }) =>
-      unwrap(
+  return useMutation<
+    CreatedSink,
+    Error,
+    { id: string; saved?: SinkList['sinks'][number] } & Partial<SinkDraft>
+  >({
+    mutationFn: async ({ id, saved, ...rest }) => {
+      const patch = sinkBody(rest);
+      const expected = saved && (expectedFor(patch, saved).expected as UpdateSinkBody['expected']);
+      return unwrapEdit(
+        client,
+        SINKS_KEY,
         await api.PATCH('/v1/sinks/{id}', {
           params: { path: { id } },
-          body: sinkBody(rest),
+          body: { ...patch, ...(expected ? { expected } : {}) },
         }),
-      ),
+      );
+    },
+    onSuccess: (updated, { id }) => {
+      if (!current()) return;
+      client.setQueriesData<SinkList>(
+        { queryKey: SINKS_KEY },
+        (data) =>
+          data && {
+            ...data,
+            sinks: data.sinks.map((item) => (item.id === id ? { ...item, ...updated } : item)),
+          },
+      );
+    },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: SINKS_KEY });
     },

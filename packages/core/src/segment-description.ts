@@ -1,6 +1,6 @@
 /** Shared, browser-safe words for saved filters. No I/O or runtime schema imports. */
 
-import { filterInstant } from './filter-instant.js';
+import { filterInstant, microsecondBound } from './filter-instant.js';
 import type { SegmentDefinition as StoredSegmentDefinition } from './segment-definition.js';
 import type {
   ActivityWhere,
@@ -166,6 +166,20 @@ export function shortDate(value: string): string {
   return `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
+/** Match the inclusive lower and exclusive upper cutoffs on the database clock. */
+function describeCutoff(value: string): string {
+  const instant = filterInstant(value);
+  if (!instant) return value;
+  const bound = microsecondBound(instant.text, 'ceil');
+  const day = shortDate(bound);
+  const time = bound
+    .slice(bound.indexOf('T') + 1, -1)
+    .replace(/0+$/, '')
+    .replace(/\.$/, '')
+    .replace(/:00$/, '');
+  return time === '00:00' ? day : `${day} at ${time} UTC`;
+}
+
 function valueText(
   value: SegmentConditionValue | undefined,
   labels?: Readonly<Record<string, string>>,
@@ -187,15 +201,12 @@ export function describeWhere(where: ActivityWhere | undefined): string {
   if (where.within_last_days !== undefined) {
     parts.push(`in the last ${where.within_last_days} days`);
   }
-  if (where.needs_reply === true) parts.push('needing a reply');
+  if (where.needs_reply !== undefined)
+    parts.push(where.needs_reply ? 'needing a reply' : 'not needing a reply');
   if (where.is_contribution !== undefined)
-    parts.push(where.is_contribution ? 'contributions only' : 'membership and account events only');
+    parts.push(where.is_contribution ? 'contributions only' : 'non-contributions only');
   if (where.initiated_by_member !== undefined)
-    parts.push(
-      where.initiated_by_member
-        ? 'started by the member'
-        : 'reactions, votes and account events only',
-    );
+    parts.push(where.initiated_by_member ? 'started by the member' : 'not started by the member');
   return parts.length === 0 ? '' : ` (${parts.join(', ')})`;
 }
 
@@ -247,9 +258,9 @@ export function describeCondition(
         return `${label} is between ${String(pair[0] ?? '')} and ${String(pair[1] ?? '')}`;
       }
       case 'before':
-        return `${label} is before ${shortDate(String(condition.value ?? ''))}`;
+        return `${label} is before ${describeCutoff(String(condition.value ?? ''))}`;
       case 'after':
-        return `${label} is after ${shortDate(String(condition.value ?? ''))}`;
+        return `${label} is on or after ${describeCutoff(String(condition.value ?? ''))}`;
       case 'within_next':
         return `${label} in the next ${value}`;
       case 'within_last':

@@ -216,6 +216,7 @@ function registerTags(program: Command): void {
 
   tags
     .command('update <tag>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Rename a tag or change its description ("team" cannot be renamed)')
     .option('--name <name>', 'The new name; everybody who carries it keeps it')
     .option('--description <text>', 'What the tag is for')
@@ -229,6 +230,7 @@ function registerTags(program: Command): void {
           out.result(
             await write(ws, opts.dryRun === true, (tx) =>
               updateTag(tx, {
+                expected: opts.expectedFields,
                 tag,
                 ...(opts.name !== undefined ? { name: opts.name } : {}),
                 ...(opts.description !== undefined ? { description: opts.description } : {}),
@@ -564,6 +566,7 @@ function registerSegments(program: Command): void {
 
   segments
     .command('update <segment>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .option('--pin', 'Pin to Home (at most six segments)')
     .option('--unpin', 'Remove from Home')
     .description('Rename a segment, describe it, or rewrite its saved filter')
@@ -608,6 +611,7 @@ function registerSegments(program: Command): void {
           const statuses = statusesFlag(opts.statuses);
           const saved = await write(ws, opts.dryRun === true, (tx) =>
             updateSegment(tx, {
+              expected: opts.expectedFields,
               ...(opts.unpin ? { pinned: false } : opts.pin ? { pinned: true } : {}),
               segment,
               ...(opts.name !== undefined ? { name: opts.name } : {}),
@@ -804,6 +808,7 @@ function registerCustomFields(program: Command): void {
 
   fields
     .command('update <field>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Rename, describe or change agent visibility of a custom field')
     .option('--agent-visible', 'Allow values in pseudonymous agent outputs')
     .option('--no-agent-visible', 'Withhold values from pseudonymous agent outputs')
@@ -818,6 +823,7 @@ function registerCustomFields(program: Command): void {
           field: string,
         ) => {
           const input = UpdateCustomFieldInput.parse({
+            expected: opts.expectedFields,
             field,
             ...(opts.agentVisible === undefined ? {} : { agent_visible: opts.agentVisible }),
             ...(opts.name === undefined ? {} : { name: opts.name }),
@@ -849,6 +855,7 @@ function registerCustomFields(program: Command): void {
 
   fields
     .command('set-organisation <organisation> <field> [value]')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Set an organisation custom value; omit the value to clear it')
     .option('--name <name>', 'Display name for a new field')
     .option('--type <type>', 'Value type for a new field')
@@ -868,6 +875,7 @@ function registerCustomFields(program: Command): void {
           out.result(
             await write(requireWorkspace(opts.workspace), opts.dryRun === true, (tx) =>
               setOrganisationCustomField(tx, {
+                expected: opts.expectedFields,
                 organisation,
                 field,
                 value: value ?? null,
@@ -884,6 +892,7 @@ function registerCustomFields(program: Command): void {
 
   fields
     .command('set <memberId> <field> [value]')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .option('--subject <subject>', 'member or both; both shares the definition')
     .description('Set one custom-field value on a member; omit the value to clear it')
     .option('--name <name>', 'Display name, used only when this call defines the field')
@@ -903,6 +912,7 @@ function registerCustomFields(program: Command): void {
           out.result(
             await write(ws, opts.dryRun === true, (tx) =>
               setCustomField(tx, {
+                expected: opts.expectedFields,
                 actor: terminalActor(),
                 memberId,
                 ...(subject === undefined ? {} : { subject }),

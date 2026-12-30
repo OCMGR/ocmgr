@@ -1,7 +1,15 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
-import { api, type TagPage, unwrap } from '../client.js';
+import {
+  type QueryClient,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { api, type Member, type TagPage, unwrap } from '../client.js';
+import { unwrapEdit } from '../edit.js';
 import { useCanTag } from '../permissions.js';
+import { useSessionScope } from '../screen-request.js';
 import { SEGMENT_DERIVED_TOUCHES, TAG_TOUCHES } from './keys.js';
 import { invalidate } from './shared.js';
 
@@ -30,18 +38,26 @@ export function useTags(query = '', includeArchived = false) {
 
 /**
  * The tags a bulk Tag menu offers this person, and what the name typed in it
- * means for the people ticked.
+ * means for the people ticked. `choice` changes when the person ticks somebody
+ * else, but not when a reload drops somebody.
  */
-export function useTagChoices(
-  draft: string,
-  remove: boolean,
-  people: ReadonlySet<string>,
-  preview = false,
-) {
+export function useTagChoices(people: ReadonlySet<string>, choice: object, preview = false) {
+  const [draft, setDraft] = useState('');
+  const [remove, setRemove] = useState(false);
+  const [missing, setMissing] = useState<string>();
+  // Keep a draft when reopening for the same recipients. A selection the person
+  // changes starts a new operation in both the Members and segment menus. When
+  // a reload drops somebody, the draft stays: clearing it would turn a removal
+  // being typed back into an addition.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the person's choice is the reset boundary.
+  useLayoutEffect(() => {
+    setDraft('');
+    setRemove(false);
+    setMissing(undefined);
+  }, [choice]);
   const all = useTags();
   const matching = useTags(draft.trim());
   const canTag = useCanTag();
-  const [missing, setMissing] = useState<string>();
   const name = draft.trim().toLowerCase();
   // What Enter asks for: this name, on or off, for these people, for real or not.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a change of any of them is a new question.
@@ -56,6 +72,10 @@ export function useTagChoices(
   const ownersOnly = name === 'team' && !canTag(name);
   const absent = missing === name || (matching.isSuccess && options.length === 0);
   return {
+    draft,
+    setDraft,
+    remove,
+    setRemove,
     matching,
     options,
     canTag,
@@ -164,47 +184,105 @@ export function useCustomFields(enabled = true) {
 }
 
 /** One custom-field value, written inline from the Profile card (ADR 0036, decision 10). */
-export function useSetCustomField() {
+export function useSetCustomField(privateClient?: QueryClient) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: { memberId: string; field: string; value: string | null }) =>
-      unwrap(
-        await api.POST('/v1/members/{id}/custom-fields', {
-          params: { path: { id: input.memberId } },
-          body: { field: input.field, value: input.value },
-        }),
-      ),
-    onSettled: () => {
-      // A custom field is a segment condition too (`contact.custom.*`), and
-      // setting one re-evaluates this person's segments as it is written.
-      for (const key of [
-        ...SEGMENT_DERIVED_TOUCHES,
-        ['custom-fields'],
-        ['segment-fields'],
-        ['segments'],
-        ['segment'],
-        ['segment-history'],
-      ]) {
-        void client.invalidateQueries({ queryKey: key });
-      }
+  const current = useSessionScope();
+  return useMutation(
+    {
+      mutationFn: async (input: {
+        memberId: string;
+        // After a merge the profile URL can still use the old member ID.
+        readId?: string;
+        field: string;
+        value: string | null;
+        expected?: { value: string | null };
+        revealed?: boolean;
+      }) =>
+        unwrapEdit(
+          input.revealed && privateClient ? privateClient : client,
+          input.revealed
+            ? ['revealed-member', input.memberId]
+            : ['member', input.readId ?? input.memberId],
+          await api.POST('/v1/members/{id}/custom-fields', {
+            params: { path: { id: input.memberId } },
+            body: {
+              field: input.field,
+              value: input.value,
+              ...(input.expected ? { expected: input.expected } : {}),
+            },
+          }),
+        ),
+      onSuccess: (result, input) => {
+        if (!current()) return;
+        const value = result.value === undefined ? input.value : result.value;
+        const update = (member: Member | undefined) =>
+          member?.customFields
+            ? {
+                ...member,
+                customFields: member.customFields.map((field) =>
+                  field.key === input.field ? { ...field, value } : field,
+                ),
+              }
+            : member;
+        privateClient?.setQueriesData<Member>(
+          { queryKey: ['revealed-member', input.memberId] },
+          update,
+        );
+        // A write can echo an unmasked address. Only the masked read may publish it.
+        if (!value?.includes('@')) {
+          client.setQueriesData<Member>({ queryKey: ['member', input.memberId] }, update);
+          if (input.readId && input.readId !== input.memberId)
+            client.setQueriesData<Member>({ queryKey: ['member', input.readId] }, update);
+        }
+      },
+      onSettled: () => {
+        // A custom field is a segment condition too (`contact.custom.*`), and
+        // setting one re-evaluates this person's segments as it is written.
+        for (const key of [
+          ...SEGMENT_DERIVED_TOUCHES,
+          ['custom-fields'],
+          ['segment-fields'],
+          ['segments'],
+          ['segment'],
+          ['segment-history'],
+        ]) {
+          void client.invalidateQueries({ queryKey: key });
+        }
+      },
     },
-  });
+    privateClient,
+  );
 }
 
 /** Rename a tag or change its description — `update_tag`. */
 export function useUpdateTag() {
   const client = useQueryClient();
+  const current = useSessionScope();
   return useMutation({
-    mutationFn: async (input: { tag: string; name?: string; description?: string }) =>
-      unwrap(
+    mutationFn: async (input: {
+      tag: string;
+      name?: string;
+      description?: string;
+      expected?: { name?: string | null; description?: string | null } | undefined;
+    }) =>
+      await unwrapEdit(
+        client,
+        ['tags', 'every'],
         await api.PATCH('/v1/tags/{id}', {
           params: { path: { id: input.tag } },
           body: {
+            ...(input.expected ? { expected: input.expected } : {}),
             ...(input.name !== undefined ? { name: input.name } : {}),
             ...(input.description !== undefined ? { description: input.description } : {}),
           },
         }),
       ),
+    onSuccess: (updated, { tag }) => {
+      if (!current()) return;
+      client.setQueriesData<TagPage['tags']>({ queryKey: ['tags', 'every'] }, (rows) =>
+        rows?.map((row) => (row.id === tag ? { ...row, ...updated } : row)),
+      );
+    },
     onSettled: () => {
       invalidate(client, TAG_TOUCHES);
     },

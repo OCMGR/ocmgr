@@ -346,6 +346,63 @@ describe('the list', () => {
     expect(screen.queryByTestId('links-empty')).toBeNull();
   });
 
+  it('keeps editing a link that stops matching the search during a conflict', async () => {
+    linksOn();
+    linkRoutes();
+    let campaign = 'October';
+    const sent: unknown[] = [];
+    server.use(
+      http.get('/v1/tracked-links', ({ request }) => {
+        const query = new URL(request.url).searchParams.get('query') ?? '';
+        return HttpResponse.json({
+          links: campaign.includes(query) ? [{ ...LINK, campaign }] : [],
+        });
+      }),
+      http.get('/v1/tracked-links/:id', () => HttpResponse.json({ ...LINK, campaign })),
+      http.patch('/v1/tracked-links/:id', async ({ request }) => {
+        sent.push(await request.json());
+        if (sent.length === 1) {
+          campaign = 'November';
+          return HttpResponse.json(
+            { error: { code: 'CONFLICT', message: 'Review campaign' } },
+            { status: 409 },
+          );
+        }
+        campaign = 'December';
+        return HttpResponse.json({ ...LINK, campaign });
+      }),
+    );
+    const { user, queryClient } = mountAt('/links');
+    await screen.findByTestId('link-card');
+    await user.type(screen.getByRole('searchbox', { name: 'Search links' }), 'October');
+    await waitFor(() =>
+      expect(queryClient.getQueryData(['tracked-links', 'October', false])).toBeDefined(),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Actions for goto.community/october-issue' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit link' }));
+    const field = dialog.getByLabelText('Campaign');
+    const save = dialog.getByRole('button', { name: 'Save' });
+    fireEvent.change(field, { target: { value: 'December' } });
+    await user.click(save);
+    const reset = await dialog.findByRole('button', { name: /Reset conflicting edits/ });
+    expect(field).toHaveValue('December');
+    await user.click(reset);
+    expect(field).toHaveValue('November');
+    fireEvent.change(field, { target: { value: 'December' } });
+    await user.click(save);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit link' })).toBeNull());
+    expect(sent).toEqual(
+      ['October', 'November'].map((base) => ({
+        id: LINK.id,
+        campaign: 'December',
+        expected: { campaign: base },
+      })),
+    );
+  });
+
   it('keeps paging available when an empty links page has a continuation', async () => {
     linksOn();
     server.use(
@@ -707,7 +764,9 @@ describe('tracked link edits during a refresh', () => {
     await user.type(dialog.getByLabelText('Campaign'), 'Spring');
     await refresh();
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(writes).toEqual([{ id: LINK.id, campaign: 'Spring' }]));
+    await waitFor(() =>
+      expect(writes).toEqual([{ id: LINK.id, campaign: 'Spring', expected: { campaign: null } }]),
+    );
   });
   it('warns about a concurrent change to the same field and keeps the local edit', async () => {
     const { user, refresh } = open();
@@ -727,7 +786,11 @@ describe('tracked link edits during a refresh', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Edit link' }));
     await user.selectOptions(dialog.getByLabelText('Channel'), 'docs');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(writes).toEqual([{ id: LINK.id, channel: 'docs' }]));
+    await waitFor(() =>
+      expect(writes).toEqual([
+        { id: LINK.id, channel: 'docs', expected: { channel: 'newsletter' } },
+      ]),
+    );
   });
   it('keeps an inline note draft through a refresh and cancels to the latest note', async () => {
     const { user, refresh } = open();

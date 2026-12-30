@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { type Report, ReportTagLimitError, useSaveReport } from '../api/reports.js';
+import { isEnter } from '../lib/enter.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { SearchInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -171,6 +173,10 @@ function tagLimitMessage(report: Report, selection: TagSelection) {
     : `${name} would exceed 20 tags. Choose fewer tags and try again.`;
 }
 
+function hasTag(tags: string[], name: string) {
+  return tags.some((t) => t.toLowerCase() === name.toLowerCase());
+}
+
 export function ReportTagEditor({
   selection,
   reports,
@@ -185,19 +191,40 @@ export function ReportTagEditor({
   reports: Report[];
   onCancel: () => void;
   clearError: () => void;
-  onSave: (tags: string[]) => void;
+  onSave: (add: string[], remove: string[]) => void;
   pending: boolean;
   error: Error | null;
   untagged: boolean;
 }) {
-  const single = selection.kind === 'edit' ? selection.report : undefined;
+  const single =
+    selection.kind === 'edit'
+      ? (reports.find((r) => r.id === selection.report.id) ?? selection.report)
+      : undefined;
   const count = selection.kind === 'bulk' ? selection.ids.length : 1;
-  const [chosen, setChosen] = useState<string[]>(single?.tags ?? []);
+  const [added, setAdded] = useState<string[]>([]);
+  const form = useEditForm(
+    single?.id ?? '',
+    { tags: single?.tags ?? [] },
+    {
+      pending,
+      equal: { tags: (a, b) => a.length === b.length && a.every((t) => hasTag(b, t)) },
+      merge: {
+        tags: (latest, base, draft) => ({
+          value: [
+            ...latest.filter((t) => !hasTag(base, t) || hasTag(draft, t)),
+            ...draft.filter((t) => !hasTag(base, t) && !hasTag(latest, t)),
+          ],
+        }),
+      },
+    },
+  );
+  const chosen = single ? form.values.tags : added;
+  const setChosen = single ? form.field('tags').setValue : setAdded;
   const [search, setSearch] = useState('');
   const input = search.trim();
   const options = reportTags(reports);
   const key = input.toLowerCase();
-  const selected = (name: string) => chosen.some((t) => t.toLowerCase() === name.toLowerCase());
+  const selected = (name: string) => hasTag(chosen, name);
   const toggle = (name: string) => {
     if (error instanceof ReportTagLimitError) clearError();
     setChosen(
@@ -255,14 +282,7 @@ export function ReportTagEditor({
           maxLength={60}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
-            if (
-              e.key === 'Enter' &&
-              input &&
-              !selected(input) &&
-              !limit &&
-              !e.nativeEvent.isComposing
-            )
-              toggle(exact?.name ?? input);
+            if (isEnter(e) && input && !selected(input) && !limit) toggle(exact?.name ?? input);
           }}
         />
         {canCreate && (
@@ -326,7 +346,13 @@ export function ReportTagEditor({
         <Control
           variant="accent"
           disabled={pending || !!overflow || !count || (!single && !chosen.length) || canCreate}
-          onClick={() => onSave(chosen)}
+          onClick={() => {
+            const current = single?.tags ?? [];
+            onSave(
+              chosen.filter((t) => !hasTag(current, t)),
+              current.filter((t) => !hasTag(chosen, t)),
+            );
+          }}
         >
           {pending
             ? 'Saving…'

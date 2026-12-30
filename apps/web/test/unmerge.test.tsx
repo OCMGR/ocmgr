@@ -12,7 +12,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { bodyOf, recorded, reset, server, setAuth } from './server.js';
 
 const removals = () => recorded.filter((r) => r.method === 'DELETE');
@@ -166,6 +166,50 @@ describe('the member page', () => {
 });
 
 describe('recent auto-merges', () => {
+  it('undoes the merges it counted when the period changes while counting', async () => {
+    type Request = { dry_run?: boolean; filter: { until: string }; reason: string };
+    const sent: Request[] = [];
+    const held = deferredResponse();
+    server.use(
+      http.post('/v1/merges\\:bulk-undo', async ({ request }) => {
+        const body = (await request.clone().json()) as Request;
+        sent.push(body);
+        if (body.dry_run) await held.promise;
+        return HttpResponse.json({
+          dryRun: body.dry_run === true,
+          selected: 4,
+          pinned: 0,
+          erased: 0,
+          removed: 4,
+          separated: 4,
+          members: [],
+          preview: [],
+        });
+      }),
+    );
+    const { user } = mountAt('/merges');
+    await screen.findByText('github:priyar');
+    const before = Date.now();
+    await user.click(screen.getByRole('button', { name: 'Undo all of these' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const until = Date.parse(sent[0]?.filter.until ?? '');
+    expect(until).toBeGreaterThanOrEqual(before);
+    expect(until).toBeLessThanOrEqual(Date.now());
+    await user.click(screen.getByText('All time'));
+    await user.click(screen.getByText('Any confidence'));
+    held.resolve();
+    const dialog = await screen.findByRole('dialog', { name: 'Undo 4 merges?' });
+    expect(dialog).toHaveTextContent('the last 30 days');
+    await user.click(within(dialog).getByRole('button', { name: 'Undo 4 merges' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ filter: sent[0]?.filter, reason: sent[0]?.reason });
+    expect(sent[0]).toMatchObject({
+      dry_run: true,
+      filter: { since: expect.any(String), until: expect.any(String), max_confidence: 0.95 },
+      reason: expect.stringContaining('last 30 days'),
+    });
+  });
+
   it('subtracts erased and pinned skips from the bulk confirmation', async () => {
     const { server, http, HttpResponse } = await import('./failing.js');
     server.use(
@@ -344,4 +388,44 @@ describe('a refused undo', () => {
     await user.click(screen.getByRole('button', { name: 'Undo all of these' }));
     expect(await screen.findByText('Could not count what would be undone.')).toBeVisible();
   });
+});
+
+it('keeps a submitted bulk undo busy and reports its outcome after the dialog closes', async () => {
+  const held = deferredResponse();
+  const requests: boolean[] = [];
+  server.use(
+    http.post('/v1/merges\\:bulk-undo', async ({ request }) => {
+      const { dry_run } = (await request.json()) as { dry_run?: boolean };
+      requests.push(!!dry_run);
+      if (!dry_run) await held.promise;
+      return HttpResponse.json({
+        dryRun: !!dry_run,
+        selected: 4,
+        pinned: 0,
+        erased: 0,
+        removed: 4,
+        separated: 4,
+        members: [],
+        preview: [],
+      });
+    }),
+  );
+  const { user } = mountAt('/merges');
+  await screen.findByText('github:priyar');
+  await user.click(screen.getByRole('button', { name: 'Undo all of these' }));
+  try {
+    await user.click(await screen.findByRole('button', { name: 'Undo 4 merges' }));
+    await waitFor(() => expect(requests).toEqual([true, false]));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const button = screen.getByRole('button', { name: /Counting…|Undo all of these/ });
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(requests).toEqual([true, false]);
+  } finally {
+    held.resolve();
+  }
+  expect(await screen.findByText('4 merges undone.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Undo all of these' })).toBeEnabled();
+  expect(requests).toEqual([true, false]);
 });

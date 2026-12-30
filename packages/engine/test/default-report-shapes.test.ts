@@ -5,6 +5,7 @@ import { wrapDescription } from '../src/charts.js';
 import { runDescription } from '../src/default-report-descriptions.js';
 import { DEFAULT_REPORT_SQL } from '../src/default-report-sql.js';
 import {
+  ALL_ACTIVITY_HOME_REPORTS,
   LATERAL_START_HOME_REPORTS,
   LIVE_ACTIVITY_HOME_REPORTS,
   MONTH_START_HOME_REPORTS,
@@ -113,8 +114,8 @@ function expectCompiledDefault(key: keyof typeof HOME_METRICS, sql: string) {
   expect(sql).toBe(metricReportSql(HOME_METRICS[key]));
 }
 function expectBoundedThreadStarts(sql: string) {
-  expect(sql).toContain('where not is_team and first_at >= ');
-  expect(sql).toContain('group by thread_id having min(first_at) < ');
+  expect(sql).toContain('where not is_team and first_post_at >= ');
+  expect(sql).toContain('group by thread_id having min(first_post_at) < ');
   expect(sql).toContain('select distinct p.thread_id from analytics.thread_firsts p');
   expect(sql).toContain('p.thread_id = any(array(select c.thread_id from candidates c))');
   expect(sql).toContain('where e.thread_id is null');
@@ -128,7 +129,7 @@ it('rejects executable predicate and probe mutations without a database', () => 
   expectCompiledDefault('responsiveness', sql);
   expectBoundedThreadStarts(sql);
   for (const mutated of [
-    sql.replace('first_at >= ', 'first_at > '),
+    sql.replace('first_post_at >= ', 'first_at > '),
     sql.replace(/ left join earlier[\s\S]*?where e.thread_id is null/, ''),
   ]) {
     expect(mutated).not.toBe(sql);
@@ -177,6 +178,7 @@ describe('the saved-report cost budget', () => {
       ...Object.entries(LIVE_ACTIVITY_HOME_REPORTS),
       ...Object.entries(UNBOUNDED_START_HOME_REPORTS),
       ...Object.entries(LATERAL_START_HOME_REPORTS),
+      ...Object.entries(ALL_ACTIVITY_HOME_REPORTS),
     ])
       for (const v of versions)
         expect(savedReportCostCeiling(v.sql, key)).toBe(ANALYTICS_COST_CEILING);

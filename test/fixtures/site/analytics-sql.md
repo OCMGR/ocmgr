@@ -12,7 +12,7 @@ All views use the `analytics` schema.
 | `daily_activity` | Person, source kind and UTC day with activity |
 | `member_months` | Person and UTC month with activity |
 | `contribution_days` | Account and UTC day with a contribution |
-| `thread_firsts` | Account and thread, with the time of its first activity in that thread |
+| `thread_firsts` | Account and thread, with times for first activity and first conversation post in that thread |
 | `segments` | Segment |
 | `segment_memberships` | Period of membership in a segment |
 | `tags` | Tag |
@@ -21,6 +21,7 @@ All views use the `analytics` schema.
 | `events` | Community event, such as a meetup or webinar |
 | `presence` | Observation by account, connection, UTC day and evidence type |
 | `threads` | Conversations described by a source or observed in activity |
+| `event_attendance` | Member and Circle event with a live attendance confirmation |
 | `event_rsvps` | Member and Circle event, with the current registration status |
 | `usage_days` | Incoming or outgoing [usage metric](https://ocmgr.com/docs/reports/usage) per UTC day, with separate metrics for backfills |
 

@@ -1,9 +1,23 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import type { JSONRPCMessage, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { CHART_APP_MIME_TYPE } from '../src/chart-app.js';
 import type { ToolContext } from '../src/context.js';
 import { createMcpServer, type McpServerOptions } from '../src/server.js';
+
+// The only allowed change to a compact input is the conditional edit object.
+// Check the wire shape independently of the server's Zod marker.
+export const compactExpected = {
+  type: 'object',
+  description:
+    'Optional. Current values of the fields you are changing; the edit is refused if one has changed.',
+};
+export function compactInputFixture(input: Tool['inputSchema']) {
+  const field = input.properties?.expected;
+  if (!field || typeof field !== 'object' || !('type' in field) || field.type !== 'object')
+    return input;
+  return { ...input, properties: { ...input.properties, expected: compactExpected } };
+}
 
 /** Exercise the SDK serializer without a database; discovery must never query one. */
 export async function toolListFixture(

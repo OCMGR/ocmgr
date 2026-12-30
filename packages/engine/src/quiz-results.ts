@@ -1,10 +1,17 @@
-import { QuizResultSnapshot, type QuizResultsView } from '@ocmgr/core';
+import {
+  compareInstants,
+  microsecondBound,
+  preciseIsoTimestamp,
+  QuizResultSnapshot,
+  type QuizResultsView,
+} from '@ocmgr/core';
 import { requireGraphFence, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
 import { erasedGuard, erasedSourceIdentities } from './erasedGuard.js';
+import { displayInstant } from './instant.js';
 
 /** Current account state only. Neither this writer nor its reader creates identities. */
 export async function recordQuizResults(
@@ -13,11 +20,12 @@ export async function recordQuizResults(
   input: readonly QuizResultSnapshot[],
 ) {
   const records = z.array(QuizResultSnapshot).max(1000).parse(input);
+  const now = new Date().toISOString();
   if (
     records.some(
       (record) =>
-        Date.parse(record.observedAt) > Date.now() ||
-        Date.parse(record.attemptCreatedAt) > Date.parse(record.observedAt),
+        compareInstants(record.observedAt, now) > 0 ||
+        compareInstants(record.attemptCreatedAt, record.observedAt) > 0,
     )
   )
     throw new Error('Quiz-result timestamps must precede their observation and the current time.');
@@ -56,7 +64,7 @@ export async function recordQuizResults(
       connectionId,
       batch.map((record) => record.externalId),
     );
-    const rows = new Map<string, typeof t.$inferInsert>();
+    const rows = new Map<string, QuizResultSnapshot & { identityId: string }>();
     for (const record of batch) {
       const account = known.get(record.externalId);
       if (tombstones.has(record.externalId) || (account && erased.has(account.memberId))) {
@@ -69,37 +77,37 @@ export async function recordQuizResults(
       }
       const key = JSON.stringify([account.id, record.courseId, record.quizId]);
       const prior = rows.get(key);
-      const observedAt = new Date(record.observedAt);
-      const attemptCreatedAt = new Date(record.attemptCreatedAt);
-      if (
-        prior &&
-        prior.attemptId !== record.attemptId &&
-        prior.attemptCreatedAt?.getTime() === attemptCreatedAt.getTime() &&
-        prior.observedAt?.getTime() === observedAt.getTime()
-      )
-        throw new Error('Circle returned conflicting latest quiz attempts for one account.');
-      if (
-        !prior ||
-        (prior.attemptCreatedAt &&
-          prior.attemptCreatedAt <= attemptCreatedAt &&
-          prior.observedAt &&
-          prior.observedAt <= observedAt)
-      )
-        rows.set(key, {
-          connectionId,
-          identityId: account.id,
-          courseId: record.courseId,
-          quizId: record.quizId,
-          attemptId: record.attemptId,
-          attemptCreatedAt,
-          result: record.result,
-          observedAt,
-        });
+      // Compare at the same precision as the stored snapshot. Date would
+      // collapse distinct attempts before PostgreSQL ever saw them.
+      const observedAt = microsecondBound(preciseIsoTimestamp(record.observedAt), 'floor');
+      const attemptCreatedAt = microsecondBound(
+        preciseIsoTimestamp(record.attemptCreatedAt),
+        'floor',
+      );
+      if (prior) {
+        const attempt = compareInstants(attemptCreatedAt, prior.attemptCreatedAt);
+        const observation = compareInstants(observedAt, prior.observedAt);
+        if (attempt === 0 && observation === 0 && prior.attemptId !== record.attemptId)
+          throw new Error('Circle returned conflicting latest quiz attempts for one account.');
+        if (attempt < 0 || observation < 0) continue;
+      }
+      rows.set(key, { ...record, identityId: account.id, attemptCreatedAt, observedAt });
     }
     if (!rows.size) continue;
     const written = await tx
       .insert(t)
-      .values([...rows.values()])
+      .values(
+        [...rows.values()].map((row) => ({
+          connectionId,
+          identityId: row.identityId,
+          courseId: row.courseId,
+          quizId: row.quizId,
+          attemptId: row.attemptId,
+          attemptCreatedAt: sql`${row.attemptCreatedAt}::timestamptz`,
+          result: row.result,
+          observedAt: sql`${row.observedAt}::timestamptz`,
+        })),
+      )
       .onConflictDoUpdate({
         target: [t.workspaceId, t.connectionId, t.identityId, t.courseId, t.quizId],
         set: {
@@ -110,10 +118,12 @@ export async function recordQuizResults(
         },
         // A shifted provider page cannot replace a newer attempt with an older one;
         // the same attempt may legitimately have a different current result.
-        setWhere: sql`${t.redactedAt} is null and
-          (${t.observedAt} < excluded.observed_at or
-            (${t.observedAt} = excluded.observed_at and ${t.attemptId} = excluded.attempt_id and ${t.result} is distinct from excluded.result))
-          and (${t.attemptId} = excluded.attempt_id or ${t.attemptCreatedAt} <= excluded.attempt_created_at)`,
+        setWhere: sql`${t.redactedAt} is null
+          and ${t.observedAt} <= excluded.observed_at
+          and ${t.attemptCreatedAt} <= excluded.attempt_created_at
+          and (${t.observedAt} < excluded.observed_at
+            or ${t.attemptCreatedAt} < excluded.attempt_created_at
+            or (${t.attemptId} = excluded.attempt_id and ${t.result} is distinct from excluded.result))`,
       })
       .returning({ id: t.id });
     totals.written += written.length;
@@ -133,9 +143,9 @@ export async function readQuizResults(
       courseId: string | null;
       quizId: string | null;
       attemptId: string | null;
-      attemptCreatedAt: Date | string | null;
+      attemptCreatedAt: string | null;
       result: 'passed' | 'failed' | null;
-      observedAt: Date | string | null;
+      observedAt: string | null;
     }>(quizResultsReadQuery(ids));
     for (const row of rows.rows) {
       if (
@@ -153,9 +163,9 @@ export async function readQuizResults(
           courseId: row.courseId,
           quizId: row.quizId,
           attemptId: row.attemptId,
-          attemptCreatedAt: new Date(row.attemptCreatedAt).toISOString(),
+          attemptCreatedAt: row.attemptCreatedAt,
           result: row.result,
-          observedAt: new Date(row.observedAt).toISOString(),
+          observedAt: row.observedAt,
         });
       result.set(row.identityId, entry);
     }
@@ -169,8 +179,8 @@ export function quizResultsReadQuery(ids: string[]) {
   return sql`
       select q.identity_id as "identityId", q.course_id as "courseId",
         q.quiz_id as "quizId", q.attempt_id as "attemptId",
-        q.attempt_created_at as "attemptCreatedAt", q.result,
-        q.observed_at as "observedAt"
+        ${displayInstant(sql`q.attempt_created_at`)} as "attemptCreatedAt", q.result,
+        ${displayInstant(sql`q.observed_at`)} as "observedAt"
       from unnest(${sql.param(ids)}::uuid[]) as requested(identity_id)
       cross join lateral (
         select * from ${t} q

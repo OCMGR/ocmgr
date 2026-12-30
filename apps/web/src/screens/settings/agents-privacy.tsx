@@ -7,6 +7,7 @@
  * returns, and a screen that could show more would be a second, unaudited way
  * to read a person's address.
  */
+
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { WorkspaceSettings } from '../../api/client.js';
@@ -22,6 +23,7 @@ import { chipLabel } from '../../lib/gateway-fields.js';
 import { isShownSource } from '../../lib/source-health.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Select } from '../../ui/Field.js';
+import { HeldOption } from '../../ui/HeldOption.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { Control, cx, More, Tag } from '../../ui/primitives.js';
 import { RadioCard } from '../../ui/RadioCard.js';
@@ -748,6 +750,11 @@ function Disclosures({
             className="w-[200px] max-w-full"
           >
             <option value="">All gateways</option>
+            <HeldOption
+              value={server}
+              choices={gateways.data?.servers.map((g) => g.id) ?? []}
+              loaded={gateways.isSuccess}
+            />
             {(gateways.data?.servers ?? []).map((g) => (
               <option key={g.id} value={g.id}>
                 {g.display_name}

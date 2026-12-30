@@ -44,6 +44,7 @@ async function ownershipChanges(client: Pick<pg.Client, 'query'>) {
          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where p.oid in (to_regprocedure('analytics.mask_metadata(text)'),
                         to_regprocedure('analytics_private.refresh()'),
+                        to_regprocedure('analytics_private.is_thread_post(text)'),
                         to_regprocedure('analytics_private.activity_rollups_inserted()'),
                         to_regprocedure('analytics_private.activity_rollups_updated()'))
        union all

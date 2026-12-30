@@ -21,6 +21,7 @@ import { createPortal } from 'react-dom';
 import { useAllTags, useConnections, useOrganisations } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { docsUrl } from '../lib/docs.js';
+import { isEnter } from '../lib/enter.js';
 import { sourceName } from '../lib/language.js';
 import { connectedSources } from '../lib/routing-sources.js';
 import {
@@ -94,7 +95,7 @@ const OPERATOR_LABELS: Record<string, string> = {
   lte: 'is at most',
   between: 'is between',
   before: 'is before',
-  after: 'is after',
+  after: 'is on or after',
   within_last: 'in the last',
   within_next: 'in the next',
   not_within_last: 'not in the last',
@@ -1068,7 +1069,7 @@ function ManyValues({
               setDraft('');
             }}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter') return;
+              if (!isEnter(e)) return;
               e.preventDefault();
               add(draft);
               setDraft('');
@@ -1126,7 +1127,7 @@ function ManyValues({
             setDraft('');
           }}
           onKeyDown={(e) => {
-            if (e.key !== 'Enter') return;
+            if (!isEnter(e)) return;
             e.preventDefault();
             add(draft);
             setDraft('');
@@ -1385,7 +1386,7 @@ export function FieldPicker({
                   // These keys belong to the input method until the word is chosen.
                   if (e.nativeEvent.isComposing) return;
                   if (e.key === 'Escape') close();
-                  if (e.key !== 'Enter') return;
+                  if (!isEnter(e)) return;
                   // The picker sits inside forms: Enter chooses, and never submits.
                   e.preventDefault();
                   const first = search.trim() && ordered[0];

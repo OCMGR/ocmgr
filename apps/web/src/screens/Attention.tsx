@@ -13,6 +13,7 @@ import { stamp, wording } from '../lib/workflow-labels.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -243,6 +244,15 @@ export function Attention() {
           <option value="">Assignee</option>
           <option value="me">Me</option>
           <option value="unassigned">Unassigned</option>
+          <HeldOption
+            value={filter.assignee ?? ''}
+            choices={[
+              'me',
+              'unassigned',
+              ...(users.data?.users ?? []).map((u) => `user:${u.userId}`),
+            ]}
+            loaded={users.isSuccess}
+          />
           {users.data?.users.map((u) => (
             <option key={u.userId} value={`user:${u.userId}`}>
               {u.name}
@@ -426,6 +436,8 @@ function Issue({
   const toast = useToast();
   const client = useQueryClient(),
     users = useWorkspaceUsers(owner);
+  const assignees = (users.data?.users ?? []).filter((u) => u.role !== 'viewer');
+  const ids = assignees.map((u) => `user:${u.userId}`);
   const workspace = useSession().data?.activeWorkspaceId;
   const [draft, setDraft] = useState({ comment: '', mention: '' });
   const { comment, mention } = draft;
@@ -591,13 +603,16 @@ function Issue({
                         <option disabled value="">
                           Assign…
                         </option>
-                        {users.data?.users
-                          .filter((u) => u.role !== 'viewer')
-                          .map((u) => (
-                            <option key={u.userId} value={`user:${u.userId}`}>
-                              {u.name}
-                            </option>
-                          ))}
+                        <HeldOption
+                          value={item.assignee ?? ''}
+                          choices={ids}
+                          loaded={users.isSuccess}
+                        />
+                        {assignees.map((u) => (
+                          <option key={u.userId} value={`user:${u.userId}`}>
+                            {u.name}
+                          </option>
+                        ))}
                       </Select>
                     )}
                     <Control onClick={() => save.mutate({ action: 'follow' })}>Follow</Control>
@@ -643,13 +658,12 @@ function Issue({
                         onChange={(e) => setDraft({ ...draft, mention: e.target.value })}
                       >
                         <option value="">No one else</option>
-                        {users.data?.users
-                          .filter((u) => u.role !== 'viewer')
-                          .map((u) => (
-                            <option key={u.userId} value={`user:${u.userId}`}>
-                              {u.name}
-                            </option>
-                          ))}
+                        <HeldOption value={mention} choices={ids} loaded={users.isSuccess} />
+                        {assignees.map((u) => (
+                          <option key={u.userId} value={`user:${u.userId}`}>
+                            {u.name}
+                          </option>
+                        ))}
                       </Select>
                     </Field>
                   )}

@@ -425,6 +425,46 @@ function cursorParent(page: unknown, path: string): Record<string, unknown> | un
   return isObject(page) ? page : undefined;
 }
 
+// Even results classified as 'none' pass through global address masking.
+// Decide from the *schema*, never the guess or the current row. An arbitrary
+// string, record key or open JSON could carry a masked address.
+function unmaskedShape(schema: z.ZodType): boolean {
+  if (
+    schema instanceof z.ZodOptional ||
+    schema instanceof z.ZodNullable ||
+    schema instanceof z.ZodDefault
+  )
+    return unmaskedShape(schema.unwrap() as z.ZodType);
+  if (schema instanceof z.ZodArray) return unmaskedShape(schema.element as z.ZodType);
+  if (schema instanceof z.ZodObject)
+    return Object.values(schema.shape).every((field) => unmaskedShape(field as z.ZodType));
+  if (schema instanceof z.ZodUnion)
+    return schema.options.every((option) => unmaskedShape(option as z.ZodType));
+  return (
+    schema instanceof z.ZodNumber ||
+    schema instanceof z.ZodBoolean ||
+    schema instanceof z.ZodEnum ||
+    schema instanceof z.ZodLiteral ||
+    schema instanceof z.ZodUUID
+  );
+}
+
+function checkExpectedPrivacy(tool: { privacy: ToolPrivacy; input: z.ZodType }, args: unknown) {
+  if (!isObject(args) || !isObject(args.expected)) return;
+  const privacy = tool.privacy;
+  const fields = tool.input instanceof z.ZodObject ? tool.input.shape : {};
+  for (const key of Object.keys(args.expected)) {
+    const hidden =
+      !('none' in privacy) &&
+      (privacy.withhold?.includes(key) ||
+        privacy.freeText?.includes(key) ||
+        privacy.opaque?.includes(key) ||
+        (key === 'value' && privacy.customFields?.length));
+    if (hidden || !unmaskedShape(fields[key]))
+      throw new ToolAccessError('FORBIDDEN', 'Cannot compare fields subject to agent privacy.');
+  }
+}
+
 /** One invocation boundary for MCP, native REST and calls inside explore. */
 async function invokePrivateTool<I extends z.ZodType, O extends z.ZodType>(
   tool: ToolDefinition<I, O>,
@@ -435,6 +475,7 @@ async function invokePrivateTool<I extends z.ZodType, O extends z.ZodType>(
   const mode = await agentModeOf(ctx);
   checkAgentRefusals(mode, tool, args);
   if (mode === 'standard') return tool.handler(ctx, args);
+  checkExpectedPrivacy(tool, args);
   checkAgentPrivacyInput(mode, tool, args);
   const defaults = AGENT_PRIVACY_INPUTS[tool.name]?.defaults;
   const input = (

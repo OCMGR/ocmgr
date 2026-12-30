@@ -12,7 +12,8 @@
 import { metaphone } from './phonetic.js';
 import { jaroWinkler } from './similarity.js';
 import { boundMarkRuns } from './suffix.js';
-import { NON_WORD, transliterate } from './transliterate.js';
+import { transliterate } from './transliterate.js';
+import { wordsWithSuffixes } from './words.js';
 
 /** Leading titles `nameTokens` drops. Exported for the key-forms golden test. */
 export const HONORIFICS: ReadonlySet<string> = new Set([
@@ -45,6 +46,13 @@ export const NAME_SUFFIXES: ReadonlySet<string> = new Set([
   'mba',
   'cpa',
 ]);
+
+/**
+ * The suffixes also read with periods inside. Not the generational ones: people
+ * write "Petrov I.V." and "Smith, J.R." for a surname and initials, and reading
+ * those as IV and Jr would leave two different people with the same one word.
+ */
+const DOTTED_CREDENTIALS: ReadonlySet<string> = new Set(['phd', 'md', 'mba', 'cpa']);
 
 /** Common English nickname → canonical given name. Symmetric lookups go via `sameGivenName`. */
 export const NICKNAMES: Readonly<Record<string, string>> = {
@@ -300,20 +308,14 @@ export function nameTokens(raw: string): string[] {
   const s = transliterate(boundMarkRuns(raw).normalize('NFKC'))
     .toLowerCase()
     // Join apostrophes so O'Brien → obrien, D'Angelo → dangelo.
-    .replace(/['`]/g, '')
-    // Everything else that is not part of a word (punctuation, emoji, symbols)
-    // separates tokens; combining marks are part of a word.
-    .replace(NON_WORD, ' ')
-    .trim();
-  if (s.length === 0) return [];
-  const tokens = s.split(/\s+/);
-  const kept: string[] = [];
-  tokens.forEach((t, i) => {
-    if (i === 0 && HONORIFICS.has(t) && tokens.length > 1) return;
-    if (i === tokens.length - 1 && NAME_SUFFIXES.has(t) && tokens.length > 1) return;
-    kept.push(t);
-  });
-  return kept;
+    .replace(/['`]/g, '');
+  // "Petrov M.D." can be initials too, so a dotted credential needs two words before it.
+  const tokens = wordsWithSuffixes(s, NAME_SUFFIXES, DOTTED_CREDENTIALS, 2);
+  let start = 0;
+  let end = tokens.length;
+  while (start + 1 < end && HONORIFICS.has(tokens[start] as string)) start++;
+  while (start + 1 < end && NAME_SUFFIXES.has(tokens[end - 1] as string)) end--;
+  return tokens.slice(start, end);
 }
 
 /** Normalised display form: tokens in original order, joined by a space. */

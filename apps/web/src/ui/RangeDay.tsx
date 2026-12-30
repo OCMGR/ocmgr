@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { isEnter } from '../lib/enter.js';
 import { DateFilterInput } from './Field.js';
 
 /**
@@ -27,7 +28,7 @@ function RangeDay({
         value={draft ?? value}
         max={max}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
+          if (isEnter(e)) e.currentTarget.blur();
           else if (/^(\d|Backspace|Delete|ArrowUp|ArrowDown)$/.test(e.key)) typing.current = true;
         }}
         onChange={(day) => (typing.current ? setDraft(day) : onCommit(day))}

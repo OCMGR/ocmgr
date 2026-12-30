@@ -1,4 +1,10 @@
-import { type Actor, type DeliveryStats, SourceKind } from '@ocmgr/core';
+import {
+  type Actor,
+  checkExpected,
+  type DeliveryStats,
+  type Expected,
+  SourceKind,
+} from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { auditDecision } from '../decision-audit.js';
@@ -7,7 +13,11 @@ import { RequestRefusedError, RoutingRuleNotFoundError, RoutingTriggerError } fr
 import { memberAliasIds, resolveMemberId, resolveMemberIds } from '../member-resolution.js';
 import { clampLimit, decodeCursor, encodeCursor } from '../query-helpers.js';
 import { RoutingFilter } from '../routing-match.js';
-import { filterReferences, filterReferenceView } from '../segment-filter-references.js';
+import {
+  expectedFilterReferences,
+  filterReferences,
+  filterReferenceView,
+} from '../segment-filter-references.js';
 import { getSegment } from '../segment-store.js';
 import { segmentFieldCatalogue } from '../segment-surface.js';
 import { routingSegmentReference } from '../segment-usage.js';
@@ -475,6 +485,7 @@ export async function createRoutingRule(
 }
 
 export interface UpdateRoutingRuleInput {
+  expected?: Expected | undefined;
   rule: string;
   name?: string;
   eventTypes?: readonly string[];
@@ -506,6 +517,33 @@ export async function updateRoutingRule(
   if (row === undefined) throw new RoutingRuleNotFoundError(input.rule);
   if (row.deleted_at !== null)
     throw new RequestRefusedError('CONFLICT', 'This routing rule is archived.');
+  if (input.expected) {
+    const { filter, destination } = await filterReferenceView(tx, ruleView(row));
+    checkExpected(
+      await expectedFilterReferences(tx, input.expected, async (value) => {
+        const parsed = RoutingFilter.parse(value);
+        // Like ruleTrigger, the routing-only references live outside the filter tree.
+        if (parsed.segment !== undefined)
+          parsed.segment = (await getSegment(tx, parsed.segment)).id;
+        if (parsed.member !== undefined) parsed.member = await resolveMemberId(tx, parsed.member);
+        return parsed;
+      }),
+      {
+        ...row,
+        filter,
+        destination_channel_name: destination.kind === 'channel' ? destination.channelName : null,
+        destination_user_name: destination.kind === 'user' ? destination.userName : null,
+        destination_user_id: destination.kind === 'user' ? destination.userId : null,
+      },
+      ['event_types', 'filter.*'],
+      (key, v) =>
+        key === 'filter' && v
+          ? RoutingFilter.parse(v)
+          : key === 'name' && typeof v === 'string'
+            ? v.trim()
+            : v,
+    );
+  }
   const enabled = input.enabled ?? row.enabled;
   const connectionId = input.destinationConnectionId ?? row.destination_connection_id;
   // Moving a rule between a channel and a person is a change of destination

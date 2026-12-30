@@ -16,6 +16,7 @@
  */
 
 import { compareInstants, compareStrings } from './compare.js';
+import { canonicalUrl, samePageKey } from './normalise/url.js';
 import {
   type Identity,
   type MemberProfile,
@@ -65,6 +66,9 @@ function completenessOf(field: ObservationField, value: string): number {
 }
 
 function normOf(o: Observation): string {
+  // The stored URL key already folds the host. Folding the path loses distinct links.
+  if (o.field === 'url')
+    return samePageKey(o.valueNorm.trim() || canonicalUrl(o.value) || o.value.trim().toLowerCase());
   return (o.valueNorm.length > 0 ? o.valueNorm : o.value).trim().toLowerCase();
 }
 

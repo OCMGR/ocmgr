@@ -21,8 +21,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ocmgr/core": "workspace:*",
     "@ocmgr/connector-http": "workspace:*",
+    "@ocmgr/core": "workspace:*",
+    "entities": "9.0.0",
     "zod": "4.6.6"
   }
 }

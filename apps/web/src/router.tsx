@@ -283,8 +283,9 @@ const automationsRoute = createRoute({
       ...uuidParam(search, 'run'),
       ...uuidParam(search, 'item'),
       ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
+      // The server shows and accepts 128 characters. Slicing the string would count an emoji as two.
       ...(filterText(search.workflow)?.trim()
-        ? { workflow: filterText(search.workflow)?.trim().slice(0, 128) }
+        ? { workflow: /^.{1,128}/su.exec(filterText(search.workflow)?.trim() ?? '')?.[0] }
         : {}),
       ...(filterText(search.executor)?.trim()
         ? { executor: filterText(search.executor)?.trim().slice(0, 256) }

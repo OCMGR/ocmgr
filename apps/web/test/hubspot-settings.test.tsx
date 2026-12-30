@@ -56,7 +56,7 @@ it('edits saved custom mappings while preserving credentials and account configu
       },
     },
   });
-  expect(Object.keys(body as object)).toEqual(['config']);
+  expect(Object.keys(body as object)).toEqual(['config', 'expected']);
   expect(Object.keys((body as { config: object }).config)).toEqual(['hubspotProperties']);
 });
 
@@ -109,7 +109,7 @@ it.each([{}, { hubspotProperties: { contact: { title: 'custom_job_title' } } }])
         },
       },
     });
-    expect(JSON.stringify(body)).not.toContain(':null');
+    expect(JSON.stringify((body as { config: object }).config)).not.toContain(':null');
   },
 );
 
@@ -188,6 +188,7 @@ it('saves explicit clear handling on its own, after saying what it can write', a
   await user.click(save);
   await screen.findByText('Clear handling saved.');
   expect(recorded.filter((row) => row.method === 'PATCH').at(-1)?.body).toEqual({
+    expected: { config: { crmClears: null } },
     config: { crmClears: 'retract' },
   });
   expect(recorded.filter((row) => row.method === 'POST')).toEqual([]);

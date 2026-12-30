@@ -6,6 +6,7 @@ import {
   memberProvenance,
   rebuildOrganisations,
   recomputeProfiles,
+  tagMember,
 } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -20,6 +21,7 @@ import {
 } from '../../db/test/harness.js';
 import { directContext } from '../src/context.js';
 import { list_links } from '../src/tools/identity.js';
+import { get_member } from '../src/tools/members.js';
 import { list_audit } from '../src/tools/operations.js';
 import { alias_organisation } from '../src/tools/organisation-aliases.js';
 import { export_organisations } from '../src/tools/organisations.js';
@@ -173,5 +175,59 @@ describe.skipIf(databaseUrl() === null)('members MCP parity', () => {
     expect(audit.events[0]?.accounts?.length).toBeGreaterThan(0);
     expect(audit.events[0]?.members).toContainEqual({ memberId: fixture.memberId, name: 'Ada' });
     expect(audit.events[0]?.actor).toMatchObject({ id: 'operator', name: 'Sam' });
+  });
+
+  it('names the teammate who added a tag, and nobody it cannot name', async () => {
+    const workspaceId = await seedWorkspace(t.system);
+    const memberId = await t.db.tenant(workspaceId, async (tx) => {
+      const [member] = await tx.insert(schema.members).values({}).returning();
+      if (!member) throw new Error('missing member');
+      for (const [tag, actor] of [
+        ['a-named', { type: 'user', id: 'person-1' }],
+        ['b-left', { type: 'user', id: 'left@example.com' }],
+        ['c-address', { type: 'user', id: 'person-2' }],
+        ['d-key', { type: 'api', id: 'person-1' }],
+        ['e-named', { type: 'user', id: 'person-1' }],
+        ['f-source', { type: 'import' }],
+      ] as const)
+        await tagMember(tx, { memberId: member.id, tag, actor });
+      return member.id;
+    });
+    const asked: string[][] = [];
+    const read = async (auditActorNames?: (ids: string[]) => Promise<Map<string, string>>) =>
+      // Unparsed, as REST sends it: parsing would drop a leaked field before the check below.
+      get_member.handler(
+        directContext({ db: t.db, workspaceId, ...(auditActorNames ? { auditActorNames } : {}) }),
+        { id: memberId },
+      );
+    const named = await read(async (ids) => {
+      asked.push(ids);
+      return new Map([
+        ['person-1', 'Mira Sen'],
+        ['person-2', 'ada@example.com'],
+      ]);
+    });
+    // One lookup, for people only: an API key's id is never asked about.
+    expect(asked).toEqual([['person-1', 'left@example.com', 'person-2']]);
+    expect(named.tagAssignments.map((a) => [a.name, a.addedBy])).toEqual([
+      ['a-named', { type: 'user', name: 'Mira Sen' }],
+      ['b-left', { type: 'user' }],
+      ['c-address', { type: 'user' }],
+      ['d-key', { type: 'api_key' }],
+      ['e-named', { type: 'user', name: 'Mira Sen' }],
+      ['f-source', { type: 'system' }],
+    ]);
+    // Ids can be addresses, so none leaves, with or without a name to show.
+    const plain = await read();
+    // The names are an extra: without the sign-in database the member still answers.
+    expect(await read(() => Promise.reject(new Error('timeout')))).toEqual(plain);
+    const refuse = () => {
+      throw new Error('no pool');
+    };
+    expect(await read(refuse)).toEqual(plain);
+    expect(get_member.output.safeParse(named).success).toBe(true);
+    expect(plain.tagAssignments.every((a) => a.addedBy?.name === undefined)).toBe(true);
+    for (const view of [named, plain])
+      expect(JSON.stringify(view)).not.toMatch(/person-|example\.com/);
   });
 });

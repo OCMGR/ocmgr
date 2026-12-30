@@ -97,8 +97,9 @@ export async function getPresenceSummary(tx: TenantTx, raw: z.input<typeof Prese
   );
   const current = windows.rows.find((r) => r.recent);
   const previous = windows.rows.find((r) => !r.recent);
+  // Only averageDay is rounded for display. Both ratios use the observed-day mean.
   const stickiness = (row: typeof current) =>
-    row?.people && row.average != null ? Math.round(row.average) / row.people : null;
+    row?.people && row.average != null ? row.average / row.people : null;
   const cohorts: Record<string, z.infer<typeof Cohort>> = {};
   const flags: SQL[] = [];
   const samples: SQL[] = [];

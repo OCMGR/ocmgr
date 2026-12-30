@@ -2,8 +2,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap, type WorkspaceSettings } from '../api/client.js';
 import { useSetWorkspaceSettings, useWorkspaceSettings } from '../api/queries.js';
+import { useSessionScope } from '../api/screen-request.js';
+import { useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
-import { useFieldEdits } from '../lib/use-field-edits.js';
+import { useEditForm } from '../lib/use-edit-form.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -58,12 +61,12 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
   const settings = useWorkspaceSettings(),
     save = useSetWorkspaceSettings(),
     client = useQueryClient();
-  const {
-    values: caps,
-    dirty,
-    set,
-    reset,
-  } = useFieldEdits(settings.data?.enrichmentCaps ?? { pdl: 0, apollo: 0, mcp: 0 });
+  const currentSession = useSessionScope();
+  const savedCaps = settings.data?.enrichmentCaps ?? { pdl: 0, apollo: 0, mcp: 0 };
+  const form = useEditForm(useSession().data?.activeWorkspaceId ?? '', savedCaps, {
+    pending: save.isPending,
+  });
+  const { values: caps, dirty, change: set, conflicts } = form;
   const [error, setError] = useState<string | null>(null);
   return (
     <section className="flex flex-col gap-5">
@@ -146,6 +149,16 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
         .
       </p>
       {!isOwner && <p className="text-fine text-muted">Only a workspace owner can change caps.</p>}
+      <EditConflicts
+        conflicts={form.conflicts}
+        labels={{
+          pdl: 'People Data Labs monthly cap',
+          apollo: 'Apollo monthly cap',
+          mcp: 'MCP provider monthly cap',
+        }}
+        disabled={save.isPending}
+        reset={form.resetConflicts}
+      />
       {error && <ErrorLine>{error}</ErrorLine>}
       {isOwner && (
         <Control
@@ -153,6 +166,7 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
           className="self-end"
           disabled={
             !dirty ||
+            conflicts.length > 0 ||
             // `enrichment_caps` replaces all three, so a draft built on the
             // zeros shown before (or instead of) the stored caps would switch
             // every other provider off.
@@ -163,14 +177,18 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
           onClick={() => {
             setError(null);
             save.mutate(
-              { enrichmentCaps: caps },
+              {
+                enrichmentCaps: caps,
+                expected: { enrichment_caps: savedCaps },
+              },
               {
                 onSuccess: (updated) => {
+                  if (!currentSession()) return;
                   client.setQueryData<WorkspaceSettings>(
                     ['workspace-settings'],
                     (current) => current && { ...current, enrichmentCaps: updated.enrichmentCaps },
                   );
-                  reset();
+                  form.clearSubmitted();
                   void client.invalidateQueries({ queryKey: ['enrichment-usage'] });
                 },
                 onError: (e) => setError(e.message),

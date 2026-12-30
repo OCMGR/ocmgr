@@ -157,6 +157,7 @@ export const update_sink = defineTool({
     requireSinkAdmin(ctx, 'update_sink');
     return ctx.run((tx) =>
       updateSink(tx, input.sink, {
+        expected: input.expected,
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.topics !== undefined ? { topics: input.topics } : {}),
         ...(input.filter !== undefined ? { filter: sinkFilterFor(input.filter) } : {}),

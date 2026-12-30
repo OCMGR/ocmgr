@@ -260,6 +260,41 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       });
     }
   });
+  it('moves a Slack run to a late start while keeping its result and exact cutoff', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"slack-workflows"}' where id=${c}`,
+      );
+      const end = {
+        provider: 'slack-workflows',
+        key: 'Tr12345',
+        at: '2026-12-15T00:00:01.000Z',
+        micros: 1797292801000000,
+        kind: 'workflow_execution_result',
+        state: 'succeeded',
+      } as const;
+      const start = {
+        ...end,
+        at: '2026-12-15T00:00:00.000719Z',
+        micros: end.micros - 1000000 + 719,
+        kind: 'workflow_execution_started',
+        state: 'attempted',
+      } as const;
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [end]);
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [start]);
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [start, end]);
+      const q = { limit: 10, until: '2026-12-15T00:00:00.001Z' };
+      expect((await listAutomations(tx, other, q)).runs).toMatchObject([
+        { at: start.at, state: 'completed' },
+      ]);
+      expect((await listActions(tx, other, q)).actions).toMatchObject([
+        { occurred_at: start.at, state: 'succeeded' },
+      ]);
+      expect((await listActions(tx, other, { ...q, until: start.at })).actions).toEqual([]);
+    });
+  });
   it('keeps a selected Slack execution separate from members, resolves provider corrections and resists replay', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

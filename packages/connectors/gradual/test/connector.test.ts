@@ -849,6 +849,35 @@ describe('Gradual: dedupe keys, degradation and the webhook anchor', () => {
     expect(key('https://community.example.com/events/e2')).not.toBe(canonical);
   });
 
+  it('keeps event selectors distinct and ignores campaign tags for query-based events', () => {
+    const key = (q: string) =>
+      parseFeedRow(ctx(), 'event-attendees', eventRow(`https://community.example.com/events?${q}`))
+        ?.activities[0]?.externalId;
+    expect(key('eventId=A')).not.toBe(key('eventId=B'));
+    expect(key('id=A')).toBe(key('utm_source=email&id=A'));
+    expect(key('eventId=A')).toBe(key('eventId=A&utm_campaign=spring'));
+    expect(key('eventId=A')).not.toBe(key('eventId=a'));
+  });
+  it('uses the enrollment name in both streams and respects an explicit display name', () => {
+    const common = {
+      userId: 'u1',
+      courseId: 'c1',
+      enrolleeDisplayName: ' June Hall ',
+      enrolleeEmail: 'june@example.test',
+    };
+    const poll = parseFeedRow(ctx(), 'course-enrollments', {
+      ...common,
+      id: 'e1',
+      updatedAt: at,
+      enrolledAt: at,
+    });
+    const hook = { ...common, type: 'userEnrollsInCourse', dateOfEnrollment: at };
+    expect(parseGradualEvent(ctx(), hook).fragments).toEqual(poll?.fragments);
+    expect(parseGradualEvent(ctx(), { ...hook, displayName: 'June' }).fragments).toContainEqual(
+      expect.objectContaining({ field: 'name', value: 'June' }),
+    );
+  });
+
   /** An opaque resource id is not a URL and is hashed exactly as it arrives. */
   it('leaves an opaque resource id alone', () => {
     const keys = ['course-1', 'course-1/'].map(
