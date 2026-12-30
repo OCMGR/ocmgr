@@ -672,3 +672,15 @@ it('still accepts a comma-separated list when typing types for CSV activity', as
     }),
   );
 });
+
+it('keeps a saved condition in place while retyping until explicitly removed', async () => {
+  serveRule({ filter: { tags: ['Champions'] } });
+  const { user } = await edit();
+  const input = screen.getByLabelText('Person tag');
+  await user.clear(input);
+  expect(input).toHaveFocus();
+  await user.type(input, 'Partners');
+  expect(input).toHaveValue('Partners');
+  await user.click(screen.getByRole('button', { name: 'Remove condition: Person tag' }));
+  expect(screen.queryByLabelText('Person tag')).toBeNull();
+});

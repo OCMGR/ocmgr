@@ -1,10 +1,14 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
@@ -32,17 +36,16 @@ export function CircleAttendance({
   config: Record<string, unknown>;
   onScopeChange?: () => void;
 }) {
-  const client = useQueryClient();
+  const record = useRecordConnectionSettings();
   const initial = Array.isArray(config.attendanceEvents)
     ? config.attendanceEvents.filter(pair)
     : [];
-  const [selected, setSelected] = useState<EventPair[]>(initial);
+
   const [choices, setChoices] = useState<EventChoice[]>([]);
   const [eventId, setEventId] = useState(initial[0]?.eventId ?? '');
   const initialMember = typeof config.headlessMemberId === 'string' ? config.headlessMemberId : '';
-  const [memberDraft, setMemberDraft] = useState<string>();
-  // A saved draft follows later changes to the shared ID made elsewhere.
-  if (memberDraft !== undefined && memberDraft === initialMember) setMemberDraft(undefined);
+  const form = useEditForm(connectionId, { selected: initial, member: initialMember });
+  const { selected } = form.values;
   // History stays after an event is deselected, so the picker cannot be the only way in.
   const [retained, setRetained] = useState(false);
   const [retainedEvent, setRetainedEvent] = useState('');
@@ -52,10 +55,9 @@ export function CircleAttendance({
     Boolean(config.chatAccessCheck) ||
     (Array.isArray(config.courseIds) && config.courseIds.length > 0);
   const memberLocked = memberShared && Boolean(initialMember);
-  const member = memberLocked ? initialMember : (memberDraft ?? initialMember);
+  const member = memberLocked ? initialMember : form.values.member;
   const memberNext = selected.length ? member : memberShared ? initialMember : '';
-  const dirty =
-    JSON.stringify(selected) !== JSON.stringify(initial) || memberNext !== initialMember;
+  const dirty = form.field('selected').dirty || memberNext !== initialMember;
   const discover = useMutation({
     mutationFn: async (page: number) => {
       try {
@@ -104,7 +106,7 @@ export function CircleAttendance({
       if (selected.length && !positiveId(member))
         throw new Error('Enter the numeric community member ID of the admin saving the workflows.');
       try {
-        await unwrap(
+        return await unwrap(
           await api.PATCH('/v1/connections/{id}', {
             params: { path: { id: connectionId } },
             body: {
@@ -119,9 +121,11 @@ export function CircleAttendance({
         throw new Error('Could not save attendance events. Refresh the connection and try again.');
       }
     },
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      setChoices([]);
+      record(updated, connectionId);
+      form.clearSubmitted();
       if (memberNext !== initialMember) onScopeChange?.();
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
     },
   });
   const roster = useMutation({
@@ -186,13 +190,13 @@ export function CircleAttendance({
               (selected.length >= MAX_EVENTS &&
                 !selected.some((item) => item.eventId === event.eventId))
             }
-            onChange={(change) =>
-              setSelected((old) =>
-                change.target.checked
-                  ? old.length < MAX_EVENTS
-                    ? [...old, { eventId: event.eventId, spaceId: event.spaceId }]
-                    : old
-                  : old.filter((item) => item.eventId !== event.eventId),
+            onChange={({ target: { checked } }) =>
+              form.change('selected', (current) =>
+                checked
+                  ? current.length < MAX_EVENTS
+                    ? [...current, { eventId: event.eventId, spaceId: event.spaceId }]
+                    : current
+                  : current.filter((item) => item.eventId !== event.eventId),
               )
             }
           />
@@ -205,7 +209,9 @@ export function CircleAttendance({
               <Control
                 disabled={pending}
                 onClick={() =>
-                  setSelected((old) => old.filter((event) => event.eventId !== item.eventId))
+                  form.change('selected', (current) =>
+                    current.filter((event) => event.eventId !== item.eventId),
+                  )
                 }
               >
                 Remove
@@ -232,10 +238,17 @@ export function CircleAttendance({
               value={member}
               inputMode="numeric"
               disabled={pending || memberLocked}
-              onChange={(event) => setMemberDraft(event.target.value)}
+              onChange={(event) => form.change('member', event.target.value)}
             />
           </Field>
         )}
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ member: 'Admin member ID', selected: 'Attendance events' }}
+          disabled={pending}
+          reset={form.resetConflicts}
+          overwrite
+        />
         <Control disabled={!dirty || pending} onClick={() => save.mutate()}>
           Save attendance events
         </Control>
@@ -246,7 +259,7 @@ export function CircleAttendance({
             and activate it.
           </p>
         )}
-        {initial.length > 0 && !retained && (
+        {(initial.length > 0 || eventId) && !retained && (
           <Field label="Attendance for">
             <Select
               value={eventId}
@@ -257,6 +270,7 @@ export function CircleAttendance({
               }}
             >
               <option value="">Select an event</option>
+              <HeldOption value={eventId} choices={initial.map((e) => e.eventId)} />
               {initial.map((event) => (
                 <option key={event.eventId} value={event.eventId}>
                   {choices.find((item) => item.eventId === event.eventId)?.name ??

@@ -40,6 +40,7 @@ import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Field, SearchInput, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { useForgetDeparted, useMemberSelection } from '../ui/MemberBulk.js';
 import { useColumns } from '../ui/MemberTable.js';
 import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
@@ -1044,11 +1045,18 @@ function OrganisationSelectionBar({
                 sending.reset();
               }}
             >
-              {!sink && (
+              {!sinkId && (
                 <option disabled value="">
                   Choose a destination
                 </option>
               )}
+              <HeldOption
+                requireReselection
+                unavailable="Choose a destination"
+                value={sinkId}
+                choices={available.map((s) => s.id)}
+                loaded={sinks.isSuccess}
+              />
               {available.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.mapping})
@@ -1056,7 +1064,9 @@ function OrganisationSelectionBar({
               ))}
             </Select>
           </Field>
-          {!sink && <ErrorLine>The selected destination is no longer available.</ErrorLine>}
+          {sinks.isSuccess && !sink && (
+            <ErrorLine>The selected destination is no longer available.</ErrorLine>
+          )}
           {stalePlan && sink && (
             <ErrorLine>
               The preview no longer matches this destination. Review the send again.

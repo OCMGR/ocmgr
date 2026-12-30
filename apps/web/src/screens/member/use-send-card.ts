@@ -17,8 +17,12 @@ export function useSendCard() {
   };
   const [note, setNote] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
-  if (connectionId && connections.isSuccess && !postable.some((c) => c.id === connectionId)) {
-    setConnectionId('');
+  if (
+    destination &&
+    connectionId &&
+    connections.isSuccess &&
+    !postable.some((c) => c.id === connectionId)
+  ) {
     setTarget('');
   }
   // Match the card schema's Unicode code point count after trimming.
@@ -34,6 +38,7 @@ export function useSendCard() {
       : [];
   return {
     postable,
+    connectionsLoaded: connections.isSuccess,
     connectionId,
     setConnectionId,
     chosen,

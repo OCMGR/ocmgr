@@ -6,12 +6,13 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
-import { recordConnectionSettings } from '../api/queries/connections.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { verifyConnection } from '../api/verification.js';
 import { docsUrl } from '../lib/docs.js';
-import { useFieldEdits } from '../lib/use-field-edits.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -19,6 +20,8 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { AuthoriseForSinks } from './AuthoriseForSinks.js';
 
 const defaults = { contact: CONTACT_PROPERTIES, company: COMPANY_PROPERTIES };
+const propertyLabel = (kind: keyof typeof defaults, key: string) =>
+  `${kind === 'contact' ? 'Contact' : 'Company'} ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}`;
 type Choices = Record<'contact' | 'company', Record<string, string>>;
 function savedChoices(config: Record<string, unknown>): Choices {
   const parsed = HubSpotPropertyMap.safeParse(config.hubspotProperties ?? {});
@@ -50,19 +53,20 @@ function CrmClearsSetting({
   connectionId: string;
   config: Record<string, unknown>;
 }) {
-  const cache = useQueryClient();
-  const [saved, setSaved] = useState(config.crmClears === 'retract');
-  const [retract, setRetract] = useState(saved);
+  const record = useRecordConnectionSettings();
+  const saved = config.crmClears === 'retract';
+  const form = useEditForm(connectionId, { retract: saved });
+  const { value: retract, setValue: setRetract, dirty } = form.field('retract');
   const save = useMutation({
     mutationFn: async () => {
-      await unwrap(
+      const updated = await unwrap(
         await api.PATCH('/v1/connections/{id}', {
           params: { path: { id: connectionId } },
           body: { config: { crmClears: retract ? 'retract' : 'retain' } },
         }),
       );
-      setSaved(retract);
-      void cache.invalidateQueries({ queryKey: ['connection', connectionId] });
+      record(updated, connectionId);
+      form.clearSubmitted();
     },
   });
   return (
@@ -89,11 +93,7 @@ function CrmClearsSetting({
           has its community key and headcount cleared, even if that sink is now off.
         </p>
       )}
-      <Control
-        type="button"
-        disabled={save.isPending || retract === saved}
-        onClick={() => save.mutate()}
-      >
+      <Control type="button" disabled={save.isPending || !dirty} onClick={() => save.mutate()}>
         {save.isPending ? 'Saving…' : 'Save clear handling'}
       </Control>
       <ErrorLine>{save.error?.message}</ErrorLine>
@@ -111,10 +111,16 @@ export function HubspotSettings({
   config: Record<string, unknown>;
 }) {
   const cache = useQueryClient();
+  const record = useRecordConnectionSettings();
   const saved = savedChoices(config);
-  const contact = useFieldEdits(saved.contact);
-  const company = useFieldEdits(saved.company);
+  const contact = useEditForm(connectionId, saved.contact);
+  const company = useEditForm(connectionId, saved.company);
   const choices = { contact, company };
+  const labels = Object.fromEntries([
+    ...contact.conflicts.map((key) => [`contact.${key}`, propertyLabel('contact', key)]),
+    ...company.conflicts.map((key) => [`company.${key}`, propertyLabel('company', key)]),
+  ]);
+  const conflicts = Object.keys(labels);
   const [stored, setStored] = useState(false);
   const dirty = contact.dirty || company.dirty;
   const save = useMutation({
@@ -144,9 +150,9 @@ export function HubspotSettings({
         }),
       );
       setStored(true);
-      recordConnectionSettings(cache, updated);
-      contact.reset();
-      company.reset();
+      record(updated, connectionId);
+      contact.clearSubmitted();
+      company.clearSubmitted();
       return verifyConnection(connectionId, 'piece:hubspot');
     },
     onSettled: () => {
@@ -165,7 +171,7 @@ export function HubspotSettings({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!save.isPending) save.mutate();
+            if (!save.isPending && !conflicts.length) save.mutate();
           }}
         >
           {(Object.keys(defaults) as (keyof Choices)[]).map((kind) => (
@@ -175,10 +181,7 @@ export function HubspotSettings({
             >
               <div className="grid gap-3 sm:grid-cols-2">
                 {Object.entries(defaults[kind]).map(([key, fallback]) => (
-                  <Field
-                    key={key}
-                    label={`${kind === 'contact' ? 'Contact' : 'Company'} ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}`}
-                  >
+                  <Field key={key} label={propertyLabel(kind, key)}>
                     <TextInput
                       value={choices[kind].values[key] ?? ''}
                       placeholder={fallback}
@@ -187,7 +190,7 @@ export function HubspotSettings({
                       onChange={(event) => {
                         // What the last save said was about the values before this edit.
                         save.reset();
-                        choices[kind].set(key, event.target.value);
+                        choices[kind].change(key, event.target.value);
                       }}
                     />
                   </Field>
@@ -203,7 +206,16 @@ export function HubspotSettings({
           >
             Property mapping guide ↗
           </a>
-          <Control type="submit" disabled={save.isPending}>
+          <EditConflicts
+            conflicts={conflicts}
+            labels={labels}
+            disabled={save.isPending}
+            reset={() => {
+              contact.resetConflicts();
+              company.resetConflicts();
+            }}
+          />
+          <Control type="submit" disabled={save.isPending || conflicts.length > 0}>
             {save.isPending ? 'Saving…' : 'Save and verify'}
           </Control>
           {save.error && (

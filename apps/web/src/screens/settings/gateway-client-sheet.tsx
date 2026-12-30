@@ -9,9 +9,11 @@ import {
   useTokenEndpoint,
   useUpdateGatewayClient,
 } from '../../api/gateway-clients.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { CopyField } from '../../ui/Copy.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, FieldSet, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { LoadError } from '../../ui/LoadError.js';
@@ -33,11 +35,27 @@ export function GatewayClientSheet({
   rotate?: boolean;
   onClose: () => void;
 }) {
-  const [name, setName] = useState(initial?.name ?? '');
+  const form = useEditForm(
+    initial?.id ?? '',
+    {
+      name: initial?.name ?? '',
+      url: initial?.jwksUri ?? '',
+      grants: initial?.allowedGrants ?? (['token_exchange'] as GatewayClient['allowedGrants']),
+      enabled: initial?.enabled ?? true,
+    },
+    {
+      equal: {
+        name: (a, b) => a.trim() === b.trim(),
+        url: (a, b) => a.trim() === b.trim(),
+        grants: samePolicyValues,
+      },
+    },
+  );
+  const { name, url, grants, enabled } = form.values;
   const [method, setMethod] = useState<GatewayClient['authMethod']>(
     initial?.authMethod ?? 'client_secret_basic',
   );
-  const [url, setUrl] = useState(initial?.jwksUri ?? '');
+
   const jwksUri = url.trim();
   const [settledUrl, setSettledUrl] = useState(jwksUri);
   useEffect(() => {
@@ -50,10 +68,6 @@ export function GatewayClientSheet({
     jwksUri,
     needsDiscovery && !!jwksUri && settledUrl === jwksUri,
   );
-  const [grants, setGrants] = useState<GatewayClient['allowedGrants']>(
-    initial?.allowedGrants ?? ['token_exchange'],
-  );
-  const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   // These responses must never be returned by a React Query mutation: even a
   // reset mutation can retain its result in the mutation cache until GC.
   const [issued, setIssued] = useState<GatewayClientIssued | null>(null);
@@ -66,9 +80,9 @@ export function GatewayClientSheet({
   const discovered = jwksUri === settledUrl && discovery.isSuccess;
   const edits = initial
     ? {
-        ...(name.trim() !== initial.name ? { name: name.trim() } : {}),
-        ...(!samePolicyValues(grants, initial.allowedGrants) ? { allowedGrants: grants } : {}),
-        ...(enabled !== initial.enabled ? { enabled } : {}),
+        ...(form.field('name').dirty ? { name: name.trim() } : {}),
+        ...(form.field('grants').dirty ? { allowedGrants: grants } : {}),
+        ...(form.field('enabled').dirty ? { enabled } : {}),
         ...(needsDiscovery ? { jwksUri } : {}),
       }
     : null;
@@ -159,7 +173,7 @@ export function GatewayClientSheet({
             maxLength={200}
             disabled={busy}
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => form.change('name', event.target.value)}
           />
         </Field>
         <FieldSet legend="Signs in with" disabled={busy || !!initial}>
@@ -189,7 +203,7 @@ export function GatewayClientSheet({
               mono
               disabled={busy}
               value={url}
-              onChange={(event) => setUrl(event.target.value)}
+              onChange={(event) => form.change('url', event.target.value)}
               placeholder="https://gateway.example.com/keys"
             />
           </Field>
@@ -229,11 +243,9 @@ export function GatewayClientSheet({
               label={label}
               description={hint}
               checked={grants.includes(grant)}
-              onChange={(event) =>
-                setGrants((current) =>
-                  event.target.checked
-                    ? [...current, grant]
-                    : current.filter((value) => value !== grant),
+              onChange={({ target: { checked } }) =>
+                form.change('grants', (current) =>
+                  checked ? [...current, grant] : current.filter((value) => value !== grant),
                 )
               }
             />
@@ -244,9 +256,21 @@ export function GatewayClientSheet({
           description="The gateway can sign in as soon as you add it."
           on={enabled}
           disabled={busy}
-          onChange={setEnabled}
+          onChange={form.field('enabled').setValue}
         />
         <ErrorLine>{(error ?? update.error) != null && message(error ?? update.error)}</ErrorLine>
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{
+            name: 'Name',
+            url: 'JWKS URL',
+            grants: 'Allowed grants',
+            enabled: 'Enable now',
+          }}
+          disabled={busy}
+          reset={form.resetConflicts}
+          overwrite
+        />
         <SheetFooter>
           <Control disabled={issuing} onClick={close}>
             Cancel

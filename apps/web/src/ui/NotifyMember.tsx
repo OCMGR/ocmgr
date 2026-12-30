@@ -3,6 +3,7 @@ import { useConnections, useCreateRoutingRule } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { isMessagingConnection, provider } from '../lib/messaging.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
+import { HeldOption } from './HeldOption.js';
 import { Control } from './primitives.js';
 import { useToast } from './Toast.js';
 export function NotifyMember({ memberId, memberName }: { memberId: string; memberName: string }) {
@@ -15,7 +16,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
   // `slack` source too, and a rule pointed at one is refused every time.
   const choices = (connections.data?.connections ?? []).filter(isMessagingConnection);
   const [chosen, setChosen] = useState('');
-  const slack = choices.find((c) => c.id === chosen) ?? choices[0];
+  const slack = chosen ? choices.find((c) => c.id === chosen) : choices[0];
   const service = provider(slack);
   /*
    * Routing rules require `admin` on every surface; a `member` has `write`
@@ -32,13 +33,18 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
         : undefined;
   return (
     <span title={why} className="inline-flex">
-      {choices.length > 1 && (
+      {(choices.length > 1 || (chosen && !slack)) && (
         <select
           aria-label="Messaging connection"
           className="rounded-control border border-rule bg-ground p-2 text-base text-ink"
-          value={slack?.id}
+          value={chosen || slack?.id || ''}
           onChange={(e) => setChosen(e.target.value)}
         >
+          <HeldOption
+            value={chosen}
+            choices={choices.map((c) => c.id)}
+            loaded={connections.isSuccess}
+          />
           {choices.map((c) => (
             <option key={c.id} value={c.id}>
               {provider(c)} · {c.name}

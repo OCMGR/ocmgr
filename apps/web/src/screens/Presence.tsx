@@ -13,7 +13,7 @@
  */
 
 import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -26,6 +26,7 @@ import {
   presenceExportHref,
   usePresencePeople,
   usePresenceSummary,
+  useSavePresence,
   useSavePresenceCohort,
 } from '../api/presence.js';
 import { useConnections } from '../api/queries.js';
@@ -33,8 +34,10 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { encodeFilter } from '../lib/filter-url.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -1703,22 +1706,15 @@ function usePresenceSources() {
 }
 
 export function SourcePresence({ connection }: { connection: Connection }) {
-  const client = useQueryClient();
   const existing = usePresenceSources();
   const source = existing.data?.sources.find((s) => s.connectionId === connection.id);
-  const [hostOverride, setHost] = useState<string>();
-  const [enabledOverride, setEnabled] = useState<boolean>();
-  const host = hostOverride ?? source?.host ?? '';
-  const enabled = enabledOverride ?? source?.enabled ?? false;
-  const save = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.POST('/v1/presence/sources', {
-          body: { connectionId: connection.id, enabled, ...(host ? { host } : {}) },
-        }),
-      ),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['presence'] }),
+  const form = useEditForm(connection.id, {
+    host: source?.host ?? '',
+    enabled: source?.enabled ?? false,
   });
+  const { value: host, setValue: setHost } = form.field('host');
+  const { value: enabled, setValue: setEnabled } = form.field('enabled');
+  const save = useSavePresence(connection.id, host, enabled, form.clearSubmitted);
   return (
     /*
      * The switch shows whether collection is on without opening a disclosure.
@@ -1747,6 +1743,7 @@ export function SourcePresence({ connection }: { connection: Connection }) {
             <TextInput
               required
               placeholder="forum.example.com"
+              disabled={save.isPending}
               value={host}
               onChange={(e) => setHost(e.target.value)}
             />
@@ -1754,8 +1751,16 @@ export function SourcePresence({ connection }: { connection: Connection }) {
         )}
         <Checkbox
           label="Collect presence"
+          disabled={save.isPending}
           checked={enabled}
           onChange={(e) => setEnabled(e.target.checked)}
+        />
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ host: 'Community hostname', enabled: 'Collect presence' }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+          overwrite
         />
         <Control type="submit" disabled={save.isPending || existing.isPending || existing.isError}>
           Save presence settings

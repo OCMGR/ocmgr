@@ -6,6 +6,7 @@ import { useSession } from '../api/session.js';
 import { agentSessionHref } from '../lib/href.js';
 import { stamp, wording } from '../lib/workflow-labels.js';
 import { Field, Select } from '../ui/Field.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Control, panelStack, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { RunLink, runsKey } from './run-link.js';
@@ -56,9 +57,11 @@ function Run({ initial }: { initial: string }) {
       {r.executions && r.executions.length > 1 && (
         <Field label="Execution">
           <Select value={id} onChange={(e) => select(e.target.value)}>
-            {!r.executions.some((e) => e.id === id) && (
-              <option value={id}>Earlier execution</option>
-            )}
+            <HeldOption
+              value={id}
+              choices={r.executions.map((e) => e.id)}
+              unavailable="Earlier execution"
+            />
             {r.executions.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.latest ? 'Latest · ' : ''}

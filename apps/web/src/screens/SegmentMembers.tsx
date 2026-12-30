@@ -32,6 +32,7 @@ import {
   useSetSegmentStatus,
 } from '../api/segments.js';
 import { counted } from '../lib/counted.js';
+import { isEnter } from '../lib/enter.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { localInstant } from '../lib/since.js';
 import { SearchInput, TextInput } from '../ui/Field.js';
@@ -507,7 +508,7 @@ function AddStatus({ onAdd }: { onAdd: (label: string) => Promise<void> }) {
               autoFocus
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                if (isEnter(e)) {
                   e.preventDefault();
                   add();
                 }

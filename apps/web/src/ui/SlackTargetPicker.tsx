@@ -3,24 +3,32 @@ import { useId } from 'react';
 import type { DiscoveredTargets } from '../api/client.js';
 import { messagingLabel, provider, teamLabel } from '../lib/messaging.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
+import { missingChoice } from '../lib/use-edit-form.js';
 import { Field, Select } from './Field.js';
 import { ErrorLine } from './FormMessage.js';
+import { HeldOption } from './HeldOption.js';
 import { Segmented } from './LogTable.js';
 import { Tooltip } from './Tooltip.js';
 
 type MessagingChoice = { id: string; name: string; kind?: string; connector?: string | null };
 export function MessagingConnectionSelect({
   connections,
+  connectionsLoaded,
   connectionId,
   disabled,
   onChange,
 }: {
   connections: MessagingChoice[];
+  connectionsLoaded: boolean;
   connectionId: string | undefined;
   disabled: boolean;
   onChange: (id: string) => void;
 }) {
-  if (connections.length < 2) return null;
+  const missing = missingChoice(
+    connectionId ?? '',
+    connections.map((c) => c.id),
+  );
+  if (connections.length < 2 && !missing) return null;
   return (
     <Field label="From">
       <Select
@@ -29,6 +37,12 @@ export function MessagingConnectionSelect({
         value={connectionId ?? ''}
         onChange={(e) => onChange(e.target.value)}
       >
+        <HeldOption
+          value={connectionId ?? ''}
+          choices={connections.map((c) => c.id)}
+          loaded={connectionsLoaded}
+          unavailable="Saved connection unavailable"
+        />
         {connections.map((c) => (
           <option key={c.id} value={c.id}>
             {provider(c) === 'Teams' ? 'Teams · ' : ''}
@@ -84,6 +98,7 @@ export type SlackTargetKind = 'channel' | 'user';
  */
 export function SlackTargetPicker({
   connections,
+  connectionsLoaded,
   connectionId,
   onConnectionChange,
   kind,
@@ -98,6 +113,7 @@ export function SlackTargetPicker({
   search = '',
 }: {
   connections: MessagingChoice[];
+  connectionsLoaded: boolean;
   connectionId: string | undefined;
   onConnectionChange: (id: string) => void;
   kind: SlackTargetKind;
@@ -116,6 +132,7 @@ export function SlackTargetPicker({
   const current = connections.find((c) => c.id === connectionId);
   const service = provider(current);
   const options = (targets.data?.targets ?? []).filter((t) => t.kind === kind && t.selectable);
+  const savedLabel = heldLabel ?? (kind === 'user' ? 'Saved colleague' : 'Saved channel');
   const held = value !== '' && !options.some((t) => t.id === value);
   const selected = options.find((t) => t.id === value);
   const destination = selected
@@ -131,6 +148,7 @@ export function SlackTargetPicker({
   return (
     <>
       <MessagingConnectionSelect
+        connectionsLoaded={connectionsLoaded}
         connections={connections}
         connectionId={connectionId}
         disabled={disabled}
@@ -169,11 +187,13 @@ export function SlackTargetPicker({
                 ? 'Nothing to send to'
                 : 'Choose…'}
           </option>
-          {held && (
-            <option value={value}>
-              {heldLabel ?? (kind === 'user' ? 'Saved colleague' : 'Saved channel')}
-            </option>
-          )}
+          <HeldOption
+            value={value}
+            choices={options.map((t) => t.id)}
+            loaded={targets.isSuccess}
+            label={savedLabel}
+            unavailable={`${savedLabel} (not listed)`}
+          />
           {options
             .filter((t) => t.id === value || t.name.toLowerCase().includes(search.toLowerCase()))
             .map((t) => (

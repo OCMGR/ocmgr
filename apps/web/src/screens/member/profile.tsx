@@ -9,6 +9,8 @@ import { PEOPLE_CHANGED } from '../../api/queries/shared.js';
 import { invalidate, useSetCustomField } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { profileText } from '../../lib/href.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { CustomFieldInput, Select, Textarea, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control, cx, Lane } from '../../ui/primitives.js';
@@ -56,19 +58,29 @@ export function Profile({
   revision?: number;
 }) {
   // A private query client follows the shared read's revision, but never puts
-  // whole addresses in the shared cache. Hide cancels and discards these reads.
+  // whole addresses in the shared cache. Writes also retain their submitted text,
+  // so use the same private client for mutations and invalidate shared reads separately.
   const [privateClient] = useState(() => new QueryClient());
   useEffect(() => () => privateClient.clear(), [privateClient]);
   const canWrite = useCanWrite();
   const [revealed, setRevealed] = useState(false);
+  const [revealSession, setRevealSession] = useState(0);
   const [editing, setEditing] = useState(false);
   const [crmHasAddresses, setCrmHasAddresses] = useState(false);
   const hubspot = (useConnections().data?.connections ?? []).some(
     (connection) => connection.connector === 'piece:hubspot',
   );
-  const reveal = useQuery(
+  const reveal = useQuery<MemberView>(
     {
-      queryKey: ['revealed-member', maskedMember?.memberId, revision],
+      queryKey: ['revealed-member', maskedMember?.memberId, revealSession, revision],
+      // Keep focus through a refresh, but never reuse an answer from before Hide.
+      placeholderData: (previous, query) =>
+        revealed &&
+        canWrite &&
+        query?.queryKey[1] === maskedMember?.memberId &&
+        query?.queryKey[2] === revealSession
+          ? previous
+          : undefined,
       enabled: revealed && canWrite,
       gcTime: 0,
       retry: false,
@@ -157,6 +169,7 @@ export function Profile({
             setCorrections({});
             if (revealed) {
               setRevealed(false);
+              setRevealSession((n) => n + 1);
               privateClient.clear();
             } else setRevealed(true);
           }}
@@ -227,6 +240,7 @@ export function Profile({
                 {/* Reset sensitive drafts on Hide without replacing the focused reveal button. A
                     refresh while addresses are shown reads them again and must keep the draft. */}
                 <CorrectValue
+                  privateClient={privateClient}
                   key={String(revealed)}
                   memberId={member.memberId}
                   field={row.field}
@@ -320,10 +334,12 @@ export function Profile({
       {member !== undefined &&
         (member.customFields ?? []).map((field) => (
           <CustomFieldRow
-            key={`${field.key}:${addressesVisible}`}
+            privateClient={privateClient}
+            key={field.key}
             memberId={member.memberId}
             field={field}
-            editable={addressesVisible || !containsMask([field.key, field.value])}
+            revealed={canWrite && revealed}
+            editable={!containsMask([field.key, field.value])}
           />
         ))}
       {/*
@@ -362,19 +378,29 @@ function containsMask(value: unknown): boolean {
  * field does not take part in matching.
  */
 function CustomFieldRow({
+  privateClient,
   memberId,
   field,
   editable,
+  revealed,
 }: {
+  privateClient: QueryClient;
+  revealed: boolean;
   memberId: string;
   editable: boolean;
   field: { key: string; name: string; valueType: string; value: string | null };
 }) {
   const canWrite = useCanWrite();
-  const setField = useSetCustomField();
+  const setField = useSetCustomField(privateClient);
   const toast = useToast();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(field.value ?? '');
+  const form = useEditForm(
+    editing ? JSON.stringify([memberId, field.key, revealed]) : '',
+    { value: field.value ?? '' },
+    { pending: setField.isPending },
+  );
+  const { value: draft, setValue: setDraft } = form.field('value');
+  if (editing && (!canWrite || (!editable && !revealed))) setEditing(false);
   // Validate with the API's rules before Save: an int field must hold a number
   // for numeric filters to match it.
   const problem =
@@ -387,8 +413,11 @@ function CustomFieldRow({
       { memberId, field: field.key, value: draft.trim() === '' ? null : value },
       {
         onSuccess: () => {
+          form.clearSubmitted();
           setEditing(false);
-          toast({ message: `Saved ${field.name}.` });
+          toast({
+            message: field.name.includes('@') ? 'Custom field saved.' : `Saved ${field.name}.`,
+          });
         },
         onError: (e) => toast({ message: e.message }),
       },
@@ -402,7 +431,7 @@ function CustomFieldRow({
       data-testid="custom-field"
     >
       <Lane>{field.name}</Lane>
-      {editing ? (
+      {editing && editable && canWrite ? (
         // Under the name, so a value of several lines has the card's whole width.
         <form
           className="order-last flex min-w-0 basis-full flex-col gap-2"
@@ -428,6 +457,13 @@ function CustomFieldRow({
             )}
           </div>
           <div className="flex gap-2">
+            <EditConflicts
+              conflicts={form.conflicts}
+              labels={{ value: field.name }}
+              disabled={setField.isPending}
+              reset={form.resetConflicts}
+              overwrite
+            />
             <Control type="submit" disabled={setField.isPending || problem !== undefined}>
               Save
             </Control>
@@ -451,7 +487,6 @@ function CustomFieldRow({
           variant="ghost"
           aria-label={`Edit ${field.name}`}
           onClick={() => {
-            setDraft(field.value ?? '');
             setEditing(true);
           }}
         >
@@ -499,6 +534,7 @@ interface Correction {
 }
 
 function CorrectValue({
+  privateClient,
   memberId,
   field,
   value,
@@ -506,6 +542,7 @@ function CorrectValue({
   pendingEdits,
   onSaved,
 }: {
+  privateClient: QueryClient;
   memberId: string;
   field: string;
   value: string[];
@@ -518,42 +555,46 @@ function CorrectValue({
   const fieldValue = (target: FragmentField) =>
     pendingEdits?.[target] ?? profileText(profile[target] ?? (fields.length === 1 ? value : ''));
   const [target, setTarget] = useState(fields[0] as FragmentField);
-  const [drafts, setDrafts] = useState<Partial<Record<FragmentField, string>>>({});
-  const draft = drafts[target] ?? fieldValue(target);
+  const form = useEditForm(
+    open ? JSON.stringify([memberId, field]) : '',
+    Object.fromEntries(fields.map((k) => [k, fieldValue(k)])),
+  );
+  const draft = form.values[target] ?? '';
   const Input = target === 'bio' ? Textarea : TextInput;
   const client = useQueryClient();
-  const mutation = useMutation({
-    mutationFn: async ({ target, draft }: { target: FragmentField; draft: string }) =>
-      unwrap(
-        await api.POST('/v1/members/{id}/fragments', {
-          params: { path: { id: memberId } },
-          body: { source: 'manual', field: target, value: draft },
-        }),
-      ),
-    onSuccess: async (_result, { target, draft }) => {
-      onSaved(
-        fields.length === 1
-          ? draft
-          : fields
-              .map((f) => (f === target ? draft : fieldValue(f)))
-              .filter(Boolean)
-              .join(', '),
-        target,
-        draft,
-      );
-      // Save one observation at a time. Leave another edited component open.
-      const other = fields.find(
-        (f) => f !== target && drafts[f] !== undefined && drafts[f] !== fieldValue(f),
-      );
-      if (other) {
-        setTarget(other);
-        setDrafts({ [other]: drafts[other] });
-      } else setOpen(false);
-      // A first manual fragment can attach a new identity; every correction
-      // rebuilds the profile and its derived memberships and displayed names.
-      invalidate(client, [...PEOPLE_CHANGED, ['connections']]);
+  const mutation = useMutation(
+    {
+      mutationFn: async ({ target, draft }: { target: FragmentField; draft: string }) =>
+        unwrap(
+          await api.POST('/v1/members/{id}/fragments', {
+            params: { path: { id: memberId } },
+            body: { source: 'manual', field: target, value: draft },
+          }),
+        ),
+      onSuccess: async (_result, { target, draft }) => {
+        onSaved(
+          fields.length === 1
+            ? draft
+            : fields
+                .map((f) => (f === target ? draft : fieldValue(f)))
+                .filter(Boolean)
+                .join(', '),
+          target,
+          draft,
+        );
+        // Save one observation at a time. Leave another edited component open.
+        form.clearField(target);
+        const other = fields.find((f) => f !== target && form.field(f).dirty);
+        if (other) {
+          setTarget(other);
+        } else setOpen(false);
+        // A first manual fragment can attach a new identity; every correction
+        // rebuilds the profile and its derived memberships and displayed names.
+        invalidate(client, [...PEOPLE_CHANGED, ['connections']]);
+      },
     },
-  });
+    privateClient,
+  );
   if (!open)
     return (
       <Control
@@ -562,7 +603,6 @@ function CorrectValue({
         aria-label={`Correct ${field}`}
         onClick={() => {
           mutation.reset();
-          setDrafts({});
           setOpen(true);
         }}
       >
@@ -607,9 +647,29 @@ function CorrectValue({
             target === 'bio' && fieldValue(target).includes('\r\n')
               ? text.replaceAll('\n', '\r\n')
               : text;
-          setDrafts({ ...drafts, [target]: next });
+          form.change(target, next);
         }}
         className="grow"
+      />
+      <EditConflicts
+        conflicts={form.conflicts.map(String)}
+        labels={
+          {
+            name: 'Name',
+            title: 'Title',
+            company: 'Company',
+            email: 'Email',
+            handle: 'Handle',
+            bio: 'Bio',
+            location_country: 'Country',
+            location_city: 'City',
+            url: 'URL',
+            profile_url: 'Profile URL',
+          } satisfies Record<FragmentField, string>
+        }
+        disabled={mutation.isPending}
+        reset={form.resetConflicts}
+        overwrite
       />
       <Control type="submit" disabled={!draft.trim() || mutation.isPending}>
         Save correction

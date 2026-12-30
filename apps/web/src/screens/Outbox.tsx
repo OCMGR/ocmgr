@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-
 import { api, type Json200, unwrap } from '../api/client.js';
 import { retryDelivery, useEventTopics } from '../api/destinations.js';
 import {
@@ -28,6 +27,7 @@ import { Disclosure } from '../ui/Disclosure.js';
 import { FactList, FactRow } from '../ui/Facts.js';
 import { SearchInput, Select } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -604,9 +604,11 @@ function Deliveries({
       onChange={(e) => filter({ destinationId: e.target.value || undefined })}
     >
       <option value="">Destination</option>
-      {query.destinationId && !targets.has(query.destinationId) && (
-        <option>{query.destinationId}</option>
-      )}
+      <HeldOption
+        value={query.destinationId ?? ''}
+        choices={[...targets.keys()]}
+        loaded={destinations.isSuccess && sinks.isSuccess && subscriptions.isSuccess}
+      />
       {[...targets].map(([key, t]) => (
         <option key={key} value={key}>
           {t.name}
