@@ -1,5 +1,4 @@
-import { isDeepStrictEqual } from 'node:util';
-import type { TenantTx } from '@ocmgr/db';
+import { SKEW_MS, schema, type TenantTx } from '@ocmgr/db';
 import {
   type SinkAction,
   type SinkMapping,
@@ -8,9 +7,9 @@ import {
   sinkSubjectFields,
 } from '@ocmgr/pieces-host';
 import { createVault, VaultError } from '@ocmgr/vault';
-import { type SQL, sql } from 'drizzle-orm';
-import { lastSentProperties } from './delivery.js';
-import { type LoadedSink, publicSinkFields, sinkProperties } from './runtime.js';
+import { eq, sql } from 'drizzle-orm';
+import { type LoadedSink, sinkProperties } from './runtime.js';
+import { lastSentProperties } from './sent-history.js';
 import type { SinkRow } from './shared.js';
 
 /**
@@ -22,28 +21,29 @@ import type { SinkRow } from './shared.js';
  *
  * So for the first full upsert after an undone merge, the contact is read
  * first, and a field is emptied only when it still holds what Datum last put
- * there. Anything else is somebody's edit and is left alone. Once looked at, a
- * field is no longer Datum's (`forgetSent`), so it is looked at once.
+ * there. Anything else is somebody's edit and is left alone. Each undone merge
+ * is dealt with once, and only when the contact was sent while it stood.
  */
 export interface UndoneMergeField {
   /** The property name on the far side. */
   to: string;
-  /** What empties it, which is what an erasure would send. */
-  clear: '' | null;
+  /** What it should hold: nothing, spelled as an erasure would, or this member's own value. */
+  write: unknown;
   kind: 'email' | 'time' | 'text';
   /** What Datum last wrote there, for a field the delivery log records. */
   sent?: string;
-  /** The digest of it, for a personal field (`sentMarks`). */
+  /** The digest of it, for a personal field (`privateSentFields`). */
   mark?: string;
 }
 
 export interface UndoneMerge {
-  fields: UndoneMergeField[];
+  /** The removed links this delivery deals with, and those an earlier one did. */
+  links: string[];
   /** The members who hold the accounts that left. */
   departed: string[];
+  /** The fields to look at. */
+  fields: UndoneMergeField[];
 }
-
-const NONE: UndoneMerge = { fields: [], departed: [] };
 
 /**
  * Where `sent_fields` keeps the digests of the personal values a CRM contact
@@ -53,91 +53,136 @@ const NONE: UndoneMerge = { fields: [], departed: [] };
  * `sent_fields` so that everything that clears that column for an erasure
  * clears it too. No property of a mapping can have this name.
  */
-export const SENT_MARKS = '~sent';
+const SENT_MARKS = '~sent';
 
-/** Recorded when a contact cannot be put right after its member left the audience. */
-export const CONTACT_NOT_PUT_RIGHT =
-  'the member no longer matches the sink filter, and the contact could not be read to take out what an undone merge left on it';
+/** And the ids of the removed links that a delivery has dealt with. */
+export const HANDLED_LINKS = '~undone';
+
+/** `sent_fields` as a person may see it: the properties, and none of the above. */
+export function shownSentFields(
+  fields: Readonly<Record<string, unknown>> | null,
+): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields ?? {}).filter(([name]) => !name.startsWith('~')));
+}
 
 /**
- * How far before the last successful delivery a removed link still counts. A
- * delivery is created before it is rendered, and a split's timestamp is the
- * start of its transaction, so the two cannot be compared exactly. Too wide
- * costs one extra read; too narrow leaves the wrong person's details behind.
+ * How far before the last full delivery a removed link still counts. A delivery
+ * is created before it is rendered, and a split's timestamp is the start of its
+ * transaction, so the two cannot be compared exactly. Which links were dealt
+ * with is known by id, so this only has to be wide enough.
  */
 const MARGIN = sql`interval '1 hour'`;
-
-/** Accounts a removed merge can carry details from, at most. */
-const MAX_DEPARTED = 500;
 
 const isCrmContact = (mapping: SinkMapping) =>
   mapping.sink.kind === 'crm' && mapping.subject === 'member';
 
-/** When this member's contact was last sent whole. An activity refresh writes the activity fields alone. */
-const lastFull = (sinkId: string, memberId: SQL) => sql`(
-  select d.created_at from sink_deliveries d
-  where d.sink_id = ${sinkId}::uuid and d.member_id = ${memberId}
-    and d.action = 'upsert' and d.status = 'sent' and not d.activity_refresh
-  order by d.sequence desc limit 1)`;
+/**
+ * Per member of `t(id)`: since when a removed link counts, and until when a
+ * merge must have been made for this contact to have been sent with it. An
+ * activity refresh writes the activity fields alone, so only a full delivery
+ * moves the start, and with none on record (the first export can be a refresh)
+ * there is none. Before the first export, every link just removed counts: that
+ * delivery is made without them.
+ */
+const contactHistory = (sinkId: string) => sql`
+  left join lateral (
+    select d.sequence, d.action, d.sent_at from sink_deliveries d
+    where d.sink_id = ${sinkId}::uuid and d.member_id = t.id and d.status = 'sent'
+    order by d.sequence desc limit 1
+  ) sent on true
+  left join lateral (
+    select d.sequence, d.created_at from sink_deliveries d
+    where d.sink_id = ${sinkId}::uuid and d.member_id = t.id and d.status = 'sent'
+      and d.action = 'upsert' and not d.activity_refresh
+    order by d.sequence desc limit 1
+  ) whole on true
+  cross join lateral (select
+    case when sent.sequence is null then now() - ${MARGIN}
+      else coalesce(whole.created_at - ${MARGIN}, '-infinity') end as since,
+    coalesce(sent.sent_at + ${SKEW_MS} * interval '1 millisecond', 'infinity') as through offset 0
+  ) span`;
 
-// With no whole delivery on record (the first export can be a refresh) any
-// undone merge counts.
-const undoneSince = (sinkId: string, memberId: SQL) =>
-  sql`coalesce(${lastFull(sinkId, memberId)} - ${MARGIN}, '-infinity')`;
+/** The removed links that took accounts from this member since, and who holds those. */
+async function removedLinks(
+  tx: TenantTx,
+  sinkId: string,
+  memberId: string,
+): Promise<{ handled: string[]; fresh: string[]; departed: string[] }> {
+  const { rows } = await tx.execute<{ handled: string[]; fresh: string[]; departed: string[] }>(sql`
+    with recursive history as materialized (
+      select span.since, span.through, coalesce((
+        select array_agg(distinct h.id::uuid) from sink_deliveries d
+        cross join lateral jsonb_array_elements_text(
+          coalesce(d.sent_fields -> ${HANDLED_LINKS}::text, '[]'::jsonb)) h(id)
+        where d.sink_id = ${sinkId}::uuid and d.member_id = t.id
+          and d.sequence >= coalesce(whole.sequence, 0)
+      ), '{}'::uuid[]) as handled
+      from (select ${memberId}::uuid as id) t ${contactHistory(sinkId)}
+    ), reach(id, link) as (
+      select id, null::uuid from identities where member_id = ${memberId}::uuid
+      union
+      select case when l.a_identity_id = r.id then l.b_identity_id else l.a_identity_id end, l.id
+      from reach r
+      cross join lateral (
+        select id, a_identity_id, b_identity_id, created_at, removed_at
+          from links where a_identity_id = r.id
+        union all
+        select id, a_identity_id, b_identity_id, created_at, removed_at
+          from links where b_identity_id = r.id
+      ) l
+      join history h on l.removed_at >= h.since and l.created_at <= h.through
+        and l.id <> all(h.handled)
+    )
+    select
+      array(select l.id::text from history h join links l on l.id = any(h.handled)
+        where l.removed_at >= h.since) as handled,
+      array(select distinct link::text from reach where link is not null) as fresh,
+      array(select distinct i.member_id::text from reach r join identities i on i.id = r.id
+        where i.member_id <> ${memberId}::uuid) as departed
+  `);
+  return rows[0] ?? { handled: [], fresh: [], departed: [] };
+}
 
+/**
+ * What an undone merge asks of this contact.
+ *
+ * `leaving` is somebody the undo took out of the sink's audience. An ordinary
+ * update writes every value the member has, and for them there is none to come,
+ * so a field that should now say something else is looked at as well.
+ */
 export async function undoneMerge(
   tx: TenantTx,
   loaded: Pick<LoadedSink, 'sink' | 'mapping'>,
   memberId: string,
-  /** Fields this sink may write that the graph has no value for. */
-  empty: readonly string[],
+  rendered: { properties: Readonly<Record<string, unknown>>; empty?: readonly string[] },
   previous: Readonly<Record<string, unknown>> | undefined,
-): Promise<UndoneMerge> {
+  leaving: boolean,
+): Promise<UndoneMerge | undefined> {
+  if (!isCrmContact(loaded.mapping)) return undefined;
+  const { handled, fresh, departed } = await removedLinks(tx, loaded.sink.id, memberId);
+  const links = [...handled, ...fresh];
   // Nothing was ever sent, so nothing over there is ours.
-  if (!isCrmContact(loaded.mapping) || previous === undefined) return NONE;
+  if (departed.length === 0 || previous === undefined) return { links, departed, fields: [] };
   const marks = object(previous[SENT_MARKS]);
   const fields: UndoneMergeField[] = [];
   for (const field of loaded.mapping.fields) {
-    if (!empty.includes(field.to)) continue;
-    // Salesforce refuses a Contact without a LastName; its erasure writes a
-    // placeholder, which is no use here.
-    const clear = field.redact_value === undefined ? '' : field.redact_value;
-    if (clear !== '' && clear !== null) continue;
-    const entry: UndoneMergeField = { to: field.to, clear, kind: kindOf(field.from) };
+    const kind = kindOf(field.from);
     const sent = previous[field.to];
     const mark = marks[field.to];
-    if (typeof mark === 'string') fields.push({ ...entry, mark });
-    else if (!blank(sent)) fields.push({ ...entry, sent: String(sent) });
+    if (typeof mark !== 'string' && blank(sent)) continue;
+    const was = typeof mark === 'string' ? { mark } : { sent: String(sent) };
+    if (rendered.empty?.includes(field.to)) {
+      const clear = field.redact_value === undefined ? '' : field.redact_value;
+      // Salesforce refuses a Contact without a LastName; its erasure writes a
+      // placeholder, which is no use here.
+      if (clear === '' || clear === null) fields.push({ to: field.to, write: clear, kind, ...was });
+    } else if (leaving && Object.hasOwn(rendered.properties, field.to)) {
+      const write = rendered.properties[field.to];
+      const same = was.sent !== undefined && comparable(kind, was.sent) === held(kind, write);
+      if (!same) fields.push({ to: field.to, write, kind, ...was });
+    }
   }
-  if (fields.length === 0) return NONE;
-  const departed = await departedMembers(tx, loaded.sink.id, memberId);
-  return departed.length > 0 ? { fields, departed } : NONE;
-}
-
-/** Who holds the accounts that undone merges took from this member since their contact was last sent whole. */
-async function departedMembers(tx: TenantTx, sinkId: string, memberId: string): Promise<string[]> {
-  const departed = await tx.execute<{ member_id: string }>(sql`
-    with recursive since(at) as materialized (
-      select ${undoneSince(sinkId, sql`${memberId}::uuid`)}
-    ), reach(id) as (
-      select id from identities where member_id = ${memberId}::uuid
-      union
-      select case when l.a_identity_id = r.id then l.b_identity_id else l.a_identity_id end
-      from reach r
-      cross join lateral (
-        select a_identity_id, b_identity_id, removed_at from links where a_identity_id = r.id
-        union all
-        select a_identity_id, b_identity_id, removed_at from links where b_identity_id = r.id
-      ) l
-      where l.removed_at >= (select at from since)
-    )
-    select distinct member_id from (
-      select i.member_id from reach r join identities i on i.id = r.id
-      where i.member_id <> ${memberId}::uuid
-      limit ${MAX_DEPARTED}
-    ) gone
-  `);
-  return departed.rows.map((row) => row.member_id);
+  return { links, departed, fields };
 }
 
 /**
@@ -147,8 +192,7 @@ async function departedMembers(tx: TenantTx, sinkId: string, memberId: string): 
  * A filter decides who travels, and somebody who leaves the audience keeps the
  * record they had. An undone merge can be the reason they left (they were in it
  * for the other person's company or title), and then that record is wrong, down
- * to the name, and no later update would put it right. So they are sent once
- * more, as an update of the contact they have.
+ * to the name, and no later update would put it right.
  */
 export async function undoneMergeOwed(
   tx: TenantTx,
@@ -159,42 +203,28 @@ export async function undoneMergeOwed(
   const owed = new Set<string>();
   if (memberIds.length === 0 || sink.kind !== 'crm' || sink.subject !== 'member') return owed;
   const undone = await tx.execute<{ id: string }>(sql`
-    select m.id from unnest(${sql.param([...memberIds])}::uuid[]) t(id)
+    select t.id from unnest(${sql.param([...memberIds])}::uuid[]) t(id)
     join members m on m.id = t.id and m.status = 'active'
-    cross join lateral (
-      select d.sequence, d.action from sink_deliveries d
-      where d.sink_id = ${sink.id}::uuid and d.member_id = m.id and d.status = 'sent'
-      order by d.sequence desc limit 1
-    ) sent
-    cross join lateral (select ${undoneSince(sink.id, sql`m.id`)} as at offset 0) since
-    where exists (
+    ${contactHistory(sink.id)}
+    -- An erasure blanked it; that is the last word on somebody not in the audience.
+    where sent.action = 'upsert' and exists (
       select 1 from identities i
       cross join lateral (
-        select removed_at from links where a_identity_id = i.id
+        select created_at, removed_at from links where a_identity_id = i.id
         union all
-        select removed_at from links where b_identity_id = i.id
+        select created_at, removed_at from links where b_identity_id = i.id
       ) l
-      where i.member_id = m.id and l.removed_at >= since.at
-    )
-    -- An erasure blanked it; that is the last word on somebody not in the audience.
-    and sent.action = 'upsert'
-    and not exists (
-      select 1 from sink_deliveries d
-      where d.sink_id = ${sink.id}::uuid and d.member_id = m.id and d.status = 'skipped'
-        and d.sequence > sent.sequence and d.last_error = ${CONTACT_NOT_PUT_RIGHT}
+      where i.member_id = t.id and l.removed_at >= span.since and l.created_at <= span.through
     )`);
   if (undone.rows.length === 0) return owed;
   const mapping = known ?? sinkMappingById(sink.mapping);
   for (const { id } of undone.rows) {
     const previous = await lastSentProperties(tx, sink.id, { kind: 'member', id });
-    const { properties, empty } = await sinkProperties(tx, { sink, mapping }, id, 'upsert', {
+    const rendered = await sinkProperties(tx, { sink, mapping }, id, 'upsert', {
       ...(previous ? { previous } : {}),
     });
-    const { fields } = await undoneMerge(tx, { sink, mapping }, id, empty ?? [], previous);
-    const now = Object.entries(publicSinkFields(mapping, properties));
-    const differs = now.some(([to, value]) => !isDeepStrictEqual(previous?.[to], value));
-    if (fields.length > 0 || (differs && (await departedMembers(tx, sink.id, id)).length > 0))
-      owed.add(id);
+    const merge = await undoneMerge(tx, { sink, mapping }, id, rendered, previous, true);
+    if (merge && merge.fields.length > 0) owed.add(id);
   }
   return owed;
 }
@@ -214,15 +244,17 @@ export function forgetSent(
 }
 
 /**
- * The digests to record beside the public fields of a CRM contact, for what
- * this delivery sent and, for a field it left out, what an earlier one did.
+ * What to record beside the public fields of a CRM contact: the digests of what
+ * this delivery sent and, for a field it left out, of what an earlier one did,
+ * and the undone merges that have been dealt with.
  */
-export async function sentMarks(
+export async function privateSentFields(
   tx: TenantTx,
   loaded: Pick<LoadedSink, 'sink' | 'mapping'>,
   memberId: string,
   previous: Readonly<Record<string, unknown>> | undefined,
   properties: Readonly<Record<string, unknown>>,
+  handled: readonly string[],
 ): Promise<Record<string, unknown>> {
   if (!isCrmContact(loaded.mapping)) return {};
   const vocabulary = sinkSubjectFields(loaded.mapping.subject, loaded.mapping.sink.kind);
@@ -235,24 +267,48 @@ export async function sentMarks(
       if (before[field.to] !== undefined) marks[field.to] = before[field.to];
       continue;
     }
-    const value = properties[field.to];
-    if (blank(value)) continue;
+    if (blank(properties[field.to])) continue;
     digest ??= await digester(tx, loaded, memberId);
     // An instance with no key keeps no digest: that field is never emptied.
-    if (digest) marks[field.to] = digest(field.to, comparable(kindOf(field.from), String(value)));
+    if (digest) marks[field.to] = digest(field.to, held(kindOf(field.from), properties[field.to]));
   }
-  return Object.keys(marks).length > 0 ? { [SENT_MARKS]: marks } : {};
+  return {
+    ...(Object.keys(marks).length > 0 ? { [SENT_MARKS]: marks } : {}),
+    ...(handled.length > 0 ? { [HANDLED_LINKS]: [...handled] } : {}),
+  };
+}
+
+/** Whether a delivery took the address Datum had put on a HubSpot contact off it. */
+export function addressFreed(
+  loaded: Pick<LoadedSink, 'mapping'>,
+  before: Readonly<Record<string, unknown>> | undefined,
+  after: Readonly<Record<string, unknown>>,
+): boolean {
+  if (loaded.mapping.id !== 'hubspot') return false;
+  const address = loaded.mapping.fields.find((field) => kindOf(field.from) === 'email')?.to ?? '';
+  const mark = object(before?.[SENT_MARKS])[address];
+  return mark !== undefined && object(after[SENT_MARKS])[address] !== mark;
 }
 
 type Digest = (field: string, value: string) => string;
 
+/**
+ * Takes no lock: a settlement holds the graph's, and an erasure takes the
+ * vault's before that one. A key that is rotated meanwhile only makes a digest
+ * that matches nothing, and the field is then left alone.
+ */
 async function digester(
   tx: TenantTx,
   loaded: Pick<LoadedSink, 'sink'>,
   memberId: string,
 ): Promise<Digest | undefined> {
+  const [key] = await tx
+    .select()
+    .from(schema.workspaceKeys)
+    .where(eq(schema.workspaceKeys.workspaceId, tx.workspaceId));
+  if (!key) return undefined;
   try {
-    const vault = await createVault().forWorkspace(tx);
+    const vault = createVault().fromKeyRow(tx.workspaceId, key);
     return (field, value) =>
       vault.digest(`sink-sent:${loaded.sink.id}:${memberId}:${field}`, value).slice(0, 32);
   } catch (error) {
@@ -293,16 +349,17 @@ export function contactRead(
 }
 
 /**
- * The fields that still hold what Datum wrote, given the contact as it is now,
- * or undefined when the answer is not this member's contact.
+ * The fields that still hold what Datum wrote and should not, and the ones that
+ * hold somebody's edit, given the contact as it is now. Undefined when the
+ * answer is not this member's contact.
  */
-export async function stillOurs(
+export async function readContact(
   tx: TenantTx,
   loaded: LoadedSink,
   memberId: string,
   fields: readonly UndoneMergeField[],
   read: SinkOutcome,
-): Promise<UndoneMergeField[] | undefined> {
+): Promise<{ ours: UndoneMergeField[]; theirs: UndoneMergeField[] } | undefined> {
   if (read.status !== 'ok') return undefined;
   const body = object(object(read.response).body);
   const values = new Map(
@@ -316,16 +373,24 @@ export async function stillOurs(
   const digest = fields.some((field) => field.mark !== undefined)
     ? await digester(tx, loaded, memberId)
     : undefined;
-  return fields.filter((field) => {
+  const ours: UndoneMergeField[] = [];
+  const theirs: UndoneMergeField[] = [];
+  for (const field of fields) {
     const now = values.get(field.to.toLowerCase());
-    if (blank(now)) return false;
-    const held = comparable(field.kind, String(now));
-    if (field.mark !== undefined) return digest?.(field.to, held) === field.mark;
-    return field.sent !== undefined && comparable(field.kind, field.sent) === held;
-  });
+    const holds = held(field.kind, now);
+    const matches =
+      field.mark !== undefined
+        ? digest?.(field.to, holds) === field.mark
+        : field.sent !== undefined && comparable(field.kind, field.sent) === holds;
+    if (blank(now) || !matches) theirs.push(field);
+    else if (held(field.kind, field.write) !== holds) ours.push(field);
+  }
+  return { ours, theirs };
 }
 
 const blank = (value: unknown) => value === undefined || value === null || value === '';
+const held = (kind: UndoneMergeField['kind'], value: unknown) =>
+  blank(value) ? '' : comparable(kind, String(value));
 
 function kindOf(pointer: string): UndoneMergeField['kind'] {
   const from = pointer.replace(/^\//, '');

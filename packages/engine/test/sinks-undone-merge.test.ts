@@ -10,6 +10,7 @@ import type { Connector } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { recordEvent, setEventsIncludePersonalData } from '@ocmgr/events';
 import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
+import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -25,8 +26,9 @@ import { createConnection } from '../src/connections.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
+import { skipSinkDelivery } from '../src/sinks/delivery.js';
 import { loadSink } from '../src/sinks/runtime.js';
-import { stillOurs } from '../src/sinks/undone-merge.js';
+import { readContact } from '../src/sinks/undone-merge.js';
 import {
   createSink,
   deliverSink,
@@ -64,6 +66,7 @@ function fakeCrm(crm: Crm) {
   const records = new Map<string, Values>();
   const reads: string[] = [];
   let oneContactPerAddress = false;
+  let duringWrite: (() => Promise<unknown>) | undefined;
   let refuseReads: { code: number; times: number } | undefined;
   const answer = (code: number, body: unknown = {}) => ({
     ok: true as const,
@@ -94,6 +97,9 @@ function fakeCrm(crm: Crm) {
       );
       return answer(200, crm === 'hubspot' ? { id: '1', properties: found } : found);
     }
+    const meanwhile = duringWrite;
+    duringWrite = undefined;
+    await meanwhile?.();
     if (crm === 'hubspot') {
       const input = (body.inputs as { id: string; properties: Values }[])[0] as {
         id: string;
@@ -119,6 +125,9 @@ function fakeCrm(crm: Crm) {
     keepAddressesUnique: () => {
       oneContactPerAddress = true;
     },
+    during: (work: () => Promise<unknown>) => {
+      duringWrite = work;
+    },
     refuse: (code: number, times: number) => {
       refuseReads = { code, times };
     },
@@ -137,7 +146,15 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
   });
 
   /** Two people, wrongly one member, whose joint record the CRM already holds. */
-  async function merged(crm: Crm, options: { personalData?: boolean; filter?: unknown } = {}) {
+  async function merged(
+    crm: Crm,
+    options: {
+      personalData?: boolean;
+      filter?: unknown;
+      kept?: Partial<Record<ObservationField, string>>;
+      undoInFlight?: boolean;
+    } = {},
+  ) {
     const ws = await seedWorkspace(t.system);
     const kind = `piece:${crm}`;
     const connectorFor = () => createPieceConnector(pieceMapping(kind), {}) as unknown as Connector;
@@ -168,7 +185,7 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
       const source = await seedConnection(tx);
       const kept = await seedIdentity(tx, source, { activity: 5 });
       const other = await seedIdentity(tx, source, { activity: 1 });
-      await observe(tx, source, kept.id, { name: 'Ada' });
+      await observe(tx, source, kept.id, { name: 'Ada', ...options.kept });
       await observe(tx, source, other.id, {
         name: 'Grace',
         title: 'Rear Admiral',
@@ -187,7 +204,7 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
       return { sink, source, kept, other, linkId: merge.linkId as string };
     });
     const names = NAMES[crm];
-    const deliver = async (options: { last?: string } = {}) => {
+    const deliver = async (options: { last?: string; newest?: boolean } = {}) => {
       await t.db.tenant(ws, (tx) => sweepSinkEvents(tx));
       const pending = await t.db.tenant(ws, (tx) =>
         tx
@@ -203,13 +220,15 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
       );
       pending.sort((a, b) => +(a.memberId === options.last) - +(b.memberId === options.last));
       const results = [];
+      // One delivery to a member, the way a queue with nothing waiting has it.
+      const older = options.newest
+        ? pending.filter((a, n) => pending.slice(n + 1).some((b) => b.memberId === a.memberId))
+        : [];
+      for (const { id } of older)
+        await t.db.tenant(ws, (tx) => skipSinkDelivery(tx, id, 'superseded'));
       for (const { id } of pending) results.push(await deliverSink(t.db, ws, id, runtime));
       return results;
     };
-    await deliver();
-    const record = () => far.records.get(f.kept.memberId) as Values;
-    expect(record()).toMatchObject({ [names.title]: 'Rear Admiral' });
-    expect(far.reads, 'no contact is read before anything is undone').toEqual([]);
     const undo = () =>
       t.db.tenant(ws, (tx) =>
         unmergeLink(tx, f.linkId, {
@@ -218,6 +237,16 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
           reason: 'different people',
         }),
       );
+    if (options.undoInFlight)
+      far.during(async () => {
+        await undo();
+        await t.db.tenant(ws, (tx) => sweepSinkEvents(tx));
+      });
+    await deliver({ newest: options.undoInFlight === true });
+    const record = () => far.records.get(f.kept.memberId) as Values;
+    if (!options.undoInFlight) expect(record()).toMatchObject({ [names.title]: 'Rear Admiral' });
+    if (!options.undoInFlight)
+      expect(far.reads, 'no contact is read before anything is undone').toEqual([]);
     /** Any later change to somebody, as the graph announces it. */
     const touch = (memberId: string) =>
       t.db.tenant(ws, (tx) =>
@@ -433,20 +462,27 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
       });
       f.record()[f.names.city] = 'Typed City';
       await f.undo();
-      console.log(
-        await f.deliver(),
-        (await f.receipts()).map((r) => r.lastError),
-      );
+      await f.deliver();
       for (const name of [f.names.title, f.names.email, f.names.url])
         expect(blank(f.record()[name]), name).toBe(true);
       expect(f.record()).toMatchObject({ [f.names.city]: 'Typed City', [f.names.name]: 'Ada' });
 
-      // Once: a later change of theirs sends and reads nothing.
-      const [reads, rows] = [f.far.reads.length, (await f.receipts()).length];
-      await f.touch(f.kept.memberId);
+      // HubSpot gets the other person again, now that their address is free.
       await f.deliver();
+
+      // Once: whatever changes later, nothing is sent or read, and what
+      // somebody types there now stays.
+      const [reads, rows] = [f.far.reads.length, (await f.receipts()).length];
+      f.record()[f.names.title] = 'Typed Title';
+      for (const title of ['Engineer', 'Lead', 'Director']) {
+        await t.db.tenant(f.ws, (tx) => observe(tx, f.source, f.kept.id, { title }));
+        await t.db.tenant(f.ws, (tx) => recomputeProfiles(tx, [f.kept.memberId]));
+        await f.touch(f.kept.memberId);
+        expect(await f.deliver()).toEqual([]);
+      }
       expect(f.far.reads).toHaveLength(reads);
       expect(await f.receipts()).toHaveLength(rows);
+      expect(f.record()[f.names.title]).toBe('Typed Title');
     },
   );
 
@@ -462,6 +498,108 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
     await f.touch(f.kept.memberId);
     expect(await f.deliver()).toEqual([]);
     expect(f.far.reads).toHaveLength(reads);
+  });
+
+  const ADMIRALS = { field: 'contact.title', op: 'contains', value: 'Admiral' };
+
+  it('replaces the other value too for somebody the undo takes out of the audience', async () => {
+    const f = await merged('hubspot', { filter: ADMIRALS, kept: { location_city: 'Paris' } });
+    expect(f.record().city).toBe('Arlington');
+    await f.undo();
+    await f.deliver();
+    expect(f.record()).toMatchObject({ ocmgr_name: 'Ada', city: 'Paris', email: '' });
+  });
+
+  it('says nothing about an undone merge the contact was never sent with', async () => {
+    const f = await merged('hubspot');
+    await f.undo();
+    await f.deliver();
+    await t.db.tenant(f.ws, async (tx) => {
+      await updateSink(tx, f.sink.id, { filter: { filter: ADMIRALS } as never });
+      await tx.update(schema.sinks).set({ verifiedAt: new Date() });
+    });
+    const third = await t.db.tenant(f.ws, async (tx) => {
+      const row = await seedIdentity(tx, f.source, { activity: 1 });
+      await observe(tx, f.source, row.id, { name: 'Cy', company: 'Cy Ltd' });
+      await recomputeProfiles(tx, [row.memberId]);
+      return row;
+    });
+    await new Promise((done) => setTimeout(done, 200));
+    const merge = await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, {
+        memberId: third.memberId,
+        otherMemberId: f.kept.memberId,
+        actor: { type: 'user' },
+        reason: 'a second mistake',
+      }),
+    );
+    await t.db.tenant(f.ws, async (tx) => {
+      await observe(tx, f.source, f.kept.id, { title: 'Engineer', company: 'Own Ltd' });
+      await unmergeLink(tx, merge.linkId as string, {
+        by: { type: 'user' },
+        allowPinned: true,
+        reason: 'different people',
+      });
+      await recomputeProfiles(tx, [f.kept.memberId]);
+    });
+    await f.touch(f.kept.memberId);
+    const before = { ...f.record() };
+    const reads = f.far.reads.length;
+    await f.deliver();
+    expect(f.record()).toEqual(before);
+    expect(f.far.reads).toHaveLength(reads);
+  });
+
+  it.each([undefined, ADMIRALS])(
+    'cleans up when the undo lands while the first export is on its way (filter %o)',
+    async (filter) => {
+      const f = await merged('hubspot', { undoInFlight: true, ...(filter ? { filter } : {}) });
+      expect(f.record(), 'what was on its way still arrived').toMatchObject({
+        jobtitle: 'Rear Admiral',
+      });
+      await f.deliver();
+      await f.deliver();
+      expect(f.record()).toMatchObject({ ocmgr_name: 'Ada', jobtitle: '', email: '', city: '' });
+      expect(await f.deliver(), 'and then it stops').toEqual([]);
+    },
+  );
+
+  it('looks again after the permission to read was missing', async () => {
+    const f = await merged('hubspot', { filter: ADMIRALS });
+    f.far.refuse(403, 1);
+    await f.undo();
+    await f.deliver();
+    expect(f.record()).toMatchObject({ jobtitle: 'Rear Admiral' });
+    await f.touch(f.kept.memberId);
+    await f.deliver();
+    expect(f.record()).toMatchObject({ ocmgr_name: 'Ada', jobtitle: '', email: '', city: '' });
+  });
+
+  it('settles without waiting for the vault, which an erasure takes first', async () => {
+    const f = await merged('hubspot');
+    let release = () => {};
+    let holding: Promise<unknown> | undefined;
+    f.far.during(async () => {
+      await new Promise<void>((held) => {
+        holding = t.db.tenant(f.ws, async (tx) => {
+          await lockVault(tx, 'exclusive');
+          held();
+          await new Promise<void>((done) => {
+            release = done;
+          });
+        });
+      });
+    });
+    await f.touch(f.kept.memberId);
+    const sent = f.deliver();
+    const first = await Promise.race([
+      sent,
+      new Promise((done) => setTimeout(() => done('still waiting'), 5_000)),
+    ]);
+    release();
+    await holding;
+    expect(first).toMatchObject([{ status: 'sent' }]);
+    await sent;
   });
 
   it('looks when the only whole delivery was an activity refresh', async () => {
@@ -486,6 +624,18 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
     expect(String(f.far.records.get(grace)?.email).toLowerCase()).toBe('grace@navy.example');
   });
 
+  it('sends the other person again when their address made way for another', async () => {
+    const f = await merged('hubspot', { kept: { email: 'ada@own.example' } });
+    f.far.keepAddressesUnique();
+    expect(String(f.record().email).toLowerCase()).toBe('grace@navy.example');
+    await f.undo();
+    await f.deliver({ last: f.kept.memberId });
+    await f.deliver();
+    expect(f.record().email).toBe('ada@own.example');
+    const grace = f.far.records.get(await f.memberOf(f.other.id));
+    expect(String(grace?.email).toLowerCase()).toBe('grace@navy.example');
+  });
+
   it('keeps no personal value in the log, and no digest after an erasure', async () => {
     const f = await merged('hubspot');
     const held = async () =>
@@ -507,19 +657,19 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
     const f = await merged('salesforce');
     const field = {
       to: 'OCMGR_First_Seen__c',
-      clear: null,
+      write: null,
       kind: 'time' as const,
       sent: '2026-03-04T05:06:07.891Z',
     };
     const held = async (value: string) =>
       t.db.tenant(f.ws, async (tx) =>
-        stillOurs(tx, await loadSink(tx, f.sink.id, f.runtime), f.kept.memberId, [field], {
+        readContact(tx, await loadSink(tx, f.sink.id, f.runtime), f.kept.memberId, [field], {
           status: 'ok',
           code: 200,
           response: { body: { OCMGR_Member_Id__c: f.kept.memberId, OCMGR_First_Seen__c: value } },
         } as never),
       );
-    expect(await held('2026-03-04T05:06:07.000+0000')).toEqual([field]);
-    expect(await held('2026-03-04T05:06:08.000+0000')).toEqual([]);
+    expect(await held('2026-03-04T05:06:07.000+0000')).toEqual({ ours: [field], theirs: [] });
+    expect(await held('2026-03-04T05:06:08.000+0000')).toEqual({ ours: [], theirs: [field] });
   });
 });

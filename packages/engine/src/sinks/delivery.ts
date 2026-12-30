@@ -28,10 +28,9 @@ import {
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
-import { and, count, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, count, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { HELD_UNTIL_ACTIVE, lockedConnectionStatus } from '../connection-activation.js';
 import { readCredentials, readCredentialsForReceipt } from '../credentials.js';
-import { erasedGuard } from '../erasedGuard.js';
 import {
   ConnectionConfigChangedError,
   LocalDeliveryError,
@@ -63,11 +62,12 @@ import {
 } from './hubspot-conflict.js';
 import { rewriteOtherCopy } from './member-copies.js';
 import { lastSentOrganisationWasPersonal } from './organisation-history.js';
-import { insertSinkDeliveries } from './queue.js';
+import { insertSinkDeliveries, type PendingSinkDelivery } from './queue.js';
 import {
   actionFor,
   deliverySubject,
   invokeSinkWithRefresh,
+  type LoadedSink,
   loadSink,
   pieceContext,
   publicSinkFields,
@@ -77,8 +77,10 @@ import {
   sinkProperties,
 } from './runtime.js';
 import { scrubS3History } from './s3-erasure.js';
+import { lastSentProperties, memberWasErased } from './sent-history.js';
 import {
   type DeliveryRow,
+  deterministicId,
   erasureRefusal,
   heldDeliverySql,
   isCleanupAction,
@@ -109,12 +111,13 @@ import {
 } from './shared.js';
 import { sharedTableStillRefused } from './shared-table.js';
 import {
-  CONTACT_NOT_PUT_RIGHT,
+  addressFreed,
   contactRead,
   forgetSent,
+  HANDLED_LINKS,
   HUBSPOT_UPDATE_ONLY,
-  sentMarks,
-  stillOurs,
+  privateSentFields,
+  readContact,
   undoneMerge,
   undoneMergeOwed,
 } from './undone-merge.js';
@@ -162,11 +165,6 @@ export async function sinkHasCopy(
     )
     .limit(1);
   return row !== undefined;
-}
-
-/** The erasure audit commits before the event is published. Fence on that fact. */
-export async function memberWasErased(tx: TenantTx, memberId: string): Promise<boolean> {
-  return (await erasedGuard(tx, [memberId], 'drop')).has(memberId);
 }
 
 // Older imports may have a redirect without the account history needed
@@ -285,10 +283,18 @@ export async function skipSinkDelivery(
   reason: string,
   now: Date = new Date(),
   claimed?: DeliveryRow,
+  /** Undone merges it looked into, so that nobody does again. */
+  handled: readonly string[] = [],
 ): Promise<boolean> {
   const changed = await tx
     .update(sinkDeliveries)
-    .set({ status: 'skipped', lastError: reason.slice(0, 2000), leasedUntil: null, updatedAt: now })
+    .set({
+      status: 'skipped',
+      lastError: reason.slice(0, 2000),
+      leasedUntil: null,
+      updatedAt: now,
+      ...(handled.length > 0 ? { sentFields: { [HANDLED_LINKS]: [...handled] } } : {}),
+    })
     .where(
       claimed
         ? ownsSinkAttempt(claimed)
@@ -297,6 +303,74 @@ export async function skipSinkDelivery(
     )
     .returning({ id: sinkDeliveries.id });
   return changed.length > 0;
+}
+
+const OUTSIDE_AUDIENCE = 'the member no longer matches the sink filter';
+
+/**
+ * One more delivery for a contact whose merge was undone while this one was on
+ * its way. The event of the undo is not enough: read before this delivery was
+ * settled, it finds no copy to put right for somebody it takes out of the
+ * audience.
+ */
+async function sendAgain(
+  tx: TenantTx,
+  loaded: LoadedSink,
+  deliveryId: string,
+  memberId: string,
+): Promise<PendingSinkDelivery[]> {
+  if ((await undoneMergeOwed(tx, loaded.sink, [memberId], loaded.mapping)).size === 0) return [];
+  const [waiting] = await tx
+    .select({ id: sinkDeliveries.id })
+    .from(sinkDeliveries)
+    .where(
+      and(
+        eq(sinkDeliveries.sinkId, loaded.sink.id),
+        eq(sinkDeliveries.memberId, memberId),
+        eq(sinkDeliveries.action, 'upsert'),
+        eq(sinkDeliveries.activityRefresh, false),
+        eq(sinkDeliveries.status, 'pending'),
+      ),
+    )
+    .limit(1);
+  if (waiting) return [];
+  return [
+    {
+      sinkId: loaded.sink.id,
+      eventId: deterministicId('undone-merge', deliveryId),
+      subjectKind: 'member',
+      subjectId: memberId,
+      memberId,
+      action: 'upsert',
+    },
+  ];
+}
+
+/**
+ * HubSpot allows an address on one contact. While it was still on the wrong
+ * one, an update for the person it belongs to was refused for good, so theirs
+ * is sent again now that it is free.
+ */
+async function sendOthers(
+  tx: TenantTx,
+  loaded: LoadedSink,
+  deliveryId: string,
+  memberIds: readonly string[],
+): Promise<PendingSinkDelivery[]> {
+  const pending: PendingSinkDelivery[] = [];
+  for (const memberId of memberIds)
+    await rewriteOtherCopy(
+      tx,
+      loaded.sink,
+      deliveryId,
+      memberId,
+      { erased: [], whole: [] },
+      async (_tx, rows) => {
+        pending.push(...rows);
+        return [];
+      },
+    );
+  return pending;
 }
 
 type OrganisationSink = Pick<
@@ -971,12 +1045,7 @@ export async function deliverSink(
           !row.activityRefresh &&
           (await undoneMergeOwed(tx, loaded.sink, [row.memberId], loaded.mapping)).size > 0;
         if (!departedAudience && !leaving) {
-          await skipSinkDelivery(
-            tx,
-            deliveryId,
-            'the member no longer matches the sink filter',
-            now(),
-          );
+          await skipSinkDelivery(tx, deliveryId, OUTSIDE_AUDIENCE, now());
           return { done: 'member no longer selected' as const };
         }
       }
@@ -1417,13 +1486,9 @@ export async function deliverSink(
       // An activity refresh writes the activity fields alone; the full upsert
       // of the split itself is the one that looks.
       undone:
-        row.action === 'upsert' &&
-        row.memberId !== null &&
-        !refresh &&
-        'empty' in rendered &&
-        rendered.empty
-          ? await undoneMerge(tx, loaded, subject.id, rendered.empty, previous)
-          : { fields: [], departed: [] },
+        row.action === 'upsert' && row.memberId !== null && !refresh && 'empty' in rendered
+          ? await undoneMerge(tx, loaded, subject.id, rendered, previous, leaving)
+          : undefined,
       leaving,
       subject,
       personalDissolve: personalDissolve === true,
@@ -1445,7 +1510,8 @@ export async function deliverSink(
   const { row, loaded, action, subject, personalDissolve } = claim;
   let { properties, previous } = claim;
   let preservedHubspotEmail = false;
-  let looked = false;
+  // What the row remembers of the undone merges this delivery has dealt with.
+  let handled = claim.undone?.links ?? [];
   const snowflake = loaded.mapping.sink.piece === '@activepieces/piece-snowflake';
 
   let outcome: SinkOutcome;
@@ -1540,37 +1606,38 @@ export async function deliverSink(
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         }),
       );
-    const { fields: suspect } = claim.undone;
-    const read = suspect.length > 0 || claim.leaving ? contactRead(loaded, suspect) : undefined;
+    const suspect = claim.undone?.fields ?? [];
+    const read = suspect.length > 0 ? contactRead(loaded, suspect) : undefined;
     const contact = read ? await send({ ...invocation, action: read }) : undefined;
-    const ours =
+    // A refused read (no read scope) sends the upsert without clearing
+    // anything, and leaves the undone merge for a later one. A passing failure
+    // is this attempt's failure: the upsert would settle the delivery and
+    // nobody would look again.
+    if (contact?.status === 'skipped' && contact.code !== 404) handled = [];
+    const seen =
       contact?.status === 'ok'
-        ? await db.tenant(workspaceId, (tx) => stillOurs(tx, loaded, subject.id, suspect, contact))
+        ? await db.tenant(workspaceId, (tx) =>
+            readContact(tx, loaded, subject.id, suspect, contact),
+          )
         : undefined;
-    // A refused read (no read scope, no such record) sends the upsert without
-    // clearing anything. A passing failure is this attempt's failure: the
-    // upsert would settle the delivery and nobody would look again.
-    if (ours !== undefined) {
-      // Looked at once: what is not ours any more is not ours next time.
-      previous = forgetSent(previous, suspect);
-      looked = true;
+    // Looked at once: what is not ours any more is not ours next time.
+    if (seen) previous = forgetSent(previous, seen.theirs);
+    if (claim.leaving) {
+      const key = loaded.mapping.fields.find((field) => field.from === '/member_id')?.to;
+      properties = key === undefined ? {} : { [key]: properties[key] };
     }
-    if (ours !== undefined && ours.length > 0)
-      properties = {
-        ...properties,
-        ...Object.fromEntries(ours.map((field) => [field.to, field.clear])),
-      };
-    if (properties !== claim.properties) {
+    if (claim.leaving || seen?.ours.length) {
+      for (const field of seen?.ours ?? []) properties = { ...properties, [field.to]: field.write };
       invocation.tokens = { ...invocation.tokens, fields: properties };
       options.onProperties?.(properties);
     }
     if (contact?.status === 'retry') outcome = contact;
     else if (!claim.leaving) outcome = await send(invocation);
-    else if (contact?.status === 'skipped' && contact.code !== 403 && contact.code !== 404)
-      outcome = contact;
-    // Never create a contact for somebody the filter leaves out.
-    else if (ours === undefined)
-      outcome = { status: 'skipped', code: 404, reason: CONTACT_NOT_PUT_RIGHT };
+    else if (contact?.status === 'skipped' && contact.code !== 404) outcome = contact;
+    // Nothing of Datum's to put right, or no contact: never create one for
+    // somebody the filter leaves out.
+    else if (!seen?.ours.length)
+      outcome = { status: 'skipped', code: 404, reason: OUTSIDE_AUDIENCE };
     else
       outcome = await send(
         loaded.mapping.id === 'hubspot'
@@ -1832,23 +1899,6 @@ export async function deliverSink(
         row.action === 'redact' || row.action === 'dissolve' ? 'exclusive' : 'shared',
         'sink.deliver',
       );
-      // HubSpot allows an address on one contact. While it was still on this
-      // one, an update for the person it belongs to was refused for good, so
-      // theirs is sent again. Whoever settles this delivery, once is enough.
-      if (
-        looked &&
-        loaded.mapping.id === 'hubspot' &&
-        claim.undone.fields.some((field) => field.kind === 'email')
-      )
-        for (const memberId of claim.undone.departed)
-          await rewriteOtherCopy(
-            tx,
-            loaded.sink,
-            row.id,
-            memberId,
-            { erased: [], whole: [] },
-            insertSinkDeliveries,
-          );
       const [owned] = await tx
         .select({ id: sinkDeliveries.id })
         .from(sinkDeliveries)
@@ -1909,10 +1959,12 @@ export async function deliverSink(
         permanentlyErased ||
         staleFields ||
         laterDissolve;
-      const marks =
-        !erased && row.action === 'upsert' && row.memberId !== null && !row.analyticsEvent?.workflow
-          ? await sentMarks(tx, loaded, row.memberId, previous, properties)
-          : {};
+      const contactOf =
+        !erased && row.action === 'upsert' && !row.analyticsEvent?.workflow ? row.memberId : null;
+      const remembered =
+        contactOf === null
+          ? {}
+          : await privateSentFields(tx, loaded, contactOf, previous, properties, handled);
       if ((row.action === 'redact' || permanentlyErased) && row.memberId !== null)
         await tx
           .update(sinkDeliveries)
@@ -1981,7 +2033,7 @@ export async function deliverSink(
               ? {}
               : {
                   ...publicSinkFields(loaded.mapping, { ...previous, ...properties }),
-                  ...marks,
+                  ...remembered,
                 },
           lastError: null,
           leasedUntil: null,
@@ -1989,6 +2041,13 @@ export async function deliverSink(
           updatedAt: now(),
         })
         .where(ownsSinkAttempt(row));
+      if (contactOf !== null && loaded.sink.kind === 'crm')
+        await insertSinkDeliveries(tx, [
+          ...(await sendAgain(tx, loaded, row.id, contactOf)),
+          ...(addressFreed(loaded, claim.previous, remembered)
+            ? await sendOthers(tx, loaded, row.id, claim.undone?.departed ?? [])
+            : []),
+        ]);
       return true;
     });
     const changed = await settling.catch(async (error: unknown) => {
@@ -2114,7 +2173,14 @@ export async function deliverSink(
       }
     }
     const changed = await db.tenant(workspaceId, (tx) =>
-      skipSinkDelivery(tx, deliveryId, reason, now(), row),
+      skipSinkDelivery(
+        tx,
+        deliveryId,
+        reason,
+        now(),
+        row, // A permission given later gets another look.
+        claim.leaving && outcome.code !== 401 && outcome.code !== 403 ? handled : [],
+      ),
     );
     if (!changed) return superseded();
     runtime.log?.('sink: skipped', { delivery_id: deliveryId, reason });
@@ -2348,39 +2414,6 @@ export async function deferSinkDelivery(
 
 function remainingSinkLease(row: DeliveryRow, now: Date): number {
   return Math.max(0, Math.ceil(((row.leasedUntil?.getTime() ?? 0) - now.getTime()) / 1000));
-}
-
-/**
- * What we last told the far side about this member, for `when: changed`.
- *
- * Public-class properties only — `sink_deliveries.sent_fields` records nothing
- * the personal-data gate governs, because a delivery log holding every property
- * we ever sent would be a second copy of the community's contact details with no
- * erasure path through it. A `changed` field whose source is personal therefore
- * behaves as `present`: it sends. That is the safe direction rather than the
- * quiet one, and it is the trade the column's own comment records.
- */
-export async function lastSentProperties(
-  tx: TenantTx,
-  sinkId: string,
-  subject: { kind: SinkSubjectKind; id: string },
-): Promise<Record<string, unknown> | undefined> {
-  if (subject.id === '') return undefined;
-  const [row] = await tx
-    .select({ sentFields: sinkDeliveries.sentFields })
-    .from(sinkDeliveries)
-    .where(
-      and(
-        eq(sinkDeliveries.sinkId, sinkId),
-        subject.kind === 'organisation'
-          ? eq(sinkDeliveries.organisationId, subject.id)
-          : eq(sinkDeliveries.memberId, subject.id),
-        eq(sinkDeliveries.status, 'sent'),
-      ),
-    )
-    .orderBy(desc(sinkDeliveries.sequence))
-    .limit(1);
-  return row?.sentFields;
 }
 
 /** The member a loser was merged into, resolved through the tombstone chain. */
