@@ -144,7 +144,10 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         );
         const report = await outcomeReport(tx, { ...query, timing }, true);
         expect(report.counts[total]).toBe(1);
-        expect(report.entries[0]?.timing).toBe(timing);
+        const entry = report.entries[0];
+        expect(entry?.timing).toBe(timing);
+        if (!entry?.observed || !entry.actionAt) throw new Error('Expected both timestamps');
+        expect(Math.sign(entry.actionAt.localeCompare(entry.observed))).toBe(offset);
         expect(
           (await outcomeReport(tx, { ...query, timing: 'unreported' }, true)).entries,
         ).toHaveLength(0);

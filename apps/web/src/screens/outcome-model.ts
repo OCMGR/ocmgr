@@ -68,8 +68,26 @@ const activityName = (o: Options, id: string) => {
   return typeof name === 'string' ? name : eventVerb(id);
 };
 export const words = (s: string) => s.replaceAll('_', ' ');
-export const rate = (v?: Counts) =>
-  v && v.met + v.missed ? Math.round((100 * v.met) / (v.met + v.missed)) : null;
+// Keep percentages unrounded until display, including for ordering and deltas.
+export function rate(v?: Counts | Test['groups'][number]) {
+  if (!v) return null;
+  const total = 'finished' in v ? v.finished : v.met + v.missed;
+  return total ? (100 * v.met) / total : null;
+}
+export const displayRate = (score: number | null) =>
+  score === null ? '—' : `${Math.round(score)}%`;
+
+// Subtracting rates can put an exact half point just below the rounding boundary.
+export function pointSize(delta: number) {
+  const magnitude = Math.abs(delta);
+  const whole = Math.round(magnitude + 100 * Number.EPSILON);
+  // A small but real change still needs a direction and a nonzero label.
+  return whole || Number(magnitude.toPrecision(1));
+}
+export function pointLabel(delta: number, unit = 'point') {
+  const n = pointSize(delta);
+  return `${n} ${n === 1 ? unit : `${unit}s`}`;
+}
 export const duration = (hours: number) =>
   hours === 1
     ? '1 hour'

@@ -38,6 +38,7 @@ import {
   audience,
   type Counts,
   type Definition,
+  displayRate,
   duration,
   goal,
   goals,
@@ -71,7 +72,7 @@ function Compare({
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex items-baseline gap-3">
         <strong className="text-hero font-semibold tabular-nums text-ink">
-          {score === null ? 'Waiting for results' : `${score}%`}
+          {score === null ? 'Waiting for results' : displayRate(score)}
         </strong>
         {score !== null && rate(previous) !== null && (
           <Change now={score} last={rate(previous)} unit="percentage point" />
@@ -89,9 +90,7 @@ function Compare({
               style={{ width: `${rate(row) ?? 0}%` }}
             />
           </span>
-          <span className="text-right font-semibold text-ink">
-            {rate(row) === null ? '—' : `${rate(row)}%`}
-          </span>
+          <span className="text-right font-semibold text-ink">{displayRate(rate(row))}</span>
           <span className="text-right">
             {row?.met ?? 0} of {measured(row)}
           </span>
@@ -524,7 +523,7 @@ function Results({
               e.observed,
               e.state,
               e.timing,
-              e.reason,
+              e.merged ? ['Merged accounts', e.reason].filter(Boolean).join(' · ') : e.reason,
               ...(test ? [e.group === null ? null : letter(e.group), e.workflow] : []),
             ]
               .map((v) => `"${(v ?? '').replace(/^(\s*[=+@-])/, "'$1").replaceAll('"', '""')}"`)

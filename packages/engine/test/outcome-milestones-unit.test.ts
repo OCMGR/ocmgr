@@ -20,6 +20,18 @@ it('uses a conservative sample when there is too little history', () => {
   }
 });
 
+it('rounds forecasts only after scaling the counts to the target period', () => {
+  const history = { measured: 16, met: 9, days: 60 };
+  expect(forecastGroups({ ...history, eligible: 3965 }, 2, 24).monthly).toBe(1983);
+  const forecast = forecastGroups({ ...history, eligible: 42 }, 2, 24);
+  expect(forecast.sizes.find((s) => s.change === 15)).toEqual({
+    change: 15,
+    people: 322,
+    joinDays: 460,
+    days: 461,
+  });
+});
+
 it('includes a requested custom change once and keeps large changes finite', () => {
   const q = { eligible: 120, measured: 100, met: 50, days: 60 };
   for (let change = 1; change <= 90; change++) {

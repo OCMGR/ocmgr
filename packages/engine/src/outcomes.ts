@@ -1,11 +1,12 @@
 import { outcomeMilestone } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { allPieceMappings, isSinkOnlyPiece } from '@ocmgr/pieces-host';
-import { and, desc, eq, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { carrierConnectionSql } from './carriers.js';
 import { memberNotErasedSql, notErasedIdentitySql } from './erasedGuard.js';
+import { cursorInstant } from './link-sql.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
 import {
   forecastGroups,
@@ -860,7 +861,8 @@ export const outcomeReportInput = z.strictObject({
   ...pageInput,
 });
 
-// Compare database timestamps before serialization (JS dates discard microseconds).
+// Keep both timestamps at the same microsecond precision used to classify timing.
+const reportTime = (column: SQL) => sql<string | null>`${cursorInstant(column)}`;
 const timing = sql`case when action_at is null then 'unreported' when observed_at is null then 'reported' when observed_at>action_at then 'after' when observed_at<action_at then 'before' else 'same' end`;
 const reportCounts = counts.extend({
   afterReport: z.number(),
@@ -933,6 +935,7 @@ export async function outcomeSummary(
     asof: number;
     awaiting: number;
     overdue: number;
+    lastPending: string | null;
   };
   const { rows } = await tx.execute<Bucket>(sql`with cohort as (
  select *, ${recent} as current_period from outcome_cases
@@ -945,6 +948,7 @@ export async function outcomeSummary(
  -- evaluator runs every minute, so only a longer wait counts as overdue.
  count(*) filter(where state='incomplete' and next_check<=deadline+interval '1 day')::int awaiting,
  count(*) filter(where state='pending' and deadline<now()-interval '5 minutes')::int overdue,
+ to_char(max(deadline) filter(where state='pending') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "lastPending",
  ${totals},
  count(*) filter(where state='met' and observed_at>action_at)::int "afterReport",
  count(*) filter(where state='met' and observed_at<action_at)::int "beforeReport",
@@ -1003,7 +1007,14 @@ export async function outcomeReport(
   const inTest = (condition: SQL) =>
     sql`id in (with recursive ${testEntries(sql`c.workspace_id=${tx.workspaceId} and c.plan_id=${p.id} and c.revision=${revision}`)} select id from counted where ${condition})`;
   const entries = await tx
-    .select({ row: cases, timing: sql<string>`${timing}` })
+    .select({
+      row: {
+        ...getTableColumns(cases),
+        observedAt: reportTime(sql`${cases.observedAt}`),
+        actionAt: reportTime(sql`${cases.actionAt}`),
+      },
+      timing: sql<string>`${timing}`,
+    })
     .from(cases)
     .where(
       and(
@@ -1072,9 +1083,9 @@ export async function outcomeReport(
       deadline: e.deadline.toISOString(),
       state: e.state,
       reason: e.reason,
-      observed: e.observedAt?.toISOString() ?? null,
+      observed: e.observedAt,
       action: e.actionState,
-      actionAt: e.actionAt?.toISOString() ?? null,
+      actionAt: e.actionAt,
       group: e.groupIndex,
       workflow: e.workflowState,
       merged: merged.includes(e.id),

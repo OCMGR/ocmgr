@@ -363,6 +363,77 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     });
   });
 
+  it('expects an answer at the last deadline needed to fill the sample', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await save(tx, definition([{}, { workflow: await routine(tx) }]));
+      await results(tx, id, [
+        [10, 19],
+        [12, 19],
+      ]);
+      await tx.execute(sql`with people as (insert into members select from generate_series(1,4) returning id),
+        numbered as (select id,row_number() over() i from people)
+        insert into outcome_cases(plan_id,revision,definition,member_id,anchor_id,started_at,deadline,state,group_index)
+        select p.id,p.revision,p.definition,n.id,gen_random_uuid(),now()-interval '1 day'+i*interval '1 hour',
+          now()+i*interval '1 hour',case when i=4 then 'excluded' else 'pending' end,
+          case when i<4 then i%2 end from outcome_plans p,numbered n where p.id=${id}`);
+      const { entries, test } = await report(tx, id);
+      const pending = entries
+        .filter((e) => e.state === 'pending')
+        .map((e) => e.deadline)
+        .sort();
+      expect(test).toMatchObject({
+        finished: 38,
+        waiting: 3,
+        joined: 41,
+        leftOut: { already: 1 },
+        expected: pending[1],
+      });
+
+      // Every deadline has passed, but a miss still waits a day for its recheck.
+      const { rows } = await tx.execute<{ recheck: Date }>(
+        sql`with due as (select id,row_number() over(order by deadline) i from outcome_cases
+            where plan_id=${id} and state='pending'),
+          moved as (update outcome_cases c set started_at=now()-interval '26 hours'+i*interval '1 minute',
+            deadline=now()-interval '2 hours'+i*interval '1 minute',
+            state=case when i=1 then 'incomplete' else 'met' end,
+            next_check=case when i=1 then now()+interval '22 hours 1 minute' end
+            from due where due.id=c.id returning c.next_check)
+          select next_check recheck from moved where next_check is not null`,
+      );
+      expect((await report(tx, id)).test).toMatchObject({
+        status: 'collecting',
+        finished: 38,
+        waiting: 3,
+        expected: new Date(rows[0]?.recheck ?? 0).toISOString(),
+      });
+    });
+  });
+
+  it('ends the forecast at the last pending deadline across chart resolutions', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await save(tx, { start: 'first', goal: 'contribution', hours: 24 });
+      await results(tx, id, [[3, 5]]);
+      // Put two deadlines in the same bucket, so the earlier one cannot set the end.
+      await tx.execute(sql`update outcome_cases set group_index=null,
+        state=case when state='missed' then 'pending' else state end,
+        started_at=case when state='missed' then started_at+interval '8 days 8 hours' else started_at end,
+        deadline=case when state='missed' then deadline+interval '8 days 8 hours' else deadline end
+        where plan_id=${id}`);
+      for (const days of [30, 730]) {
+        const { entries, trend } = await report(tx, id, { days });
+        const last = entries
+          .filter((e) => e.state === 'pending')
+          .map((e) => e.deadline)
+          .sort()
+          .at(-1);
+        expect(trend.end).toBe(last);
+        expect(trend.rows.at(-1)).toMatchObject({ series: 'Forecast', deadline: last });
+      }
+    });
+  });
+
   it('holds the verdict until enough people finish, then keeps it', async () => {
     const ws = await workspace();
     await t.db.tenant(ws, async (tx) => {
@@ -555,9 +626,14 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       const placed = await entries(tx, plan.id);
       const [a, b] = [0, 1].map((g) => placed.find((e) => e.group_index === g)?.member_id);
       if (!a || !b) throw new Error('Both groups need someone.');
+      await tx.execute(sql`update outcome_cases set started_at=started_at-interval '1 hour'
+        where plan_id=${plan.id} and member_id=${a}`);
+      const started = (await report(tx, plan.id)).test?.started;
       const merged = await mergeMembers(tx, { memberId: a, otherMemberId: b });
       const { test, entries: rows } = await report(tx, plan.id);
       expect(test).toMatchObject({ joined: 22, leftOut: { merged: 2 } });
+      // Someone left out later still joined, so the test did not start any later.
+      expect(test?.started).toBe(started);
       expect(
         rows
           .filter((r) => r.merged)

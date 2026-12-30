@@ -1,4 +1,5 @@
 import { outcomeChart } from '@ocmgr/chart-theme';
+import { textPrefix } from '@ocmgr/core/text';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { api, type Json200, unwrap } from '../api/client.js';
@@ -62,7 +63,7 @@ export function OutcomeActions({
       return unwrap(
         await api.POST('/v1/reports', {
           body: {
-            name: title.slice(0, 160 - suffix.length) + suffix,
+            name: textPrefix(title, 160 - suffix.length) + suffix,
             sql: source,
             params,
             chart: outcomeChart,

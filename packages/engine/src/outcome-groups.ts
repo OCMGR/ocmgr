@@ -122,17 +122,16 @@ export function forecastGroups(
   requestedChange?: number,
 ): Omit<z.infer<typeof outcomeForecast>, 'clashes'> {
   const baseline = q.measured >= 10 ? q.met / q.measured : null;
-  const daily = q.eligible / q.days;
   const changes = new Set([5, 10, 15, 20, 25, 30, 40]);
   if (requestedChange !== undefined) changes.add(requestedChange);
   return {
     baseline,
-    monthly: Math.round(daily * 30),
+    monthly: Math.round((q.eligible * 30) / q.days),
     sizes: [...changes]
       .sort((a, b) => a - b)
       .map((change) => {
         const people = peopleNeeded(baseline, change / 100, groups);
-        const joinDays = daily ? Math.ceil(people / daily) : null;
+        const joinDays = q.eligible ? Math.ceil((people * q.days) / q.eligible) : null;
         return {
           change,
           people,
@@ -245,23 +244,28 @@ export async function outcomeTests(
   const { rows } = await tx.execute<Row>(sql`with recursive asked as (
     select * from jsonb_to_recordset(${asked}::jsonb) q(id uuid,revision int,people int)
   ), ${testEntries(sql`c.workspace_id=${tx.workspaceId} and (c.plan_id,c.revision) in (select id,revision from asked)`)}, ranked as (
-    select *,case when bucket='finished' then row_number() over(partition by plan_id,bucket order by started_at,id) end pos from counted
+    -- Rank the finished sample first, then the outstanding deadlines needed to fill it.
+    select *,row_number() over(partition by plan_id order by
+      case bucket when 'finished' then 0 when 'waiting' then 1 else 2 end,
+      case when bucket='waiting' then deadline else started_at end,id) pos from counted
   )
   select q.id as plan,group_index as "group",
     (select verdicts->q.revision::text from outcome_plans where id=q.id) verdict,
     count(*) filter(where group_index is not null and not merged)::int joined,
-    count(*) filter(where pos<=q.people)::int finished,
-    count(*) filter(where pos<=q.people and state='met')::int met,
-    count(pos)::int measured,
+    count(*) filter(where bucket='finished' and pos<=q.people)::int finished,
+    count(*) filter(where bucket='finished' and pos<=q.people and state='met')::int met,
+    count(*) filter(where bucket='finished')::int measured,
     count(*) filter(where bucket='waiting')::int waiting,
     count(*) filter(where state='excluded')::int already,
     count(*) filter(where merged)::int merged,
     count(*) filter(where not merged and state='incomplete' and bucket='left_out')::int unmeasured,
     count(*) filter(where not merged and workflow_state='success')::int reached,
     count(*) filter(where not merged and workflow_state in ('failed','skipped'))::int failed,
-    to_char(min(started_at) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') started,
-    to_char(max(deadline) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as last,
-    to_char(max(deadline) filter(where pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ended
+    to_char(min(started_at) filter(where group_index is not null) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') started,
+    -- A miss past its deadline still waits for its recheck, so the answer does too.
+    to_char(max(case when state='incomplete' then next_check else deadline end)
+      filter(where bucket='waiting' and pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as last,
+    to_char(max(deadline) filter(where bucket='finished' and pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ended
   from asked q left join ranked r on q.id=r.plan_id group by 1,2,q.revision`);
   for (const t of tests) {
     const mine = rows.filter((r) => r.plan === t.id);
@@ -314,9 +318,9 @@ export async function outcomeTests(
             hours: t.definition.hours,
             last:
               mine
-                .map((r) => r.last)
+                .map((r) => r.last ?? '')
                 .sort()
-                .at(-1) ?? null,
+                .at(-1) || null,
           }),
       groups: groups.map((g, i) => {
         const r = mine.find((row) => row.group === i);
