@@ -1,4 +1,4 @@
-import { SKEW_MS, schema, type TenantDb } from '@ocmgr/db';
+import { SKEW_MS, schema } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -19,6 +19,7 @@ import {
   tagMember,
 } from '../src/index.js';
 import { rebuildKeys } from '../src/keys.js';
+import { halfErased } from './helpers/erasure.js';
 
 const at = '2026-11-01T10:00:00.000Z';
 describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => {
@@ -227,26 +228,7 @@ describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => 
     ).resolves.toMatchObject({ memberId: survivor });
   });
 
-  describe('an erasure interrupted between its two transactions', () => {
-    /** `t.db`, whose second transaction does all its work and then rolls back. */
-    const interrupted = (): TenantDb => {
-      let redacted = false;
-      return {
-        ...t.db,
-        redactor: async (ws, run) => {
-          const result = await t.db.redactor(ws, run);
-          redacted = true;
-          return result;
-        },
-        // What the erasure reads before its first transaction is not interrupted.
-        tenant: (ws, run) =>
-          t.db.tenant(ws, async (tx) => {
-            const result = await run(tx);
-            if (redacted) throw new Error('injected second-transaction failure');
-            return result;
-          }),
-      };
-    };
+  describe('an erasure that an older version left half done', () => {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const count = (ws: string, query: ReturnType<typeof sql>) =>
       t.db.tenant(ws, async (tx) => (await tx.execute<{ n: number }>(query)).rows[0]?.n as number);
@@ -293,12 +275,12 @@ describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => 
       expect(await keysOf(f.ws, f.target.id)).toBeGreaterThan(0);
       const checked = await preview(f.ws, f.target.memberId);
       await expect(
-        redactMember(interrupted(), f.ws, {
+        redactMember(halfErased(t.db), f.ws, {
           memberId: f.target.memberId,
           reason: 'request-1',
           expectedScopeVersion: checked.scopeVersion,
         }),
-      ).rejects.toThrow(/injected/);
+      ).rejects.toThrow(/stopped between the two/);
       // Values are gone; everything the second transaction owed is still there.
       expect(await remaining(f.ws, f.target.id)).toBe('0');
       expect(await keysOf(f.ws, f.target.id)).toBeGreaterThan(0);
@@ -383,12 +365,12 @@ describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => 
       const first = await preview(ws, f.target.memberId);
       expect(first).toMatchObject({ twinIdentities: 2, tombstonedMembers: 1 });
       await expect(
-        redactMember(interrupted(), ws, {
+        redactMember(halfErased(t.db), ws, {
           memberId: f.target.memberId,
           reason: 'request-2',
           expectedScopeVersion: first.scopeVersion,
         }),
-      ).rejects.toThrow(/injected/);
+      ).rejects.toThrow(/stopped between the two/);
       expect(await keysOf(ws, f.onlyTwin.id)).toBeGreaterThan(0);
       expect(await noticesOf(ws, f.onlyTwin.memberId)).toEqual([]);
       await sleep(SKEW_MS + 50);

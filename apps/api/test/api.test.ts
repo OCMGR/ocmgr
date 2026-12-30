@@ -313,6 +313,7 @@ describe.skipIf(databaseUrl() === null)('the process', () => {
         analyst: () => Promise.reject(new Error('database unavailable')),
         tenant: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432')),
         redactor: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432')),
+        erasure: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432')),
         keyResolution: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432')),
         eventSweep: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432')),
         // `sweeper` is `eventSweep` under the name every caller but

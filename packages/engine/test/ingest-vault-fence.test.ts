@@ -168,19 +168,23 @@ describe.skipIf(databaseUrl() === null)('shared vault fence integration', () => 
     });
     const observed: TenantDb = {
       ...h.db,
-      redactor: (workspaceId, run) =>
-        h.db.redactor(workspaceId, async (tx) => {
-          const pid = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
-          eraserPid = pid.rows[0]?.pid ?? 0;
-          await lockWorkspace(tx);
-          erasing.release();
-          await releaseErasure.promise;
-          // A's commit is visible before redactMember determines its scope.
-          expect((await tx.select().from(schema.observations)).map((row) => row.value)).toContain(
-            'Before erasure',
-          );
-          return run(tx);
-        }),
+      erasure: (workspaceId, run, finish) =>
+        h.db.erasure(
+          workspaceId,
+          async (tx) => {
+            const pid = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+            eraserPid = pid.rows[0]?.pid ?? 0;
+            await lockWorkspace(tx);
+            erasing.release();
+            await releaseErasure.promise;
+            // A's commit is visible before redactMember determines its scope.
+            expect((await tx.select().from(schema.observations)).map((row) => row.value)).toContain(
+              'Before erasure',
+            );
+            return run(tx);
+          },
+          finish,
+        ),
     };
     const waitForFence = async (pid: () => number, mode: string) =>
       vi.waitFor(

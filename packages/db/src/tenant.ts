@@ -98,6 +98,17 @@ export interface TenantDb {
    */
   redactor<T>(workspaceId: string, fn: (tx: TenantTx) => Promise<T>): Promise<T>;
   /**
+   * An erasure: `redact` as `ocmgr_redactor`, then `finish` as `ocmgr_app`,
+   * in one transaction. Neither role can do the other's part, and everything
+   * commits or nothing does, so no restart can leave a person half erased and
+   * no write can land between the two. For `redactMember()` alone.
+   */
+  erasure<T, U>(
+    workspaceId: string,
+    redact: (tx: TenantTx) => Promise<T>,
+    finish: (tx: TenantTx, redacted: T) => Promise<U>,
+  ): Promise<U>;
+  /**
    * The one read that cannot name a workspace, because it is the read that
    * *finds* one: resolving a presented API key to the workspace it belongs to.
    * Runs as `ocmgr_key_resolver`, which can SELECT `api_keys` and nothing
@@ -434,6 +445,8 @@ function scopedDb(pool: Pool, leased?: PoolClient): TenantDb {
     workspaceId: string,
     fn: (tx: TenantTx) => Promise<T>,
     gatewayGuard = false,
+    /** The role the transaction ends as, when `fn` changes it (`erasure`). */
+    endRole = role,
   ): Promise<T> => {
     if (!isWorkspaceId(workspaceId)) {
       throw new TypeError(`workspaceId must be a uuid, got ${workspaceId}`);
@@ -493,14 +506,14 @@ function scopedDb(pool: Pool, leased?: PoolClient): TenantDb {
           await setRole(tx, 'none');
           attempt.assert((await tx.execute(attempt.renew)).rows);
           // Deferred constraint triggers at COMMIT keep their tenant role.
-          await setRole(tx, role);
+          await setRole(tx, endRole);
         }
         return result;
       }),
     );
     for (const work of pending) {
       try {
-        await scoped(role, timeout, workspaceId, work.run, gatewayGuard);
+        await scoped(endRole, timeout, workspaceId, work.run, gatewayGuard);
       } catch (cause) {
         if (!work.onError) throw new TenantPostCommitError(cause);
         try {
@@ -610,6 +623,20 @@ function scopedDb(pool: Pool, leased?: PoolClient): TenantDb {
     tenant: (workspaceId, fn) => scoped(APP_ROLE, TENANT_STATEMENT_TIMEOUT, workspaceId, fn),
     redactor: (workspaceId, fn) =>
       scoped(REDACTOR_ROLE, REDACTOR_STATEMENT_TIMEOUT, workspaceId, fn),
+    // The five minutes hold for both parts: neither is worth less than the whole.
+    erasure: (workspaceId, redact, finish) =>
+      scoped(
+        REDACTOR_ROLE,
+        REDACTOR_STATEMENT_TIMEOUT,
+        workspaceId,
+        async (tx) => {
+          const redacted = await redact(tx);
+          await setRole(tx, APP_ROLE);
+          return finish(tx, redacted);
+        },
+        false,
+        APP_ROLE,
+      ),
     keyResolution<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
       // No GUC: this transaction exists precisely because there is no workspace
       // yet. The role's single grant is what keeps that safe.

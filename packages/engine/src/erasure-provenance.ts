@@ -105,7 +105,7 @@ async function candidates(
 /**
  * The observations written while their provenance identity sat on a member the
  * scope covers. The redactor uses the same IDs to clear gateway copies and the
- * original facts, under the graph lock in the erasure's first transaction.
+ * original facts, under the erasure's graph lock.
  */
 export async function windowedProvenanceObservations(
   tx: TenantTx,

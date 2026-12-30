@@ -29,7 +29,7 @@ import {
 } from '../src/index.js';
 
 import { sweepOrphanedOrganisations } from '../src/organisation-dissolution.js';
-
+import { halfErased } from './helpers/erasure.js';
 import { schedulerClock } from './scheduler-clock.js';
 
 const filter = { field: 'organisation.members', op: 'gte', value: 2 };
@@ -129,37 +129,27 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
     await expect(
       db.db.tenant(other, (tx) => getOrganisationSet(tx, { id: set.id, limit: 50 })),
     ).rejects.toThrow('not found');
-    await redactMember(
-      {
-        ...db.db,
-        redactor: async (workspaceId, callback) => {
-          const result = await db.db.redactor(workspaceId, callback);
-          await run(async (tx) => {
-            expect((await listOrganisationSets(tx, { limit: 50 })).sets[0]?.organisationCount).toBe(
-              0,
-            );
-            expect(await getOrganisationSet(tx, { id: set.id, limit: 50 })).toMatchObject({
-              set: { organisationCount: 0 },
-              organisations: [],
-            });
-            expect(await previewOrganisationSet(tx, { filter })).toMatchObject({
-              count: 0,
-              organisationIds: [],
-              organisations: [],
-            });
-            // The temporary hold is neither a departure nor a new qualifying entry.
-            expect(await refreshOrganisationSet(tx, set.id)).toMatchObject({ entered: 0, left: 0 });
-          });
-          return result;
-        },
-      },
-      ws,
-      {
-        memberId: a.memberId,
-        reason: 'erasure request',
-        actor: { type: 'system' },
-      },
-    );
+    const erasure = {
+      memberId: a.memberId,
+      reason: 'erasure request',
+      actor: { type: 'system' as const },
+    };
+    await expect(redactMember(halfErased(db.db), ws, erasure)).rejects.toThrow('stopped');
+    await run(async (tx) => {
+      expect((await listOrganisationSets(tx, { limit: 50 })).sets[0]?.organisationCount).toBe(0);
+      expect(await getOrganisationSet(tx, { id: set.id, limit: 50 })).toMatchObject({
+        set: { organisationCount: 0 },
+        organisations: [],
+      });
+      expect(await previewOrganisationSet(tx, { filter })).toMatchObject({
+        count: 0,
+        organisationIds: [],
+        organisations: [],
+      });
+      // The temporary hold is neither a departure nor a new qualifying entry.
+      expect(await refreshOrganisationSet(tx, set.id)).toMatchObject({ entered: 0, left: 0 });
+    });
+    await redactMember(db.db, ws, erasure);
     expect(
       (await run((tx) => getOrganisationSet(tx, { id: set.id, limit: 50 }))).set.organisationCount,
     ).toBe(0);

@@ -26,7 +26,7 @@ describe.skipIf(databaseUrl() === null)('erasure graph fencing', () => {
   });
   afterAll(async () => t?.close());
 
-  it('completes duplicate erasures whose destructive phases both precede cleanup', async () => {
+  it('completes two erasures of one member at once', async () => {
     const ws = await seedWorkspace(t.system);
     const target = await t.db.tenant(ws, async (tx) => {
       const connectionId = await seedConnection(tx);
@@ -53,28 +53,13 @@ describe.skipIf(databaseUrl() === null)('erasure graph fencing', () => {
       });
       return target;
     });
-    let committed = 0;
-    let release!: () => void;
-    const bothCommitted = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const concurrent: TenantDb = {
-      ...t.db,
-      redactor: async (workspaceId, run) => {
-        const result = await t.db.redactor(workspaceId, run);
-        if (++committed === 2) release();
-        await bothCommitted;
-        return result;
-      },
-    };
-    const results = await Promise.allSettled([
-      redactMember(concurrent, ws, { memberId: target.memberId, reason: 'first erasure' }),
-      redactMember(concurrent, ws, { memberId: target.memberId, reason: 'duplicate erasure' }),
+    const results = await Promise.all([
+      redactMember(t.db, ws, { memberId: target.memberId, reason: 'first erasure' }),
+      redactMember(t.db, ws, { memberId: target.memberId, reason: 'duplicate erasure' }),
     ]);
-    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled']);
-    for (const result of results)
-      if (result.status === 'fulfilled')
-        expect(result.value).toMatchObject({ tags: 1, reviewItems: 1, judgments: 1 });
+    // Whichever comes second waits for the whole of the first, and finds nothing.
+    for (const key of ['tags', 'reviewItems', 'judgments'] as const)
+      expect(results.map((result) => result[key]).sort()).toEqual([0, 1]);
     await t.db.tenant(ws, async (tx) => {
       expect(await tx.select().from(schema.memberTags)).toEqual([]);
       const [review] = await tx.select().from(schema.reviewItems);
@@ -106,20 +91,24 @@ describe.skipIf(databaseUrl() === null)('erasure graph fencing', () => {
     });
     const concurrent: TenantDb = {
       ...t.db,
-      redactor: async (workspaceId, run) => {
+      erasure: async (workspaceId, run, finish) => {
         await t.db.tenant(ws, (tx) => linkPair(tx, target.id, survivor.id));
-        return t.db.redactor(workspaceId, async (tx) => {
-          const result = await run(tx);
-          // A profile rebuild or merge must remain fenced until the erasure
-          // commits, rather than reading values that are about to disappear.
-          const lock = await t.db.tenant(ws, (other) =>
-            other.execute<{ acquired: boolean }>(sql`
+        return t.db.erasure(
+          workspaceId,
+          async (tx) => {
+            const result = await run(tx);
+            // A profile rebuild or merge must remain fenced until the erasure
+            // commits, rather than reading values that are about to disappear.
+            const lock = await t.db.tenant(ws, (other) =>
+              other.execute<{ acquired: boolean }>(sql`
               select pg_try_advisory_xact_lock(20260906, hashtext(${ws})) as acquired
             `),
-          );
-          expect(lock.rows[0]?.acquired).toBe(false);
-          return result;
-        });
+            );
+            expect(lock.rows[0]?.acquired).toBe(false);
+            return result;
+          },
+          finish,
+        );
       },
     };
     const result = await redactMember(concurrent, ws, {

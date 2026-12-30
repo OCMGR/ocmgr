@@ -1,4 +1,4 @@
-import type { TenantDb, TenantTx } from '@ocmgr/db';
+import type { TenantTx } from '@ocmgr/db';
 import { schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -15,15 +15,16 @@ import { ingest } from '../src/ingest.js';
 import * as keysModule from '../src/keys.js';
 import { rebuildKeys } from '../src/keys.js';
 import { redactMember } from '../src/redact.js';
+import { whileErasing } from './helpers/erasure.js';
 
-describe.skipIf(databaseUrl() === null)('erasure with fresh observations between phases', () => {
+describe.skipIf(databaseUrl() === null)('an erasure and its blocking keys', () => {
   let t: TestDatabase;
   beforeAll(async () => {
     t = await freshDatabase();
   });
   afterAll(async () => t?.close());
 
-  it('fails cleanup when a broken key rebuild leaves keys with no fresh observations', async () => {
+  it('erases nothing when a broken key rebuild leaves keys behind', async () => {
     const ws = await seedWorkspace(t.system);
     const memberId = await t.db.tenant(ws, async (tx) => {
       const connectionId = await seedConnection(tx, 'github');
@@ -59,13 +60,19 @@ describe.skipIf(databaseUrl() === null)('erasure with fresh observations between
     } finally {
       broken.mockRestore();
     }
+    const values = () =>
+      t.db.tenant(ws, async (tx) =>
+        (await tx.select().from(schema.observations)).map((row) => row.value),
+      );
+    expect(await values()).toEqual(['old@example.test']);
     await expect(
       redactMember(t.db, ws, { memberId, reason: 'Retry cleanup' }),
     ).resolves.toMatchObject({ memberId });
+    expect(await values()).toEqual([null]);
     expect(await t.db.tenant(ws, (tx) => tx.select().from(schema.identityKeys))).toEqual([]);
   });
 
-  it('drops fresh facts between phases and removes every blocking key', async () => {
+  it('drops facts that arrive while it runs and removes every blocking key', async () => {
     const ws = await seedWorkspace(t.system);
     const connectionId = await t.db.tenant(ws, (tx) => seedConnection(tx, 'github'));
     const oldEmail = 'before-erasure@example.test';
@@ -106,27 +113,22 @@ describe.skipIf(databaseUrl() === null)('erasure with fresh observations between
       };
     });
     expect(seeded.keys).toBeGreaterThan(0);
-    let committedFresh = false;
-    const concurrent: TenantDb = {
-      ...t.db,
-      redactor: async (workspaceId, run) => {
-        const result = await t.db.redactor(workspaceId, run);
-        // Real destructive commit has released its graph lock; cleanup has not started.
-        await t.db.tenant(ws, async (tx) => {
-          const fresh = await append(tx, freshEmail, '2026-09-26T00:00:00Z');
-          expect(fresh.touchedIdentityIds).toEqual([]);
-          expect(fresh.erasedDropped).toBe(1);
-          expect(fresh.observations).toBe(0);
-        });
-        committedFresh = true;
-        return result;
-      },
-    };
-    const result = await redactMember(concurrent, ws, {
-      memberId: seeded.memberId,
-      reason: 'Erase the facts present at the request',
+    // It is sent while the erasure holds its locks, so it waits for all of it.
+    let fresh: Promise<Awaited<ReturnType<typeof append>>> | undefined;
+    const result = await redactMember(
+      whileErasing(t.db, {
+        after: () => {
+          fresh = t.db.tenant(ws, (tx) => append(tx, freshEmail, '2026-09-26T00:00:00Z'));
+        },
+      }),
+      ws,
+      { memberId: seeded.memberId, reason: 'Erase the facts present at the request' },
+    );
+    expect(await fresh).toMatchObject({
+      touchedIdentityIds: [],
+      erasedDropped: 1,
+      observations: 0,
     });
-    expect(committedFresh).toBe(true);
     expect(result).toMatchObject({
       memberId: seeded.memberId,
       observations: 1,

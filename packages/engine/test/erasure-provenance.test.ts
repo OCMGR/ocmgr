@@ -38,6 +38,7 @@ import { createSegment } from '../src/segments.js';
 import { renderSinkSubject } from '../src/sinks-render.js';
 import { setWorkspaceSettings } from '../src/team.js';
 import { unmergeLink } from '../src/unmerge.js';
+import { halfErased } from './helpers/erasure.js';
 
 const by = { type: 'user' as const, id: 'tester' };
 /** A clock tick between phases, wide enough for the app and database clocks to disagree. */
@@ -283,19 +284,10 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     });
 
   const erase = (ws: string, memberId: string, stopped = false) => {
-    const erased = redactMember(
-      stopped
-        ? {
-            ...t.db,
-            redactor: async (workspaceId, run) => {
-              await t.db.redactor(workspaceId, run);
-              throw new Error('stopped between the two');
-            },
-          }
-        : t.db,
-      ws,
-      { memberId, reason: 'erasure request' },
-    );
+    const erased = redactMember(stopped ? halfErased(t.db) : t.db, ws, {
+      memberId,
+      reason: 'erasure request',
+    });
     return stopped ? expect(erased).rejects.toThrow('stopped between the two') : erased;
   };
 

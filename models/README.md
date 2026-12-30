@@ -20,7 +20,7 @@ These models are not part of CI. Run them when you change the code that they des
 
 A destination that is switched off and on again while events are recorded, published, delivered and retried.
 Code: `packages/events/src/held.ts`, `packages/events/src/publish.ts` and Outpost 1.11.1.
-Tests: `packages/events/test/held-orderings.test.ts` runs each faulty order against the real code and a real database.
+Tests: `packages/events/test/held-orderings.test.ts` runs each faulty order against the real code and a real database. `held-random-orders.test.ts` in the same folder runs orders that a seed decides, also with more than one event, erasures and stopped processes. `apps/api/test/held-replay-live.test.ts` runs against a real Outpost.
 
 | Rule | Meaning |
 |---|---|
@@ -50,6 +50,7 @@ What the model leaves out:
 - A delivery history that takes more than ten seconds to read. The catch-up job then sends nothing in that run.
 - Two clocks. The code compares retry times from Outpost with its own time for the enable. When a retry came due within the last ten minutes, or is due within two minutes of the enable, it waits for the delivery history to show if the retry ran.
 - An attempt that is not in the delivery history yet when a person switches the destination off and on quickly. The model finds this repeat only with `NoRepeatOfOneEvent`. The code waits: for one minute after a disable, catch-up sends no event that Outpost already has and that has no attempt in the history.
+- An attempt that reaches the delivery history more than a minute late. Outpost writes again for up to five minutes when its log store is down. An event that arrived in that time can be sent once more.
 - An event whose transaction stays open for more than 15 minutes (`TimePasses`).
 - Rows from an older release: a window that was opened, and receipts that were recorded, before the repairs.
 
@@ -120,3 +121,69 @@ What the model leaves out:
 - Holds for a missing credential, a sink that is not verified, and an administrator's confirmation.
 - The rule that skips a write whose fields did not change since the last one that was sent.
 - Time. A retry can come at any moment.
+
+## Graph
+
+Accounts and members while deliveries, the matcher, profile rebuilds, merges and undos by people, an enrichment answer and an erasure all work at the same time.
+Code: `packages/db/src/workspace-lock.ts` and `cluster.ts`; `packages/engine/src/ingest.ts`, `match.ts`, `merge-members.ts`, `unmerge.ts`, `profiles.ts`, `redact.ts` and `enrichment.ts`.
+Tests: `packages/engine/test/erasure-atomic.test.ts` stops an erasure at several points, against the real code and a real database. `concurrency-graph.test.ts` in the same folder runs orders that a seed decides.
+
+| Rule | Meaning |
+|---|---|
+| `Partition` | Two accounts have the same member exactly when open links connect them. |
+| `KeptApart` | A "not the same person" decision always wins. |
+| `StaysGone` | Nothing about an erased account is stored, also not by a delivery or an answer that comes later. |
+| `KeysGoLast` | The matching keys of an erased account are gone when its erasure has finished. |
+| `ErasureFinishes` | Every erasure that began is finished, also when the process stops. |
+| `ProfilesCurrent` | A profile matches the stored facts, unless a rebuild of it is waiting. |
+
+The model found one faulty order:
+
+| | Order | Result before the repair |
+|---|---|---|
+| E1 | The process stops between the two transactions of an erasure. | The matching keys, tags and segments stayed, and no CRM or webhook was told, until somebody erased the same member again. |
+
+The repair is one transaction for the whole erasure. When the process stops, nothing is erased, and the person who asked sees that it failed. `fail-E1` runs the old two transactions. An erasure that an older release left half done is finished when somebody erases the same member again.
+
+Every other order passes. Four more configurations switch off a protection that the code already has, to show what it is for:
+
+- `fail-fence`: people and erasures do not wait for the other writers.
+- `fail-reread`: a writer does not read again who owns an account after it has locked the member.
+- `fail-tombstone`: a delivery checks for an erasure before it takes the lock and not after.
+- `fail-lookup`: an enrichment answer is saved without a second check.
+
+`pass-two-matchers` lets two matchers work at the same time, which the code does not allow. Nothing breaks, because each one reads again who owns an account after it has locked the member. The rule of one matcher is thus a second protection, and not the only one.
+
+What the model leaves out:
+
+- More than three accounts, and the same account read by two connections. The concurrency tests cover both.
+- What the matcher decides. The model lets it link any two accounts that have keys.
+- Deadlocks. The code locks members in the order of their IDs. The model takes all of them in one step.
+- Tags, segments, notes and organisations, and which side of an undo gets them.
+- Duplicate accounts that an erasure takes with it, and merges and undos of a member that still holds an erased account.
+- A rebuild of all matching keys after an upgrade. It holds the lock that keeps erasures out, page by page.
+- Pinned links.
+
+## Imports
+
+Two queued imports, an import at a terminal, polls and webhooks for one source. A process can stop, and new posts can come at any moment.
+Code: `packages/engine/src/backfill.ts`, `backfill-jobs.ts` and `runs.ts`; `packages/connectors/slack/src/api.ts` for the marks that a poll keeps.
+Tests: `packages/engine/test/concurrency-backfill.test.ts` runs imports in random orders. `packages/engine/test/inbound-replay-races.test.ts` replays webhooks during an import and an erasure, which the model leaves out.
+
+| Rule | Meaning |
+|---|---|
+| `WholeWalk` | When the last import ends, everything that the source had when somebody last imported from the beginning is in Datum. |
+| `NoGap` | A post that is not in Datum is one that the next poll still reads. |
+| `NoGapAfterLoss` | The same, when the marks are missing and the import history says where to begin. |
+
+`fail-owner` shows one faulty order. A page that was read before an import started again saves its old position over the new one, and the new import skips pages.
+The repair is in `movesPosition` in `backfill.ts`. A page always saves its rows, but it moves the position only when the position belongs to its own import or to an older one. The concurrency tests found the same order, and `packages/engine/test/concurrency-backfill.test.ts` runs it against the real code. A source that keeps marks did not have this fault. Its marks have a version of their own, which refuses the old page.
+
+What the model leaves out:
+
+- A replay of a stored webhook. The tests above cover it.
+- A known limit of Slack: while live messages arrive, a poll moves a channel's mark to its newest live message. A message that Slack did not deliver before that one is not read by a poll. An import from the beginning reads it.
+- More than one page in a channel, replies in threads, and channels that are added later.
+- Changed settings, a paused connection, rate limits, and a page that is saved in more than one part.
+- Rows that change at the source after they were read. The model only counts new ones.
+- An import that a person starts from a named page. When a restart comes after it reads the connection and before it registers its run, it can take the position of the newer import, and pages are skipped until somebody imports from the beginning again.

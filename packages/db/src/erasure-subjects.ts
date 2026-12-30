@@ -851,12 +851,10 @@ export function widenScope(scope: ErasureScope, windows: readonly ErasureWindow[
 }
 
 /**
- * The scope with every window still open closed at `at`: the
- * erasure's second transaction reads it for what was written between the
- * two, when the first had decided everything up to `at`. A window open "to
- * this day" is one whose member still holds the person's accounts (a twin's
- * holder), and it closes at the erasure; a row written after that, while the
- * second transaction queued for its lock, is about the live member. The same
+ * The scope with every window still open closed at `at`, when an erasure that
+ * was left half done decided. A window open "to this day" is one whose member
+ * still holds the person's accounts (a twin's holder): it closes at the
+ * erasure, and a row written after that is about the live member. The same
  * slack as every other bound.
  */
 export function closeScopeAt(scope: ErasureScope, at: Date): ErasureScope {

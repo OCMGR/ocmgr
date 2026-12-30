@@ -7,14 +7,7 @@
  * person's rows (over-erasure) or leaving the erased person's (under-erasure).
  */
 import { randomUUID } from 'node:crypto';
-import {
-  adoptMemberLabels,
-  rebuildMemberCache,
-  SKEW_MS,
-  schema,
-  type TenantDb,
-  type TenantTx,
-} from '@ocmgr/db';
+import { adoptMemberLabels, rebuildMemberCache, SKEW_MS, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -33,7 +26,7 @@ import { mergeMembers } from '../src/merge-members.js';
 import { addNote, updateNote } from '../src/notes.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
-import { addToSegment, createSegment, removeFromSegment } from '../src/segments.js';
+import { createSegment } from '../src/segments.js';
 import { unmergeLink } from '../src/unmerge.js';
 
 const by = { type: 'user' as const, id: 'tester' };
@@ -551,76 +544,6 @@ describe.skipIf(databaseUrl() === null)('erasure windows under adversarial histo
     const state = Object.fromEntries(rows.map((r) => [r.id, r.redactedAt !== null]));
     expect(state[activity]).toBe(false);
     expect(state[updated]).toBe(true);
-  });
-
-  /*
-   * The first transaction decides which tags, memberships and values on
-   * other ids are the person's; the second removes them. A row removed and
-   * recreated, or a value rewritten, between those transactions belongs to
-   * the new write and must survive even when its key matches.
-   * Driven deterministically: the writes commit after the destructive
-   * transaction and before the cleanup one starts.
-   */
-  it('labels written on the other id between the two transactions stay', async () => {
-    const w = await world();
-    const ada = await person(w, 'ada', 1);
-    const bea = await person(w, 'bea', 5);
-    await tick();
-    const merged = await merge(w, ada.memberId, bea.memberId);
-    await t.db.tenant(w.ws, async (tx) => {
-      await tagMember(tx, { memberId: bea.memberId, tag: 'tag-window' });
-      await addToSegment(tx, { segment: w.segment, memberIds: [bea.memberId] });
-      await setCustomField(tx, { memberId: bea.memberId, field: 'city', value: 'city of window' });
-    });
-    await tick();
-    await undo(w, merged.linkId as string);
-    const adaNow = await memberOf(w, ada.identityId);
-    let between = false;
-    const racing: TenantDb = {
-      ...t.db,
-      redactor: async (workspaceId, run) => {
-        const result = await t.db.redactor(workspaceId, run);
-        await t.db.tenant(w.ws, async (tx) => {
-          await untagMember(tx, { memberId: bea.memberId, tag: 'tag-window' });
-          await removeFromSegment(tx, { segment: w.segment, memberIds: [bea.memberId] });
-        });
-        await tick();
-        await t.db.tenant(w.ws, async (tx) => {
-          await tagMember(tx, { memberId: bea.memberId, tag: 'tag-window' });
-          await addToSegment(tx, { segment: w.segment, memberIds: [bea.memberId] });
-          await setCustomField(tx, { memberId: bea.memberId, field: 'city', value: 'city of bea' });
-        });
-        between = true;
-        return result;
-      },
-    };
-    const result = await redactMember(racing, w.ws, { memberId: adaNow, reason: 'erasure' });
-    expect(between).toBe(true);
-    // The first transaction counted the window's three rows on bea's id.
-    expect(result.attribution.copies).toContain(bea.memberId);
-    const after = (await held(w, [bea.memberId]))[bea.memberId] as string;
-    expect(after).toContain('tag-window');
-    expect(after).toContain('city of bea');
-    const [membership] = await t.db.tenant(w.ws, (tx) =>
-      tx
-        .select({ segmentId: schema.segmentMembers.segmentId })
-        .from(schema.segmentMembers)
-        .where(eq(schema.segmentMembers.memberId, bea.memberId)),
-    );
-    expect(membership?.segmentId).toBe(w.segment);
-    const open = await t.db.tenant(w.ws, (tx) =>
-      tx
-        .select({ id: schema.segmentMemberships.id })
-        .from(schema.segmentMemberships)
-        .where(
-          and(
-            eq(schema.segmentMemberships.memberId, bea.memberId),
-            eq(schema.segmentMemberships.segmentId, w.segment),
-            sql`${schema.segmentMemberships.leftAt} is null`,
-          ),
-        ),
-    );
-    expect(open).toHaveLength(1);
   });
 
   it('a member erased twice: the second erasure succeeds and reaches no further', async () => {

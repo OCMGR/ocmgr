@@ -69,6 +69,7 @@ import {
 } from '../src/sinks-render.js';
 import { exportMembers, stats } from '../src/stats.js';
 import { unmergeLink } from '../src/unmerge.js';
+import { halfErased } from './helpers/erasure.js';
 
 const by = { type: 'user' as const, id: 'tester' };
 type Kind = (typeof schema.SOURCE_KINDS)[number];
@@ -410,73 +411,60 @@ describe.skipIf(databaseUrl() === null)('erasure of an erased person’s twin ac
       getOrganisation(tx, 'domain:work.example'),
     );
     const unaffected = await seedWorkspace(t.system);
-    await redactMember(
-      {
-        ...t.db,
-        redactor: async (workspaceId, run) => {
-          const result = await t.db.redactor(workspaceId, run);
-          // The surviving holder still has unrelated accounts, but the only
-          // observation for this employer was the erased twin's address.
-          await t.db.tenant(f.ws, async (tx) => {
-            expect((await renderOrganisationSubjects(tx, [organisation.id])).size).toBe(0);
-            expect(await activityOrganisationIds(tx, f.b)).toEqual([]);
-            expect(await activityOrganisationIds(tx, f.b, 10)).toEqual([]);
-            expect(await renderSinkSubject(tx, f.b)).not.toHaveProperty('organisation_name');
-            expect((await reviewMergePreview(tx, f.b, [])).member).not.toHaveProperty(
-              'organisation',
-            );
-            await expect(getOrganisation(tx, organisation.id)).rejects.toThrow(
-              `no organisation ${organisation.id} in this workspace`,
-            );
-            const hasEmployer = await segmentPredicate(tx, {
-              filter: { field: 'contact.has_organisation', op: 'is', value: true },
-            });
-            expect(
-              (
-                await tx.execute(
-                  sql`select m.id from members m where m.id = ${f.b} and ${hasEmployer}`,
-                )
-              ).rows,
-            ).toEqual([]);
-            await expect(sendableOrganisation(tx, organisation.id)).rejects.toThrow();
-            expect(await personalOrganisationReferences(tx, [organisation.id])).toContain(
-              organisation.id,
-            );
-            const page = await listOrganisations(tx, { team: true });
-            expect(page.organisations.map((row) => row.id)).not.toContain(organisation.id);
-            expect(
-              (
-                await tx.execute(
-                  sql`select organisation_id from analytics_private.organisations_pending_erasure`,
-                )
-              ).rows,
-            ).toContainEqual({ organisation_id: organisation.id });
-          });
-          const analyst = await runQuery(
-            t.db,
-            f.ws,
-            {
-              sql: 'select organisation_id, name from analytics.organisations where organisation_id = $1',
-              params: { '1': organisation.id },
-            },
-            { agentPseudonymous: true },
-          );
-          expect(analyst.rows).toEqual([]);
-          await t.db.tenant(unaffected, async (tx) => {
-            expect(
-              (
-                await tx.execute(
-                  sql`select organisation_id from analytics_private.organisations_pending_erasure`,
-                )
-              ).rows,
-            ).toEqual([]);
-          });
-          return result;
-        },
-      },
+    const erasure = { memberId: f.a.memberId, reason: 'erasure' };
+    await expect(redactMember(halfErased(t.db), f.ws, erasure)).rejects.toThrow('stopped');
+    // The surviving holder still has unrelated accounts, but the only
+    // observation for this employer was the erased twin's address.
+    await t.db.tenant(f.ws, async (tx) => {
+      expect((await renderOrganisationSubjects(tx, [organisation.id])).size).toBe(0);
+      expect(await activityOrganisationIds(tx, f.b)).toEqual([]);
+      expect(await activityOrganisationIds(tx, f.b, 10)).toEqual([]);
+      expect(await renderSinkSubject(tx, f.b)).not.toHaveProperty('organisation_name');
+      expect((await reviewMergePreview(tx, f.b, [])).member).not.toHaveProperty('organisation');
+      await expect(getOrganisation(tx, organisation.id)).rejects.toThrow(
+        `no organisation ${organisation.id} in this workspace`,
+      );
+      const hasEmployer = await segmentPredicate(tx, {
+        filter: { field: 'contact.has_organisation', op: 'is', value: true },
+      });
+      expect(
+        (await tx.execute(sql`select m.id from members m where m.id = ${f.b} and ${hasEmployer}`))
+          .rows,
+      ).toEqual([]);
+      await expect(sendableOrganisation(tx, organisation.id)).rejects.toThrow();
+      expect(await personalOrganisationReferences(tx, [organisation.id])).toContain(
+        organisation.id,
+      );
+      const page = await listOrganisations(tx, { team: true });
+      expect(page.organisations.map((row) => row.id)).not.toContain(organisation.id);
+      expect(
+        (
+          await tx.execute(
+            sql`select organisation_id from analytics_private.organisations_pending_erasure`,
+          )
+        ).rows,
+      ).toContainEqual({ organisation_id: organisation.id });
+    });
+    const analyst = await runQuery(
+      t.db,
       f.ws,
-      { memberId: f.a.memberId, reason: 'erasure' },
+      {
+        sql: 'select organisation_id, name from analytics.organisations where organisation_id = $1',
+        params: { '1': organisation.id },
+      },
+      { agentPseudonymous: true },
     );
+    expect(analyst.rows).toEqual([]);
+    await t.db.tenant(unaffected, async (tx) => {
+      expect(
+        (
+          await tx.execute(
+            sql`select organisation_id from analytics_private.organisations_pending_erasure`,
+          )
+        ).rows,
+      ).toEqual([]);
+    });
+    await redactMember(t.db, f.ws, erasure);
     expect(
       await t.db.tenant(
         f.ws,

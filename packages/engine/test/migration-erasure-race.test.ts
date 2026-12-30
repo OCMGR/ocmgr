@@ -68,13 +68,17 @@ describe.skipIf(databaseUrl() === null)('migration erasure serialization', () =>
       const redaction = redactMember(
         {
           ...t.db,
-          redactor: (workspace, fn) =>
-            t.db.redactor(workspace, async (tx) => {
-              const result = await fn(tx);
-              erased.resolve();
-              await release.promise;
-              return result;
-            }),
+          erasure: (workspace, fn, finish) =>
+            t.db.erasure(
+              workspace,
+              async (tx) => {
+                const result = await fn(tx);
+                erased.resolve();
+                await release.promise;
+                return result;
+              },
+              finish,
+            ),
         },
         ws,
         { memberId: identity.memberId, reason: 'concurrent erasure' },

@@ -46,6 +46,7 @@ import {
 } from '../src/sinks.js';
 import { renderOrganisationSubjects } from '../src/sinks-render.js';
 import { observeGithubMembership } from './github-membership-fixture.js';
+import { halfErased } from './helpers/erasure.js';
 
 interface Recorded {
   topic: string;
@@ -371,24 +372,14 @@ describe.skipIf(databaseUrl() === null)('one-person organisation names', () => {
     it('waits for a confirmed erasure to rebuild a queued company before sending', async () => {
       const w = await world(true);
       sent.length = 0;
-      await redactMember(
-        {
-          ...t.db,
-          redactor: async (workspaceId, run) => {
-            const result = await t.db.redactor(workspaceId, run);
-            expect(await deliverSink(t.db, w.ws, w.delivery(w.vanity), runtime)).toMatchObject({
-              status: 'retry_after',
-            });
-            expect(sent).toEqual([]);
-            expect((await deliverSink(t.db, w.ws, w.delivery(w.acme), runtime)).status).toBe(
-              'sent',
-            );
-            return result;
-          },
-        },
-        w.ws,
-        { memberId: w.solo, reason: 'test erasure' },
-      );
+      const erasure = { memberId: w.solo, reason: 'test erasure' };
+      await expect(redactMember(halfErased(t.db), w.ws, erasure)).rejects.toThrow('stopped');
+      expect(await deliverSink(t.db, w.ws, w.delivery(w.vanity), runtime)).toMatchObject({
+        status: 'retry_after',
+      });
+      expect(sent).toEqual([]);
+      expect((await deliverSink(t.db, w.ws, w.delivery(w.acme), runtime)).status).toBe('sent');
+      await redactMember(t.db, w.ws, erasure);
       expect((await deliverSink(t.db, w.ws, w.delivery(w.vanity), runtime)).status).toBe('noop');
       expect(JSON.stringify(sent)).not.toContain('ada-lovelace.com');
     });
