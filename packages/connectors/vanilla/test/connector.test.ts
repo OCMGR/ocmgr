@@ -232,13 +232,22 @@ describe('Vanilla', () => {
     const partial = await connector.backfill(ctx, first.nextCursor);
     expect(partial.activities.map((a) => a.identityExternalId)).toEqual(['7']);
     expect(partial.nextCursor?.reactionPage).toBe(3);
+    // A saved cursor can carry the provider's original spelling from an older import.
+    pages = { '2': [{ ...reaction(8), recordType: 'discussion' }, reaction(7)] };
+    const resumed = await connector.backfill(ctx, {
+      ...base,
+      reactionPage: 2,
+      reactionIds: ['Discussion:4:9:2', 'Discussion:4:8:2'],
+    });
+    expect(resumed.activities.map((a) => a.identityExternalId)).toEqual(['7']);
+    expect(resumed.nextCursor?.reactionIds).toEqual(['discussion:4:8:2', 'discussion:4:7:2']);
     // A page that repeats the whole previous page is still a source ignoring `page`.
     pages = { '2': [reaction(9), reaction(8)] };
     await expect(connector.backfill(ctx, first.nextCursor)).rejects.toThrow(
       'pagination overlapped',
     );
   });
-  it.each(['discussion', 'event', 'escalation'])(
+  it.each(['discussion', 'Discussion', 'event', 'escalation'])(
     'preserves modern comment parentRecord links to a %s without discussionID',
     async (parentRecordType) => {
       const connector = createVanillaConnector({
@@ -255,7 +264,9 @@ describe('Vanilla', () => {
         context(),
         delivery('comment_add', { comment: { commentID: 20 } }),
       );
-      expect(result.activities[0]?.payload.parentExternalId).toBe(`${parentRecordType}:10`);
+      expect(result.activities[0]?.payload.parentExternalId).toBe(
+        `${parentRecordType.toLowerCase()}:10`,
+      );
     },
   );
   it('uses the nearest parent comment while preserving the source record ID', async () => {
@@ -284,7 +295,7 @@ describe('Vanilla', () => {
     const post = {
       discussionID: 10,
       insertUserID: 7,
-      dateInserted: '2020-01-02T10:00:00Z',
+      dateInserted: '2020-01-02T11:00:00.123456+01:00',
       insertUser: { userID: 7, name: 'Author', email: 'author@example.com', emailConfirmed: true },
       body: 'private canonical body',
     };
@@ -328,7 +339,7 @@ describe('Vanilla', () => {
     expect(added.activities[0]).toMatchObject({
       externalId: 'discussion:10',
       identityExternalId: '7',
-      occurredAt: '2020-01-02T10:00:00.000Z',
+      occurredAt: '2020-01-02T10:00:00.123456Z',
     });
     expect(added.activities).toEqual(updated.activities);
     expect(added.activities).toEqual(backfill.activities);
@@ -914,10 +925,17 @@ describe('Vanilla', () => {
     // The same instant, three spellings a provider might switch between.
     expect((await run('2024-01-01T09:30:00Z'))?.externalId).toBe(iso);
     expect((await run('2024-01-01T09:30:00+00:00'))?.externalId).toBe(iso);
+    expect(await run('2024-01-01T11:30:00.000123+02:00')).toMatchObject({
+      externalId: iso,
+      occurredAt: '2024-01-01T09:30:00.000123Z',
+    });
     // With no zone it is UTC, wherever the process runs.
     vi.stubEnv('TZ', 'America/Los_Angeles');
     try {
       expect(await run('2024-01-01T09:30:00+00:00')).not.toHaveProperty('previousExternalIds');
+      expect((await run('2024-01-01 09:30:00.123456'))?.occurredAt).toBe(
+        '2024-01-01T09:30:00.123456Z',
+      );
       expect(await run('2024-01-01 09:30:00')).toMatchObject({
         externalId: iso,
         previousExternalIds: ['reaction:discussion:4:7:2:2024-01-01T17:30:00.000Z'],

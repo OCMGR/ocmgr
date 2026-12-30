@@ -1,5 +1,10 @@
 import type { Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
-import { ConnectorCheckpointError, verificationFailure } from '@ocmgr/core';
+import {
+  ConnectorCheckpointError,
+  compareInstants,
+  instantMillis,
+  verificationFailure,
+} from '@ocmgr/core';
 import { ApiClient, type ClientOptions } from './client.js';
 import { MeetupConfig, MeetupCursor } from './config.js';
 import { activity, fragments } from './parse.js';
@@ -282,13 +287,19 @@ export function createMeetupConnector(
         const eventAfter = nextAfter(page, c.after);
         const events = page.edges.map((e) => e.node);
         const hosts = events.flatMap((e) => e.eventHosts ?? []);
+        const now = ctx.now();
         const skipped = hosts.filter((h) => memberId(h.member) === null).length;
         return {
           fragments: events.flatMap((e) =>
             (e.eventHosts ?? []).flatMap((h) => memberFragments(ctx, h.member)),
           ),
           activities: events
-            .filter((e) => Date.parse(e.dateTime) <= Date.parse(ctx.now()))
+            .filter(
+              (e) =>
+                typeof e.dateTime === 'string' &&
+                Number.isFinite(instantMillis(e.dateTime)) &&
+                compareInstants(e.dateTime, now) <= 0,
+            )
             .flatMap((e) =>
               (e.eventHosts ?? []).flatMap((h) => {
                 const id = memberId(h.member);

@@ -12,6 +12,7 @@ import {
   connectionTrustsEmailVerification,
   filterInstant,
   type IdentityFragment,
+  preciseIsoTimestamp,
   stripTrailingCharacters,
   verificationFailure,
   type WebhookRequest,
@@ -98,7 +99,8 @@ const Id = z.number().int().nonnegative();
 const DateValue = z
   .string()
   .refine((v) => Number.isFinite(Date.parse(v)), 'Invalid provider timestamp');
-/** A timestamp with no zone is UTC, whatever zone this process runs in. */
+// Keep millisecond spelling for existing reaction keys and zoneless joined_at
+// observations. Activity timestamps themselves retain the source precision.
 const providerInstant = (at: string) => (filterInstant(at)?.at ?? new Date(at)).toISOString();
 // The exact joined_at spelling is part of the observation's dedupe key.
 const hasZone = /Z\b|\b(?:UTC?|GMT|[ECMP][SD]T)\b|(?:\s|:\d\d(?:\.\d+)?)[+-]\d/i;
@@ -265,7 +267,7 @@ function event(
     externalId,
     identityExternalId: String(actor),
     type,
-    occurredAt: providerInstant(at),
+    occurredAt: preciseIsoTimestamp(at),
     ...transientHtmlBody(body),
     payload,
     ...(safeUrl(ref) ? { ref: safeUrl(ref) } : {}),
@@ -320,7 +322,7 @@ function postPage(ctx: Ctx, stream: 'discussions' | 'comments', rows: unknown[])
         ? { parentExternalId: `discussion:${post.discussionID}` }
         : {}),
       ...(stream === 'comments' && post.parentRecordID && post.parentRecordType
-        ? { parentExternalId: `${post.parentRecordType}:${post.parentRecordID}` }
+        ? { parentExternalId: `${post.parentRecordType.toLowerCase()}:${post.parentRecordID}` }
         : {}),
       ...(post.parentCommentID ? { parentExternalId: `comment:${post.parentCommentID}` } : {}),
       ...(post.type ? { contentType: post.type } : {}),
@@ -670,7 +672,9 @@ export function createVanillaConnector(
         skipped += raw.length - rows.length;
         page.stats.records = raw.length;
         const reactionKey = (r: z.infer<typeof Reaction>) =>
-          `${r.recordType}:${r.recordID}:${r.userID}:${r.tagID}`;
+          `${r.recordType.toLowerCase()}:${r.recordID}:${r.userID}:${r.tagID}`;
+        // Older checkpoints kept the spelling returned by the provider.
+        const previousIds = new Set(cursor.reactionIds.map((id) => id.toLowerCase()));
         const reactionIds = rows.map(reactionKey);
         // `getRecordReactions` pages `UserTag` by `DateInserted desc` with an
         // offset, so a reaction added between two page requests pushes the
@@ -680,7 +684,7 @@ export function createVanillaConnector(
         // On a record whose reactions filled the last page exactly,
         // the next page is *only* shifted rows: that is still a live insert, not
         // a source ignoring `page`, which would repeat the whole previous page.
-        const overlap = reactionIds.filter((id) => cursor.reactionIds.includes(id));
+        const overlap = reactionIds.filter((id) => previousIds.has(id));
         if (
           raw.length > ctx.config.pageSize ||
           new Set(reactionIds).size !== reactionIds.length ||
@@ -697,7 +701,7 @@ export function createVanillaConnector(
           page.warnings = [
             `Vanilla moved ${overlap.length} reaction(s) on ${target.stream.slice(0, -1)} ${target.id} onto this page from the previous one (newest-first order changed during the walk); they were not read twice.`,
           ];
-        for (const reaction of rows.filter((r) => !cursor.reactionIds.includes(reactionKey(r)))) {
+        for (const reaction of rows.filter((r) => !previousIds.has(reactionKey(r)))) {
           // Vanilla echoes the stored `UserTag.RecordType`, which is
           // `Discussion` or `Comment`; its own reaction events lower-case it.
           // Compare without case to avoid rejecting the matching target

@@ -717,6 +717,100 @@ describe('Flarum native connector', () => {
       expect(current.previousIds).toEqual(['1', '2']);
     },
   );
+  it.each([undefined, '  ', 'Plain'])(
+    'reads visible opening and reply text with content %j',
+    async (content) => {
+      const post = (id: string, number: number) =>
+        resource(
+          'posts',
+          id,
+          {
+            number,
+            createdAt: at,
+            contentType: 'comment',
+            content,
+            contentHtml: '<p>Tea &amp; cake</p>',
+          },
+          { user: relation('users', '1'), discussion: relation('discussions', '10') },
+        );
+      const { connector } = client([
+        {
+          data: [
+            resource(
+              'discussions',
+              '10',
+              { createdAt: at },
+              { user: relation('users', '1'), firstPost: relation('posts', '11') },
+            ),
+          ],
+          included: [post('11', 1)],
+        },
+        { data: [post('11', 1), post('12', 2)] },
+      ]);
+      const first = await connector.backfill(ctx(), cursor('discussions'));
+      const replies = await connector.backfill(ctx(), first.nextCursor);
+      assertTransientPrivacy([first, replies]);
+      const expected = content?.trim() || 'Tea & cake';
+      expect([...first.activities, ...replies.activities].map((a) => a.body)).toEqual([
+        expected,
+        expected,
+      ]);
+    },
+  );
+
+  it("does not read Flarum's render error message as what somebody wrote", async () => {
+    const failed = (id: string, number: number) =>
+      resource(
+        'posts',
+        id,
+        {
+          number,
+          createdAt: at,
+          contentType: 'comment',
+          contentHtml: 'Sorry, we encountered an error while displaying this content.',
+          renderFailed: true,
+        },
+        { user: relation('users', '1'), discussion: relation('discussions', '10') },
+      );
+    const { connector } = client([
+      {
+        data: [
+          resource(
+            'discussions',
+            '10',
+            { createdAt: at },
+            { user: relation('users', '1'), firstPost: relation('posts', '11') },
+          ),
+        ],
+        included: [failed('11', 1)],
+      },
+      { data: [failed('11', 1), failed('12', 2)] },
+    ]);
+    const first = await connector.backfill(ctx(), cursor('discussions'));
+    const replies = await connector.backfill(ctx(), first.nextCursor);
+    const activities = [...first.activities, ...replies.activities];
+    expect(activities.map((a) => a.externalId)).toEqual(['discussion:10', 'post:12']);
+    expect(activities.map((a) => a.body)).toEqual([undefined, undefined]);
+  });
+
+  it('keeps whole title characters and precise discussion and cursor times', async () => {
+    const discussion = (id: string, length: number) =>
+      resource(
+        'discussions',
+        id,
+        { createdAt: '2025-01-01T12:00:00.123456+02:00', title: `${'a'.repeat(length)}🎉x` },
+        { user: relation('users', '1') },
+      );
+    const { connector } = client([{ data: [discussion('10', 498), discussion('20', 499)] }]);
+    const page = await connector.backfill(ctx(), cursor('discussions'));
+    expect(page.activities.map((a) => a.payload.title)).toEqual([
+      `${'a'.repeat(498)}🎉`,
+      'a'.repeat(499),
+    ]);
+    expect(page.activities[0]?.occurredAt).toBe('2025-01-01T10:00:00.123456Z');
+    expect(page.nextCursor?.discussionBoundaryAt).toBe('2025-01-01T10:00:00.123456Z');
+  });
+
   it('preserves discussion page IDs and timestamp through multiple comment walks, then warns on ties', async () => {
     const discussion = (id: string) =>
       resource('discussions', id, { createdAt: at }, { user: relation('users', '1') });
@@ -985,6 +1079,7 @@ it.each([
         resource('posts', '70', {
           contentType: 'comment',
           content: 'PRIVATE-HIDDEN-FIRST-POST',
+          contentHtml: '<p>PRIVATE-HIDDEN-FIRST-POST</p>',
           ...hidden,
         }),
       ],

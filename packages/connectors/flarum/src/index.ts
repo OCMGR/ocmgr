@@ -18,8 +18,10 @@ import {
   flarumSetupMessage,
   FLARUM_SETUP_MESSAGES as guidance,
   type IdentityFragment,
+  preciseIsoTimestamp,
   stripTrailingCharacters,
   FLARUM_SUPPORTED_BETA as testedBeta,
+  textPrefix,
   transientBody,
 } from '@ocmgr/core';
 import { policyFetch } from '@ocmgr/egress';
@@ -136,10 +138,10 @@ export interface FlarumOptions {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 const text = (v: unknown, max = 500) =>
-  typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
+  typeof v === 'string' && v.trim() ? textPrefix(v.trim(), max) : undefined;
 const timestamp = (v: unknown) =>
   z.iso.datetime({ offset: true }).safeParse(v).success
-    ? new Date(String(v)).toISOString()
+    ? preciseIsoTimestamp(String(v))
     : undefined;
 function related(row: Resource, name: string, type: string): string | undefined {
   const value = row.relationships[name]?.data;
@@ -245,11 +247,13 @@ function event(
   payload: Record<string, unknown>,
   parent?: string,
   parentActor?: string,
-  body?: unknown,
-  bodyFormat: 'text' | 'html' = 'text',
+  post?: Resource,
 ): ActivityEvent {
+  const plain = transientBody(post?.attributes.content);
+  // When rendering fails, contentHtml holds Flarum's own error message.
+  const html = post?.attributes.renderFailed === true ? undefined : post?.attributes.contentHtml;
   return {
-    ...(bodyFormat === 'html' ? transientHtmlBody(body) : transientBody(body)),
+    ...(plain.body ? plain : transientHtmlBody(html)),
     source: 'flarum',
     connectionId: ctx.connectionId,
     ingestRunId: ctx.ingestRunId,
@@ -708,9 +712,9 @@ export function createFlarumConnector(
           const firstPost = doc.included.find(
             (p) => p.type === 'posts' && p.id === related(row, 'firstPost', 'posts'),
           );
-          const body =
+          const opening =
             firstPost && !isHidden(firstPost) && firstPost.attributes.isApproved !== false
-              ? firstPost.attributes.content
+              ? firstPost
               : undefined;
           parents.push({ id: row.id });
           if (actor && at) {
@@ -726,7 +730,7 @@ export function createFlarumConnector(
                 { discussion_id: row.id, ...(title ? { title } : {}) },
                 undefined,
                 undefined,
-                body,
+                opening,
               ),
             );
           } else skipped++;
@@ -775,8 +779,7 @@ export function createFlarumConnector(
             },
             `discussion:${parent.id}`,
             related(parent, 'user', 'users'),
-            a.content ?? a.contentHtml,
-            typeof a.content === 'string' ? 'text' : 'html',
+            row,
           ),
         );
       }
