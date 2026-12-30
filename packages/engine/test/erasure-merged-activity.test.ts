@@ -18,7 +18,7 @@ import { addIdentityFragment } from '../src/fragments.js';
 import { ingest } from '../src/index.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
-import { splitMemberIdentity } from '../src/unmerge.js';
+import { splitMemberIdentity, unmergeLink } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('activity recorded during a mistaken merge', () => {
   let t: TestDatabase;
@@ -64,6 +64,15 @@ describe.skipIf(databaseUrl() === null)('activity recorded during a mistaken mer
     });
     return externalId;
   }
+
+  const members = async (tx: TenantTx): Promise<Record<string, string>> =>
+    Object.fromEntries(
+      (
+        await tx.execute<{ who: string; member: string }>(
+          sql`select external_id as who, member_id as member from identities`,
+        )
+      ).rows.map((row) => [row.who, row.member]),
+    );
 
   it('goes on naming the other person, under the member they now are', async () => {
     const ws = await seedWorkspace(t.system);
@@ -138,6 +147,65 @@ describe.skipIf(databaseUrl() === null)('activity recorded during a mistaken mer
     });
   });
 
+  it('names nobody erased when the holder an earlier erasure gave it is erased too', async () => {
+    const ws = await seedWorkspace(t.system);
+    const apart = { by: { type: 'user' as const }, reason: 'Two people', allowPinned: true };
+    const { connection, holders } = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx, 'discourse');
+      for (const who of ['ada', 'ada', 'ada', 'ada', 'ada', 'cy', 'cy', 'bo'])
+        await message(tx, connection, who);
+      return { connection, holders: await members(tx) };
+    });
+    const undo = await t.db.tenant(ws, async (tx) => {
+      const both = await mergeMembers(tx, {
+        memberId: holders.cy as string,
+        otherMemberId: holders.bo as string,
+      });
+      const all = await mergeMembers(tx, {
+        memberId: holders.ada as string,
+        otherMemberId: both.memberId,
+      });
+      expect(all.memberId).toBe(holders.ada);
+      return all.linkId as string;
+    });
+    await t.db.tenant(ws, async (tx) => {
+      for (const who of ['bo', 'cy']) await message(tx, connection, who);
+    });
+    // Long before the member they are about to share.
+    await t.superuser.query(
+      `update outbound_events set created_at = created_at - interval '1 hour'
+       where workspace_id = $1 and topic = 'activity.created'`,
+      [ws],
+    );
+    const moved = await t.db.tenant(ws, async (tx) => {
+      await unmergeLink(tx, undo, apart);
+      return members(tx);
+    });
+    expect(moved.bo).toBe(moved.cy);
+    expect(moved.bo).not.toBe(holders.ada);
+    await redactMember(t.db, ws, { memberId: holders.ada as string, reason: 'asked' });
+    const now = await t.db.tenant(ws, async (tx) => {
+      const { rows } = await tx.execute<{ id: string }>(
+        sql`select id from identities where external_id='bo'`,
+      );
+      await splitMemberIdentity(tx, rows[0]?.id as string, apart);
+      return members(tx);
+    });
+    // Either of the two can be the one who keeps the member they shared.
+    const [kept, left] = now.cy === moved.cy ? [now.cy, now.bo] : [now.bo, now.cy];
+    expect(kept).toBe(moved.cy);
+    expect(left).not.toBe(kept);
+    await redactMember(t.db, ws, { memberId: kept as string, reason: 'asked' });
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute<{ member: string }>(
+        sql`select payload->>'member_id' as member from outbound_events
+          where topic='activity.created' and redacted_at is null order by created_at, id`,
+      ),
+    );
+    expect(rows.map((row) => row.member)).not.toContain(kept);
+    expect(rows.at(-1)?.member).toBe(left);
+  });
+
   it('says a member changed when all they gained was another source', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
@@ -162,6 +230,10 @@ describe.skipIf(databaseUrl() === null)('activity recorded during a mistaken mer
       await add('enrichment:pdl', 'Manager');
       expect(await updates()).toBe(before + 1);
       await add('enrichment:pdl', 'Director');
+      expect(await updates()).toBe(before + 1);
+      // Another provider is not another kind of source: a receiver would see
+      // the same list, and one that writes back would never stop.
+      await add('enrichment:apollo', 'Director');
       expect(await updates()).toBe(before + 1);
     });
   });

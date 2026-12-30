@@ -13,6 +13,7 @@ import {
 import { mergeMembers } from '../src/merge-members.js';
 import { evaluateOutcomes, outcomeReport, saveOutcome, saveOutcomeInput } from '../src/outcomes.js';
 import { recomputeProfiles } from '../src/profiles.js';
+import { redactMember } from '../src/redact.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('who an outcome entry is about', () => {
@@ -99,7 +100,7 @@ describe.skipIf(databaseUrl() === null)('who an outcome entry is about', () => {
         for (const member of [known.memberId, newcomer.memberId]) {
           const { entries } = await about(member);
           expect(entries).toHaveLength(1);
-          expect(entries[0]?.name).toBe('Ada');
+          expect(entries[0]).toMatchObject({ name: 'Ada', member: known.memberId });
         }
         expect((await about((await person(tx, 'github')).memberId)).entries).toEqual([]);
       }));
@@ -124,6 +125,36 @@ describe.skipIf(databaseUrl() === null)('who an outcome entry is about', () => {
       await tx.execute(sql`update outcome_cases set next_check=now()`);
       expect(await state(tx, plan)).toBe('met');
     }));
+
+  it('measures again when the result was somebody else’s post, erased since', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { known, plan } = await t.db.tenant(ws, async (tx) => {
+      const known = await person(tx, 'github');
+      const other = await person(tx, 'discourse');
+      const first = await post(tx, other, 25);
+      const plan = await entry(tx, other, first, { goal: 'contribution' });
+      await merge(tx, known, other);
+      await post(tx, known, 12);
+      expect(await state(tx, plan)).toBe('met');
+      await splitMemberIdentity(tx, other.id, {
+        by: { type: 'user' },
+        reason: 'Two people',
+        allowPinned: true,
+      });
+      return { known, plan };
+    });
+    await redactMember(t.db, ws, { memberId: known.memberId, reason: 'asked to be forgotten' });
+    await t.db.tenant(ws, async (tx) => {
+      const read = async () =>
+        (
+          await tx.execute<{ state: string; observed: string | null }>(
+            sql`select state, observed_id as observed from outcome_cases where plan_id=${plan}`,
+          )
+        ).rows[0];
+      expect(await read()).toEqual({ state: 'pending', observed: null });
+      expect(await state(tx, plan)).not.toBe('met');
+    });
+  });
 
   it('keeps a segment reached before the merge', () =>
     inWorkspace(async (tx) => {

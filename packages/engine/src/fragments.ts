@@ -194,6 +194,8 @@ function assertFragmentValue(field: ObservationField, value: string): void {
 async function appendIdentityFragment(
   tx: TenantTx,
   input: AddIdentityFragmentInput,
+  /** Collects members for whom this is a new kind of source. */
+  gained: Set<string>,
 ): Promise<AddIdentityFragmentResult> {
   if (!FRAGMENT_SOURCE_RE.test(input.source)) throw new InvalidFragmentSourceError(input.source);
   await lockWorkspace(tx, 'exclusive', 'identity.append');
@@ -236,6 +238,14 @@ async function appendIdentityFragment(
   if (before === undefined) {
     // Establish the saved reference before the carrier can become its representative.
     if (anchor !== undefined) await memberAnchor(tx, memberId);
+    const [known] = await tx
+      .select({ id: identities.id })
+      .from(identities)
+      .where(
+        and(eq(identities.memberId, memberId), eq(identities.sourceKind, kindFor(input.source))),
+      )
+      .limit(1);
+    if (!known) gained.add(memberId);
     const [created] = await tx
       .insert(identities)
       .values({
@@ -346,11 +356,12 @@ export async function addIdentityFragments(
   inputs: readonly AddIdentityFragmentInput[],
 ) {
   const results: AddIdentityFragmentResult[] = [];
-  for (const input of inputs) results.push(await appendIdentityFragment(tx, input));
+  const gained = new Set<string>();
+  for (const input of inputs) results.push(await appendIdentityFragment(tx, input, gained));
   if (!results.length) return results;
   await rebuildKeys(tx, [...new Set(results.map((r) => r.identityId))]);
   const rebuilt = await recomputeProfiles(tx, [...new Set(results.map((r) => r.memberId))], {
-    gainedAccount: new Set(results.flatMap((r) => (r.linked ? [r.memberId] : []))),
+    gainedSource: gained,
   });
   for (const result of results) result.profilesRebuilt = rebuilt.members;
   return results;

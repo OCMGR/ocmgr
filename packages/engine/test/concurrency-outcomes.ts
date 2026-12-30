@@ -264,6 +264,8 @@ export class OutcomeDesk {
         bad('OC-4 a report leaves out or adds an entry', { member, shown, theirs });
       if (entries.some((e) => e.name === null))
         bad('OC-4 a report names nobody', { member, entries });
+      if (entries.some((e) => e.member !== member))
+        bad('OC-4 a report links to somebody else', { member, entries });
     }
 
     // OC-5: whoever was told about somebody is told of their erasure.

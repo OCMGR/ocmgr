@@ -1057,10 +1057,10 @@ export async function outcomeReport(
     .orderBy(desc(cases.startedAt), desc(cases.id))
     .limit(q.limit + 1);
   const shown = entries.map((e) => e.row.id);
-  // The name of whoever holds the accounts now: a merged-away member has none.
-  const holders = showNames ? await entryHolders(tx, shown) : new Map<string, string>();
+  // Whoever holds the accounts now: a merged-away member has no name and no page.
+  const holders = await entryHolders(tx, shown);
   const names = new Map(
-    holders.size
+    showNames && holders.size
       ? (
           await tx.execute<{ id: string; name: string }>(
             sql`select member_id id,coalesce(attrs->>'name',attrs->>'handle') as name from member_profiles where member_id in(select jsonb_array_elements_text(${JSON.stringify([...holders.values()])}::jsonb)::uuid)`,
@@ -1094,7 +1094,7 @@ export async function outcomeReport(
     entries: entries.slice(0, q.limit).map(({ row: e, timing }) => ({
       timing,
       id: e.id,
-      member: e.memberId ?? unavailable(),
+      member: holders.get(e.id) ?? e.memberId ?? unavailable(),
       name: names.get(holders.get(e.id) ?? '') ?? null,
       start: e.startedAt.toISOString(),
       deadline: e.deadline.toISOString(),

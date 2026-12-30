@@ -145,6 +145,8 @@ export async function redactOutboundEvents(
            or (${events.topic} not in ${SOURCE_TIMED_TOPICS}
                and ${scopeWhere(scope, sql`named.id`, sql`${events.occurredAt}`)}))
      ))
+    -- An earlier erasure can have given it a member newer than the event.
+    or (${events.topic} = 'activity.created' and ${events.payload}->>'member_id' = any(${erased}::text[]))
     or (${events.payload} ? 'profile' and (${factCopy(sql`${events.createdAt}`)}
       or (${events.topic} not in ${SOURCE_TIMED_TOPICS} and ${factCopy(sql`${events.occurredAt}`)})))
     or ${events.payload}->>'identity_id' = any(${identities})

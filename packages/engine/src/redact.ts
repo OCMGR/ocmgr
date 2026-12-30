@@ -1210,6 +1210,14 @@ export async function redactMember(
         and (${scopeWhere(scope, sql`outcome_cases.member_id`, sql`outcome_cases.created_at`)}
           or anchor_id = any(${sql.param(workflowRunIds.rows.map((r) => r.id))}::uuid[]))
       returning id`);
+    // Somebody else's result that rested on what the erased person did while
+    // the two were merged: look again. A reply by the team did answer them.
+    await tx.execute(sql`
+      update outcome_cases set state='pending',observed_id=null,observed_at=null,next_check=now()
+      where workspace_id = ${tx.workspaceId}::uuid and member_id is not null and state='met'
+        and definition->>'goal' not in ('segment','team_reply')
+        and observed_id in (select a.id from activity_events a
+          where a.identity_id = any(${sql.param(identityIds)}::uuid[]))`);
     await tx.execute(
       sql`update signal_deliveries set member_id=null,related_members=null,data='{}',next_try=null,state='erased'
         where (member_id = any(${sql.param(scope.memberIds)}::uuid[]) and (
@@ -1826,7 +1834,7 @@ async function eraseDiscourseLikedAuthors(
 
 const THREAD_ROOTS: Record<
   string,
-  { root: SQL; key: SQL; of: SQL; ref: 'slug' | 'question' | 'surrogate' | 'keep' }
+  { root: SQL; key: SQL; of: SQL; ref: 'slug' | 'question' | 'discussion' | 'surrogate' | 'keep' }
 > = {
   discourse: {
     root: sql`r.external_id like 'topic:%'`,
@@ -1839,6 +1847,12 @@ const THREAD_ROOTS: Record<
     key: sql`r.external_id`,
     of: sql`'discussion:' || (a.payload ->> 'discussion_id')`,
     ref: 'keep',
+  },
+  vanilla: {
+    root: sql`r.external_id like 'discussion:%'`,
+    key: sql`r.external_id`,
+    of: sql`'discussion:' || (a.payload ->> 'discussionId')`,
+    ref: 'discussion',
   },
   stackoverflow: {
     root: sql`r.external_id like 'question:%'`,
@@ -1912,9 +1926,11 @@ async function eraseThreadTitles(
         ? sql`regexp_replace(a.ref, '/t/[^/]+/([0-9]+)(/|$)', '/t/-/\\1\\2')`
         : rule.ref === 'question'
           ? sql`regexp_replace(a.ref, '/questions/([0-9]+)/[^#?]*', '/questions/\\1')`
-          : rule.ref === 'surrogate'
-            ? sql`'erased:' || encode(hmac(convert_to(a.ref, 'UTF8'), ${refKey}::bytea, 'sha256'), 'hex')`
-            : sql`a.ref`;
+          : rule.ref === 'discussion'
+            ? sql`regexp_replace(a.ref, '/discussion/([0-9]+)/[^#?]*', '/discussion/\\1')`
+            : rule.ref === 'surrogate'
+              ? sql`'erased:' || encode(hmac(convert_to(a.ref, 'UTF8'), ${refKey}::bytea, 'sha256'), 'hex')`
+              : sql`a.ref`;
     for (const [connectionId, keys] of byConnection) {
       const connections = await scopeConnectionIds(tx, connectionId);
       // Two source twins can expose the same roots through overlapping scopes.

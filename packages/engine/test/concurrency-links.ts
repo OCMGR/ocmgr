@@ -216,10 +216,12 @@ export class LinkDesk {
       { event_id: this.pick([...this.events.values()]).id },
       { event_id: null },
     ]);
-    if (change.event_id) this.bound.add(change.event_id);
+    const dryRun = this.random() < 0.25;
+    if (change.event_id && !dryRun) this.bound.add(change.event_id);
     return {
-      name: `link ${n} set to ${JSON.stringify(change)}`,
-      run: () => updateTrackedLink(this.db, this.ws, { id: link, ...change }, by, this.runtime),
+      name: `link ${n} ${dryRun ? 'previewed with' : 'set to'} ${JSON.stringify(change)}`,
+      run: () =>
+        updateTrackedLink(this.db, this.ws, { id: link, ...change }, by, this.runtime, { dryRun }),
     };
   }
 

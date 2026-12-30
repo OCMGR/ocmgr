@@ -731,7 +731,9 @@ export async function updateTrackedLink(
   const held = wanted === undefined ? new Map() : await runtime.holders(before.host, [wanted]);
   const dryRun = options.dryRun === true;
   return writeThenView(db, workspaceId, settings, dryRun, async (tx) => {
-    if (!dryRun) await lockWorkspace(tx, 'exclusive', 'links.update');
+    // A new event settles registrations too, in the order every other writer uses.
+    if (!dryRun || input.event_id !== undefined)
+      await lockWorkspace(tx, 'exclusive', 'links.update');
     const link = await loadLink(tx, input.id);
     checkExpected(
       input.expected,

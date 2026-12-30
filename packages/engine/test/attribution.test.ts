@@ -1772,6 +1772,42 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       expect((await rebuildAttribution(t.db, ws, {}, on.settings)).removed).toBe(0);
     });
 
+    it('previews a move to another event while somebody else makes it', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const events = await t.db.tenant(ws, async (tx) => [
+        await communityEvent(tx, connectionId, `one-${randomUUID()}`),
+        await communityEvent(tx, connectionId, `two-${randomUUID()}`),
+      ]);
+      const link = await createTrackedLink(
+        t.db,
+        ws,
+        { target_url: 'https://events.example/all', channel: 'newsletter' },
+        user,
+        on,
+      );
+      await t.db.tenant(ws, async (tx) => {
+        await personalClick(tx, link.id, identityId, new Date(Date.now() - HOUR));
+        for (const event of events)
+          for (let n = 0; n < 5; n++)
+            await conversion(tx, connectionId, identityId, {
+              at: new Date(),
+              threadRef: event.threadRef,
+            });
+      });
+      for (let round = 0; round < 12; round++) {
+        const move = (n: number, dryRun: boolean) =>
+          updateTrackedLink(
+            t.db,
+            ws,
+            { id: link.id, event_id: events[(round + n) % 2]?.id as string },
+            user,
+            on,
+            { dryRun },
+          );
+        await Promise.all([move(0, false), move(1, true), move(0, true)]);
+      }
+    });
+
     it('counts concurrent network arrivals on one recipient token', async () => {
       const { ws, identityId } = await fixture();
       const { click, open } = await tokenFixture(ws, identityId, 'concurrent-networks');
