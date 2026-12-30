@@ -9,8 +9,8 @@ import {
 } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { sinkFilterBroken, sinkSelects } from './configuration.js';
-import { memberWasErased } from './delivery.js';
 import type { EnqueuedSinkDelivery, insertSinkDeliveries } from './queue.js';
+import { memberWasErased } from './sent-history.js';
 import { deterministicId, SinkFilter, type SinkRow } from './shared.js';
 
 const { members } = schema;

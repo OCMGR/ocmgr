@@ -256,6 +256,8 @@ export async function sinkProperties(
    * delivery records for a later dissolution to read.
    */
   organisationHeadcount?: number;
+  /** A CRM member upsert only: permitted fields left out because the graph has no value for them. */
+  empty?: string[];
 }> {
   /*
    * The organisation half, dispatched on the mapping's own subject rather than
@@ -355,20 +357,24 @@ export async function sinkProperties(
     subjectId,
   );
   if (subject === undefined) return { properties: {} };
+  const apply = (clearEmpty: boolean) =>
+    applySinkFields(loaded.mapping, subject, {
+      includePersonalData,
+      allow: loaded.sink.fields,
+      clearEmpty,
+      ...(options.previous !== undefined ? { previous: options.previous } : {}),
+    });
+  const properties = apply(isSqlWarehouse(loaded.mapping));
   return {
-    properties: stampWarehouse(
-      loaded.mapping,
-      applySinkFields(loaded.mapping, subject, {
-        includePersonalData,
-        allow: loaded.sink.fields,
-        clearEmpty: isSqlWarehouse(loaded.mapping),
-        ...(options.previous !== undefined ? { previous: options.previous } : {}),
-      }),
-      options.version,
-      false,
-      markMerges,
-    ),
+    properties: stampWarehouse(loaded.mapping, properties, options.version, false, markMerges),
     subject,
+    ...(loaded.mapping.sink.kind === 'crm'
+      ? {
+          empty: Object.entries(apply(true))
+            .filter(([name, value]) => value === null && !Object.hasOwn(properties, name))
+            .map(([name]) => name),
+        }
+      : {}),
   };
 }
 

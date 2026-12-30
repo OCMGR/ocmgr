@@ -193,6 +193,8 @@ export class World {
   /** Product analytics projects by the key each one is written with. */
   private readonly projects = new Map<string, FarAnalytics>();
   /** CRM accounts by the token each one is written with. */
+  /** Imports that ran out of tries while their source was signed out. */
+  private readonly refused: Queued[] = [];
   private readonly crms = new Map<string, FarCrm>();
   /** Refuses nothing and loses no answer while the run settles. */
   private calm = true;
@@ -294,6 +296,7 @@ export class World {
         status,
       );
     for (const { id } of await at('needs_reauth')) await this.reconnect(id);
+    this.queue.push(...this.refused.splice(0));
     for (const { id } of await at('paused')) await this.turn(id, 'active');
     const stopped = await this.rows(
       `select id, status from connections where workspace_id = $1 and status <> 'active'`,
@@ -824,8 +827,7 @@ export class World {
   /**
    * SK-2, SK-5, SK-6 in a CRM: every property a fresh copy writes is the same
    * in the live one, a merged-away contact points at the survivor, and an
-   * erased person's says nothing. A property a fresh copy has no answer for is
-   * left alone, because staff type into those fields.
+   * erased person's says nothing.
    */
   private async checkCrm(erased: readonly string[]): Promise<void> {
     const live = this.crms.get('live-crm');
@@ -835,20 +837,45 @@ export class World {
     await this.context().enqueue(this.sinks.backfillPage, { workspaceId: this.ws, sinkId: id });
     await this.settle();
     const fresh = this.crms.get('fresh-crm') as FarCrm;
-    for (const [member, want] of fresh.contacts) {
-      const have = live.contacts.get(member);
+    if (live.lost.length > 0) bad('SK-8 the CRM lost what staff typed', live.lost);
+    for (const [member, written] of fresh.contacts) {
+      const want = live.datums(member, written);
+      // What staff typed is theirs until Datum has a value of its own to write.
+      const have = live.datums(member, live.contacts.get(member) ?? {});
       const { company: _company, ...said } = want;
-      if (Object.entries(said).some(([name, value]) => have?.[name] !== value))
+      // A copy made moments after an erasure can be blanked first, so a property
+      // set to nothing and one never set are the same.
+      if (Object.entries(said).some(([name, value]) => (have[name] ?? '') !== (value ?? '')))
         bad('SK-2 the CRM contact is not the latest', { member, have, want });
+      // Whatever else a fresh copy would not write was Datum's, and came from
+      // somebody who has since been split off.
+      const left = Object.entries(have).filter(([name, v]) => v !== '' && !(name in want));
+      if (left.length > 0) bad('SK-8 the CRM kept what an undone merge took away', { left, want });
     }
-    for (const [member, have] of live.contacts) {
+    for (const [member, contact] of live.contacts) {
       if (fresh.contacts.has(member)) continue;
+      const have = live.datums(member, contact);
       const { ocmgr_member_id: _key, ocmgr_merged_into: into, ...rest } = have;
       const said = Object.values(rest).some((value) => value !== '');
       if (erased.includes(member) && (said || into))
         bad('SK-5 an erased contact says something', have);
       else if (said && !into) bad('SK-6 a member who is not here is still a live contact', have);
     }
+  }
+
+  /** The customer's staff edit a contact: something new, or what Datum once wrote there. */
+  private staffEdit(): void {
+    const crm = this.crms.get('live-crm');
+    const contacts = [...(crm?.contacts ?? [])].filter(([, contact]) => contact.ocmgr_name);
+    if (crm === undefined || contacts.length === 0 || this.random() < 0.4) return;
+    const [id] = this.pick(contacts);
+    const name = this.pick(['email', 'company', 'jobtitle']);
+    const before = crm.before(id, name);
+    const value =
+      before.length > 0 && this.random() < 0.5
+        ? this.pick([...before])
+        : `typed-${this.serial++}@staff.example`;
+    if (crm.type(id, name, value)) this.log.push(`staff type ${name} = ${value}`);
   }
 
   private async openTable(name: string): Promise<string> {
@@ -1051,7 +1078,10 @@ export class World {
           attempts: entry.attempts + (this.i.stopped() ? 0 : 1),
           runAt: this.now().getTime() + 15_000,
         });
-      } else this.problems.push({ rule: `job ${job.name} gave up`, detail: message(error) });
+      } else if (/ waiting to be reauthorised, so a backfill /.test(message(error)))
+        // The failed job says so, and whoever reconnects it imports again.
+        this.refused.push({ ...entry, attempts: 0 });
+      else this.problems.push({ rule: `job ${job.name} gave up`, detail: message(error) });
       if (this.i.stopped()) throw error;
     } finally {
       this.running.delete(key);
@@ -1286,6 +1316,7 @@ export class World {
   /** A few operations to start together. `turn` says which one is certain. */
   async ops(count: number, turn: number): Promise<Op[]> {
     this.calm = false;
+    this.staffEdit();
     const known = await this.rows<{ id: string; member_id: string; external_id: string }>(
       'select id, member_id, external_id from identities where workspace_id = $1 order by external_id',
     );
@@ -1999,9 +2030,10 @@ export class World {
         if (quoted.test(JSON.stringify(kept)))
           found.rows.push({ tbl: 'analytics', row: JSON.stringify(kept).slice(0, 500) });
     for (const crm of this.crms.values())
-      for (const kept of crm.contacts)
-        if (quoted.test(JSON.stringify(kept)))
-          found.rows.push({ tbl: 'the CRM', row: JSON.stringify(kept).slice(0, 500) });
+      for (const [id, contact] of crm.contacts) {
+        const kept = JSON.stringify([id, crm.datums(id, contact)]);
+        if (quoted.test(kept)) found.rows.push({ tbl: 'the CRM', row: kept.slice(0, 500) });
+      }
     for (const { tbl, row } of found.rows)
       this.problems.push({ rule: `ER-1 erased value in ${tbl}`, detail: row });
   }

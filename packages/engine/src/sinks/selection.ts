@@ -47,6 +47,7 @@ import {
   sinkDeliveries,
   sinks,
 } from './shared.js';
+import { undoneMergeOwed } from './undone-merge.js';
 import { enqueueWarehouseActivity } from './warehouse-activity.js';
 
 export type { EnqueuedSinkDelivery } from './queue.js';
@@ -209,7 +210,17 @@ async function selectedUpserts(
   );
   const selectedIds = new Set(selected.rows.map((row) => row.id));
   // PostgreSQL returns canonical UUIDs even when an event payload used capitals.
-  return pending.filter((row) => selectedIds.has(row.subjectId.toLowerCase()));
+  const left = pending.filter(
+    (row) => !selectedIds.has(row.subjectId.toLowerCase()) && !row.activityRefresh,
+  );
+  const owed = organisation
+    ? new Set<string>()
+    : await undoneMergeOwed(tx, sink, [...new Set(left.map((row) => row.subjectId.toLowerCase()))]);
+  return pending.filter(
+    (row) =>
+      selectedIds.has(row.subjectId.toLowerCase()) ||
+      (!row.activityRefresh && owed.has(row.subjectId.toLowerCase())),
+  );
 }
 
 /**
@@ -397,7 +408,8 @@ async function enqueueEventDeliveries(
         const selected =
           subject === 'organisation'
             ? await organisationSinkSelects(tx, filter, subjectId)
-            : await sinkSelects(tx, filter, subjectId);
+            : (await sinkSelects(tx, filter, subjectId)) ||
+              (await undoneMergeOwed(tx, row, [subjectId])).size > 0;
         if (!selected) continue;
       }
       // A merge's loser is a member id per row, so the event id alone would
