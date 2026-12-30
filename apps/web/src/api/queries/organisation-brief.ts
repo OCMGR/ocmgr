@@ -1,5 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, unwrap } from '../client.js';
+import { useRef } from 'react';
+import { useReviewThenConfirm } from '../../lib/use-review-then-confirm.js';
+import { api, type Sink, unwrap } from '../client.js';
 import { ORGANISATION_DERIVED_TOUCHES } from './keys.js';
 import { memberQuery } from './members.js';
 
@@ -54,30 +56,54 @@ export function useOrganisationExclusions(enabled: boolean) {
   });
 }
 
-export function useSendOrganisations() {
+type CompanySend = { sink: string; name: string; ids: string[]; requestId: string };
+
+async function sendCompanies({ sink, ids, requestId }: CompanySend, confirm: boolean) {
+  return unwrap(
+    await api.POST('/v1/sinks/{id}/send', {
+      params: { path: { id: sink } },
+      body: { organisation_ids: ids, confirm, dry_run: !confirm, idempotency_key: requestId },
+    }),
+  );
+}
+
+export function useSendOrganisations(sink: Sink | undefined, ids: string[]) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      sink,
-      ids,
-      confirm,
-      requestId,
-    }: {
-      sink: string;
-      ids: string[];
-      confirm: boolean;
-      requestId: string;
-    }) =>
-      unwrap(
-        await api.POST('/v1/sinks/{id}/send', {
-          params: { path: { id: sink } },
-          body: { organisation_ids: ids, confirm, dry_run: !confirm, idempotency_key: requestId },
-        }),
-      ),
-    onSuccess: (_data, input) => {
-      if (input.confirm) void client.invalidateQueries({ queryKey: ['sink-deliveries'] });
+  // Keep lost confirmations across intervening sends until each batch has a receipt.
+  const unsettled = useRef(new Map<string, string>());
+  return useReviewThenConfirm(
+    JSON.stringify([
+      ids.slice().sort(),
+      sink?.id,
+      sink?.name,
+      sink?.mapping,
+      sink?.connectionId,
+      sink?.updatedAt,
+    ]),
+    async (request: CompanySend) => {
+      const { plan, skipped, sink } = await sendCompanies(request, false);
+      if (
+        !plan ||
+        plan.name !== request.name ||
+        plan.count !== plan.ids.length ||
+        sink !== request.sink
+      )
+        return { skipped, plan: undefined };
+      return { skipped, plan };
     },
-  });
+    async (request, { plan }) => {
+      if (!plan?.count) return;
+      // The preview resolves keys to IDs and may skip ineligible companies.
+      const ids = plan.ids.slice().sort();
+      const batch = JSON.stringify([request.sink, ids]);
+      const requestId = unsettled.current.get(batch) ?? request.requestId;
+      unsettled.current.set(batch, requestId);
+      const result = await sendCompanies({ ...request, ids, requestId }, true);
+      unsettled.current.delete(batch);
+      void client.invalidateQueries({ queryKey: ['sink-deliveries'] });
+      return result;
+    },
+  );
 }
 
 export function useOrganisationPeople(
