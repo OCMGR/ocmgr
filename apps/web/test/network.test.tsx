@@ -99,6 +99,25 @@ describe('community network screen', () => {
       expect(query?.has('connectionIds')).toBe(false);
     });
   });
+  it('keeps whole characters in graph labels and ranking initials', async () => {
+    const names = ['Alexandria-Christiane 𠮷田', '👩🏽‍💻 Garcia-1234567890123𠮷田田'];
+    server.use(
+      http.get('/v1/network', () =>
+        HttpResponse.json({
+          ...graph,
+          nodes: graph.nodes.map((node, i) => ({ ...node, name: names[i] })),
+        }),
+      ),
+    );
+    mountAt('/network');
+    const svg = await screen.findByLabelText('Community interaction graph');
+    const labels = [...svg.querySelectorAll('text')].map((el) => el.textContent);
+    expect(labels).toContain('Alexandria-Christiane 𠮷田');
+    expect(labels).toContain('👩🏽‍💻 Garcia-1234567890123𠮷…');
+    const ranking = screen.getByRole('region', { name: 'Network rankings' });
+    expect(within(ranking).getByText('A𠮷')).toBeInTheDocument();
+    expect(within(ranking).getByText('👩🏽‍💻G')).toBeInTheDocument();
+  });
   it('shows accessible rankings and opens evidence from a graph node', async () => {
     let includeTeam: string | null = null;
     server.use(
@@ -474,13 +493,13 @@ it('shows unavailable bridge scores in both ranking views', async () => {
   expect(await screen.findAllByText('Unavailable')).toHaveLength(2);
 });
 
-it('uses source display names and calendar-relative evidence dates', async () => {
+it('shows recent replies newest first with source names and calendar-relative dates', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-10-27T12:00:00Z').getTime());
   server.use(
     http.get('*/v1/network', () => HttpResponse.json(graph)),
     http.get('*/v1/network/evidence', () =>
       HttpResponse.json({
-        events: [27, 26, 24].map((day) => ({
+        events: [24, 27, 26].map((day) => ({
           activityId: `e${day}`,
           source: 'slack',
           authorMemberId: a,
@@ -495,8 +514,11 @@ it('uses source display names and calendar-relative evidence dates', async () =>
   const { user } = mountAt('/network');
   await user.click(await screen.findByRole('button', { name: 'Ada, 1 connections' }));
   expect(await screen.findAllByText('Direct reply · Slack')).toHaveLength(3);
-  for (const date of ['Today', 'Yesterday', '24 Oct'])
-    expect(screen.getByText(date)).toBeInTheDocument();
+  expect(screen.getAllByRole('time').map((time) => time.textContent)).toEqual([
+    'Today',
+    'Yesterday',
+    '24 Oct',
+  ]);
 });
 
 it('weights edges by interactions and emphasizes the selected neighbourhood', async () => {

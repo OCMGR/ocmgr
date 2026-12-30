@@ -13,12 +13,14 @@ import {
 } from '../../db/test/harness.js';
 import { refreshAnalytics } from '../src/analytics.js';
 import { exportOrganisationPages } from '../src/exports.js';
+import { ingest } from '../src/ingest.js';
 import { tagMember } from '../src/labels.js';
 import {
   getOrganisation,
   listOrganisations,
   organisationEngagement,
   organisationsToCsv,
+  rebuildOrganisations,
 } from '../src/organisations.js';
 import { setWorkspaceSettings } from '../src/team.js';
 
@@ -96,6 +98,76 @@ describe.skipIf(databaseUrl() === null)('organisation contribution metrics', () 
     await tx.execute(sql`insert into activity_events(connection_id,identity_id,external_id,type,occurred_at)
       values (${person.connectionId}::uuid, ${person.id}::uuid, ${randomUUID()}, ${type}, ${at})`);
   }
+
+  it('excludes future sightings and activity from stored and live organisation windows', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'github');
+      const ingestRunId = await seedIngestRun(tx, connectionId);
+      const future = new Date(Date.now() + 40 * 86400000).toISOString();
+      await ingest(tx, {
+        connectionId,
+        ingestRunId,
+        fragments: [
+          {
+            source: 'github',
+            connectionId,
+            ingestRunId,
+            externalId: 'ana',
+            field: 'email',
+            value: 'ana@tomorrow.test',
+            verified: true,
+            observedAt: future,
+          },
+        ],
+        activities: [
+          {
+            source: 'github',
+            connectionId,
+            ingestRunId,
+            externalId: 'future',
+            identityExternalId: 'ana',
+            type: 'comment',
+            payload: {},
+            occurredAt: future,
+          },
+        ],
+      });
+      await rebuildOrganisations(tx);
+      for (const team of [true, false]) {
+        const page = await listOrganisations(tx, { team });
+        expect(page.total).toBe(1);
+        const org = must(page.organisations[0]);
+        const counts = { members: 1, activity90d: 0, growth12w: 0, activeMembers90d: 0 };
+        expect(org).toMatchObject(counts);
+        expect(page.newThisMonth).toBe(0);
+        expect(await getOrganisation(tx, org.id, { team })).toMatchObject(counts);
+      }
+    });
+  });
+
+  it('rounds growth at half a percentage point consistently in both directions', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      for (const [prior, current, expected] of [
+        [40, 63, 58],
+        [40, 17, -58],
+        [8, 7, -13],
+        [8, 9, 13],
+        [0, 1, undefined],
+      ] as const) {
+        const { org } = await seed(tx, `Growth ${current}`, 0);
+        await tx.execute(sql`with people as (
+          insert into members(id) select gen_random_uuid() from generate_series(1,${prior + current}::int) returning id
+        ) insert into organisation_members(organisation_id,member_id,first_seen)
+          select ${org.id}::uuid,id,case when row_number() over(order by id)<=${prior}
+            then now()-interval '100 days' else now()-interval '10 days' end from people`);
+        const row = await getOrganisation(tx, org.id, { team: false });
+        expect(row.growth12w).toBe(current);
+        expect(row.growthPercent).toBe(expected);
+      }
+    });
+  });
 
   it('uses half-open 90-day windows, distinct people, contribution types and live erasure', async () => {
     const ws = await seedWorkspace(t.system);

@@ -217,6 +217,69 @@ describe.skipIf(databaseUrl() === null)('network member lifecycle', () => {
     expect((await f.graph()).totalEdges).toBe(1);
     expect((await other.graph()).totalEdges).toBe(0);
   });
+  it('pages recent replies by timestamp and UUID, including ties within a millisecond', async () => {
+    const f = await fixture();
+    await f.add('root', 'A');
+    await f.add('other', 'B');
+    const author = await f.account('B');
+    const memberId = (await f.account('A')).memberId;
+    await t.db.tenant(f.ws, async (tx) => {
+      const rows = ['123455', '123456', '123456', '123454'].map((fraction, i) => ({
+        id: `00000000-0000-4000-8000-00000000000${i}`,
+        connectionId: author.connectionId,
+        identityId: author.id,
+        externalId: `r${i}`,
+        occurredAt: sql`${`2026-10-26T00:00:00.${fraction}Z`}::timestamptz`,
+        type: 'comment',
+        payload: { networkVisibility: 'public' },
+      }));
+      await tx.insert(schema.activityEvents).values(rows);
+      await recordActivityContexts(
+        tx,
+        author.connectionId,
+        rows.map((row) => ({
+          id: row.id,
+          context: {
+            version: 1,
+            contentKey: row.externalId,
+            response: { kind: 'reply', targetContentKey: 'root' },
+          },
+        })),
+      );
+      const query = { ...window, memberId, limit: 1 };
+      const first = await networkEvidence(tx, query);
+      expect(first.nextCursor).toBe(rows[2]?.id);
+      const rest = await networkEvidence(tx, { ...query, limit: 3, cursor: first.nextCursor });
+      expect(rest.events.map((e) => e.activityId)).toEqual([rows[1]?.id, rows[0]?.id, rows[3]?.id]);
+      expect(rest.nextCursor).toBeUndefined();
+    });
+  });
+
+  it('breaks equal bridge scores by member ID before applying the limit', async () => {
+    const f = await fixture();
+    // Each member connects to the two nearest neighbours on each side of a ring.
+    const ids = [];
+    for (let i = 0; i < 10; i++) {
+      await f.add(`root${i}`, String(i));
+      ids.push({ id: (await f.account(String(i))).memberId, index: i });
+    }
+    ids.sort((a, b) => a.id.localeCompare(b.id));
+    for (const [i, person] of ids.entries()) {
+      for (const distance of [1, 2]) {
+        const target = ids[(i + distance) % ids.length];
+        if (!target) throw new Error('missing neighbour');
+        await f.add(`reply-${i}-${distance}`, String(person.index), `root${target.index}`);
+      }
+    }
+    const graph = await t.db.tenant(f.ws, (tx) =>
+      communityNetwork(tx, { ...window, rankBy: 'bridges', limit: 4 }),
+    );
+    expect(graph.totalEdges).toBe(20);
+    expect(graph.nodes.map((node) => node.memberId)).toEqual(
+      ids.slice(0, 4).map((person) => person.id),
+    );
+  });
+
   it('uses the same microsecond bounds for counts and evidence', async () => {
     const f = await fixture();
     await f.add('root', 'A');
