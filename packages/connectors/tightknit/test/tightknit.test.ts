@@ -4,6 +4,7 @@ import {
   createTightknitStream,
   Feed,
   Post,
+  parsePost,
   postFact,
   slackTimestamp,
   TightknitCursor,
@@ -188,6 +189,38 @@ describe('public Tightknit v0 contract', () => {
       await fake.close();
     }
   });
+  it('keeps the first live cutoff across a missing feed, a history walk and later polls', async () => {
+    const fake = await fakeTightknit({ pageSize: 50 });
+    try {
+      const stream = createTightknitStream({ fetch: fake.fetch, sleep: async () => {} });
+      const ctx = context();
+      const pass = async (baseline: string | null) => {
+        const channels = [{ id: 'C1' }];
+        const initial = TightknitCursor.parse({ baseline, ignoreMarks: baseline === null });
+        const listing = await stream.backfill(ctx, initial, channels);
+        const page = await stream.backfill(ctx, listing.nextCursor, channels);
+        expect(page.nextCursor).toBeNull();
+        ctx.pieceStore = page.pieceStore ?? {};
+        return page.activities.map((a) => a.payload.tightknit_post_id);
+      };
+      const first = '2026-09-21T12:00:00Z';
+      const later = '2026-09-25T00:00:00Z';
+      fake.postsByFeed.delete('feed-1');
+      expect(await pass(first)).toEqual([]);
+      fake.postsByFeed.set('feed-1', [
+        sitePost('on-cutoff'),
+        sitePost('old', {
+          content_created_at: '2026-09-21T11:59:59.999Z',
+          slack_message: { message_ts: 1790000000.000001 },
+        }),
+      ]);
+      expect(await pass(later)).toEqual(['on-cutoff']);
+      expect(await pass(null)).toEqual(['on-cutoff', 'old']);
+      expect(await pass(later)).toEqual(['on-cutoff']);
+    } finally {
+      await fake.close();
+    }
+  });
   it('prunes watermarks of feeds a whole pass no longer lists: archived, deleted or deselected', async () => {
     // Without pruning, per-feed marks would grow towards the piece store's
     // 1 MB refusal as feeds come and go.
@@ -199,7 +232,10 @@ describe('public Tightknit v0 contract', () => {
       );
       const ctx: ConnectorContext<unknown> = {
         ...context(),
-        pieceStore: { 'tightknit:watermarks': { ...stale, archived: '2026-01-01T00:00:00Z' } },
+        pieceStore: {
+          'tightknit:floors': stale,
+          'tightknit:watermarks': { ...stale, archived: '2026-01-01T00:00:00Z' },
+        },
       };
       const pass = async (channels: { id: string }[]) => {
         let cursor: TightknitCursor | null = null;
@@ -213,6 +249,7 @@ describe('public Tightknit v0 contract', () => {
       expect(Object.keys((await pass([{ id: 'C1' }])) as object)).toEqual(['feed-1']);
       // Its channel deselected on the Slack connection, the feed's mark goes too.
       expect(await pass([])).toEqual({});
+      expect(ctx.pieceStore?.['tightknit:floors']).toEqual({});
     } finally {
       await fake.close();
     }
@@ -328,6 +365,22 @@ describe('thread facts', () => {
     slack_channel_name: 'general',
     label: 'General',
     is_archived: false,
+  });
+  it('keeps Unicode intact at the fact limits and falls back to the channel ID for a blank name', () => {
+    const title = 'a'.repeat(1999);
+    const permalink = 'https://example.org/'.padEnd(2047, 'b');
+    const post = Post.parse(
+      sitePost('edge', {
+        title: `${title}📖`,
+        slack_message: { message_ts: 1790000000, permalink: `${permalink}📖` },
+      }),
+    );
+    expect(postFact(context(), feed, post)).toMatchObject({ title, url: permalink });
+    for (const name of ['  ', '', null]) {
+      expect(
+        parsePost(context(), { ...feed, slack_channel_name: name }, post, new Set(['U1']))?.ref,
+      ).toBe('#C1');
+    }
   });
   it('describes the thread of every post, Slack-authored or site-authored, and carries no body', () => {
     for (const source of ['slack', 'site'] as const) {

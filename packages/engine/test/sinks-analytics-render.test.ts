@@ -345,6 +345,32 @@ describe('descriptive analytics events', () => {
       'Community Channel ID': live.properties?.['Community Channel ID'],
     });
   });
+  it.each(['café', '日本語', 'equipo-ñ'])(
+    'keeps the same Slack channel label for %s in history and live events',
+    (name) => {
+      const history = analyticsActivityEvent({ ...input, ref: `#${name}` });
+      const live = analyticsActivityEvent({
+        ...input,
+        ref: 'C321',
+        payload: { ...input.payload, channel_name: name },
+      });
+      expect(history.properties?.['Community Channel']).toBe(`#${name}`);
+      expect(history.properties).toEqual(live.properties);
+      expect(
+        analyticsActivityEvent({ ...input, ref: '#private name' }).properties,
+      ).not.toHaveProperty('Community Channel');
+      expect(publicActivityLocator(`#${name}`)).toBeUndefined();
+    },
+  );
+  it('recognises numeric Slack reply parents without classifying roots as replies', () => {
+    for (const parent of [1750062131.125, '1750062131.125', undefined, null, 0, '']) {
+      const event = analyticsActivityEvent({
+        ...input,
+        payload: { channel: 'C321', thread_ts: parent },
+      });
+      expect(event.properties?.['Community Is Reply']).toBe(Boolean(parent));
+    }
+  });
   it('keeps data out of event names and honours the title gate', () => {
     const event = analyticsActivityEvent({
       ...input,

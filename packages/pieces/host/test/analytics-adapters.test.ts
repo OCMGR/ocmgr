@@ -616,6 +616,82 @@ describe('reviewed analytics adapters', () => {
     expect(payload(fetch).batch).toHaveLength(2);
   });
 
+  it.each(['segment', 'posthog', 'mixpanel', 'amplitude'])(
+    '%s rechecks individual deadlines on both halves after a 413',
+    async (id) => {
+      const dispatch = createAnalyticsBatcher();
+      const deadline = 8e15;
+      const clock = vi.spyOn(Date, 'now');
+      const fetch = capture(id);
+      const ctx = context(fetch);
+      ctx.credentials.apiKey = 'fake-key';
+      fetch
+        .mockResolvedValueOnce(Response.json({}, { status: 413 }))
+        .mockImplementationOnce(async (_, init) => {
+          clock.mockReturnValue(deadline);
+          return Response.json(success(id, JSON.parse(String(init?.body))));
+        });
+      // All four events have the same user. A finished row must keep its
+      // result even when its cutoff passes before the next request starts.
+      try {
+        const outcomes = await Promise.all(
+          [deadline, Infinity, deadline, Infinity].map((admissionDeadline, i) =>
+            dispatch(
+              analyticsAdapter(id),
+              { ...ctx, admissionDeadline },
+              { kind: 'event', batch: true, value: event({ insertId: `insert-${i}` }) },
+            ),
+          ),
+        );
+        expect(outcomes).toMatchObject([
+          { status: 'ok' },
+          { status: 'ok' },
+          { status: 'retry', paced: true, waitReason: 'admission_deadline' },
+          { status: 'ok' },
+        ]);
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(String(fetch.mock.calls[2]?.[1]?.body)).toContain('insert-3');
+        expect(String(fetch.mock.calls[2]?.[1]?.body)).not.toContain('insert-2');
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+  it('keeps both Mixpanel profile writes with their own delivery after splitting', async () => {
+    const deadline = 8e15;
+    const clock = vi.spyOn(Date, 'now');
+    const fetch = capture('mixpanel');
+    fetch
+      .mockImplementationOnce(async () => {
+        clock.mockReturnValue(deadline);
+        return Response.json({}, { status: 413 });
+      })
+      .mockResolvedValueOnce(Response.json({ status: 1 }));
+    const dispatch = createAnalyticsBatcher();
+    const ctx = context(fetch);
+    try {
+      const result = await Promise.all(
+        [deadline, Infinity].map((admissionDeadline, i) =>
+          dispatch(
+            analyticsAdapter('mixpanel'),
+            { ...ctx, admissionDeadline },
+            { kind: 'identify', value: { userId: `user-${i}`, set: { a: 1 }, unset: ['b'] } },
+          ),
+        ),
+      );
+      expect(result).toMatchObject([
+        { status: 'retry', waitReason: 'admission_deadline' },
+        { status: 'ok' },
+      ]);
+      expect(payload(fetch, 1)).toMatchObject([
+        { $distinct_id: 'user-1', $set: { a: 1 } },
+        { $distinct_id: 'user-1', $unset: ['b'] },
+      ]);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it('leaves out a claim whose lease has no time left when its batch goes out', async () => {
     const dispatch = createAnalyticsBatcher();
     const fetch = capture('posthog');

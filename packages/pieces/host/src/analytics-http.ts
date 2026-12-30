@@ -1,11 +1,30 @@
 /** Fixed errors and bounded bodies: vendor prose and credentials never become diagnostics. */
 import { policyFetch, readJsonBounded } from '@ocmgr/egress';
 import type { AnalyticsContext } from './analytics.js';
+import { type SendPart, sendAdmitted } from './analytics-admission.js';
 import type { SinkOutcome } from './sinks.js';
 export const record = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 export const basic = (key: string) => `Basic ${Buffer.from(`${key}:`).toString('base64')}`;
 export type AnalyticsResponse = { status: number; data: unknown; wait: number };
+export function analyticsRetrySeconds(headers: Headers, now: number): number {
+  const retry = headers.get('Retry-After');
+  const reset = Number(headers.get('X-RateLimit-Reset'));
+  const retrySeconds =
+    retry === null
+      ? 0
+      : Number.isFinite(Number(retry))
+        ? Number(retry)
+        : (Date.parse(retry) - now) / 1000;
+  // Check each rounded deadline before combining them: one malformed header
+  // must not hide a valid cooldown supplied by the other.
+  return Math.max(
+    0,
+    ...[retrySeconds, reset - now / 1000]
+      .map(Math.ceil)
+      .filter((seconds) => Number.isFinite(new Date(now + seconds * 1000).getTime())),
+  );
+}
 export async function analyticsRequest(
   ctx: AnalyticsContext,
   url: string,
@@ -27,22 +46,7 @@ export async function analyticsRequest(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const now = (ctx.now?.() ?? new Date()).getTime();
-    const retry = response.headers.get('Retry-After');
-    const reset = Number(response.headers.get('X-RateLimit-Reset'));
-    const retrySeconds =
-      retry === null
-        ? 0
-        : Number.isFinite(Number(retry))
-          ? Number(retry)
-          : (Date.parse(retry) - now) / 1000;
-    // Check each rounded deadline before combining them: one malformed header
-    // must not hide a valid cooldown supplied by the other.
-    const wait = Math.max(
-      0,
-      ...[retrySeconds, reset - now / 1000]
-        .map(Math.ceil)
-        .filter((seconds) => Number.isFinite(new Date(now + seconds * 1000).getTime())),
-    );
+    const wait = analyticsRetrySeconds(response.headers, now);
     let data: unknown;
     try {
       data = await readJsonBounded(response, { maxBytes: 2 * 1024 * 1024, timeoutMs: 30_000 });
@@ -97,9 +101,7 @@ export const ok = (id?: string): SinkOutcome => ({
   response: {},
 });
 export type WireItem = { id: string; body: Record<string, unknown>; valid?: boolean };
-/** Split before sending, then on 413. Preserve result positions and hold unsent
- * chunks on quota/auth errors. No successful subset is replayed by this helper. */
-export async function sendAnalyticsItems(input: {
+interface AnalyticsRequest {
   ctx: AnalyticsContext;
   vendor: string;
   items: readonly WireItem[];
@@ -109,14 +111,25 @@ export async function sendAnalyticsItems(input: {
   body(items: readonly WireItem[]): unknown;
   send(body: unknown): Promise<AnalyticsResponse>;
   results?(response: AnalyticsResponse, items: readonly WireItem[]): SinkOutcome[];
-}): Promise<SinkOutcome[]> {
-  const { items, vendor } = input;
-  if (!items.length) return [];
+}
+
+/** Split before sending, then on 413. Preserve result positions and hold unsent
+ * chunks on quota/auth errors. No successful subset is replayed by this helper. */
+export function sendAnalyticsItems(input: AnalyticsRequest): Promise<SinkOutcome[]> {
+  return sendAdmitted(input.ctx, input.items, (items, resend) => sendItems(input, items, resend));
+}
+
+async function sendItems(
+  input: AnalyticsRequest,
+  items: readonly WireItem[],
+  resend: SendPart<WireItem>,
+): Promise<SinkOutcome[]> {
+  const { vendor } = input;
   const bad = items.map(
     (i) => i.valid === false || Buffer.byteLength(JSON.stringify(i.body)) >= input.itemBytes,
   );
   if (bad.some(Boolean)) {
-    const good = await sendAnalyticsItems({ ...input, items: items.filter((_, i) => !bad[i]) });
+    const good = await resend(items.filter((_, i) => !bad[i]));
     let next = 0;
     return items.map((item, i) =>
       bad[i]
@@ -128,15 +141,13 @@ export async function sendAnalyticsItems(input: {
   const split = async () => {
     if (items.length === 1) return [invalid(vendor, 'size')];
     const mid = Math.min(input.maxItems, Math.ceil(items.length / 2));
-    const first = await sendAnalyticsItems({ ...input, items: items.slice(0, mid) });
+    const first = await resend(items.slice(0, mid));
     const hold = first.find(
       (o) => o.status === 'retry' && (o.analyticsThrottle || o.credentialRefused),
     );
     return [
       ...first,
-      ...(hold
-        ? items.slice(mid).map(() => hold)
-        : await sendAnalyticsItems({ ...input, items: items.slice(mid) })),
+      ...(hold ? items.slice(mid).map(() => hold) : await resend(items.slice(mid))),
     ];
   };
   if (items.length > input.maxItems || Buffer.byteLength(JSON.stringify(body)) >= input.maxBytes)

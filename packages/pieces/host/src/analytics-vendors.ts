@@ -320,8 +320,12 @@ async function mixpanelProfiles(
       ...(i.unset?.length ? [{ id, valid, body: { ...base, $unset: i.unset } }] : []),
     ];
   });
+  // A profile set and unset are separate writes under the same lease.
+  const deadlines = ctx.admissionDeadlines;
   const outcomes = await sendAnalyticsItems({
-    ctx,
+    ctx: deadlines
+      ? { ...ctx, admissionDeadlines: writeItemIndices.map((i) => deadlines[i] ?? 0) }
+      : ctx,
     vendor: 'Mixpanel',
     items: writes,
     maxItems: 2000,
