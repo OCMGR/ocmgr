@@ -15,7 +15,7 @@ import { appendFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
-import { KINDS, World } from './concurrency-world.js';
+import { KINDS, type Kind, World } from './concurrency-world.js';
 
 const range = process.env.CONCURRENCY_SEEDS?.split('-').map(Number);
 const SEEDS =
@@ -55,8 +55,9 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
     let ran = 0;
     /** How often each operation ended how, so a search that refuses everything shows. */
     const ended = new Map<string, number>();
-    for (const seed of SEEDS) {
-      if (Date.now() - started > LIMIT_MS) break;
+    const spent = () => Date.now() - started > LIMIT_MS;
+    /** One world. A `sure` one starts each burst with that operation and stops none. */
+    const play = async (seed: number, sure?: Kind) => {
       if (ran > 0 && ran % 40 === 0) {
         await shut();
         await open();
@@ -66,17 +67,24 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
       const world = await World.create(t, i, random, `s${seed}`, {
         // Every third seed also writes a customer's warehouse.
         warehouse: process.env.CONCURRENCY_WAREHOUSE ? true : seed % 3 === 0,
+        // And every third another one their product analytics.
+        analytics: process.env.CONCURRENCY_ANALYTICS ? true : seed % 3 === 1,
+        slack: process.env.CONCURRENCY_SLACK ? true : seed % 4 === 1,
+        routine: process.env.CONCURRENCY_ROUTINE ? true : seed % 4 === 2,
+        // The rest write their CRM.
+        crm: process.env.CONCURRENCY_CRM ? true : seed % 3 === 2,
       });
       const bursts = 2 + Math.floor(random() * 2);
       const traces: string[][] = [];
       for (let burst = 0; burst < bursts; burst++) {
-        const ops = await world.ops(2 + Math.floor(random() * 3), (seed - 1) * 2 + burst);
+        const turn = sure ? KINDS.indexOf(sure) : (seed - 1) * 2 + burst;
+        const ops = await world.ops(2 + Math.floor(random() * 3), turn);
         world.log.push(`-- together: ${ops.map((op) => op.name).join(' | ')}`);
         const { results, trace, crashed } = await i.run(
           ops.map((op) => op.run),
           {
             seed: seed * 31 + burst,
-            ...(random() < 0.35
+            ...(random() < 0.35 && !sure
               ? {
                   crash: {
                     op: Math.floor(random() * ops.length),
@@ -102,7 +110,7 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
       }
       await world.check();
       if (world.problems.length) {
-        const failure = { seed, problems: world.problems.slice(0, 6), log: world.log };
+        const failure = { seed, sure, problems: world.problems.slice(0, 6), log: world.log };
         failures.push(failure);
         if (process.env.CONCURRENCY_OUT)
           appendFileSync(
@@ -110,7 +118,18 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
             `${JSON.stringify({ ...failure, traces })}\n`,
           );
       }
+    };
+    for (const seed of SEEDS) {
+      if (spent()) break;
+      await play(seed, process.env.CONCURRENCY_SURE as Kind | undefined);
     }
+    // The short run is no use for an operation that it never gets to work, and
+    // which ones a stop or a refusal hits moves with every statement added.
+    const missing = () => KINDS.filter((kind) => !ended.has(`${kind}: done`));
+    if (range === undefined)
+      for (let again = 0; again < 5; again++)
+        for (const kind of missing())
+          if (!spent()) await play(1000 + again * KINDS.length + KINDS.indexOf(kind), kind);
     if (range)
       process.stderr.write(
         `${ran} seeds, ${failures.length} with problems\n${[...ended]
@@ -119,8 +138,6 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
           .join('')}`,
       );
     expect(failures).toEqual([]);
-    // The short run is no use for an operation that it never gets to work.
-    if (range === undefined)
-      expect(KINDS.filter((kind) => !ended.has(`${kind}: done`))).toEqual([]);
+    if (range === undefined) expect(missing()).toEqual([]);
   }, 900_000);
 });

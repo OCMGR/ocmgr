@@ -10,7 +10,8 @@ import {
   analyticsAdapter,
   applySinkFields,
 } from '@ocmgr/pieces-host';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { chunk } from '../chunk.js';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { resolveMemberIds } from '../member-resolution.js';
 import {
@@ -249,6 +250,42 @@ export async function analyticsGroupSelected(
     )
       return true;
   return false;
+}
+
+/** What the other members of the community who were sent as this user have. */
+async function sharedAnalyticsFields(
+  tx: TenantTx,
+  loaded: Pick<LoadedSink, 'sink' | 'mapping'>,
+  sinkId: string,
+  userId: string,
+  memberId: string,
+  personal: boolean,
+): Promise<Set<string>> {
+  const others = await tx
+    .selectDistinct({ id: schema.members.id })
+    .from(sinkDeliveries)
+    .innerJoin(schema.members, eq(schema.members.id, sinkDeliveries.memberId))
+    .where(
+      and(
+        eq(sinkDeliveries.sinkId, sinkId),
+        eq(sinkDeliveries.farId, userId),
+        ne(sinkDeliveries.memberId, memberId),
+        eq(schema.members.status, 'active'),
+      ),
+    );
+  const fields = new Set<string>();
+  for (const slice of chunk(others.map((other) => other.id)))
+    for (const other of (
+      await renderSinkSubjects(tx, slice, { includePersonalData: personal })
+    ).values())
+      for (const [field, value] of Object.entries(
+        applySinkFields(loaded.mapping, other, {
+          includePersonalData: personal,
+          allow: loaded.sink.fields,
+        }),
+      ))
+        if (value != null) fields.add(field);
+  return fields;
 }
 
 /** A deletion was requested for this user ID, or is owed: it can never be sent again. */
@@ -618,7 +655,18 @@ export async function analyticsProperties(
     : applySinkFields(loaded.mapping, subject, {
         includePersonalData: personal,
         allow: loaded.sink.fields,
+        // An undone merge can leave them without the name they were sent with.
+        clearEmpty: sticky !== undefined,
       });
+  const gone = Object.keys(properties).filter((key) => properties[key] === null);
+  for (const key of gone) delete properties[key];
+  // Two members with one product ID are one user there. What this one lacks
+  // stays while the other one has it: it may be what they sent.
+  const kept =
+    gone.length > 0 && userId !== memberId
+      ? await sharedAnalyticsFields(tx, loaded, row.sinkId, userId, memberId, personal)
+      : new Set<string>();
+  const unset = gone.filter((key) => !kept.has(key));
   // Names and labels have the same bounded strings as track properties.
   for (const [key, value] of Object.entries(properties))
     properties[key] =
@@ -638,6 +686,7 @@ export async function analyticsProperties(
         ocmgr_member_id: memberId,
         ocmgr_segments: subject.segments.map(analyticsText),
       },
+      ...(unset.length ? { unset } : {}),
     },
   };
 }

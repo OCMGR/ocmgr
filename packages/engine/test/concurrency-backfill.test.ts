@@ -6,6 +6,9 @@
  * The source changes while they run. Whoever asks for a full import after its
  * last change must end with everything the source has (rules BF-1 to BF-3).
  *
+ * In half of the orders the source is also read on a schedule, and somebody
+ * pauses, resumes or edits it meanwhile (BF-4 and BF-5).
+ *
  * For a longer search: CONCURRENCY_SEEDS=1000-1400, as in
  * concurrency-graph.test.ts.
  */
@@ -29,7 +32,8 @@ import {
 } from '../../db/test/interleave.js';
 import { runBackfill } from '../src/backfill.js';
 import { backfillPageJob } from '../src/backfill-jobs.js';
-import { createConnection, prepareConnectionCreate } from '../src/connections.js';
+import { createConnection, prepareConnectionCreate, updateConnection } from '../src/connections.js';
+import { pieceJobs } from '../src/piece-jobs.js';
 
 const range = process.env.CONCURRENCY_SEEDS?.split('-').map(Number);
 const FIRST = range?.[0] ?? 1;
@@ -43,12 +47,18 @@ class Source {
   name(page: number, version = this.version) {
     return `Person ${page} v${version}`;
   }
-  connector(): Connector {
+  connector(polled = false): Connector {
     return {
       name: 'generic',
       source: 'generic',
+      ...(polled
+        ? {
+            durableState: true,
+            polling: { intervalMinutes: 60, defaultEnabled: true, walk: 'reconciliation' as const },
+          }
+        : {}),
       setup: { inputs: [], humanSteps: [], verify: { description: 'fixture' } },
-      configSchema: z.object({}),
+      configSchema: z.object({ note: z.number().optional() }),
       cursorSchema: z.object({ page: z.number() }),
       verify: async () => ({ ok: true, message: 'fixture', details: {} }),
       discover: async () => ({}),
@@ -82,6 +92,7 @@ class Source {
             },
           ],
           nextCursor: page + 1 < this.pages ? { page: page + 1 } : null,
+          ...(polled ? { pieceStore: { read: Number(ctx.pieceStore?.read ?? 0) + 1 } } : {}),
           stats: {},
         } as BackfillPage;
       },
@@ -97,11 +108,21 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
     i = new Interleaver(t.url, t.superuser);
     // Every move of a saved position, in the order they were made.
     await t.superuser.query(`
-      create table position_moves (n bigserial, connection_id uuid, was int, now int);
+      create table position_moves
+        (n bigserial, connection_id uuid, was int, now int, status text, run uuid);
+      create table statuses (n bigserial, connection_id uuid, status text);
+      create function note_status() returns trigger language plpgsql security definer as $$
+      begin
+        insert into public.statuses (connection_id, status) values (new.id, new.status);
+        return new;
+      end $$;
+      create trigger note_status after update on connections for each row
+        when (old.status is distinct from new.status) execute function note_status();
       create function note_position() returns trigger language plpgsql security definer as $$
       begin
-        insert into public.position_moves (connection_id, was, now) values
-          (new.id, (old.backfill_cursor->>'page')::int, (new.backfill_cursor->>'page')::int);
+        insert into public.position_moves (connection_id, was, now, status, run) values
+          (new.id, (old.backfill_cursor->>'page')::int, (new.backfill_cursor->>'page')::int,
+           new.status, new.cursor_run_id);
         return new;
       end $$;
       create trigger note_position after update on connections for each row
@@ -118,7 +139,8 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
     const random = seededRandom(seed);
     const below = (n: number) => Math.floor(random() * n);
     const source = new Source(3 + below(4));
-    const connector = source.connector();
+    const polled = seed % 2 === 0;
+    const connector = source.connector(polled);
     const ws = await seedWorkspace(t.system);
     const input = await prepareConnectionCreate({ kind: 'generic', config: {} }, connector);
     const { id } = await t.db.tenant(ws, (tx) => createConnection(tx, input, connector));
@@ -129,10 +151,12 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
     type Entry = { jobId: string; payload: Record<string, unknown>; attempts: number };
     const queue: Entry[] = [];
     const sent = new Set<string>();
+    const scheduled = new Set<string>();
     const send = (payload: Record<string, unknown>, jobId: string = randomUUID()) => {
       // pg-boss ignores a second send of one id.
       if (sent.has(jobId)) return;
       sent.add(jobId);
+      if (payload.scheduled === true) scheduled.add(jobId);
       queue.push({
         jobId,
         payload: { workspaceId: ws, connectionId: id, ...payload },
@@ -176,6 +200,35 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
       for (let n = 0; n < 200; n++) if (!(await workOne())) return;
       problems.push({ rule: 'LV-4 import never ends' });
     };
+    const { sweep } = pieceJobs({
+      connectorFor: () => connector,
+      dispatch: async () => {},
+      nativeBackfill: job as never,
+    });
+    /** The scheduler, a day later than its last pass so that the source is due. */
+    let clock = Date.now();
+    const schedule = async (db: TenantDb = i.db as TenantDb) => {
+      clock += 86_400_000;
+      await sweep.run({}, {
+        db,
+        now: () => new Date(clock),
+        log: () => {},
+        enqueue: async (_job: unknown, payload: Record<string, unknown>) => {
+          if (i.stopped()) throw new SimulatedCrash();
+          if (payload.connectionId === id) send(payload);
+          return randomUUID();
+        },
+      } as never);
+    };
+    const edit = (change: { status?: 'active' | 'paused'; note?: number }) =>
+      i.db.tenant(ws, (tx) =>
+        updateConnection(tx, {
+          connectionId: id,
+          config: change.note === undefined ? {} : { note: change.note },
+          ...(change.status === undefined ? {} : { status: change.status }),
+          connectorFor: () => connector,
+        }),
+      );
     const terminal = (options: { cursor?: unknown; pages?: number }) =>
       runBackfill(i.db, ws, id, connector, {}, options);
 
@@ -198,6 +251,32 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
         const pages = 1 + below(3);
         ops.push({ name: `resume ${pages} at a terminal`, run: () => terminal({ pages }) });
       } else ops.push({ name: 'resume all at a terminal', run: () => terminal({}) });
+    }
+    // What the person at the settings page left it on.
+    let wanted: 'active' | 'paused' | undefined = 'active';
+    if (polled) {
+      // Sweeps of other orders' sources would only cost time.
+      await t.superuser.query(
+        "update piece_states set next_poll_at = 'infinity' where connection_id <> $1",
+        [id],
+      );
+      if (random() < 0.7) ops.push({ name: 'schedule', run: () => schedule() });
+      if (random() < 0.8) send({ scheduled: true });
+      const changes = Array.from({ length: 1 + below(3) }, (_, n) =>
+        random() < 0.2
+          ? { note: n }
+          : { status: n % 2 ? ('active' as const) : ('paused' as const) },
+      );
+      ops.push({
+        name: `person ${changes.map((change) => change.status ?? 'edits').join(', ')}`,
+        run: async () => {
+          for (const change of changes) {
+            if (change.status) wanted = undefined;
+            await edit(change);
+            if (change.status) wanted = change.status;
+          }
+        },
+      });
     }
     if (random() < 0.5) queue.reverse();
     if (queue.length)
@@ -224,11 +303,13 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
       { ...crash, seed },
     );
     let restarted = true;
+    // A stop, an edit or another import's checkpoint ends an import, which says so.
+    const refused = /stopped during backfill|configuration changed (during|while)|state changed/i;
     for (const [n, result] of results.entries()) {
       if (result.status === 'fulfilled') continue;
       log.push(`${ops[n]?.name}: ${String(result.reason)}`);
       // Only the session that was cut may fail.
-      if (crash.crash?.op !== n)
+      if (crash.crash?.op !== n && !(polled && refused.test(String(result.reason))))
         problems.push({ rule: 'an import failed', detail: String(result.reason) });
       // The person sees a failed restart and runs it again; a stopped worker resumes.
       if (ops[n]?.name === 'restart at a terminal') restarted = false;
@@ -268,6 +349,40 @@ describe.skipIf(databaseUrl() === null)('overlapping imports of one source', () 
     );
     if (skips.length)
       problems.push({ rule: 'BF-1 the saved position skipped pages', moves: moves.rows });
+    if (polled) {
+      const status = async () =>
+        (
+          await t.superuser.query<{ status: string }>(
+            'select status from connections where id = $1',
+            [id],
+          )
+        ).rows[0]?.status;
+      if (wanted !== undefined && (await status()) !== wanted)
+        problems.push({ rule: 'BF-5 a pause or resume was undone', wanted, is: await status() });
+      const { rows: automatic } = await t.superuser.query<{ job: string }>(
+        `select r.queued_page_id as job from position_moves m join ingest_runs r on r.id = m.run
+         where m.connection_id = $1 and m.status = 'paused'`,
+        [id],
+      );
+      if (automatic.some((page) => scheduled.has(page.job)))
+        problems.push({ rule: 'BF-4 a scheduled page was saved during a pause' });
+      // Resumed, the next scheduled read finishes what was open and the one after reads it all.
+      await edit({ status: 'active' });
+      source.version += 1;
+      for (let n = 0; n < 2; n++) {
+        await schedule();
+        await drain();
+      }
+      const { rows: old } = await t.superuser.query<{ external_id: string }>(
+        `select i.external_id from identities i where i.workspace_id = $1 and not exists
+           (select 1 from observations o where o.identity_id = i.id and o.field = 'name'
+              and o.value = 'Person ' || split_part(i.external_id, '-', 2) || ' v' || $2)`,
+        [ws, String(source.version)],
+      );
+      if (old.length) problems.push({ rule: 'BF-5 a resumed source is not read again', old });
+      if (queue.length || (await status()) !== 'active')
+        problems.push({ rule: 'LV-4 a resumed source is not at rest', status: await status() });
+    }
     return { seed, problems, log, trace };
   }
 

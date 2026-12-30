@@ -16,6 +16,7 @@ import { titleWithFactSql } from '../thread-facts.js';
 import {
   announceIfTerminal,
   claimDeliveryAttempt,
+  deliveryDestination,
   notLeased,
   routingSubjectErased,
   skipDelivery,
@@ -71,7 +72,18 @@ export interface DeliverOptions {
 }
 
 export type DeliverOutcome =
-  | { status: 'sent'; deliveryId: string; slackTs: string; attempts: number }
+  | {
+      status: 'sent';
+      deliveryId: string;
+      slackTs: string;
+      attempts: number;
+      /**
+       * Whose card this is, when what it says changed while it was being
+       * posted. The merge that changed it looked for posted cards before this
+       * one was on record, so nothing else will edit it.
+       */
+      outdated?: string;
+    }
   | { status: 'skipped'; deliveryId: string; reason: string; attempts: number }
   | { status: 'failed'; deliveryId: string; reason: string; attempts: number }
   /** Slack said to come back later; the caller re-enqueues with this delay. */
@@ -389,6 +401,9 @@ export async function deliver(
   /** Whether `channelId` came out of the DM cache, and so may be stale. */
   let fromCache = false;
   let memberId = claim.memberId;
+  /** The card as it was sent, and whose it is if it already says something else. */
+  let said = '';
+  let outdated: string | undefined;
   const run: TenantRunner = options.run ?? ((fn) => db.tenant(workspaceId, fn));
 
   /*
@@ -466,6 +481,20 @@ export async function deliver(
       // Only a terminal write is announced (`announceIfTerminal`): `record`
       // is called for every outcome, including the ones tried again.
       await announceIfTerminal(tx, deliveryId, memberId, updated, at);
+      // Under the same fence as the row: any later merge finds this card, and
+      // only an earlier one did not. A look that fails must not undo the row,
+      // or the card would be posted again: it asks for an edit instead.
+      if (updated !== undefined && patch.status === 'sent')
+        outdated = await tx
+          .transaction((savepoint) =>
+            outdatedCard(
+              Object.assign(savepoint, { workspaceId }) as TenantTx,
+              deliveryId,
+              said,
+              options,
+            ),
+          )
+          .catch(async () => (await deliveryDestination(tx, deliveryId)).memberId);
       return updated !== undefined;
     });
   };
@@ -554,7 +583,9 @@ export async function deliver(
         if (claim.userId !== null)
           await assertDmDestinationIsTeam(tx, claim.connectionId, claim.userId);
         memberId = subject.member.id;
-        return buildRoutingMessage(subject);
+        const message = buildRoutingMessage(subject);
+        said = JSON.stringify(message);
+        return message;
       });
     await options.pacer?.pace(channelId);
     let result: Awaited<ReturnType<MessagePoster['post']>>;
@@ -610,7 +641,13 @@ export async function deliver(
       }))
     )
       return superseded();
-    return { status: 'sent', deliveryId, slackTs: result.ts, attempts: claim.attempts };
+    const sent = {
+      status: 'sent' as const,
+      deliveryId,
+      slackTs: result.ts,
+      attempts: claim.attempts,
+    };
+    return outdated === undefined ? sent : { ...sent, outdated };
   } catch (err) {
     /*
      * The destination is no longer somebody this rule may message.
@@ -721,6 +758,24 @@ export async function deliver(
   }
 }
 
+/** The member a card is about, when it would no longer say what was just sent. */
+async function outdatedCard(
+  tx: TenantTx,
+  deliveryId: string,
+  said: string,
+  options: { publicUrl?: string },
+): Promise<string | undefined> {
+  const { subject, row } = await loadDeliverySubject(
+    tx,
+    deliveryId,
+    options.publicUrl === undefined ? {} : { publicUrl: options.publicUrl },
+  );
+  return JSON.stringify(buildRoutingMessage(subject)) === said ? undefined : row.member_id;
+}
+
+/** Edits of one card in a pass, when the member keeps changing under it. */
+const RELABEL_TRIES = 3;
+
 /**
  * Re-render every message already posted about a member, and edit it in place.
  *
@@ -729,15 +784,17 @@ export async function deliver(
  * would keep the product's stale answer on display in the customer's channel.
  *
  * Only messages that were actually sent are touched, and a failure to edit is
- * logged and swallowed: an edit is a courtesy, and a merge must not fail
- * because Slack was busy.
+ * logged and counted rather than thrown, so one card cannot stop the rest.
+ * `stale` names the members whose cards another pass could put right: until one
+ * does, a card names whoever it named before. That is this member, or whoever
+ * the card's activity moved to meanwhile.
  */
 export async function refreshDeliveriesForMember(
   db: TenantDb,
   workspaceId: string,
   memberId: string,
   options: DeliverOptions & { limit?: number; since?: Date },
-): Promise<{ edited: number; failed: number }> {
+): Promise<{ edited: number; failed: number; stale?: string[] }> {
   const since =
     options.since ??
     new Date((options.now ?? (() => new Date()))().getTime() - RELABEL_WINDOW_DAYS * 86_400_000);
@@ -765,11 +822,14 @@ export async function refreshDeliveriesForMember(
   );
   let edited = 0;
   let failed = 0;
+  const stale = new Set<string>();
   for (const row of rows) {
+    /** Whose card this is, as last read. */
+    let owner = memberId;
     try {
       const ref = { channelId: row.channel_id, ts: row.slack_ts };
-      await options.pacer?.pace(row.channel_id);
-      await updatePrepared(options.poster, ref, () =>
+      let said = '';
+      const prepare = () =>
         db.tenant(workspaceId, async (tx) => {
           await lockWorkspace(tx, 'exclusive', 'routing.relabel');
           /*
@@ -810,9 +870,26 @@ export async function refreshDeliveriesForMember(
               'This delivery can no longer be relabelled.',
               false,
             );
-          return buildRoutingMessage(loaded.subject);
-        }),
-      );
+          owner = loaded.row.member_id ?? owner;
+          const message = buildRoutingMessage(loaded.subject);
+          said = JSON.stringify(message);
+          return message;
+        });
+      // A merge while Slack was answering has a pass of its own, and that one
+      // may have edited this card first. Whoever writes last checks last.
+      for (let tries = 1; ; tries += 1) {
+        await options.pacer?.pace(row.channel_id);
+        await updatePrepared(options.poster, ref, prepare);
+        const outdated = await db.tenant(workspaceId, (tx) =>
+          outdatedCard(tx, row.id, said, options),
+        );
+        if (outdated === undefined) break;
+        owner = outdated;
+        if (tries === RELABEL_TRIES) {
+          stale.add(owner);
+          break;
+        }
+      }
       edited += 1;
     } catch (err) {
       if (
@@ -821,11 +898,12 @@ export async function refreshDeliveriesForMember(
       )
         continue;
       failed += 1;
+      if (!(err instanceof MessageDeliveryError) || err.retryable) stale.add(owner);
       options.log?.('routing: could not edit a posted message', {
         delivery_id: row.id,
         failure: failureSummary(err),
       });
     }
   }
-  return { edited, failed };
+  return { edited, failed, ...(stale.size > 0 ? { stale: [...stale] } : {}) };
 }

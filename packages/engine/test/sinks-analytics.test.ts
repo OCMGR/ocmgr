@@ -335,19 +335,12 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     expect(stored.filter((row) => row.memberId === other.memberId)).toEqual([]);
   });
 
-  it.each(['attempted', 'reserved', 'sticky', 'possible copy', 'leased'] as const)(
+  it.each(['attempted', 'reserved', 'possible copy', 'leased'] as const)(
     'does not retarget a %s activity delivery',
     async (state) => {
       const { f, other, rows, event } = await movingActivity();
       await t.db.tenant(f.ws, async (tx) => {
-        if (state === 'sticky') {
-          const identify = rows.find((row) => !row.activityId);
-          if (!identify) throw new Error('Missing original identify');
-          await tx
-            .update(schema.sinkDeliveries)
-            .set({ farId: 'reserved-old-id' })
-            .where(eq(schema.sinkDeliveries.id, identify.deliveryId));
-        } else if (state === 'possible copy') {
+        if (state === 'possible copy') {
           await tx.insert(schema.auditEvents).values({
             action: 'sink.delivery_interrupted',
             actorType: 'system',
@@ -393,6 +386,24 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       expect(f.calls).toEqual([]);
     },
   );
+
+  it('sends a queued activity under the new holder though the old one was already a user', async () => {
+    const f = await fixture();
+    await identify(f);
+    const other = await member(f.ws, f.connection.id);
+    await activity({ ...f, ...other }, '2020-01-02T00:00:00Z');
+    await activity({ ...f, ...other }, '2020-01-03T00:00:00Z');
+    const id = await activity(f);
+    const rows = await enqueue(f, 'activity.created', { activity_id: id });
+    const event = rows.find((row) => row.activityId === id);
+    if (!event) throw new Error('Missing activity delivery');
+    f.calls.length = 0;
+    const merged = await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, { memberId: other.memberId, otherMemberId: f.memberId }),
+    );
+    expect(merged.memberId).toBe(other.memberId);
+    await sendRetargeted(f, event.deliveryId, id, other.memberId);
+  });
 
   it('retargets an untouched activity after a real split to a new member', async () => {
     const f = await fixture();
@@ -864,6 +875,62 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
    * is Ada's and goes with her. Bea is not: at the vendor a deletion takes the
    * user, their history and the ID for good.
    */
+  it('clears a name that has gone, and only for somebody already sent', async () => {
+    const f = await fixture();
+    const nameless = await member(f.ws, f.connection.id);
+    const forget = (memberId: string) =>
+      t.db.tenant(f.ws, (tx) =>
+        tx
+          .update(schema.memberProfiles)
+          .set({ attrs: {} })
+          .where(eq(schema.memberProfiles.memberId, memberId)),
+      );
+    await forget(nameless.memberId);
+    await identify({ ...f, ...nameless });
+    expect(JSON.stringify(f.calls.at(-1)?.body)).not.toContain('ocmgr_name');
+
+    await identify(f);
+    expect(JSON.stringify(f.calls.at(-1)?.body)).toContain('"ocmgr_name":"Ada"');
+    // What an undone merge does to a name that came from the other person.
+    await forget(f.memberId);
+    await identify(f);
+    expect(JSON.stringify(f.calls.at(-1)?.body)).toContain('"$unset":{"ocmgr_name":"-"}');
+  });
+
+  it('leaves the name of another member who is the same user there', async () => {
+    const f = await fixture({ user_key: 'custom_field:product_id' });
+    const nameless = await member(f.ws, f.connection.id);
+    await t.db.tenant(f.ws, async (tx) => {
+      const fieldId = randomUUID();
+      await tx
+        .insert(schema.customFields)
+        .values({ id: fieldId, key: 'product_id', name: 'Product ID' });
+      for (const memberId of [f.memberId, nameless.memberId])
+        await tx
+          .insert(schema.memberCustomValues)
+          .values({ memberId, fieldId, value: 'shared-user' });
+      await tx
+        .update(schema.memberProfiles)
+        .set({ attrs: {} })
+        .where(eq(schema.memberProfiles.memberId, nameless.memberId));
+    });
+    await identify({ ...f, ...nameless });
+    await identify(f);
+    expect(JSON.stringify(f.calls.at(-1)?.body)).toContain('"ocmgr_name":"Ada"');
+    await identify({ ...f, ...nameless });
+    expect(f.calls.at(-1)?.body.identification).toMatchObject([{ user_id: 'shared-user' }]);
+    expect(JSON.stringify(f.calls.at(-1)?.body)).not.toContain('$unset');
+    // Once neither of them has one, the name they were sent with goes.
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.memberProfiles)
+        .set({ attrs: {} })
+        .where(eq(schema.memberProfiles.memberId, f.memberId)),
+    );
+    await identify({ ...f, ...nameless });
+    expect(JSON.stringify(f.calls.at(-1)?.body)).toContain('"$unset":{"ocmgr_name":"-"}');
+  });
+
   it('clears an erased person’s name from somebody else without deleting them', async () => {
     const { f, theirs } = await bystander();
     expect(JSON.stringify(f.calls)).toContain('Ada Typed');
@@ -1110,7 +1177,8 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     expect(JSON.stringify(f.calls.at(-2)?.body)).toContain('"$unset":{"ocmgr_name"');
     const last = JSON.stringify(f.calls.at(-1)?.body);
     expect(last).toContain(theirs.memberId);
-    expect(last).not.toContain('"$unset":{"ocmgr_name"');
+    // Their whole record, which a clearing does not write.
+    expect(last).toContain('"ocmgr_segments":[]');
   });
 
   it('requests erasure from an archived sink, retaining the vendor day and forbidding later sends', async () => {

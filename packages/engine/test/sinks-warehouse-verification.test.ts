@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
+  AnalyticsSinkConfig,
   createPieceConnector,
   nullableSinkColumns,
   pieceMapping,
@@ -17,7 +18,33 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection } from '../src/connections.js';
+import { warehouseActivityRow } from '../src/sinks/warehouse-activity.js';
 import { createSink, type SinkRuntime, updateSink, verifySink } from '../src/sinks.js';
+
+/** The columns that an erasure leaves without a value in an activity's row. */
+const emptied = () =>
+  Object.entries(
+    warehouseActivityRow({
+      sinkId: 'sink',
+      activityId: 'activity',
+      memberId: 'member',
+      userId: 'member',
+      type: 'message.posted',
+      source: 'slack',
+      connectionId: 'connection',
+      occurredAt: new Date(),
+      ref: null,
+      payload: {},
+      tags: [],
+      groups: [],
+      config: AnalyticsSinkConfig.parse({}),
+      personal: false,
+      version: 'event',
+      redacted: true,
+    }),
+  )
+    .filter(([, value]) => value === null)
+    .map(([column]) => column);
 
 describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
   let t: TestDatabase;
@@ -37,7 +64,7 @@ describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
     credentials: Record<string, string>,
   ) {
     const ws = await seedWorkspace(t.system);
-    const piece = pieceMapping(mapping.startsWith('postgres') ? 'postgres' : mapping);
+    const piece = pieceMapping(mapping.replace(/-(organisations|activities)$/, ''));
     const connector = createPieceConnector(piece, {}) as unknown as Connector;
     const sink = await t.db.tenant(ws, async (tx) => {
       const c = await createConnection(
@@ -144,8 +171,11 @@ describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
       });
       await t.pool.query(`alter table ${table} rename column missing to ${status}`);
       expect((await f.verify(execute)).ok).toBe(true);
-      const [needed] = nullableSinkColumns(sinkMappingById(mapping));
-      if (needed) {
+      const nullable = nullableSinkColumns(sinkMappingById(mapping));
+      // A workflow event has no connection.
+      if (key === 'activity_id')
+        expect(nullable).toEqual(expect.arrayContaining(['connection_id', ...emptied()]));
+      for (const needed of nullable) {
         await t.pool.query(`alter table ${table} alter column "${needed}" set not null`);
         expect(await f.verify(execute)).toMatchObject({
           ok: false,
@@ -163,9 +193,12 @@ describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
     },
   );
 
-  it('refuses a Snowflake table whose columns reject null', async () => {
+  it.each([
+    ['snowflake', 'MEMBER_ID'],
+    ['snowflake-activities', 'ACTIVITY_ID'],
+  ])('refuses a %s table whose columns reject null', async (mapping, key) => {
     const f = await fixture(
-      'snowflake',
+      mapping,
       { database: 'COMMUNITY', account: 'test-account', warehouse: 'WH' },
       { programmaticAccessToken: 'test' },
     );
@@ -175,11 +208,11 @@ describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
         result: { status: 200, body: { targetColumns: 'present', notNull } },
         store: {},
       }));
-    expect(await verify(['MEMBER_ID', 'TITLE', 'VERSION'])).toMatchObject({
+    expect(await verify([key, 'TITLE', 'VERSION'])).toMatchObject({
       ok: false,
       message: expect.stringContaining('erased: TITLE.'),
     });
-    expect((await verify(['MEMBER_ID', 'VERSION'])).ok).toBe(true);
+    expect((await verify([key, 'VERSION'])).ok).toBe(true);
   });
 
   it('rejects an unexpected PostgreSQL result without storing its contents', async () => {

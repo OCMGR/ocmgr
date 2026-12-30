@@ -84,6 +84,7 @@ import { STOPPED_DELIVERY } from './constants.js';
 import { readCredentials } from './credentials.js';
 import { idScopeWhere, notErasedIdentitySql, scopeConnectionIds } from './erasedGuard.js';
 import {
+  ConnectionConfigChangedError,
   ConnectionNotFoundError,
   failureIdentity,
   InboundNotFoundError,
@@ -2700,7 +2701,9 @@ async function processInboundOnce(
               : 'share',
         );
       if (!current || JSON.stringify(current.config) !== JSON.stringify(loaded.connection.config))
-        throw new Error('Connection changed while preparing delivery');
+        // Settings saved, or a sign-in restored, since the page was prepared. The
+        // delivery is as good as before: prepare it again under what is stored now.
+        throw new PieceStateConflictError();
       // An older Calendly booking can depend on consent that was withdrawn
       // during provider preparation without editing the connection settings.
       if (row.adapter === 'connector' && loaded.calendlyAuthority !== undefined) {
@@ -2974,6 +2977,9 @@ async function processInboundOnce(
       await discardDelivery(db, workspaceId, id, error.message, now());
       return null;
     }
+    // Settings saved while its credentials were being looked up, rather than
+    // after: as good a delivery as before, under what is stored now.
+    if (error instanceof ConnectionConfigChangedError) throw new PieceStateConflictError();
     // The outer handler records contention after the transaction has ended.
     if (error instanceof PieceStateConflictError || transientDatabaseError(error)) throw error;
     const retry = inboundRetryAfter(error);

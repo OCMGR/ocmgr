@@ -28,6 +28,7 @@ import { addIdentityFragments } from '../src/fragments.js';
 import { createGatewayServer, gatewayServerRow } from '../src/gateway.js';
 import { ephemeralValue, storeEphemeralReferences } from '../src/gateway-ephemeral.js';
 import { mergeMembers } from '../src/merge-members.js';
+import { setSegmentMemberStatus } from '../src/notes.js';
 import { withholdPersonalOrganisations } from '../src/organisation-privacy.js';
 import { organisationsForMember, refreshOrganisationsFor } from '../src/organisations.js';
 import { recomputeProfiles } from '../src/profiles.js';
@@ -332,6 +333,167 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expect(await corrections()).not.toContain('typed by hand');
     expect(await corrections()).toContain('"before":{"value":"their own title"}');
     expect(await profileText(ws, holder)).toContain('their next title');
+  });
+
+  for (const around of ['', '\t', '\u00a0', '\r\n '])
+    it(`clears the correction itself when it was typed just after the split (inside ${JSON.stringify(around)})`, async () => {
+      const ws = await seedWorkspace(t.system);
+      const ada = await person(ws, 1);
+      await typed(ws, ada.memberId, 'typed by hand');
+      await tick();
+      const [carrier] = await t.db.tenant(
+        ws,
+        async (tx) =>
+          (
+            await tx.execute<{ id: string; link: string }>(sql`
+            select i.id, l.id as link from identities i
+            join connections c on c.id = i.connection_id
+            join links l on l.removed_at is null and i.id in (l.a_identity_id, l.b_identity_id)
+            where i.member_id = ${ada.memberId}::uuid and c.name = 'manual'`)
+          ).rows,
+      );
+      if (!carrier) throw new Error('Missing carrier');
+      await t.db.tenant(ws, async (tx) => {
+        await unmergeLink(tx, carrier.link, {
+          by,
+          reason: 'typed on the wrong one',
+          allowPinned: true,
+        });
+        // At the same moment, as far as anybody can tell afterwards.
+        const [now] = await tx
+          .select({ memberId: schema.identities.memberId })
+          .from(schema.identities)
+          .where(eq(schema.identities.id, carrier.id));
+        const memberId = now?.memberId as string;
+        expect(memberId).not.toBe(ada.memberId);
+        await addIdentityFragments(tx, [
+          {
+            memberId,
+            source: 'manual',
+            field: 'title',
+            value: `${around}typed at once${around}`,
+            actor: by,
+          },
+        ]);
+      });
+      await tick();
+      const holder = await memberOf(ws, carrier.id);
+      await erase(ws, ada.memberId);
+      const { rows } = await t.db.tenant(ws, (tx) =>
+        tx.execute<{ held: boolean; quoted: boolean }>(sql`select
+        exists (select 1 from observations o where o.identity_id = ${carrier.id}::uuid
+          and o.value = 'typed at once') as held,
+        exists (select 1 from audit_events a where a.after::text like '%typed at once%') as quoted`),
+      );
+      // Emptied as the erased person's, and then nowhere else either.
+      expect(rows).toEqual([{ held: false, quoted: false }]);
+      expect(await profileText(ws, holder)).not.toContain('typed at once');
+    });
+
+  it('clears a correction typed with white space, and leaves the same words typed later', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', '\u00a0\tDirector\n');
+    // Hers, by hand, on the same account and with the same words.
+    await typed(ws, holder, 'Engineer');
+    await tick();
+    await typed(ws, holder, 'Director');
+    await tick();
+    await erase(ws, ada.memberId);
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute<{ before: string | null; after: string | null }>(sql`
+        select a.before ->> 'value' as before, a.after ->> 'value' as after from audit_events a
+        where a.action = 'profile.corrected' order by a.created_at`),
+    );
+    expect(rows).toEqual([
+      { before: null, after: null },
+      { before: null, after: 'Engineer' },
+      { before: 'Engineer', after: 'Director' },
+    ]);
+    expect(await profileText(ws, holder)).toContain('Director');
+  });
+
+  it('keeps colleagues in their company’s segments throughout', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    const cat = await person(ws, 1);
+    for (const [memberId, address] of [
+      [ada.memberId, 'ada@colleagues.example'],
+      [holder, 'hal@colleagues.example'],
+      [cat.memberId, 'cat@colleagues.example'],
+    ] as const)
+      await typed(ws, memberId, address, 'email');
+    await tick();
+    const colleagues = [holder, cat.memberId].sort();
+    await t.db.tenant(ws, async (tx) => {
+      for (const [name, filter] of [
+        ['By name', { field: 'organisation.domain', op: 'is', value: 'colleagues.example' }],
+        ['By size', { field: 'organisation.member_count', op: 'gte', value: 1 }],
+      ] as const)
+        await createSegment(tx, { name, definition: { filter } });
+    });
+    const spans = () =>
+      t.db.tenant(
+        ws,
+        async (tx) =>
+          (
+            await tx.execute<{ member: string; left: boolean }>(sql`
+            select s.name, m.member_id as member, m.left_at is not null as left
+            from segment_memberships m join segments s on s.id = m.segment_id
+            where m.member_id = any(${sql.param(colleagues)}::uuid[])
+            order by s.name, m.member_id, m.entered_at`)
+          ).rows,
+      );
+    const before = await spans();
+    expect(before).toHaveLength(4);
+    await erase(ws, ada.memberId);
+    // Nobody left and came back: the same four stays, all still open.
+    expect(await spans()).toEqual(before);
+  });
+
+  it('leaves a later correction alone when the emptied fact had no audit row of its own', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    // The fact without the row, as the avatar check writes one.
+    await t.superuser.query('set session_replication_role = replica');
+    await t.superuser.query(`delete from audit_events where action = 'profile.corrected'`);
+    await t.superuser.query('set session_replication_role = default');
+    await typed(ws, holder, 'their own title');
+    await erase(ws, ada.memberId);
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute<{ before: string | null; after: string | null }>(sql`
+        select a.before ->> 'value' as before, a.after ->> 'value' as after from audit_events a
+        where a.action = 'profile.corrected'`),
+    );
+    expect(rows).toEqual([{ before: null, after: 'their own title' }]);
+  });
+
+  it('keeps the segment and the status of somebody who once held the person’s facts', async () => {
+    const { ws, ada, holder } = await splitCorrection('email', 'ada@held.example');
+    await typed(ws, holder, 'Engineer');
+    await tick();
+    const segment = await t.db.tenant(ws, async (tx) => {
+      const created = await createSegment(tx, {
+        name: 'Engineers',
+        definition: { filter: { field: 'contact.title', op: 'is', value: 'Engineer' } },
+      });
+      await setSegmentMemberStatus(tx, {
+        segment: created.id,
+        memberId: holder,
+        status: 'contacted',
+      });
+      return created.id;
+    });
+    const spans = () =>
+      t.db.tenant(
+        ws,
+        async (tx) =>
+          (
+            await tx.execute(sql`
+              select id, status, left_at from segment_memberships
+              where segment_id = ${segment}::uuid and member_id = ${holder}::uuid`)
+          ).rows,
+      );
+    const before = await spans();
+    expect(before).toMatchObject([{ status: 'contacted', left_at: null }]);
+    await erase(ws, ada.memberId);
+    expect(await spans()).toEqual(before);
   });
 
   it('leaves what the split-off member was given after an earlier erasure', async () => {

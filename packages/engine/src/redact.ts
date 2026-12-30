@@ -93,6 +93,7 @@ import {
 } from './erasedGuard.js';
 import {
   eraseWindowedProvenance,
+  type SaidFact,
   twinOnlyHolders,
   windowedProvenanceObservations,
 } from './erasure-provenance.js';
@@ -120,7 +121,7 @@ import { eraseMigrationData } from './migration/state.js';
 import { logoEligibleOrganisationSql } from './organisation-community.js';
 import { refreshOrganisationsFor } from './organisations.js';
 import { recomputeProfiles } from './profiles.js';
-import { evaluateSegmentsFor } from './segment-membership.js';
+import { evaluateCoworkers, evaluateSegmentsFor } from './segment-membership.js';
 import { eraseSlackActorCaches } from './slack-actor-cache.js';
 import { getWorkspaceSettings } from './team-state.js';
 import { redactThreadFacts } from './thread-facts.js';
@@ -1437,7 +1438,6 @@ export async function redactMember(
     const rebuild = [...new Set([...result.activeOthers, ...result.twinMembers])].filter(
       (id) => !erasedIds.includes(id),
     );
-    if (rebuild.length > 0) await recomputeProfiles(tx, rebuild, { membershipChanged: true });
     /*
      * The organisations aggregate is derived from the addresses that have just
      * been erased, so it is recomputed rather than left: an `organisation_members`
@@ -1445,8 +1445,32 @@ export async function redactMember(
      * that fact totalled. The refresh drops memberships derived from erased
      * addresses and retained GitHub memberships. A company survives while other
      * qualifying members remain.
+     *
+     * All of them at once and before the profiles: while one of these rows is
+     * still held, its organisation is hidden, and whoever is looked at then
+     * would leave the segments that name it only to enter them again. Nobody is
+     * looked at until the profiles are back either: they are blank here.
      */
-    await refreshOrganisationsFor(tx, [memberId, ...result.twinMembers]);
+    const held = [...new Set([memberId, ...result.twinMembers, ...result.activeOthers])];
+    const coworkers = new Set<string>();
+    const renamedCoworkers = new Set<string>();
+    await refreshOrganisationsFor(tx, held, {
+      evaluateSegments: false,
+      coworkers,
+      renamedCoworkers,
+    });
+    // Looks at every segment for these members itself.
+    if (rebuild.length > 0) await recomputeProfiles(tx, rebuild, { membershipChanged: true });
+    await evaluateSegmentsFor(
+      tx,
+      held.filter((id) => !rebuild.includes(id)),
+      { by: 'organisations.refresh' },
+    );
+    for (const id of held) {
+      coworkers.delete(id);
+      renamedCoworkers.delete(id);
+    }
+    await evaluateCoworkers(tx, coworkers, renamedCoworkers, { by: 'organisations.refresh' });
     // A protected organisation can outlive its sole member. Its logo cannot;
     // the same eligibility check also fences a fetch that started before erasure.
     if (logoKeys.rows.length > 0) {
@@ -1679,16 +1703,24 @@ async function eraseOperatorReasons(
  * emptied fact can quote the erased person, on a member that never held an
  * account of theirs. Only a value one of those facts `said` goes: what that
  * member's own corrections replaced since, and the new value, are theirs. A
- * field with many values keeps its others.
+ * field with many values keeps its others. The row that wrote an emptied fact,
+ * the first on that account and field after it, loses the same value too, whoever
+ * held the account: one typed just after a split is dated within the slack of
+ * the erased person's window.
  */
 async function eraseCorrectedFrom(
   tx: TenantTx,
   records: ErasureScope,
-  said: readonly { field: string; value: string }[],
+  said: readonly SaidFact[],
 ): Promise<void> {
+  // Everything `String.trim` takes off, which the stored fact went through:
+  // `\s` alone leaves a no-break space.
+  const blank = '[\\s\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+';
+  const same = (value: SQL) =>
+    sql`lower(f.value) = lower(regexp_replace(${value}, ${`^${blank}|${blank}$`}, '', 'g'))`;
   const quotes = (value: SQL) => sql`exists (
     select 1 from jsonb_to_recordset(${JSON.stringify(said)}::jsonb) as f(field text, value text)
-    where f.field = a.subjects ->> 'field' and lower(f.value) = lower(${value}))`;
+    where f.field = a.subjects ->> 'field' and ${same(value)})`;
   const before = sql`a.before -> 'value'`;
   await tx.execute(sql`update ${auditEvents} a set before = case jsonb_typeof(${before})
         when 'array' then jsonb_build_object('value', coalesce((
@@ -1702,6 +1734,16 @@ async function eraseCorrectedFrom(
           case jsonb_typeof(${before}) when 'array' then ${before}
             else jsonb_build_array(${before}) end) v
         where ${quotes(sql`v.value #>> '{}'`)})`);
+  // A fact can have no such row, like the avatar check's own: then the first
+  // one after it is somebody's later correction, and says something else.
+  await tx.execute(sql`update ${auditEvents} set after = null where id in (
+    select a.id from jsonb_to_recordset(${JSON.stringify(said)}::jsonb)
+        as f("identityId" text, field text, value text, at timestamptz)
+      cross join lateral (select e.id, e.after from ${auditEvents} e
+        where e.action = 'profile.corrected' and e.created_at >= f.at
+          and e.subjects ->> 'identityId' = f."identityId" and e.subjects ->> 'field' = f.field
+        order by e.created_at, e.id limit 1) a
+    where ${same(sql`a.after ->> 'value'`)})`);
 }
 
 /**

@@ -30,14 +30,11 @@ export async function retargetAnalyticsActivity(
     row.leasedUntil !== null
   )
     return false;
-  // Ordinary activities respect existing reservations. Workflow events have
-  // their own key and follow the source independently of the former holder.
-  if (!row.analyticsEvent?.workflow) {
-    const sticky = await tx.execute(sql`select id from sink_deliveries
-      where sink_id = ${row.sinkId}::uuid and member_id = ${row.memberId}::uuid
-      and far_id is not null limit 1`);
-    if (sticky.rows.length || (await erasedGuard(tx, [row.memberId], 'drop')).size) return false;
-  }
+  // Nothing has gone out for this activity, so it follows its account even when
+  // the former holder is already a user there: left with them it would never be
+  // sent. Workflow events have their own key and follow the source anyway.
+  if (!row.analyticsEvent?.workflow && (await erasedGuard(tx, [row.memberId], 'drop')).size)
+    return false;
   if (
     !(await analyticsMemberEligible(tx, ownerId)) ||
     !(await sinkSelects(tx, SinkFilter.parse(sink.filter), ownerId))
