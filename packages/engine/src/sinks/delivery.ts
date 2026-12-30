@@ -311,15 +311,18 @@ const OUTSIDE_AUDIENCE = 'the member no longer matches the sink filter';
  * One more delivery for a contact whose merge was undone while this one was on
  * its way. The event of the undo is not enough: read before this delivery was
  * settled, it finds no copy to put right for somebody it takes out of the
- * audience.
+ * audience. Only for a link this delivery did not know of: a CRM that never
+ * lets us read the contact would otherwise be sent the same thing for ever.
  */
 async function sendAgain(
   tx: TenantTx,
   loaded: LoadedSink,
   deliveryId: string,
   memberId: string,
+  known: readonly string[],
 ): Promise<PendingSinkDelivery[]> {
-  if ((await undoneMergeOwed(tx, loaded.sink, [memberId], loaded.mapping)).size === 0) return [];
+  const owed = await undoneMergeOwed(tx, loaded.sink, [memberId], loaded.mapping, known);
+  if (owed.size === 0) return [];
   const [waiting] = await tx
     .select({ id: sinkDeliveries.id })
     .from(sinkDeliveries)
@@ -2043,7 +2046,7 @@ export async function deliverSink(
         .where(ownsSinkAttempt(row));
       if (contactOf !== null && loaded.sink.kind === 'crm')
         await insertSinkDeliveries(tx, [
-          ...(await sendAgain(tx, loaded, row.id, contactOf)),
+          ...(await sendAgain(tx, loaded, row.id, contactOf, claim.undone?.links ?? [])),
           ...(addressFreed(loaded, claim.previous, remembered)
             ? await sendOthers(tx, loaded, row.id, claim.undone?.departed ?? [])
             : []),

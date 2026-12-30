@@ -199,6 +199,8 @@ export async function undoneMergeOwed(
   sink: SinkRow,
   memberIds: readonly string[],
   known?: SinkMapping,
+  /** Removed links the caller has just looked into, whatever came of it. */
+  lookedAt: readonly string[] = [],
 ): Promise<ReadonlySet<string>> {
   const owed = new Set<string>();
   if (memberIds.length === 0 || sink.kind !== 'crm' || sink.subject !== 'member') return owed;
@@ -224,7 +226,8 @@ export async function undoneMergeOwed(
       ...(previous ? { previous } : {}),
     });
     const merge = await undoneMerge(tx, { sink, mapping }, id, rendered, previous, true);
-    if (merge && merge.fields.length > 0) owed.add(id);
+    if (merge && merge.fields.length > 0 && merge.links.some((link) => !lookedAt.includes(link)))
+      owed.add(id);
   }
   return owed;
 }

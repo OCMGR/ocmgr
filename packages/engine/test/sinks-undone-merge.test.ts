@@ -575,6 +575,18 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
     expect(f.record()).toMatchObject({ ocmgr_name: 'Ada', jobtitle: '', email: '', city: '' });
   });
 
+  it.each([{ filter: null }, { filter: ADMIRALS }])(
+    'does not send for ever when the contact may never be read ($filter)',
+    async ({ filter }) => {
+      const f = await merged('hubspot', { filter });
+      f.far.refuse(403, Number.POSITIVE_INFINITY);
+      await f.undo();
+      for (let round = 0; round < 3; round++) await f.deliver();
+      expect(await f.deliver()).toEqual([]);
+      expect(f.record()).toMatchObject({ jobtitle: 'Rear Admiral' });
+    },
+  );
+
   it('settles without waiting for the vault, which an erasure takes first', async () => {
     const f = await merged('hubspot');
     let release = () => {};
