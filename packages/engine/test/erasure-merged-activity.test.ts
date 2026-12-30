@@ -32,9 +32,10 @@ describe.skipIf(databaseUrl() === null)('activity recorded during a mistaken mer
   /** One message by this account, as an import brings it in. */
   async function message(tx: TenantTx, connectionId: string, who: string): Promise<string> {
     const externalId = randomUUID();
+    const ingestRunId = await seedIngestRun(tx, connectionId);
     await ingest(tx, {
       connectionId,
-      ingestRunId: await seedIngestRun(tx, connectionId),
+      ingestRunId,
       fragments: [
         {
           source: 'discourse',
@@ -44,6 +45,7 @@ describe.skipIf(databaseUrl() === null)('activity recorded during a mistaken mer
           value: who,
           verified: false,
           observedAt: new Date().toISOString(),
+          ingestRunId,
         },
       ],
       activities: [
@@ -55,6 +57,7 @@ describe.skipIf(databaseUrl() === null)('activity recorded during a mistaken mer
           type: 'message',
           occurredAt: new Date().toISOString(),
           ref: `https://forum.example/${who}`,
+          ingestRunId,
           payload: {},
         },
       ],

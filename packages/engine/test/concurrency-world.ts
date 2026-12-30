@@ -48,6 +48,7 @@ import { createSink, type SinkRuntime, updateSink, verifySink } from '../src/sin
 import { sinkJobs } from '../src/sinks-jobs.js';
 import { EnrichDesk } from './concurrency-enrich.js';
 import { LinkDesk, type Signup } from './concurrency-links.js';
+import { MigrationDesk } from './concurrency-migration.js';
 import { OutcomeDesk } from './concurrency-outcomes.js';
 import { FarAnalytics } from './far-analytics.js';
 import { FarCrm } from './far-crm.js';
@@ -103,6 +104,8 @@ const WEIGHTS = {
   outcome: 8,
   // And this one an enrichment provider.
   enrich: 10,
+  // And this one a Common Room migration.
+  migrate: 22,
 };
 export type Kind = keyof typeof WEIGHTS;
 export const LINK_KINDS: readonly Kind[] = ['click', 'sign up', 'link', 'trust', 'credit'];
@@ -196,6 +199,7 @@ export class World {
   private links: LinkDesk | undefined;
   private outcomes: OutcomeDesk | undefined;
   private enrichment: EnrichDesk | undefined;
+  private migration: MigrationDesk | undefined;
   private sinks: ReturnType<typeof sinkJobs> | undefined;
   /** Every start a Claude routine accepted, by the event it was for. */
   private runs: Map<string, { answered: boolean }[]> | undefined;
@@ -381,6 +385,7 @@ export class World {
       links?: boolean;
       outcomes?: boolean;
       enrichment?: boolean;
+      migration?: boolean;
     } = {},
   ): Promise<World> {
     const ws = await seedWorkspaceWithPersonalData(t.system);
@@ -445,12 +450,17 @@ export class World {
     if (options.warehouse) await world.openWarehouse();
     if (options.analytics) await world.openProject('live');
     if (options.crm) await world.openCrm('live-crm');
+    const others = async () => {
+      if (!world.calm) await world.tenant((tx) => tx.execute(sql`select 1`));
+      return !world.calm;
+    };
     if (options.enrichment) {
-      world.enrichment = new EnrichDesk(i.db as TenantDb, t.superuser, ws, random, async () => {
-        if (!world.calm) await world.tenant((tx) => tx.execute(sql`select 1`));
-        return !world.calm;
-      });
+      world.enrichment = new EnrichDesk(i.db as TenantDb, t.superuser, ws, random, others);
       await world.enrichment.open();
+    }
+    if (options.migration) {
+      world.migration = new MigrationDesk(i.db as TenantDb, t.superuser, ws, tag, random, others);
+      await world.migration.open(await world.tenant((tx) => seedConnection(tx, 'csv')));
     }
     world.connections = await world.rows(
       `select id, coalesce(config->>'connector', kind::text) as name from connections
@@ -1140,10 +1150,23 @@ export class World {
     await this.resume();
     await this.drain();
     await this.outcomes?.settle();
+    if (this.migration) await this.migrated(this.migration);
     if (this.links) {
       await this.links.sweep();
       await this.links.age();
     }
+  }
+
+  /** The import is over: match, rebuild and refresh, as its guide says. */
+  private async migrated(migration: MigrationDesk): Promise<void> {
+    await migration.finish(
+      (rule, detail) => this.problems.push({ rule, detail }),
+      this.log.some((line) => /^migrate.*: stopped$/.test(line)),
+    );
+    await this.tenant((tx) => E.matchIdentities(tx, 'all'));
+    await this.tenant((tx) => E.recomputeProfiles(tx, 'all', { membershipChanged: true }));
+    await this.refresh();
+    await this.drain();
   }
 
   private async drain(): Promise<void> {
@@ -1425,6 +1448,7 @@ export class World {
     });
     const label = (id: string) => known.findIndex((k) => k.member_id === id);
     const trust = await this.links?.trust();
+    const migrate = await this.migration?.op();
     const signups = this.links ? await Promise.all([this.signUp(), this.signUp()]) : [];
     /** Undefined when there is nothing here for it to act on. */
     const build = (kind: Kind): Op | undefined => {
@@ -1450,6 +1474,7 @@ export class World {
       if (kind === 'outcome')
         return this.random() < 0.8 ? this.outcomes?.measure() : this.outcomes?.edit();
       if (kind === 'sign up') return signups.pop();
+      if (kind === 'migrate') return migrate;
       if (kind === 'credit') {
         const { links } = this;
         if (links === undefined) return undefined;
@@ -1905,7 +1930,21 @@ export class World {
       for (const [what, n] of Object.entries(await this.enrichment.answered()))
         this.log.push(`enrichment ${what}: ${n}`);
     }
-    if (gone.length) await this.scan(gone.map((p) => p.token));
+    const tokens = gone.map((p) => p.token);
+    if (this.migration) {
+      for (const { external, token } of this.migration.tokens())
+        if (all.some((i) => i.external_id === external && erased.has(i.member_id)))
+          tokens.push(token);
+      const regrouped = /^(unmerge|bulk unmerge|undo bulk|split|lend|review)/;
+      await this.migration.check(
+        erased,
+        this.log.some((line) => regrouped.test(line)),
+        bad,
+      );
+      for (const [what, n] of Object.entries(await this.migration.imported()))
+        this.log.push(`migration ${what}: ${n}`);
+    }
+    if (tokens.length) await this.scan(tokens);
     await this.checkFacts();
     await this.checkBystanders(erased, new Set(gone.map((p) => p.externalId)));
     for (const left of await this.rows(
@@ -1968,11 +2007,7 @@ export class World {
       await E.recomputeProfiles(tx, 'all');
       await E.rebuildOrganisations(tx);
     });
-    // A filter naming a deleted tag cannot be walked and keeps who was in it.
-    for (const { id } of await this.segmentIds())
-      await this.tenant((tx) => E.refreshSegment(tx, id)).catch((error) => {
-        if (!/is archived/.test(message(error))) throw error;
-      });
+    await this.refresh();
     const after = await this.derived();
     for (const part of ['profiles', 'organisations', 'segments'] as const)
       if (JSON.stringify(before[part]) !== JSON.stringify(after[part]))
@@ -2093,6 +2128,14 @@ export class World {
       create trigger note_move after update of member_id on identities for each row
         when (old.member_id is distinct from new.member_id) execute function note_move();
     `);
+  }
+
+  /** Walk every filter. One naming a deleted tag cannot be, and keeps who was in it. */
+  private async refresh(): Promise<void> {
+    for (const { id } of await this.segmentIds())
+      await this.tenant((tx) => E.refreshSegment(tx, id)).catch((error) => {
+        if (!/is archived/.test(message(error))) throw error;
+      });
   }
 
   private segmentIds() {

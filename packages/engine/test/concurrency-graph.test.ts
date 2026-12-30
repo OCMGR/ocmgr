@@ -66,7 +66,10 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
       }
       ran += 1;
       const random = seededRandom(seed);
-      const world = await World.create(t, i, random, `s${seed}`, {
+      // An import from Common Room tells nobody, so nothing here listens to it.
+      const migration =
+        process.env.CONCURRENCY_MIGRATION || sure === 'migrate' ? true : seed % 7 === 5;
+      const listeners = {
         // Every third seed also writes a customer's warehouse.
         warehouse: process.env.CONCURRENCY_WAREHOUSE ? true : seed % 3 === 0,
         // And every third another one their product analytics.
@@ -82,7 +85,14 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
         outcomes: process.env.CONCURRENCY_OUTCOMES || sure === 'outcome' ? true : seed % 4 < 2,
         enrichment:
           process.env.CONCURRENCY_ENRICH || sure === 'enrich' ? true : (seed % 4) % 2 === 1,
-      });
+      };
+      const world = await World.create(
+        t,
+        i,
+        random,
+        `s${seed}`,
+        migration && !(sure && sure !== 'migrate') ? { migration } : listeners,
+      );
       const bursts = 2 + Math.floor(random() * 2);
       const traces: string[][] = [];
       for (let burst = 0; burst < bursts; burst++) {
@@ -119,7 +129,7 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
       }
       await world.check();
       for (const line of world.log.filter((line) =>
-        /^(credited by|outcome of|enrichment) /.test(line),
+        /^(credited by|outcome of|enrichment|migration) /.test(line),
       )) {
         const [what, n] = line.split(': ') as [string, string];
         ended.set(what, (ended.get(what) ?? 0) + Number(n));
