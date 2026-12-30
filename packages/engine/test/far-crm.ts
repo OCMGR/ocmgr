@@ -19,6 +19,13 @@ export class FarCrm {
       url: { url: string };
       body?: { data?: { inputs?: Upsert[] } };
     };
+    const read = /\/crm\/v3\/objects\/contacts\/([0-9a-f-]{36})$/.exec(url.url);
+    if (method === 'GET' && read) {
+      const kept = this.contacts.get(read[1] as string);
+      const names = String((call.queryParams as Properties | undefined)?.properties).split(',');
+      const properties = Object.fromEntries(names.map((name) => [name, kept?.[name] ?? null]));
+      return kept ? { status: 200, body: { id: '1', properties } } : { status: 404, body: {} };
+    }
     if (method !== 'POST' || !url.url.endsWith('/crm/v3/objects/contacts/batch/upsert'))
       throw new Error(`Unexpected CRM request: ${method} ${url.url}`);
     const results = (body?.data?.inputs ?? []).map(({ idProperty, id, properties }) => {

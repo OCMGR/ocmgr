@@ -1,0 +1,362 @@
+/**
+ * What an undone merge owes a CRM: the fields Datum wrote while two people
+ * were one member, and nothing anybody typed.
+ *
+ * The mappings are the real ones and the CRM is a small stand-in that keeps
+ * records, so each case can edit one the way somebody's staff would.
+ */
+import { randomBytes } from 'node:crypto';
+import type { Connector } from '@ocmgr/core';
+import { schema, type TenantTx } from '@ocmgr/db';
+import { recordEvent, setEventsIncludePersonalData } from '@ocmgr/events';
+import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
+import { and, asc, eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedIdentity,
+  seedIngestRun,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { createConnection } from '../src/connections.js';
+import { mergeMembers } from '../src/merge-members.js';
+import { recomputeProfiles } from '../src/profiles.js';
+import {
+  createSink,
+  deliverSink,
+  type SinkRuntime,
+  sweepSinkEvents,
+  updateSink,
+} from '../src/sinks.js';
+import { splitMemberIdentity, unmergeLink } from '../src/unmerge.js';
+
+type Values = Record<string, unknown>;
+type ObservationField = (typeof schema.observations.$inferInsert)['field'];
+
+const NAMES = {
+  hubspot: {
+    title: 'jobtitle',
+    email: 'email',
+    city: 'city',
+    url: 'website',
+    key: 'ocmgr_member_id',
+  },
+  salesforce: {
+    title: 'Title',
+    email: 'Email',
+    city: 'MailingCity',
+    url: 'OCMGR_Profile_Url__c',
+    key: 'OCMGR_Member_Id__c',
+  },
+} as const;
+type Crm = keyof typeof NAMES;
+
+/** Keeps one record per member, and answers as the mapping's vendor does. */
+function fakeCrm(crm: Crm) {
+  const records = new Map<string, Values>();
+  const reads: string[] = [];
+  let refuseReads: { code: number; times: number } | undefined;
+  const answer = (code: number, body: unknown = {}) => ({
+    ok: true as const,
+    result: { status: code, body, headers: {} },
+    store: {},
+  });
+  const write = (id: string, values: Values) => records.set(id, { ...records.get(id), ...values });
+  const invoke = async (_mapping: unknown, call: { propsValue?: Values }) => {
+    const props = call.propsValue ?? {};
+    const path = String((props.url as { url?: string }).url);
+    const query = (props.queryParams ?? {}) as Values;
+    const body = (props.body as { data?: Values } | undefined)?.data ?? {};
+    if (props.method === 'GET') {
+      const id = path.split('/').at(-1) as string;
+      const names = String(query.properties ?? query.fields).split(',');
+      // Salesforce's own look at FirstName before a named PATCH is not ours.
+      const ours = names[0]?.toLowerCase() === NAMES[crm].key.toLowerCase();
+      if (ours) reads.push(id);
+      if (ours && refuseReads && refuseReads.times-- > 0) return answer(refuseReads.code);
+      // An unknown Salesforce contact reads as an empty one, so a PATCH creates it.
+      const record = records.get(id) ?? (crm === 'salesforce' ? {} : undefined);
+      if (!record) return answer(404, [{ errorCode: 'NOT_FOUND' }]);
+      const found = Object.fromEntries(
+        names.map((name) => {
+          const own = Object.keys(record).find((k) => k.toLowerCase() === name.toLowerCase());
+          return [own ?? name, own ? record[own] : null];
+        }),
+      );
+      return answer(200, crm === 'hubspot' ? { id: '1', properties: found } : found);
+    }
+    if (crm === 'hubspot') {
+      const input = (body.inputs as { id: string; properties: Values }[])[0] as {
+        id: string;
+        properties: Values;
+      };
+      write(input.id, input.properties);
+      return answer(200, { results: [{ id: '4207' }] });
+    }
+    const id = path.split('/').at(-1) as string;
+    write(id, { [NAMES.salesforce.key]: id, ...body });
+    return answer(200, { id: '003000000000001' });
+  };
+  return {
+    records,
+    reads,
+    invoke: invoke as unknown as NonNullable<SinkRuntime['invoke']>,
+    refuse: (code: number, times: number) => {
+      refuseReads = { code, times };
+    },
+  };
+}
+
+describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    vi.stubEnv('OCMGR_MASTER_KEYS', `sinks:${randomBytes(32).toString('base64')}`);
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+    vi.unstubAllEnvs();
+  });
+
+  /** Two people, wrongly one member, whose joint record the CRM already holds. */
+  async function merged(crm: Crm, options: { personalData?: boolean } = {}) {
+    const ws = await seedWorkspace(t.system);
+    const kind = `piece:${crm}`;
+    const connectorFor = () => createPieceConnector(pieceMapping(kind), {}) as unknown as Connector;
+    const far = fakeCrm(crm);
+    const runtime = { connectorFor, invoke: far.invoke } as SinkRuntime;
+    const f = await t.db.tenant(ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, options.personalData !== false);
+      const connection = await createConnection(
+        tx,
+        {
+          kind,
+          config: { connector: kind },
+          credentials: { access_token: 'x', instance_url: 'https://example.my.salesforce.com' },
+        },
+        connectorFor(),
+      );
+      const sink = await createSink(tx, { name: crm, mapping: crm, connectionId: connection.id });
+      await tx
+        .update(schema.sinks)
+        .set({ verifiedAt: new Date() })
+        .where(eq(schema.sinks.id, sink.id));
+      await updateSink(tx, sink.id, { enabled: true });
+      const source = await seedConnection(tx);
+      const kept = await seedIdentity(tx, source, { activity: 5 });
+      const other = await seedIdentity(tx, source, { activity: 1 });
+      await observe(tx, source, kept.id, { name: 'Ada' });
+      await observe(tx, source, other.id, {
+        name: 'Grace',
+        title: 'Rear Admiral',
+        email: 'Grace@navy.example',
+        location_city: 'Arlington',
+        profile_url: 'https://people.example/grace',
+      });
+      await recomputeProfiles(tx, [kept.memberId, other.memberId]);
+      const merge = await mergeMembers(tx, {
+        memberId: other.memberId,
+        otherMemberId: kept.memberId,
+        actor: { type: 'user' },
+        reason: 'thought to be one person',
+      });
+      expect(merge.memberId).toBe(kept.memberId);
+      return { sink, source, kept, other, linkId: merge.linkId as string };
+    });
+    const names = NAMES[crm];
+    const deliver = async () => {
+      await t.db.tenant(ws, (tx) => sweepSinkEvents(tx));
+      const pending = await t.db.tenant(ws, (tx) =>
+        tx
+          .select({ id: schema.sinkDeliveries.id })
+          .from(schema.sinkDeliveries)
+          .where(
+            and(
+              eq(schema.sinkDeliveries.sinkId, f.sink.id),
+              eq(schema.sinkDeliveries.status, 'pending'),
+            ),
+          )
+          .orderBy(asc(schema.sinkDeliveries.sequence)),
+      );
+      const results = [];
+      for (const { id } of pending) results.push(await deliverSink(t.db, ws, id, runtime));
+      return results;
+    };
+    await deliver();
+    const record = () => far.records.get(f.kept.memberId) as Values;
+    expect(record()).toMatchObject({ [names.title]: 'Rear Admiral' });
+    expect(far.reads, 'no contact is read before anything is undone').toEqual([]);
+    const undo = () =>
+      t.db.tenant(ws, (tx) =>
+        unmergeLink(tx, f.linkId, {
+          by: { type: 'user' },
+          allowPinned: true,
+          reason: 'different people',
+        }),
+      );
+    return { ws, far, names, deliver, record, undo, runtime, ...f };
+  }
+
+  async function observe(
+    tx: TenantTx,
+    source: string,
+    identityId: string,
+    values: Partial<Record<ObservationField, string>>,
+  ) {
+    const ingestRunId = await seedIngestRun(tx, source);
+    await tx.insert(schema.observations).values(
+      Object.entries(values).map(([field, value]) => ({
+        identityId,
+        ingestRunId,
+        field: field as ObservationField,
+        value,
+        valueNorm: value.toLowerCase(),
+        verified: field === 'email',
+        observedAt: new Date(),
+      })),
+    );
+  }
+
+  const blank = (value: unknown) => value === '' || value === null || value === undefined;
+
+  it.each(['hubspot', 'salesforce'] as const)(
+    'empties what Datum sent about the other person (%s)',
+    async (crm) => {
+      const f = await merged(crm);
+      expect(String(f.record()[f.names.email]).toLowerCase()).toBe('grace@navy.example');
+      expect(f.record()[f.names.city]).toBe('Arlington');
+      expect(blank(f.record()[f.names.url])).toBe(false);
+      await f.undo();
+      expect((await f.deliver()).every((r) => r.status === 'sent')).toBe(true);
+      for (const name of [f.names.title, f.names.email, f.names.city, f.names.url])
+        expect(blank(f.record()[name]), name).toBe(true);
+      // The other person's own record has their details.
+      expect([...f.far.records.values()].map((r) => r[f.names.title])).toContain('Rear Admiral');
+
+      // Looked at once: the next change reads nothing and clears nothing.
+      const reads = f.far.reads.length;
+      f.record()[f.names.title] = 'Rear Admiral';
+      await t.db.tenant(f.ws, (tx) =>
+        tx
+          .update(schema.sinkDeliveries)
+          .set({ createdAt: new Date(Date.now() + 2 * 3_600_000) })
+          .where(eq(schema.sinkDeliveries.memberId, f.kept.memberId)),
+      );
+      await t.db.tenant(f.ws, (tx) =>
+        recordEvent(tx, {
+          topic: 'member.updated',
+          data: { member_id: f.kept.memberId, changed: ['profile'] },
+        }),
+      );
+      expect(await f.deliver()).toMatchObject([{ status: 'sent' }]);
+      expect(f.far.reads).toHaveLength(reads);
+      expect(f.record()[f.names.title]).toBe('Rear Admiral');
+    },
+  );
+
+  it.each(['hubspot', 'salesforce'] as const)(
+    'leaves what somebody typed over it (%s)',
+    async (crm) => {
+      const f = await merged(crm);
+      Object.assign(f.record(), {
+        [f.names.title]: 'Head of Community',
+        [f.names.email]: 'ada@typed.example',
+        notes: 'met at the summit',
+      });
+      await f.undo();
+      await f.deliver();
+      expect(f.record()).toMatchObject({
+        [f.names.title]: 'Head of Community',
+        [f.names.email]: 'ada@typed.example',
+        notes: 'met at the summit',
+      });
+      expect(blank(f.record()[f.names.city])).toBe(true);
+      // Nor is it ours if they later type what we once sent.
+      const [last] = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select({ sent: schema.sinkDeliveries.sentFields })
+          .from(schema.sinkDeliveries)
+          .where(
+            and(
+              eq(schema.sinkDeliveries.memberId, f.kept.memberId),
+              eq(schema.sinkDeliveries.status, 'sent'),
+            ),
+          )
+          .orderBy(asc(schema.sinkDeliveries.sequence))
+          .then((rows) => rows.slice(-1)),
+      );
+      expect(last?.sent).not.toHaveProperty(f.names.title);
+    },
+  );
+
+  it('covers an account split out as well as a merge undone', async () => {
+    const f = await merged('hubspot');
+    await t.db.tenant(f.ws, (tx) =>
+      splitMemberIdentity(tx, f.other.id, {
+        by: { type: 'user' },
+        allowPinned: true,
+        reason: 'different people',
+      }),
+    );
+    await f.deliver();
+    expect(f.record()).toMatchObject({ jobtitle: '', email: '', city: '', website: '' });
+  });
+
+  it('says nothing about personal fields the workspace does not send', async () => {
+    const f = await merged('hubspot', { personalData: false });
+    Object.assign(f.record(), { email: 'grace@navy.example' });
+    await f.undo();
+    await f.deliver();
+    expect(f.record()).toMatchObject({ jobtitle: '', email: 'grace@navy.example' });
+  });
+
+  it('sends the update without clearing when the contact cannot be read', async () => {
+    const f = await merged('hubspot');
+    f.far.refuse(403, 1);
+    await f.undo();
+    expect((await f.deliver()).every((r) => r.status === 'sent')).toBe(true);
+    expect(f.record()).toMatchObject({ ocmgr_name: 'Ada', jobtitle: 'Rear Admiral' });
+  });
+
+  it('tries again when the read fails in passing', async () => {
+    const f = await merged('hubspot');
+    f.far.refuse(503, 1);
+    await f.undo();
+    const before = { ...f.record() };
+    expect((await f.deliver()).map((r) => r.status)).toContain('retry_after');
+    expect(f.record(), 'nothing is written until the contact has been read').toEqual(before);
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ nextAttemptAt: null })
+        .where(eq(schema.sinkDeliveries.status, 'pending')),
+    );
+    await f.deliver();
+    expect(f.record()).toMatchObject({ jobtitle: '', email: '', city: '', website: '' });
+  });
+
+  it('puts the details back when the two are merged again', async () => {
+    const f = await merged('hubspot');
+    await f.undo();
+    await f.deliver();
+    expect(f.record().jobtitle).toBe('');
+    await t.db.tenant(f.ws, async (tx) => {
+      const [account] = await tx
+        .select({ memberId: schema.identities.memberId })
+        .from(schema.identities)
+        .where(eq(schema.identities.id, f.other.id));
+      await mergeMembers(tx, {
+        memberId: account?.memberId as string,
+        otherMemberId: f.kept.memberId,
+        actor: { type: 'user' },
+        reason: 'one person after all',
+        overrideAssertion: true,
+      });
+    });
+    await f.deliver();
+    expect(f.record().jobtitle).toBe('Rear Admiral');
+  });
+});

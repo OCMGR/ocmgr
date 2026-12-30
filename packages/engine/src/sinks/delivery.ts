@@ -106,6 +106,7 @@ import {
   sinks,
 } from './shared.js';
 import { sharedTableStillRefused } from './shared-table.js';
+import { contactRead, stillOurs, undoneMergeFields } from './undone-merge.js';
 import {
   scrubWarehouseActivityTypes,
   UNRELATED_WAREHOUSE_ACTIVITY,
@@ -1397,6 +1398,16 @@ export async function deliverSink(
       action,
       properties,
       previous,
+      // An activity refresh writes the activity fields alone; the full upsert
+      // of the split itself is the one that looks.
+      undone:
+        row.action === 'upsert' &&
+        row.memberId !== null &&
+        !refresh &&
+        'empty' in rendered &&
+        rendered.empty
+          ? await undoneMergeFields(tx, loaded, subject.id, rendered.empty, previous)
+          : [],
       subject,
       personalDissolve: personalDissolve === true,
     };
@@ -1414,8 +1425,8 @@ export async function deliverSink(
       ...('recoverHead' in claim && claim.recoverHead ? { recoverHead: claim.recoverHead } : {}),
       ...('sweepWakes' in claim ? { sweepWakes: true as const } : {}),
     };
-  const { row, loaded, action, previous, subject, personalDissolve } = claim;
-  let { properties } = claim;
+  const { row, loaded, action, subject, personalDissolve } = claim;
+  let { properties, previous } = claim;
   let preservedHubspotEmail = false;
   const snowflake = loaded.mapping.sink.piece === '@activepieces/piece-snowflake';
 
@@ -1511,7 +1522,26 @@ export async function deliverSink(
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         }),
       );
-    outcome = await send(invocation);
+    const read = claim.undone.length > 0 ? contactRead(loaded, claim.undone) : undefined;
+    const contact = read ? await send({ ...invocation, action: read }) : undefined;
+    // A refused read (no read scope, no such record) sends the upsert without
+    // clearing anything. A passing failure is this attempt's failure: the
+    // upsert would settle the delivery and nobody would look again.
+    if (contact?.status === 'ok') {
+      const ours = stillOurs(loaded, subject.id, claim.undone, contact);
+      // Looked at once: what is not ours any more is not ours next time.
+      previous = { ...previous };
+      for (const field of claim.undone) delete previous[field.to];
+      if (ours.length > 0) {
+        properties = {
+          ...properties,
+          ...Object.fromEntries(ours.map((field) => [field.to, field.clear])),
+        };
+        invocation.tokens = { ...invocation.tokens, fields: properties };
+        options.onProperties?.(properties);
+      }
+    }
+    outcome = contact?.status === 'retry' ? contact : await send(invocation);
     if (
       loaded.mapping.sink.piece === '@activepieces/piece-amazon-s3' &&
       (row.action === 'redact' || row.action === 'dissolve')
@@ -1549,8 +1579,8 @@ export async function deliverSink(
         runtime,
         memberId: subject.id,
         email: properties.email,
-        properties,
-        previous,
+        properties: claim.properties,
+        previous: claim.previous,
         test: options.test === true,
         ownsClaim: ownsSinkAttempt(row),
       }).catch(() => undefined);

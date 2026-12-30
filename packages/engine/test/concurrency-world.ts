@@ -824,8 +824,7 @@ export class World {
   /**
    * SK-2, SK-5, SK-6 in a CRM: every property a fresh copy writes is the same
    * in the live one, a merged-away contact points at the survivor, and an
-   * erased person's says nothing. A property a fresh copy has no answer for is
-   * left alone, because staff type into those fields.
+   * erased person's says nothing.
    */
   private async checkCrm(erased: readonly string[]): Promise<void> {
     const live = this.crms.get('live-crm');
@@ -840,6 +839,10 @@ export class World {
       const { company: _company, ...said } = want;
       if (Object.entries(said).some(([name, value]) => have?.[name] !== value))
         bad('SK-2 the CRM contact is not the latest', { member, have, want });
+      // Nobody types into this one, so whatever a fresh copy would not write
+      // was Datum's, and came from somebody who has since been split off.
+      const left = Object.entries(have ?? {}).filter(([name, v]) => v !== '' && !(name in want));
+      if (left.length > 0) bad('SK-8 the CRM kept what an undone merge took away', { left, want });
     }
     for (const [member, have] of live.contacts) {
       if (fresh.contacts.has(member)) continue;

@@ -261,7 +261,9 @@ const MESSAGE_TEXT = /^(body|text|content|message|message_text|message_body|note
  * `always` sends it even when it is empty, which is how a CRM property gets
  * *cleared* rather than left holding last month's answer. `present` (the
  * default) omits it when the graph has nothing, so a sink never overwrites
- * something a human typed in the CRM with our blank. Nobody types into a
+ * something a human typed in the CRM with our blank; only a value Datum itself
+ * wrote, and an undone merge took away, is emptied (`undoneMergeFields` in the
+ * engine). Nobody types into a
  * warehouse row, so there it is `null` instead (`isSqlWarehouse`): a title that
  * came with a wrong merge must go when the merge is undone. `changed` sends it only
  * when this delivery's value differs from the last one we sent — the quiet
