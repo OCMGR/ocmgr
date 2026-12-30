@@ -96,6 +96,9 @@ describe('describeActions', () => {
   it('explains a skip at the real threshold, even when no score can reach it', () => {
     expect(describeActions(a, b, 0.828).skip).toContain('≥ 0.928');
     expect(describeActions(a, b, 0.9).skip).toContain('≥ 1');
+    const long = describeActions(a, b, 0.7268462341987643).skip;
+    expect(long).toContain('skipped_at_score = 0.7268.');
+    expect(long).toContain('≥ 0.8269,');
     expect(describeActions(a, b, 0.901).skip).toContain('No possible re-score');
     expect(describeActions(a, b, 1).skip).not.toContain('≥ 1');
   });

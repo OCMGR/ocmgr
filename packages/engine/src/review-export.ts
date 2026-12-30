@@ -294,11 +294,13 @@ export function describeActions(
   const notSame = sameMember
     ? `Would need a split first: both identities are already in member ${short(a.memberId)}.`
     : `Write ${pairs} negative ${plural(pairs, 'assertion', 'assertions')} — every identity of ${short(a.memberId)} × every identity of ${short(b.memberId)} — under one group id. The pair leaves candidate generation, the database trigger refuses any future link between the two members, and the item becomes rejected. Revocable by group.`;
-  const threshold = score + reopenDelta;
+  // Four decimals for a person to read. The threshold rounds up, so a score at
+  // the number shown always reopens the item.
+  const threshold = Math.min(1, Math.ceil((score + reopenDelta) * 1e4 - 1e-8) / 1e4);
   const reopen = !shouldReopen({ status: 'skipped', skippedAtScore: score }, 1, reopenDelta)
     ? 'No possible re-score can reopen it because the required increase exceeds the maximum score of 1.'
-    : `It reopens only when a re-score reaches ≥ ${Number(threshold.toFixed(12))}, and the reopen note names the signals that grew.`;
-  const skip = `Mark the item skipped with skipped_at_score = ${score}. ${reopen} No links, no assertions.`;
+    : `It reopens only when a re-score reaches ≥ ${threshold}, and the reopen note names the signals that grew.`;
+  const skip = `Mark the item skipped with skipped_at_score = ${Number(score.toFixed(4))}. ${reopen} No links, no assertions.`;
   return { merge, notSame, skip };
 }
 
