@@ -12,6 +12,7 @@ import { Control } from '../../ui/primitives.js';
 import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
 import type { ToastSpec } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
+import { CardNote } from './card-note.js';
 import { useSendCard } from './use-send-card.js';
 
 /** What is being sent: one person, one of their activities, or one organisation. */
@@ -131,6 +132,7 @@ export function SendCard({
     destination,
     setDestination,
     note,
+    noteProblem,
     setNote,
     failure,
     setFailure,
@@ -214,14 +216,14 @@ export function SendCard({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <Field label="A line of your own (optional)">
-                <TextInput
-                  disabled={busy}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="worth a reply"
-                />
-              </Field>
+              <CardNote
+                label="A line of your own (optional)"
+                placeholder="worth a reply"
+                disabled={busy}
+                value={note}
+                problem={noteProblem}
+                onChange={setNote}
+              />
             </>
           )}
 
@@ -230,7 +232,12 @@ export function SendCard({
           <div className="flex items-center gap-2">
             <Control
               variant="solid"
-              disabled={busy || chosen === undefined || !options.some((o) => o.id === destination)}
+              disabled={
+                busy ||
+                !!noteProblem ||
+                chosen === undefined ||
+                !options.some((o) => o.id === destination)
+              }
               onClick={() => {
                 setFailure(null);
                 if (chosen === undefined) return;

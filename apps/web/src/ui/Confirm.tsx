@@ -13,6 +13,7 @@ export function Confirm({
   subject,
   action,
   busy = false,
+  disabled = false,
   hold = false,
   onClose: close,
   onConfirm,
@@ -25,6 +26,8 @@ export function Confirm({
   /** The verb on the button that does it. */
   action: string;
   busy?: boolean;
+  /** Disable confirmation while leaving Cancel available. */
+  disabled?: boolean;
   /** Stay open until the request ends: its answer holds something shown only once. */
   hold?: boolean;
   onClose: () => void;
@@ -88,7 +91,7 @@ export function Confirm({
         <Control
           variant="solid"
           className={cx(button, subject && 'md:px-3.5')}
-          disabled={busy}
+          disabled={busy || disabled}
           onClick={onConfirm}
         >
           {busy ? `${action}…` : action}

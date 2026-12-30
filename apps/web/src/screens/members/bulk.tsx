@@ -67,7 +67,7 @@ export function MembersBulk({
   const mutation = useMemberSelectionAction();
   const cards = useSendMemberCards();
   const download = useMemberExport();
-  const [confirm, setConfirm] = useState<string[] | null>(null);
+  const [confirm, setConfirm] = useState<{ ids: string[]; connectionId: string } | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [walking, setWalking] = useState(false);
   const [progress, setProgress] = useState<string>();
@@ -96,8 +96,12 @@ export function MembersBulk({
   const email = session.data?.user?.email;
   const owner = activeWorkspace(session.data)?.role === 'owner';
   const choices = (connections.data?.connections ?? []).filter(isMessagingConnection);
+  // The dialog opens on the connection chosen last. Once it is open, a change in
+  // the connection list isn't a new choice.
   const [chosen, setChosen] = useState('');
-  const slack = choices.find((c) => c.id === chosen) ?? choices[0];
+  const slack = confirm
+    ? choices.find((c) => c.id === confirm.connectionId)
+    : (choices.find((c) => c.id === chosen) ?? choices[0]);
   const service = provider(slack);
   const discovery = useDiscoveredTargets(confirm ? slack?.id : undefined);
   const why =
@@ -155,8 +159,8 @@ export function MembersBulk({
     );
   };
   const send = () => {
-    if (!confirm || !slack || !email || why) return;
-    const ids = confirm;
+    if (!confirm || !slack || !email || why || cards.isPending) return;
+    const { ids } = confirm;
     cards.mutate(
       { ids, connectionId: slack.id, email },
       {
@@ -234,6 +238,7 @@ export function MembersBulk({
             ) : (
               <TagMenu
                 people={selection.ids}
+                choice={selection.choice}
                 onPick={(tag, remove) => apply('tag', tag, tag, remove)}
               />
             )}
@@ -261,7 +266,9 @@ export function MembersBulk({
                 type="button"
                 className={actionClass}
                 disabled={!!why || busy}
-                onClick={() => setConfirm([...selection.ids])}
+                onClick={() =>
+                  slack && setConfirm({ ids: [...selection.ids], connectionId: slack.id })
+                }
               >
                 <span className="md:hidden" aria-hidden="true">
                   <RoutingIcon />
@@ -313,12 +320,16 @@ export function MembersBulk({
       )}
       {confirm && (
         <Confirm
-          title={`Send ${counted(confirm.length, 'member card')} to your ${service} DMs?`}
+          title={
+            slack
+              ? `Send ${counted(confirm.ids.length, 'member card')} to your ${service} DMs?`
+              : 'Choose a messaging connection'
+          }
+          disabled={!!why}
           action="Send cards"
           busy={cards.isPending}
-          onClose={() => {
-            if (!cards.isPending) setConfirm(null);
-          }}
+          hold={cards.isPending}
+          onClose={() => setConfirm(null)}
           onConfirm={send}
         >
           <DestinationSummary
@@ -326,12 +337,25 @@ export function MembersBulk({
             details={discovery.data?.details}
             target="Your direct messages"
           />
-          {choices.length > 1 && (
+          {!slack &&
+            (choices.length
+              ? 'The selected connection is no longer available. Choose another to send these cards.'
+              : 'Connect Slack or Teams to send cards.')}
+          {(choices.length > 1 || (!slack && choices.length > 0)) && (
             <Select
               label="Messaging connection"
-              value={slack?.id}
-              onChange={(e) => setChosen(e.target.value)}
+              disabled={cards.isPending}
+              value={slack?.id ?? ''}
+              onChange={(e) => {
+                setChosen(e.target.value);
+                setConfirm({ ...confirm, connectionId: e.target.value });
+              }}
             >
+              {!slack && (
+                <option disabled value="">
+                  Choose a connection
+                </option>
+              )}
               {choices.map((c) => (
                 <option key={c.id} value={c.id}>
                   {provider(c)} · {c.name}
@@ -346,21 +370,25 @@ export function MembersBulk({
 }
 function TagMenu({
   people,
+  choice,
   onPick,
 }: {
   people: ReadonlySet<string>;
+  choice: object;
   onPick: (tag: string, remove: boolean) => void;
 }) {
-  const [draft, setDraft] = useState('');
-  const [remove, setRemove] = useState(false);
   const {
+    draft,
+    setDraft,
+    remove,
+    setRemove,
     matching: tags,
     options,
     typed,
     canTag,
     problem,
     submit,
-  } = useTagChoices(draft, remove, people);
+  } = useTagChoices(people, choice);
   return (
     <Menu
       label={
