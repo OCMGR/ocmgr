@@ -340,6 +340,80 @@ describe('the Calendly instance app', () => {
   });
 });
 
+describe.each([
+  ['piece:typeform', 'typeform', 'OCMGR_TYPEFORM_APP'],
+  ['piece:calendly', 'calendly', 'OCMGR_CALENDLY_APP'],
+] as const)('%s on a separate pieces worker', (kind, name, prefix) => {
+  const secret = 's'.repeat(32);
+  const client = {
+    [`${prefix}_CLIENT_ID`]: 'shared-client',
+    [`${prefix}_CLIENT_SECRET`]: 'shared-secret',
+  };
+  const web = {
+    ...client,
+    OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY: 'app-webhook-key'.repeat(3),
+    OCMGR_AUTH_SECRET: secret,
+  };
+  const config = {
+    user: 'https://api.calendly.com/users/U-1',
+    organization: 'https://api.calendly.com/organizations/O-1',
+  };
+  const key = createHmac('sha256', secret).update(`ocmgr ${name} grant v1`).digest('hex');
+  const worker = { ...client, [`${prefix}_GRANT_KEY`]: key };
+  const grant = (grantKey?: Buffer) => {
+    const app = oauthInstanceApp(kind, web);
+    if (!app) throw new Error('unconfigured');
+    const signed = grantKey ? { ...app, grantKey } : app;
+    const instance_grant =
+      kind === 'piece:calendly'
+        ? calendlyAccountGrant(signed, connection, config)
+        : oauthInstanceGrant(signed, connection);
+    if (!instance_grant) throw new Error('Fixture account is missing');
+    return { app_owner: 'instance', instance_grant };
+  };
+
+  it('refreshes a web-issued grant with its own key and no session or webhook secret', () => {
+    const stored = grant();
+    expect(oauthInstanceApp(kind, worker)).toBeUndefined();
+    expect(usesOAuthInstanceApp(kind, config, stored, worker)).toBe(false);
+    expect(oauthAppCredentials(kind, stored, connection, config, worker)).toMatchObject({
+      clientId: 'shared-client',
+      clientSecret: 'shared-secret',
+    });
+    expect(() => oauthAppCredentials(kind, stored, 'other', config, worker)).toThrow(
+      OAuthInstanceAppError,
+    );
+    for (const settings of [
+      client,
+      { ...client, OCMGR_HUBSPOT_APP_GRANT_KEY: key, OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY: key },
+      { ...worker, OCMGR_AUTH_SECRET: 'short' },
+      { ...worker, [`${prefix}_GRANT_KEY`]: 'bad' },
+      { ...worker, [`${prefix}_GRANT_KEY`]: 'f'.repeat(64) },
+      { ...worker, [`${prefix}_CLIENT_ID`]: 'another-client' },
+      { ...worker, [`${prefix}_CLIENT_SECRET`]: '' },
+    ])
+      expect(() => oauthAppCredentials(kind, stored, connection, config, settings)).toThrow(
+        OAuthInstanceAppError,
+      );
+  });
+
+  it('keeps grants signed with the older shared key on the session host only', () => {
+    const stored = grant(
+      createHmac('sha256', secret).update('ocmgr instance app grant v1').digest(),
+    );
+    expect(stored.instance_grant).not.toBe(grant().instance_grant);
+    expect(oauthAppCredentials(kind, stored, connection, config, web).clientId).toBe(
+      'shared-client',
+    );
+    expect(() => oauthAppCredentials(kind, stored, 'other', config, web)).toThrow(
+      OAuthInstanceAppError,
+    );
+    expect(() => oauthAppCredentials(kind, stored, connection, config, worker)).toThrow(
+      OAuthInstanceAppError,
+    );
+  });
+});
+
 describe('the instance Google Sheets app', () => {
   const kind = 'piece:google-sheets';
   const env = {

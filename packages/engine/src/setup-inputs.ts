@@ -5,6 +5,23 @@ import { slackInstanceApp } from '@ocmgr/connector-slack';
 import { type Connector, type ConnectorSetup, renderSetup } from '@ocmgr/core';
 import { isCarrierConnection } from './carriers.js';
 
+/**
+ * The instance offers its own Slack app (ADR 0026 amendment) and connecting this
+ * connection uses it: the same rule as `/connect/slack/start`.
+ */
+export function slackInstanceOffered(
+  config: Record<string, unknown>,
+  credentials: Record<string, string>,
+): boolean {
+  return (
+    slackInstanceApp() !== undefined &&
+    (config.app === 'instance' ||
+      (config.app !== 'customer' &&
+        (credentials.app_owner === 'instance' ||
+          (!credentials.configToken && !credentials.clientId && !credentials.token))))
+  );
+}
+
 /** Resolve instance availability outside the pure setup renderer. */
 export function renderConnectionSetup(
   setup: ConnectorSetup,

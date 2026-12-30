@@ -77,6 +77,53 @@ describe('the environment schema', () => {
     expect(checkEnv({ ...worker, OCMGR_HUBSPOT_APP_GRANT_KEY: 'bad' }).ok).toBe(false);
   });
 
+  it.each([
+    ['TYPEFORM', []],
+    ['CALENDLY', ['OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY']],
+  ])('checks %s app settings on web and isolated workers', (name, webOnly) => {
+    const client = {
+      DATABASE_URL: BASE,
+      [`OCMGR_${name}_APP_CLIENT_ID`]: 'client',
+      [`OCMGR_${name}_APP_CLIENT_SECRET`]: 'client-secret',
+    };
+    const web = {
+      ...client,
+      ...Object.fromEntries(webOnly.map((key) => [key, 'signing-secret'])),
+      OCMGR_AUTH_SECRET: 'a'.repeat(32),
+    };
+    const worker = { ...client, [`OCMGR_${name}_APP_GRANT_KEY`]: 'c'.repeat(64) };
+    for (const settings of [web, worker]) {
+      expect(checkEnv(settings).ok).toBe(true);
+      for (const key of Object.keys(settings).filter((k) => k.startsWith('OCMGR_'))) {
+        const report = checkEnv({ ...settings, [key]: '' });
+        expect(report.ok, key).toBe(false);
+        expect(JSON.stringify(report)).not.toMatch(/client-secret|signing-secret|c{64}/);
+      }
+    }
+    expect(checkEnv(client).ok).toBe(false);
+    expect(checkEnv({ ...worker, [`OCMGR_${name}_APP_GRANT_KEY`]: 'bad' }).ok).toBe(false);
+  });
+
+  it('requires the Calendly webhook signing key on a session host even with a grant key', () => {
+    const web = {
+      DATABASE_URL: BASE,
+      OCMGR_AUTH_SECRET: 'a'.repeat(32),
+      OCMGR_CALENDLY_APP_CLIENT_ID: 'calendly-client',
+      OCMGR_CALENDLY_APP_CLIENT_SECRET: 'client-secret',
+      OCMGR_CALENDLY_APP_GRANT_KEY: 'c'.repeat(64),
+    };
+    const report = checkEnv(web);
+    expect(report.ok).toBe(false);
+    expect(report.issues.map((issue) => issue.key)).toEqual([
+      'OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY',
+    ]);
+    const complete = { ...web, OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY: 'signing-secret' };
+    const valid = checkEnv(complete);
+    expect(valid.ok).toBe(true);
+    const output = JSON.stringify([report, valid]);
+    for (const value of Object.values(complete)) expect(output).not.toContain(value);
+  });
+
   it('reports incomplete Google Sheets app settings without disclosing their values', () => {
     const settings = {
       OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: 'sheets-client',

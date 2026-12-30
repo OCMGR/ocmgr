@@ -1,5 +1,10 @@
-import { randomBytes } from 'node:crypto';
-import { oauthInstanceApp, oauthInstanceGrant } from '@ocmgr/connector-oauth';
+import { createHmac, randomBytes } from 'node:crypto';
+import {
+  calendlyAccountGrant,
+  calendlyWebhookGrantMatches,
+  oauthInstanceApp,
+  oauthInstanceGrant,
+} from '@ocmgr/connector-oauth';
 import { CONNECTORS, connectorForConnection, describeConnector } from '@ocmgr/connectors';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
@@ -275,6 +280,70 @@ describe.skipIf(databaseUrl() === null)('the instance Calendly app (ADR 0026 ame
     expect(saved.clientId).toBeUndefined();
     expect(saved.clientSecret).toBeUndefined();
     expect(JSON.stringify(saved)).not.toContain(CLIENT_SECRET);
+  });
+
+  it('refreshes web consent on the pieces worker without the session or webhook secret', async () => {
+    const id = await create(h.workspaceId);
+    expect((await connect(owner, id)).status).toBe(302);
+    const grant = (await run((tx) => readCredentials(tx, id))).instance_grant;
+    const row = await expired(id);
+    const app = oauthInstanceApp('piece:calendly');
+    if (!app) throw new Error('Missing Calendly app');
+    const names = [
+      'OCMGR_AUTH_SECRET',
+      'OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY',
+      'OCMGR_CALENDLY_APP_GRANT_KEY',
+    ];
+    const before = names.map((name) => process.env[name]);
+    vi.stubEnv('OCMGR_AUTH_SECRET', undefined);
+    vi.stubEnv('OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY', undefined);
+    vi.stubEnv('OCMGR_CALENDLY_APP_GRANT_KEY', app.grantKey.toString('hex'));
+    provider.mockReset().mockImplementation(calendly());
+    try {
+      const refreshed = await resolveConnectionCredentials(run, row, connectorForConnection);
+      expect(refreshed.accessToken).toBe('access-refresh_token');
+      expect(refreshed.clientSecret).toBeUndefined();
+    } finally {
+      names.forEach((name, index) => {
+        vi.stubEnv(name, before[index]);
+      });
+    }
+    expect(provider).toHaveBeenCalledTimes(1);
+    const saved = await run((tx) => readCredentials(tx, id));
+    // The web app still accepts this account's signed bookings after the refresh.
+    expect(saved).toMatchObject({ refresh_token: 'refresh-refresh_token', instance_grant: grant });
+    expect(JSON.stringify(saved)).not.toContain(CLIENT_SECRET);
+  });
+
+  it('accepts signed bookings for consent given before Calendly had a key of its own', async () => {
+    const id = await create(h.workspaceId);
+    expect((await connect(owner, id)).status).toBe(302);
+    const app = oauthInstanceApp('piece:calendly');
+    if (!app) throw new Error('Missing Calendly app');
+    const older = calendlyAccountGrant(
+      {
+        ...app,
+        grantKey: createHmac('sha256', process.env.OCMGR_AUTH_SECRET ?? '')
+          .update('ocmgr instance app grant v1')
+          .digest(),
+      },
+      id,
+      { user: USER, organization: ORGANIZATION },
+    );
+    const stored = await run((tx) => readCredentials(tx, id));
+    expect(older).not.toBe(stored.instance_grant);
+    const credentials = { ...stored, instance_grant: older ?? '' };
+    const booking = {
+      event: 'invitee.created',
+      created_by: USER,
+      payload: { scheduled_event: { event_memberships: [{ user: USER }] } },
+    };
+    const config = { user: USER, organization: ORGANIZATION };
+    expect(calendlyWebhookGrantMatches(id, config, credentials, booking)).toBe(true);
+    expect(calendlyWebhookGrantMatches('other', config, credentials, booking)).toBe(false);
+    expect(
+      calendlyWebhookGrantMatches(id, config, { ...stored, instance_grant: 'x' }, booking),
+    ).toBe(false);
   });
 
   it('marks a revoked grant needs_reauth without an installation claim', async () => {

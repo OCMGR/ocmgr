@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { oauthInstanceApp } from '@ocmgr/connector-oauth';
 import { CONNECTORS, connectorForConnection, describeConnector } from '@ocmgr/connectors';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
@@ -208,6 +209,33 @@ describe.skipIf(databaseUrl() === null)('the instance Typeform app (ADR 0026 ame
     expect(saved.clientId).toBeUndefined();
     expect(saved.clientSecret).toBeUndefined();
     expect(JSON.stringify(saved)).not.toContain(CLIENT_SECRET);
+  });
+
+  it('refreshes web consent on the pieces worker without the session secret or storing its key', async () => {
+    const id = await create(h.workspaceId);
+    expect((await connect(owner, id)).status).toBe(302);
+    const grant = (await run((tx) => readCredentials(tx, id))).instance_grant;
+    const row = await expired(id);
+    const app = oauthInstanceApp('piece:typeform');
+    if (!app) throw new Error('Missing Typeform app');
+    const auth = process.env.OCMGR_AUTH_SECRET;
+    const key = process.env.OCMGR_TYPEFORM_APP_GRANT_KEY;
+    vi.stubEnv('OCMGR_AUTH_SECRET', undefined);
+    vi.stubEnv('OCMGR_TYPEFORM_APP_GRANT_KEY', app.grantKey.toString('hex'));
+    provider.mockReset().mockImplementation(typeform());
+    try {
+      const refreshed = await resolveConnectionCredentials(run, row, connectorForConnection);
+      expect(refreshed.accessToken).toBe('access-refresh_token');
+      expect(refreshed.clientSecret).toBeUndefined();
+    } finally {
+      vi.stubEnv('OCMGR_AUTH_SECRET', auth);
+      vi.stubEnv('OCMGR_TYPEFORM_APP_GRANT_KEY', key);
+    }
+    expect(provider).toHaveBeenCalledTimes(1);
+    const saved = await run((tx) => readCredentials(tx, id));
+    expect(saved).toMatchObject({ refresh_token: 'refresh-refresh_token', instance_grant: grant });
+    expect(JSON.stringify(saved)).not.toContain(CLIENT_SECRET);
+    expect(JSON.stringify(saved)).not.toContain(app.grantKey.toString('hex'));
   });
 
   it('marks a revoked grant needs_reauth without an installation claim', async () => {

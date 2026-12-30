@@ -31,7 +31,9 @@ const CLIENT_SECRET = 'instance-client-secret';
 function hubspot(portal: number, answer: Record<string, unknown> = {}, status = 200) {
   return async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
-    if (url.origin + url.pathname === 'https://api.hubapi.com/oauth/v1/token') {
+    if (url.origin + url.pathname === 'https://api.hubapi.com/oauth/2026-09/token') {
+      // HubSpot refuses a token request that carries a credential in its address.
+      expect(url.search).toBe('');
       const body = new URLSearchParams(String(init?.body ?? ''));
       expect(body.get('client_id')).toBe('instance-client');
       expect(body.get('client_secret')).toBe(CLIENT_SECRET);

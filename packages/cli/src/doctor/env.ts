@@ -381,6 +381,10 @@ export const EnvSchema = z.object({
   // The instance's own Typeform app: both variables, or neither.
   OCMGR_TYPEFORM_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_TYPEFORM_APP_CLIENT_SECRET: z.string().min(1).optional(),
+  OCMGR_TYPEFORM_APP_GRANT_KEY: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   // The instance's own Google Sheets app (drive.file only): both variables, or neither.
   OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET: z.string().min(1).optional(),
@@ -392,6 +396,10 @@ export const EnvSchema = z.object({
   OCMGR_CALENDLY_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_CALENDLY_APP_CLIENT_SECRET: z.string().min(1).optional(),
   OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY: z.string().min(1).optional(),
+  OCMGR_CALENDLY_APP_GRANT_KEY: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   SLACK_OAUTH_CLIENT_ID: z.string().min(1).optional(),
   SLACK_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
   GRADUAL_CLIENT_ID: z.string().min(1).optional(),
@@ -577,10 +585,17 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): EnvReport {
   for (const [kind, name, grantKey] of [
     ['piece:google-sheets', 'Google Sheets', 'OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY'],
     ['piece:hubspot', 'HubSpot', 'OCMGR_HUBSPOT_APP_GRANT_KEY'],
+    ['piece:typeform', 'Typeform', 'OCMGR_TYPEFORM_APP_GRANT_KEY'],
+    ['piece:calendly', 'Calendly', 'OCMGR_CALENDLY_APP_GRANT_KEY'],
   ] as const) {
-    const inputs = OAUTH_INSTANCE_APP_ENV[kind];
+    const inputs: readonly string[] = OAUTH_INSTANCE_APP_ENV[kind];
     if (!subject[grantKey] && !inputs.some((key) => subject[key] !== undefined)) continue;
-    for (const key of subject[grantKey] ? inputs : [...inputs, 'OCMGR_AUTH_SECRET'])
+    // A separate worker refreshes tokens. Only the API checks Calendly's signatures.
+    const required =
+      subject[grantKey] && !subject.OCMGR_AUTH_SECRET
+        ? inputs.filter((key) => key !== 'OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY')
+        : [...inputs, 'OCMGR_AUTH_SECRET'];
+    for (const key of required)
       if (!subject[key]?.trim() && !issues.some((issue) => issue.key === key))
         issues.push({ key, message: `is required for the ${name} instance app` });
   }

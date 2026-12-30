@@ -65,7 +65,7 @@ import { accountLabel, maskEmailsIn } from './review-export.js';
 import { IMPORT_RESTART_REQUIRED, importRestartRequired } from './run-error.js';
 import { isZeroPageClose, NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import type { SetupRuntime } from './setup.js';
-import { missingSetupInputs } from './setup-inputs.js';
+import { missingSetupInputs, slackInstanceOffered } from './setup-inputs.js';
 import { sourceHealth } from './source-health.js';
 
 const { auditEvents, connections, identities, links, negativeAssertions } = schema;
@@ -1534,8 +1534,21 @@ export async function listConnections(
     const calendlyOAuth =
       kind === 'piece:calendly' && usesOAuthInstanceApp(kind, row.config, stored);
     const enrichmentOAuth = kind === 'enrichment' && !!enrichmentSignInMode(row.config);
+    // The shared app's client is never stored, so the grant's owner says that
+    // signing in again works. A pasted token still needs replacement.
+    const sharedAppOwner =
+      row.config.app !== 'customer' &&
+      (stored.app_owner === 'instance' || row.config.app === 'instance');
+    const sharedAppSignIn =
+      kind === 'slack'
+        ? slackInstanceOffered(row.config, stored)
+        : usesOAuthInstanceApp(kind, row.config, stored) &&
+          (sharedAppOwner || !(stored.accessToken ?? stored.access_token ?? stored.token));
     const manualSlackToken =
-      kind === 'slack' && stored.token && !(stored.clientId && stored.clientSecret);
+      kind === 'slack' &&
+      stored.token &&
+      !sharedAppSignIn &&
+      !(stored.clientId && stored.clientSecret);
     const authKind = manualSlackToken
       ? 'secret'
       : kind === 'piece:calendly'
@@ -1557,6 +1570,7 @@ export async function listConnections(
           enrichmentOAuth ||
           discordInstance ||
           calendlyOAuth ||
+          sharedAppSignIn ||
           (authKind === 'oauth2' &&
             !!stored.clientId &&
             (!!stored.clientSecret ||
