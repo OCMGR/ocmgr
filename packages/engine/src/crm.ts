@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isEmptyValue } from '@ocmgr/connector-catalogue';
 import {
   CrmAssertion,
   compareInstants,
@@ -14,6 +15,7 @@ import { z } from 'zod';
 import {
   applyCrmFieldStates,
   type CrmFieldRead,
+  confirmedSnapshot,
   crmClearsRetract,
   crmTimestamp,
   latestCrmMillisecond,
@@ -73,9 +75,7 @@ async function latestAssertions(tx: TenantTx, connectionId: string, part: readon
   ).rows;
   return new Map(
     previousRows.map((r) => {
-      // A confirmation changes the ordering of the next read, never the
-      // original fetch time exposed in immutable snapshot history.
-      if (r.data && r.confirmedAt) r.data = { ...r.data, fetchedAt: r.confirmedAt };
+      if (r.data) r.data = confirmedSnapshot(r.data, r.confirmedAt);
       return [keyOf(r), r];
     }),
   );
@@ -111,7 +111,15 @@ export async function supersededCrmFields(
     const stored = previous.get(keyOf(read))?.data;
     if (!stored || !newerSnapshot(stored, read)) continue;
     const fields = new Set<ObservationField>();
-    for (const [field, state] of contactProfileFieldStates(stored))
+    // Without explicit states, a placeholder the mapper refused looks like a
+    // value. It produced no observation, so it cannot replace a delayed one.
+    const properties = Object.fromEntries(
+      Object.entries(stored.properties).map(([name, value]) => [
+        name,
+        value !== null && isEmptyValue(value) ? null : value,
+      ]),
+    );
+    for (const [field, state] of contactProfileFieldStates({ ...stored, properties }))
       if (state.state === 'VALUE') fields.add(field);
     superseded.set(key, fields);
   }

@@ -379,6 +379,27 @@ describe.skipIf(databaseUrl() === null)('explicit CRM clears', () => {
     expect(latest.records[0]?.data?.properties.title).toBe('Editor');
   });
 
+  it('keeps a confirmed clear when a value with the same source time arrives late', async () => {
+    const { ws, connectionId } = await setup();
+    const member = await read(ws, connectionId, contact('1', 1, { jobtitle: 'Analyst' }), 11);
+    const clear = contact('1', 2, { jobtitle: '' });
+    await read(ws, connectionId, clear, 12);
+    await read(ws, connectionId, clear, 14);
+    await read(ws, connectionId, contact('1', 2, { jobtitle: 'Editor' }), 13);
+    expect((await profile(ws, member)).attrs.title).toBeUndefined();
+  });
+
+  it.each(['retract', 'retain'] as const)(
+    'accepts a delayed title when the newer read held only a placeholder (%s)',
+    async (mode) => {
+      const { ws, connectionId } = await setup(mode);
+      const member = await read(ws, connectionId, contact('1', 1, { jobtitle: 'Analyst' }), 11);
+      await read(ws, connectionId, contact('1', 3, { jobtitle: 'N/A' }), 12);
+      await read(ws, connectionId, contact('1', 2, { jobtitle: 'Editor' }), 13);
+      expect((await profile(ws, member)).attrs.title).toBe('Editor');
+    },
+  );
+
   it('a single-valued field set back to the value it had is current again', async () => {
     const { ws, connectionId } = await setup();
     const member = await read(ws, connectionId, contact('1', 1, ADA));

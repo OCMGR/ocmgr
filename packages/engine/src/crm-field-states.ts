@@ -137,6 +137,12 @@ export function newerSnapshot(a: CrmAssertion, b: CrmAssertion): boolean {
   );
 }
 
+/** A snapshot as of its latest confirmation. That changes how the next read is
+ * ordered, never the original fetch time shown in the snapshot history. */
+export function confirmedSnapshot(data: CrmAssertion, confirmedAt: string | null): CrmAssertion {
+  return confirmedAt === null ? data : { ...data, fetchedAt: confirmedAt };
+}
+
 /**
  * Settle each read's fields. A delayed read cannot decide anything: the newest
  * snapshot does, and it is reconsidered here because the delayed read's own
@@ -295,14 +301,23 @@ export async function crmReassertions(
   // delayed value rounded to that same tick cannot undo a later clear.
   if (tied.size) {
     const ids = [...new Set([...tied.values()].map((v) => v.identityId))];
-    const { rows } = await tx.execute<{ identity_id: string; data: CrmAssertion }>(sql`
-      select distinct on (a.identity_id) a.identity_id, a.data
+    const { rows } = await tx.execute<{
+      identity_id: string;
+      data: CrmAssertion;
+      confirmed_at: string | null;
+    }>(sql`
+      select distinct on (a.identity_id) a.identity_id, a.data, c.confirmed_at
       from crm_assertions a
+      left join crm_confirmations c on c.workspace_id = a.workspace_id
+        and c.connection_id = a.connection_id and c.object_type = a.object_type
+        and c.external_id = a.external_id and c.digest = a.digest
       where a.workspace_id = ${tx.workspaceId}::uuid and a.connection_id = ${connectionId}::uuid
         and a.identity_id = any(${sql.param(ids)}::uuid[])
         and a.redacted_at is null and a.data is not null
       order by a.identity_id, ${latestCrmOrder}`);
-    const latest = new Map(rows.map((r) => [r.identity_id, r.data]));
+    const latest = new Map(
+      rows.map((r) => [r.identity_id, confirmedSnapshot(r.data, r.confirmed_at)]),
+    );
     for (const [key, { identityId, assertion }] of tied) {
       const snapshot = latest.get(identityId);
       if (snapshot && newerSnapshot(snapshot, assertion)) out.delete(key);
