@@ -40,19 +40,30 @@ export interface UndoneMergeField {
 export interface DealtWith {
   /** The removed links that need no other look. */
   links: readonly string[];
-  /** Since when a removed link still counts, if some do need one. */
-  since?: string;
+  /** What it had to leave for a later one. */
+  open?: OpenMerge;
+}
+
+/**
+ * Removed links whose clean-up is not finished: the contact could not be read,
+ * or a field may not be sent for now. Only the fields named here still hold
+ * what the merge put there; every other one has been looked at since, or
+ * written with the member's own value.
+ */
+interface OpenMerge {
+  since: string;
+  links: readonly string[];
+  fields: readonly string[];
 }
 
 export interface UndoneMerge {
   /** Every removed link this delivery knows of. */
   links: string[];
-  /** Once every field has been looked at. */
-  done: DealtWith;
-  /** When the contact could not be read, or not every field may be looked at. */
-  undecided: DealtWith;
-  /** Something Datum sent may not be sent now, so it cannot be put right yet. */
-  withheld: boolean;
+  /** Those an earlier one finished with. */
+  handled: string[];
+  since: string;
+  /** Fields with a value of Datum's that may not be sent now, so not put right either. */
+  withheld: string[];
   /** The members who hold the accounts that left. */
   departed: string[];
   /** The fields to look at. */
@@ -70,10 +81,10 @@ export interface UndoneMerge {
 const SENT_MARKS = '~sent';
 
 /** And the ids of the removed links that a delivery has dealt with. */
-export const HANDLED_LINKS = '~undone';
+const HANDLED_LINKS = '~undone';
 
-/** And since when the others count, when a delivery had to leave some for later. */
-const OPEN_SINCE = '~since';
+/** And the ones it had to leave for later (`OpenMerge`). */
+const OPEN_MERGE = '~open';
 
 /** `sent_fields` as a person may see it: the properties, and none of the above. */
 export function shownSentFields(
@@ -97,8 +108,7 @@ const isCrmContact = (mapping: SinkMapping) =>
  * Per member of `t(id)`: since when a removed link counts, and until when a
  * merge must have been made for this contact to have been sent with it. An
  * activity refresh writes the activity fields alone, so only a full delivery
- * moves the start (unless it had to leave a link for later), and with none on
- * record (the first export can be a refresh) there is none. Before the first export, every link just removed counts: that
+ * moves the start (unless a link was left for later), and with none on record (the first export can be a refresh) there is none. Before the first export, every link just removed counts: that
  * delivery is made without them.
  */
 const contactHistory = (sinkId: string) => sql`
@@ -108,26 +118,38 @@ const contactHistory = (sinkId: string) => sql`
     order by d.sequence desc limit 1
   ) sent on true
   left join lateral (
-    select d.sequence, least(d.created_at - ${MARGIN},
-      (d.sent_fields ->> ${OPEN_SINCE}::text)::timestamptz) as since
-    from sink_deliveries d
+    select d.sequence, d.created_at from sink_deliveries d
     where d.sink_id = ${sinkId}::uuid and d.member_id = t.id and d.status = 'sent'
       and d.action = 'upsert' and not d.activity_refresh
     order by d.sequence desc limit 1
   ) whole on true
+  left join lateral (
+    -- A delivery to somebody outside the audience can end with nothing sent.
+    select d.sent_fields -> ${OPEN_MERGE}::text as open from sink_deliveries d
+    where d.sink_id = ${sinkId}::uuid and d.member_id = t.id and d.sequence >= whole.sequence
+      and (d.sent_fields ? ${OPEN_MERGE}::text or d.sent_fields ? ${HANDLED_LINKS}::text)
+    order by d.sequence desc limit 1
+  ) last on true
   cross join lateral (select
     case when sent.sequence is null then now() - ${MARGIN}
-      else coalesce(whole.since, '-infinity') end as since,
+      else coalesce(least(whole.created_at - ${MARGIN}, (last.open ->> 'since')::timestamptz),
+        '-infinity') end as since,
     coalesce(sent.sent_at + ${SKEW_MS} * interval '1 millisecond', 'infinity') as through offset 0
   ) span`;
 
-type RemovedLinks = { since: string; handled: string[]; fresh: string[]; departed: string[] };
+interface RemovedLinks extends Record<string, unknown> {
+  since: string;
+  open: OpenMerge | null;
+  handled: string[];
+  fresh: string[];
+  departed: string[];
+}
 
 /** The removed links that took accounts from this member since, and who holds those. */
 async function removedLinks(tx: TenantTx, sinkId: string, memberId: string): Promise<RemovedLinks> {
   const { rows } = await tx.execute<RemovedLinks>(sql`
     with recursive history as materialized (
-      select span.since, span.through, coalesce((
+      select span.since, span.through, last.open, coalesce((
         select array_agg(distinct h.id::uuid) from sink_deliveries d
         cross join lateral jsonb_array_elements_text(
           coalesce(d.sent_fields -> ${HANDLED_LINKS}::text, '[]'::jsonb)) h(id)
@@ -151,6 +173,7 @@ async function removedLinks(tx: TenantTx, sinkId: string, memberId: string): Pro
         and l.id <> all(h.handled)
     )
     select (select since::text from history) as since,
+      (select open from history) as open,
       array(select l.id::text from history h join links l on l.id = any(h.handled)
         where l.removed_at >= h.since) as handled,
       array(select l.id::text from history h cross join reach r
@@ -179,22 +202,22 @@ export async function undoneMerge(
   leaving: boolean,
 ): Promise<UndoneMerge | undefined> {
   if (!isCrmContact(loaded.mapping)) return undefined;
-  const { since, handled, fresh, departed } = await removedLinks(tx, loaded.sink.id, memberId);
+  const { since, open, handled, fresh, departed } = await removedLinks(
+    tx,
+    loaded.sink.id,
+    memberId,
+  );
   const links = [...handled, ...fresh];
   const fields: UndoneMergeField[] = [];
-  const merge = {
-    links,
-    done: { links },
-    undecided: { links: handled, since },
-    withheld: false,
-    departed,
-    fields,
-  };
+  const withheld: string[] = [];
+  const merge = { links, handled, since, withheld, departed, fields };
   // Nothing was ever sent, so nothing over there is ours.
   if (departed.length === 0 || previous === undefined) return merge;
   const marks = object(previous[SENT_MARKS]);
+  const left = open && fresh.every((link) => open.links.includes(link)) ? open.fields : undefined;
   let digest: Digest | undefined;
   for (const field of loaded.mapping.fields) {
+    if (left && !left.includes(field.to)) continue;
     const kind = kindOf(field.from);
     const sent = previous[field.to];
     const mark = marks[field.to];
@@ -207,7 +230,7 @@ export async function undoneMerge(
       if (clear === '' || clear === null) fields.push({ to: field.to, write: clear, kind, ...was });
     } else if (!Object.hasOwn(rendered.properties, field.to)) {
       // Personal data was switched off, or the sink's list of fields narrowed.
-      merge.withheld = true;
+      withheld.push(field.to);
     } else if (leaving) {
       const write = rendered.properties[field.to];
       if (was.mark !== undefined) digest ??= await digester(tx, loaded, memberId);
@@ -220,6 +243,35 @@ export async function undoneMerge(
   }
   return merge;
 }
+
+/** The removed links a delivery that looks at nothing (an activity refresh) knows of. */
+export async function knownRemovedLinks(
+  tx: TenantTx,
+  loaded: Pick<LoadedSink, 'sink' | 'mapping'>,
+  memberId: string,
+): Promise<string[]> {
+  if (!isCrmContact(loaded.mapping)) return [];
+  const { handled, fresh } = await removedLinks(tx, loaded.sink.id, memberId);
+  return [...handled, ...fresh];
+}
+
+/** What there is to record once a delivery has looked, or was refused the look. */
+export function dealtWith(merge: UndoneMerge | undefined, refused: boolean): DealtWith {
+  if (!merge) return { links: [] };
+  const { links, handled, since } = merge;
+  const fields = [...merge.withheld, ...(refused ? merge.fields.map((field) => field.to) : [])];
+  if (fields.length === 0) return { links };
+  return {
+    links: handled,
+    open: { since, links: links.filter((link) => !handled.includes(link)), fields },
+  };
+}
+
+/** The same, as `sent_fields` keeps it. */
+export const dealtWithFields = ({ links, open }: DealtWith): Record<string, unknown> => ({
+  ...(links.length > 0 ? { [HANDLED_LINKS]: [...links] } : {}),
+  ...(open ? { [OPEN_MERGE]: open } : {}),
+});
 
 /**
  * Which of these members, who no longer match the sink's filter, still have
@@ -293,7 +345,7 @@ export async function privateSentFields(
   memberId: string,
   previous: Readonly<Record<string, unknown>> | undefined,
   properties: Readonly<Record<string, unknown>>,
-  dealtWith: DealtWith | undefined,
+  dealt: DealtWith,
 ): Promise<Record<string, unknown>> {
   if (!isCrmContact(loaded.mapping)) return {};
   const vocabulary = sinkSubjectFields(loaded.mapping.subject, loaded.mapping.sink.kind);
@@ -313,8 +365,7 @@ export async function privateSentFields(
   }
   return {
     ...(Object.keys(marks).length > 0 ? { [SENT_MARKS]: marks } : {}),
-    ...(dealtWith?.links.length ? { [HANDLED_LINKS]: [...dealtWith.links] } : {}),
-    ...(dealtWith?.since === undefined ? {} : { [OPEN_SINCE]: dealtWith.since }),
+    ...dealtWithFields(dealt),
   };
 }
 

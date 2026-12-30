@@ -113,9 +113,11 @@ import { sharedTableStillRefused } from './shared-table.js';
 import {
   addressFreed,
   contactRead,
+  dealtWith,
+  dealtWithFields,
   forgetSent,
-  HANDLED_LINKS,
   HUBSPOT_UPDATE_ONLY,
+  knownRemovedLinks,
   privateSentFields,
   readContact,
   undoneMerge,
@@ -284,7 +286,7 @@ export async function skipSinkDelivery(
   now: Date = new Date(),
   claimed?: DeliveryRow,
   /** Undone merges it looked into, so that nobody does again. */
-  handled: readonly string[] = [],
+  dealt: Record<string, unknown> = {},
 ): Promise<boolean> {
   const changed = await tx
     .update(sinkDeliveries)
@@ -293,7 +295,7 @@ export async function skipSinkDelivery(
       lastError: reason.slice(0, 2000),
       leasedUntil: null,
       updatedAt: now,
-      ...(handled.length > 0 ? { sentFields: { [HANDLED_LINKS]: [...handled] } } : {}),
+      ...(Object.keys(dealt).length > 0 ? { sentFields: dealt } : {}),
     })
     .where(
       claimed
@@ -1492,6 +1494,10 @@ export async function deliverSink(
         row.action === 'upsert' && row.memberId !== null && !refresh && 'empty' in rendered
           ? await undoneMerge(tx, loaded, subject.id, rendered, previous, leaving)
           : undefined,
+      knownLinks:
+        row.action === 'upsert' && row.memberId !== null && refresh
+          ? await knownRemovedLinks(tx, loaded, subject.id)
+          : [],
       leaving,
       subject,
       personalDissolve: personalDissolve === true,
@@ -1514,7 +1520,7 @@ export async function deliverSink(
   let { properties, previous } = claim;
   let preservedHubspotEmail = false;
   // What the row remembers of the undone merges this delivery has dealt with.
-  let dealtWith = claim.undone?.withheld ? claim.undone.undecided : claim.undone?.done;
+  let dealt = dealtWith(claim.undone, false);
   const snowflake = loaded.mapping.sink.piece === '@activepieces/piece-snowflake';
 
   let outcome: SinkOutcome;
@@ -1616,7 +1622,8 @@ export async function deliverSink(
     // anything, and leaves the undone merge for a later one. A passing failure
     // is this attempt's failure: the upsert would settle the delivery and
     // nobody would look again.
-    if (contact?.status === 'skipped' && contact.code !== 404) dealtWith = claim.undone?.undecided;
+    if (contact?.status === 'skipped' && contact.code !== 404)
+      dealt = dealtWith(claim.undone, true);
     const seen =
       contact?.status === 'ok'
         ? await db.tenant(workspaceId, (tx) =>
@@ -1967,7 +1974,7 @@ export async function deliverSink(
       const remembered =
         contactOf === null
           ? {}
-          : await privateSentFields(tx, loaded, contactOf, previous, properties, dealtWith);
+          : await privateSentFields(tx, loaded, contactOf, previous, properties, dealt);
       if ((row.action === 'redact' || permanentlyErased) && row.memberId !== null)
         await tx
           .update(sinkDeliveries)
@@ -2046,7 +2053,13 @@ export async function deliverSink(
         .where(ownsSinkAttempt(row));
       if (contactOf !== null && loaded.sink.kind === 'crm')
         await insertSinkDeliveries(tx, [
-          ...(await sendAgain(tx, loaded, row.id, contactOf, claim.undone?.links ?? [])),
+          ...(await sendAgain(
+            tx,
+            loaded,
+            row.id,
+            contactOf,
+            claim.undone?.links ?? claim.knownLinks,
+          )),
           ...(addressFreed(loaded, claim.previous, remembered)
             ? await sendOthers(tx, loaded, row.id, claim.undone?.departed ?? [])
             : []),
@@ -2183,7 +2196,7 @@ export async function deliverSink(
         now(),
         row,
         // Nothing left to put right. Whatever the CRM refused gets another look.
-        claim.leaving && outcome.code === 404 ? dealtWith?.links : [],
+        claim.leaving && outcome.code === 404 ? dealtWithFields(dealt) : {},
       ),
     );
     if (!changed) return superseded();

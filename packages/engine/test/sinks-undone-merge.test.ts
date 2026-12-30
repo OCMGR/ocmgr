@@ -5,7 +5,7 @@
  * The mappings are the real ones and the CRM is a small stand-in that keeps
  * records, so each case can edit one the way somebody's staff would.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { recordEvent, setEventsIncludePersonalData } from '@ocmgr/events';
@@ -27,6 +27,7 @@ import { mergeMembers } from '../src/merge-members.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
 import { skipSinkDelivery } from '../src/sinks/delivery.js';
+import { insertSinkDeliveries } from '../src/sinks/queue.js';
 import { loadSink } from '../src/sinks/runtime.js';
 import { readContact } from '../src/sinks/undone-merge.js';
 import {
@@ -294,6 +295,18 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
       })),
     );
   }
+
+  /** Links only ever change by being removed, so their times are set by hand. */
+  const byHand = async (...statements: string[]) => {
+    const c = await t.superuser.connect();
+    try {
+      await c.query('set session_replication_role = replica');
+      for (const statement of statements) await c.query(statement);
+    } finally {
+      await c.query('set session_replication_role = default');
+      c.release();
+    }
+  };
 
   const blank = (value: unknown) => value === '' || value === null || value === undefined;
 
@@ -589,17 +602,6 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
 
   it('looks again when the permission to read comes hours after the undo', async () => {
     const f = await merged('hubspot');
-    /** Links only ever change by being removed, so their times are set by hand. */
-    const byHand = async (...statements: string[]) => {
-      const c = await t.superuser.connect();
-      try {
-        await c.query('set session_replication_role = replica');
-        for (const statement of statements) await c.query(statement);
-      } finally {
-        await c.query('set session_replication_role = default');
-        c.release();
-      }
-    };
     await byHand(
       `update links set created_at = now() - interval '6 hours'`,
       `update sink_deliveries set created_at = now() - interval '5 hours',
@@ -658,6 +660,63 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
       expect(f.far.reads).toHaveLength(reads);
     },
   );
+
+  it('does not follow a refresh with a full update when the contact may never be read', async () => {
+    const f = await merged('hubspot');
+    f.far.refuse(403, Number.POSITIVE_INFINITY);
+    await f.undo();
+    await f.deliver();
+    await byHand(
+      `update links set created_at = created_at - interval '3 days',
+        removed_at = removed_at - interval '3 days'`,
+      `update sink_deliveries set created_at = created_at - interval '3 days',
+        sent_at = sent_at - interval '3 days',
+        sent_fields = case when sent_fields #> '{~open,since}' is null then sent_fields
+          else jsonb_set(sent_fields, '{~open,since}',
+            to_jsonb((sent_fields #>> '{~open,since}')::timestamptz - interval '3 days')) end`,
+    );
+    f.record().ocmgr_name = 'Ada, as staff call them';
+    await t.db.tenant(f.ws, (tx) =>
+      insertSinkDeliveries(tx, [
+        {
+          sinkId: f.sink.id,
+          eventId: randomUUID(),
+          subjectKind: 'member',
+          subjectId: f.kept.memberId,
+          memberId: f.kept.memberId,
+          action: 'upsert',
+          activityRefresh: true,
+        },
+      ]),
+    );
+    await f.deliver();
+    expect(await f.deliver()).toEqual([]);
+    expect(f.record().ocmgr_name).toBe('Ada, as staff call them');
+  });
+
+  it('leaves alone a field that was the person’s own since the undo', async () => {
+    const f = await merged('hubspot');
+    const change = async (value: string) => {
+      await t.db.tenant(f.ws, async (tx) => {
+        await observe(tx, f.source, f.kept.id, { title: value });
+        await recomputeProfiles(tx, [f.kept.memberId]);
+      });
+      await f.touch(f.kept.memberId);
+      await f.deliver();
+    };
+    await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, false));
+    await f.undo();
+    await f.deliver();
+    expect(f.record().jobtitle).toBe('');
+    await change('Countess');
+    expect(f.record().jobtitle).toBe('Countess');
+    await change('');
+    expect(f.record().jobtitle).toBe('Countess');
+    await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, true));
+    await f.touch(f.kept.memberId);
+    await f.deliver();
+    expect(f.record()).toMatchObject({ jobtitle: 'Countess', email: '', city: '' });
+  });
 
   it('settles without waiting for the vault, which an erasure takes first', async () => {
     const f = await merged('hubspot');
