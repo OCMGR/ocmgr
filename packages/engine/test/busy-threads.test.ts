@@ -491,6 +491,30 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
     });
   });
 
+  it('does not count a pull request saved under two repository spellings as its own reply', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const author = await seedIdentity(tx, connectionId);
+      const reviewer = await seedIdentity(tx, connectionId);
+      const row = (repo: string, identityId: string, type: string, day: number) => ({
+        connectionId,
+        identityId,
+        type,
+        externalId: `${type}:${repo}#7`,
+        threadRef: `github:${repo}#7`,
+        ref: 'support',
+        occurredAt: new Date(Date.UTC(2025, 0, day)),
+      });
+      await tx
+        .insert(schema.activityEvents)
+        .values([row('Org/App', author.id, 'pr', 1), row('org/app', author.id, 'pr', 1)]);
+      expect((await listBusyThreads(tx)).threads).toMatchObject([{ replies: 0 }]);
+      await tx.insert(schema.activityEvents).values(row('org/app', reviewer.id, 'comment', 2));
+      expect((await listBusyThreads(tx)).threads).toMatchObject([{ replies: 1 }]);
+    });
+  });
+
   it('pins the needs-reply filter and status when a reply is backfilled between pages', async () => {
     const ws = await seedWorkspace(t.system);
     const run = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
