@@ -18,12 +18,30 @@ describe('Home digest', () => {
       'Last week · Mon 12 Oct – Sun 18 Oct',
     );
     expect(within(needs()).getByText('143')).toBeVisible();
+    expect(screen.getByText('Last week')).toBeVisible();
     expect(screen.getByText('5h 20m')).toBeVisible();
     expect(screen.getByText('31 of 38 threads answered')).toBeVisible();
-    expect(screen.getByText('▲ 6% · 389 last week')).toHaveClass('text-healthy');
-    expect(screen.getByText('▼ 3% · 1,241 last week')).toHaveClass('text-danger');
+    expect(screen.getByText('▲ 6% · 389 the week before')).toHaveClass('text-healthy');
+    expect(screen.getByText('▼ 3% · 1,241 the week before')).toHaveClass('text-danger');
     expect(screen.queryByText('Your community, right now')).toBeNull();
     expect(recorded.some((r) => r.search.get('pulse') === 'true')).toBe(false);
+  });
+
+  it('labels the closed quarter, rounds both signs consistently and shows short reply times', async () => {
+    const digest = digestFixture();
+    digest.period = { kind: 'quarter', start: '2026-07-01T00:00:00Z', end: '2026-10-01T00:00:00Z' };
+    digest.previous = { start: '2026-04-01T00:00:00Z', end: digest.period.start };
+    if (!digest.kpis) throw new Error('Missing fixture KPIs');
+    digest.kpis.active_members = { value: 796, previous: 800 };
+    digest.kpis.returning_members = { value: 773, previous: 781 };
+    digest.kpis.contributions = { value: 1005, previous: 1000 };
+    digest.kpis.median_first_reply.seconds = 27;
+    server.use(http.get('/v1/digest', () => HttpResponse.json(digest)));
+    mountAt('/?period=quarter');
+    expect(await screen.findByText('Last quarter')).toBeVisible();
+    expect(await screen.findByText('▼ 1% · 800 the quarter before')).toBeVisible();
+    expect(screen.getByText('▲ 1% · 1,000 the quarter before')).toBeVisible();
+    expect(screen.getByText('27s')).toBeVisible();
   });
 
   it('counts the extra quiet card in the phone heading and gives viewer guidance its own line', async () => {
@@ -188,6 +206,7 @@ describe('Home digest', () => {
     expect(needs().parentElement).toHaveClass('opacity-55');
     expect(router.state.location.search).toMatchObject({ period: '28d' });
     act(() => release?.());
+    expect(await screen.findByText('▲ 6% · 389 the 28 days before')).toBeVisible();
     await waitFor(() => expect(needs().parentElement).not.toHaveClass('opacity-55'));
     expect(screen.getByTestId('page-summary')).toHaveTextContent('Last 28 days · 22 Sept – 19 Oct');
   });
@@ -457,6 +476,8 @@ describe('Home digest', () => {
   it('uses a neutral label naming the quiet source, with detail on hover', async () => {
     const result = digestFixture();
     if (result.kpis) {
+      // A 49.5% drop rounds to 50% but is still below the quiet-source threshold.
+      result.kpis.contributions = { value: 101, previous: 200 };
       result.kpis.active_members.value = 0;
       result.kpis.active_members.quiet_source = {
         connection_id: 'c-github',
@@ -487,10 +508,11 @@ describe('Home digest', () => {
     // It names the quiet source rather than saying "No data".
     const noData = await screen.findByText('GitHub quiet');
     expect(noData.parentElement).toHaveClass('text-muted');
+    expect(screen.getByText('▼ 50% · 200 the week before')).toBeVisible();
     expect(screen.queryByText('No data')).toBeNull();
     await user.hover(noData);
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      /GitHub has not sent recent data\. \d+ last week\. Last activity: 01\/09\/2026/,
+      /GitHub has not sent recent data\. \d+ the week before\. Last activity: 01\/09\/2026/,
     );
     expect(screen.queryByText(/100%/)).toBeNull();
     expect(screen.getByText('no answered threads')).toBeVisible();
