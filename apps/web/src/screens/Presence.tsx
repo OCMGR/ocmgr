@@ -15,7 +15,7 @@
 import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api, type Connection, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
@@ -175,11 +175,35 @@ type Visitor = {
   history: Answer['days'];
 };
 
+const utcToday = () => isoDay(Date.now());
+
+// A tab can sleep through midnight. Recheck on return and schedule against
+// the next UTC boundary so late callbacks don't move the daily cutoff.
+function subscribeToUtcDay(notify: () => void) {
+  let timer: number;
+  function schedule() {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(refresh, DAY_MS - (Date.now() % DAY_MS));
+  }
+  function refresh() {
+    schedule();
+    notify();
+  }
+  schedule();
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('focus', refresh);
+  return () => {
+    window.clearTimeout(timer);
+    document.removeEventListener('visibilitychange', refresh);
+    window.removeEventListener('focus', refresh);
+  };
+}
+
 function usePresenceWindow(
   givenScope?: PresenceScope,
   onScopeChange?: (patch: PresenceScope) => void,
 ) {
-  const [today] = useState(() => isoDay(Date.now()));
+  const today = useSyncExternalStore(subscribeToUtcDay, utcToday);
   // Local only when no caller keeps it (Activity keeps it in the URL).
   const [localScope, setLocalScope] = useState<PresenceScope>({});
   const scope = givenScope ?? localScope;

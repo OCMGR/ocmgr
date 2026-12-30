@@ -1,6 +1,6 @@
 import type { Member } from '../../api/client.js';
 import { useActivitySummary } from '../../api/queries.js';
-import { ago, monthYear } from '../../lib/since.js';
+import { ago, membershipYears, monthYear } from '../../lib/since.js';
 import { Fact, FactStrip } from '../../ui/Facts.js';
 
 /**
@@ -29,9 +29,7 @@ export function KeyFacts({ member, pending }: { member: Member; pending: number 
   const days = 77 + (today || 7);
   const total = twelveWeeks(-days);
   const delta = total - twelveWeeks(-days - 84, -84);
-  const years = member.firstSeen
-    ? Math.floor((Date.now() - Date.parse(member.firstSeen)) / (365.25 * 86400000))
-    : undefined;
+  const years = member.firstSeen ? membershipYears(member.firstSeen) : 0;
   return (
     <FactStrip label="Key facts">
       <Fact
@@ -49,9 +47,7 @@ export function KeyFacts({ member, pending }: { member: Member; pending: number 
       <Fact
         label="Member since"
         value={member.firstSeen ? monthYear(member.firstSeen) : '—'}
-        note={
-          years !== undefined && years > 0 ? `${years} year${years === 1 ? '' : 's'}` : undefined
-        }
+        note={years > 0 ? `${years} year${years === 1 ? '' : 's'}` : undefined}
       />
       <Fact
         label="Linked accounts"

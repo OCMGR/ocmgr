@@ -48,46 +48,36 @@ export function localInstant(value: string): string | undefined {
 /** The 90-day window the review detail and the member page both read. */
 export const NINETY_DAYS = 90;
 
-/**
- * "2h", "9m", "3d" — the compact age the tables and the feed use.
- *
- * Deliberately not `Intl.RelativeTimeFormat`: the artboard's column is 80px and
- * "3 days ago" does not fit in it, while "3d" is what a person scanning a
- * hundred rows actually reads. The feed spells it out ("9m ago") by appending
- * the word, so there is one function and one set of thresholds rather than two
- * that drift.
- */
-export function shortAgo(iso: string | undefined, now: number = Date.now()): string {
-  if (iso === undefined) return '—';
-  const then = Date.parse(iso);
-  if (Number.isNaN(then)) return '—';
-  const seconds = Math.max(0, Math.round((now - then) / 1000));
-  if (seconds < 60) return 'now';
-  const minutes = Math.round(seconds / 60);
+// Compact enough for an 80px column. Round each candidate from the original
+// duration so rounding minutes can't advance the hour, day or year.
+function compactDuration(ms: number) {
+  const minutes = Math.round(ms / 60_000);
   if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
+  const hours = Math.round(ms / 3_600_000);
   if (hours < 24) return `${hours}h`;
-  const days = Math.round(hours / 24);
+  const days = Math.round(ms / DAY_MS);
   if (days < 30) return `${days}d`;
-  const months = Math.round(days / 30);
+  const months = Math.round(ms / (30 * DAY_MS));
   if (months < 12) return `${months}mo`;
-  return `${Math.round(months / 12)}y`;
+  return `${Math.round(ms / (360 * DAY_MS))}y`;
 }
 
-/**
- * The same age as a phrase: "9m ago", "just now", "not seen".
- *
- * The feed and the account rows want the word on the end, and two of
- * `shortAgo`'s answers are not durations — appending "ago" would produce
- * "now ago" for anything under a minute and "— ago" for an account with no last
- * seen at all. One function so the thresholds cannot drift; the three sentences
- * it can make are spelled here rather than at four call sites.
- */
+function relativeTime(iso: string | undefined, now: number, format: 'compact' | 'phrase') {
+  const then = iso === undefined ? NaN : Date.parse(iso);
+  if (Number.isNaN(then)) return format === 'compact' ? '—' : 'not seen';
+  const elapsed = now - then;
+  if (Math.abs(elapsed) < 60_000) return format === 'compact' ? 'now' : 'just now';
+  const duration = compactDuration(Math.abs(elapsed));
+  if (elapsed < 0) return `in ${duration}`;
+  return format === 'compact' ? duration : `${duration} ago`;
+}
+
+export function shortAgo(iso: string | undefined, now: number = Date.now()): string {
+  return relativeTime(iso, now, 'compact');
+}
+
 export function ago(iso: string | undefined, now: number = Date.now()): string {
-  const short = shortAgo(iso, now);
-  if (short === '—') return 'not seen';
-  if (short === 'now') return 'just now';
-  return `${short} ago`;
+  return relativeTime(iso, now, 'phrase');
 }
 
 // Date's locale methods build a formatter per row. Reuse each format within
@@ -147,32 +137,57 @@ export function byDay<T>(rows: readonly T[], at: (row: T) => string): [string, T
 }
 
 /** The time of day a log row happened, to the second. */
-const logTime = localFormatter(undefined, {
+const clockOptions = {
   hour12: false,
   hour: '2-digit',
   minute: '2-digit',
   second: '2-digit',
+} as const;
+const logTime = localFormatter(undefined, clockOptions);
+const logTimeWithOffset = localFormatter(undefined, {
+  ...clockOptions,
+  timeZoneName: 'shortOffset',
 });
-export const clock = (iso: string) => logTime(new Date(iso));
 
-/** The reader's time zone, for a log's Time header: "GMT". */
-export const zone = () =>
-  new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
-    .formatToParts(new Date())
-    .find((part) => part.type === 'timeZoneName')?.value ?? 'local';
+export function clock(iso: string) {
+  const at = new Date(iso);
+  // A local time repeats only if applying the other offset lands on an
+  // instant that actually uses it. Keep ordinary rows compact on the same day.
+  const before = new Date(at.getTime() - DAY_MS).getTimezoneOffset();
+  const after = new Date(at.getTime() + DAY_MS).getTimezoneOffset();
+  if (before >= after) return logTime(at);
+  const offset = at.getTimezoneOffset();
+  const alternate = offset === before ? after : before;
+  const other = new Date(at.getTime() + (alternate - offset) * 60_000);
+  return other.getTimezoneOffset() === alternate ? logTimeWithOffset(at) : logTime(at);
+}
 
-/** The same zone by name, for a log's footer: "Europe/London". */
+/** The reader’s zone by name for the log footer. */
 export const zoneName = () => Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ');
 
 // Imports store a day without a time at UTC midnight. Other first sightings
 // belong on the same local calendar as the activity that recorded them.
+const isJoinDay = (date: Date) => date.getTime() % DAY_MS === 0;
+
+/** Count completed anniversaries on the same calendar as the displayed join date.
+ * Moving 29 February into a non-leap year carries it to 1 March. */
+export function membershipYears(firstSeen: string, now = new Date()) {
+  const anniversary = new Date(firstSeen);
+  const utc = isJoinDay(anniversary);
+  const year = utc ? now.getUTCFullYear() : now.getFullYear();
+  const years = year - (utc ? anniversary.getUTCFullYear() : anniversary.getFullYear());
+  if (utc) anniversary.setUTCFullYear(year);
+  else anniversary.setFullYear(year);
+  return Math.max(0, years - (now < anniversary ? 1 : 0));
+}
+
 function joinDate(options: Intl.DateTimeFormatOptions) {
   const local = localFormatter('en-GB', options);
   const utc = localFormatter('en-GB', { ...options, timeZone: 'UTC' });
   return (value?: string) => {
     if (!value) return '—';
     const date = new Date(value);
-    return date.getTime() % DAY_MS === 0 ? utc(date) : local(date);
+    return isJoinDay(date) ? utc(date) : local(date);
   };
 }
 
