@@ -289,7 +289,8 @@ export const sinkDeliveries = pgTable(
      *
      * A CRM contact's row also holds, under `~sent`, a keyed digest of each
      * personal value it sent, so that the field can be emptied after an undone
-     * merge if it still holds that value (`undone-merge.ts`). Whatever clears
+     * merge if it still holds that value, and under `~undone` the ids of the
+     * removed links already dealt with (`undone-merge.ts`). Whatever clears
      * this column for an erasure clears those with it.
      */
     sentFields: jsonb('sent_fields').$type<Record<string, unknown>>().notNull().default({}),

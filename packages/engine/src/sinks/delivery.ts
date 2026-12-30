@@ -2178,7 +2178,8 @@ export async function deliverSink(
         deliveryId,
         reason,
         now(),
-        row, // A permission given later gets another look.
+        row,
+        // A permission given later gets another look.
         claim.leaving && outcome.code !== 401 && outcome.code !== 403 ? handled : [],
       ),
     );
