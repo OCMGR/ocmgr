@@ -47,6 +47,7 @@ type Bucket = {
   met: number;
   missed: number;
   pending: number;
+  lastPending?: string | null;
   awaiting: number;
   overdue: number;
 };
@@ -192,10 +193,10 @@ export function buildTrend(
       if (bounds) forecast.push({ measured: sample.measured, ...bounds });
     }
   }
-  function project(offset: number) {
+  function project(deadline: string) {
     const bounds = prediction(candidate, projected);
     if (!bounds) return;
-    end = date(offset);
+    end = deadline;
     rows.push({
       ...candidate,
       deadline: end,
@@ -205,7 +206,7 @@ export function buildTrend(
       rate: (candidate.met + (projected * (candidate.met + 0.5)) / (n + 1)) / (n + projected),
     });
   }
-  if (forecast.length) project(0);
+  if (forecast.length) project(date(0));
   // The baseline's own newest results can be settling too when its window is
   // longer than the period. Its line ends where they start.
   let settled = true;
@@ -218,7 +219,7 @@ export function buildTrend(
       observed('Baseline', futureBase, b.offset);
     } else if (b.current && b.pending && forecast.length) {
       projected += b.pending;
-      project(b.offset);
+      project(b.lastPending ?? date(b.offset));
     }
   }
   return {

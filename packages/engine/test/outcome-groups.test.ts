@@ -363,6 +363,59 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     });
   });
 
+  it('expects an answer at the last deadline needed to fill the sample', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await save(tx, definition([{}, { workflow: await routine(tx) }]));
+      await results(tx, id, [
+        [10, 19],
+        [12, 19],
+      ]);
+      await tx.execute(sql`with people as (insert into members select from generate_series(1,4) returning id),
+        numbered as (select id,row_number() over() i from people)
+        insert into outcome_cases(plan_id,revision,definition,member_id,anchor_id,started_at,deadline,state,group_index)
+        select p.id,p.revision,p.definition,n.id,gen_random_uuid(),now()-interval '1 day'+i*interval '1 hour',
+          now()+i*interval '1 hour',case when i=4 then 'excluded' else 'pending' end,
+          case when i<4 then i%2 end from outcome_plans p,numbered n where p.id=${id}`);
+      const { entries, test } = await report(tx, id);
+      const pending = entries
+        .filter((e) => e.state === 'pending')
+        .map((e) => e.deadline)
+        .sort();
+      expect(test).toMatchObject({
+        finished: 38,
+        waiting: 3,
+        joined: 41,
+        leftOut: { already: 1 },
+        expected: pending[1],
+      });
+    });
+  });
+
+  it('ends the forecast at the last pending deadline across chart resolutions', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await save(tx, { start: 'first', goal: 'contribution', hours: 24 });
+      await results(tx, id, [[3, 5]]);
+      // Put two deadlines in the same bucket, so the earlier one cannot set the end.
+      await tx.execute(sql`update outcome_cases set group_index=null,
+        state=case when state='missed' then 'pending' else state end,
+        started_at=case when state='missed' then started_at+interval '8 days 8 hours' else started_at end,
+        deadline=case when state='missed' then deadline+interval '8 days 8 hours' else deadline end
+        where plan_id=${id}`);
+      for (const days of [30, 730]) {
+        const { entries, trend } = await report(tx, id, { days });
+        const last = entries
+          .filter((e) => e.state === 'pending')
+          .map((e) => e.deadline)
+          .sort()
+          .at(-1);
+        expect(trend.end).toBe(last);
+        expect(trend.rows.at(-1)).toMatchObject({ series: 'Forecast', deadline: last });
+      }
+    });
+  });
+
   it('holds the verdict until enough people finish, then keeps it', async () => {
     const ws = await workspace();
     await t.db.tenant(ws, async (tx) => {

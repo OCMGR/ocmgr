@@ -20,24 +20,25 @@ import { useWidth } from '../ui/useWidth.js';
 import { automationNames } from './AutomationSetup.js';
 import {
   type Definition,
+  displayRate,
   duration,
   groupName,
   label,
   letter,
   type Options,
   type Plan,
+  pointLabel,
+  pointSize,
   question,
+  rate,
   span,
   type Test,
 } from './outcome-model.js';
 
 type Group = Test['groups'][number];
 const percent = (rate: number) => Math.round(rate * 100);
-const points = (n: number) => `${n} ${Math.abs(n) === 1 ? 'point' : 'points'}`;
-const signed = (rate: number) => {
-  const n = percent(rate);
-  return n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0';
-};
+const signed = (fraction: number) =>
+  `${fraction > 0 ? '+' : fraction < 0 ? '−' : ''}${pointSize(fraction * 100)}`;
 const day = (at: string, month: 'short' | 'long' = 'short') => {
   const date = new Date(at);
   return date.toLocaleDateString(undefined, {
@@ -64,7 +65,7 @@ function verdict(test: Test, state: Plan['state']): [title: string, reason: stri
   const first = test.groups[0];
   const best = test.winner === null ? undefined : test.groups[test.winner];
   if (best && first) {
-    const won = `${percent(best.rate ?? 0)}% succeeded`;
+    const won = `${displayRate(rate(best))} succeeded`;
     const title = best.workflow ? `${groupName(best)} won` : 'No action did best';
     if (test.winner === 0 || !best.difference)
       return [title, `${won}, more than in any other group.`];
@@ -72,7 +73,7 @@ function verdict(test: Test, state: Plan['state']): [title: string, reason: stri
     const { lower, upper } = best.difference;
     return [
       title,
-      `${won}, against ${percent(first.rate ?? 0)}% ${against}. Expect a gain of ${percent(lower)} to ${points(percent(upper))}.`,
+      `${won}, against ${displayRate(rate(first))} ${against}. Expect a gain of ${pointSize(lower * 100)} to ${pointLabel(upper * 100)}.`,
     ];
   }
   if (test.status === 'no_difference')
@@ -113,13 +114,9 @@ function Against({ group, first, test }: { group: Group; first: boolean; test: T
   if (first || !group.difference) return <span className="text-muted">—</span>;
   if (test.status === 'collecting') return <>Too early</>;
   if (!group.difference.clear) return <span className="text-muted">No clear change</span>;
-  const change = percent(group.difference.estimate);
+  const change = group.difference.estimate * 100;
   return (
-    <StatusWord
-      family="delta"
-      state={change < 0 ? 'down' : 'up'}
-      value={points(Math.abs(change))}
-    />
+    <StatusWord family="delta" state={change < 0 ? 'down' : 'up'} value={pointLabel(change)} />
   );
 }
 
@@ -235,7 +232,7 @@ export function TestResults({
                 value={test.finished.toLocaleString()}
                 note={`${test.people.toLocaleString()} needed`}
               />
-              <Fact label="Looking for" value={points(d.change ?? 0)} note="or more" />
+              <Fact label="Looking for" value={pointLabel(d.change ?? 0)} note="or more" />
             </>
           )}
           <Fact
@@ -279,7 +276,7 @@ export function TestResults({
               const met = g.finished
                 ? `${g.met.toLocaleString()} of ${g.finished.toLocaleString()}`
                 : 'None yet';
-              const rate = g.rate === null ? '—' : `${percent(g.rate)}%`;
+              const score = rate(g);
               const against = <Against group={g} first={i === 0} test={test} />;
               const more = i > 0 && g.difference && `Likely difference ${gap(g)}`;
               return (
@@ -303,7 +300,7 @@ export function TestResults({
                   </Td>
                   {phone ? (
                     <Td kind="figure" align="right">
-                      {rate}
+                      {displayRate(score)}
                       <span className="block text-fine font-normal">{against}</span>
                     </Td>
                   ) : (
@@ -320,7 +317,7 @@ export function TestResults({
                         {met}
                       </Td>
                       <Td kind="figure" align="right">
-                        {rate}
+                        {displayRate(score)}
                       </Td>
                       {medium && (
                         <Td kind="meta" className="pl-4">
@@ -330,7 +327,7 @@ export function TestResults({
                                 tone={test.winner === i ? 'accent' : 'quiet'}
                                 from={g.likely ? percent(g.likely.lower) : 0}
                                 value={g.likely ? percent(g.likely.upper) : 0}
-                                mark={g.rate === null ? undefined : percent(g.rate)}
+                                mark={score ?? undefined}
                               />
                             )}
                             <span className="w-14 shrink-0">{likely(g)}</span>

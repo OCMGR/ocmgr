@@ -12,6 +12,7 @@ import {
   startPoint,
   startText,
   success,
+  type Test,
 } from '../src/screens/outcome-model.js';
 import { deferredResponse, mountAt } from './render.js';
 import { reset, server } from './server.js';
@@ -604,6 +605,23 @@ it('lists every outcome newest first and sorts by success rate on request', asyn
   expect(names()[0]).toBe('Newest start');
 });
 
+it('sorts and compares before rounding rates that both display as 27%', async () => {
+  const data = several();
+  const higher = { ...counts, met: 273, missed: 727 };
+  data.summary = [
+    { ...higher, plan: data.plans[0]?.id, current: true },
+    { ...higher, plan: data.plans[1]?.id, current: false },
+    { ...counts, met: 267, missed: 733, plan: data.plans[1]?.id, current: true },
+  ];
+  server.use(http.get('/v1/outcomes', () => HttpResponse.json(data)));
+  const { user } = mountAt('/outcomes');
+  const row = await screen.findByRole('row', { name: /Newest start/ });
+  expect(row).toHaveTextContent('27%');
+  expect(row).toHaveTextContent(/▼\s*1 point/);
+  await user.selectOptions(screen.getByLabelText('Sort', { exact: true }), 'Success rate');
+  expect(names()[0]).toBe('Oldest start');
+});
+
 it('keeps Archived beside Paused when there are drafts, and starts a draft again', async () => {
   const data = several();
   data.plans = data.plans.map((p) => (p.name === 'No results yet' ? { ...p, state: 'draft' } : p));
@@ -741,7 +759,14 @@ it('keeps the revision the editor opened on after a conflict and refresh', async
   await waitFor(() => expect(revisions).toEqual([1, 1]));
 });
 
-it.each(['neither', 'plan', 'result'])('pins a trend with groups on %s', async (groups) => {
+it.each(['neither', 'plan', 'result', 'unicode'])('pins a trend for %s', async (groups) => {
+  const prefix = 'a'.repeat(144);
+  if (groups === 'unicode')
+    server.use(
+      http.get('/v1/outcomes', () =>
+        HttpResponse.json({ ...options, plans: [{ ...options.plans[0], name: `${prefix}🎉` }] }),
+      ),
+    );
   const grouped = { ...definition, groups: [{ workflow: 'cr_hi' }] };
   if (groups === 'plan')
     server.use(
@@ -789,7 +814,7 @@ it.each(['neither', 'plan', 'result'])('pins a trend with groups on %s', async (
   await user.click(await screen.findByRole('button', { name: 'Pin to Home' }));
   expect(await screen.findByRole('button', { name: 'Unpin from Home' })).toBeVisible();
   expect(saved).toMatchObject({
-    name: `${groups === 'neither' ? 'Become a regular' : 'Restricted outcome'} · v1 · 60 days`,
+    name: `${groups === 'unicode' ? prefix : groups === 'neither' ? 'Become a regular' : 'Restricted outcome'} · v1 · 60 days`,
     sql: source,
     params: { 1: id, 2: 1, 3: 60 },
     pinned: true,
@@ -802,7 +827,9 @@ it.each(['neither', 'plan', 'result'])('pins a trend with groups on %s', async (
   );
 });
 
-const test = {
+type Group = Test['groups'][number];
+type TwoGroups = Test & { groups: [Group, Group] };
+const test: TwoGroups = {
   status: 'collecting',
   winner: null,
   people: 186,
@@ -843,7 +870,7 @@ const test = {
     },
   ],
 };
-const won = {
+const won: TwoGroups = {
   ...test,
   status: 'winner',
   winner: 1,
@@ -854,9 +881,13 @@ const won = {
   ended: '2026-12-20T12:00:00Z',
   expected: null,
   groups: [
-    test.groups[0],
+    { ...test.groups[0], joined: 94, finished: 94, met: 28, waiting: 0, rate: 28 / 94 },
     {
       ...test.groups[1],
+      joined: 92,
+      finished: 92,
+      met: 46,
+      waiting: 0,
       rate: 0.5,
       difference: { estimate: 0.2, lower: 0.05, upper: 0.34, clear: true },
     },
@@ -867,7 +898,7 @@ const starts = [
   { id: 'cr_hi', name: 'Say hi', provider: 'n8n' },
   { id: 'cr_invite', name: 'Invite', provider: 'claude_routine' },
 ];
-const comparing = (result: typeof test | typeof won) => {
+const comparing = (result: Test, merged = false) => {
   server.use(
     http.get('/v1/outcomes', () =>
       HttpResponse.json({
@@ -900,7 +931,7 @@ const comparing = (result: typeof test | typeof won) => {
             timing: 'unreported',
             group: 1,
             workflow: 'failed',
-            merged: false,
+            merged,
           },
         ],
         next: null,
@@ -989,6 +1020,78 @@ it('filters the people in a test by group and by where they are', async () => {
   await waitFor(() => expect(asked.at(-1)).toContain('measured=no'));
   await user.selectOptions(await screen.findByRole('combobox', { name: 'Group' }), '1');
   await waitFor(() => expect(asked.at(-1)).toContain('group=1'));
+});
+
+it.each([
+  {
+    total: 3750,
+    a: 3750,
+    b: 3735,
+    winner: 0,
+    lower: -0.00659,
+    upper: -0.00212,
+    label: /▼\s*0\.4 points/,
+  },
+  { total: 1000, a: 400, b: 575, winner: 1, lower: 0.13, upper: 0.22, label: /▲\s*18 points/ },
+])(
+  'keeps the direction and rounds the gain for $b of $total',
+  async ({ total, a, b, winner, lower, upper, label }) => {
+    comparing({
+      ...won,
+      winner,
+      people: total * 2,
+      joined: total * 2,
+      finished: total * 2,
+      measured: total * 2,
+      groups: [
+        { ...won.groups[0], joined: total, finished: total, met: a, rate: a / total },
+        {
+          ...won.groups[1],
+          joined: total,
+          finished: total,
+          met: b,
+          rate: b / total,
+          difference: { estimate: b / total - a / total, lower, upper, clear: true },
+        },
+      ],
+    });
+    const { user } = mountAt('/outcomes');
+    const row = await screen.findByRole('row', { name: /Become a regular/ });
+    if (winner === 1) expect(row).toHaveTextContent('58%');
+    await user.click(within(row).getByRole('link', { name: 'Become a regular' }));
+    const group = await screen.findByRole('row', { name: /Group B: ?Say hi/ });
+    expect(group).toHaveTextContent(label);
+    if (winner === 1) expect(group).toHaveTextContent('58%');
+  },
+);
+
+it('exports the original result and the reason a merged entry was left out', async () => {
+  comparing(test, true);
+  const create = vi.fn((_blob: Blob) => 'blob:outcomes');
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static override createObjectURL = create;
+      static override revokeObjectURL = vi.fn();
+    },
+  );
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    const { user } = mountAt(`/outcomes?plan=${id}`);
+    await user.click(await screen.findByRole('button', { name: 'Export CSV' }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    const blob = create.mock.calls[0]?.[0];
+    if (!blob) throw new Error('Missing CSV');
+    const csv = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsText(blob);
+    });
+    expect(csv).toContain('"met","unreported","Merged accounts","B","failed"');
+  } finally {
+    click.mockRestore();
+  }
 });
 
 it('gives the winner of a test to everyone, once confirmed', async () => {

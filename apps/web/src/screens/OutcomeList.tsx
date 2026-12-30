@@ -32,12 +32,14 @@ import {
   audience,
   type Counts,
   type Definition,
+  displayRate,
   goal,
   groupName,
   isTest,
   measured,
   type Options,
   type Plan,
+  pointLabel,
   rate,
 } from './outcome-model.js';
 
@@ -52,12 +54,11 @@ export function Change({
   unit: string;
 }) {
   if (now === null || last === null) return <span className="text-muted">—</span>;
-  const points = Math.abs(now - last);
-  return points ? (
+  return now !== last ? (
     <StatusWord
       family="delta"
       state={now > last ? 'up' : 'down'}
-      value={`${points} ${points === 1 ? unit : `${unit}s`}`}
+      value={pointLabel(now - last, unit)}
     />
   ) : (
     <StatusWord family="delta" state="flat" />
@@ -205,14 +206,13 @@ export function OutcomeList({
       if (!test) return { plan, now, score: rate(now), last: rate(previous.get(plan.id)) };
       // A test shows no rate until it has a winner, then that group's against group A's.
       const best = test.winner === null ? undefined : test.groups[test.winner];
-      const share = (v: number | null | undefined) => (v == null ? null : Math.round(100 * v));
       return {
         plan,
         test,
         best,
         now: undefined,
-        score: share(best?.rate),
-        last: test.winner ? share(test.groups[0]?.rate) : null,
+        score: rate(best),
+        last: test.winner ? rate(test.groups[0]) : null,
       };
     })
     .sort(
@@ -330,7 +330,7 @@ export function OutcomeList({
                 </Td>
                 {phone ? (
                   <Td wrap kind="figure" align="right">
-                    {score === null ? '—' : `${score}%`}
+                    {displayRate(score)}
                     <span className="block text-fine font-normal text-muted">
                       {met}
                       <span className="block">
@@ -369,9 +369,7 @@ export function OutcomeList({
                                 mark={score === null ? undefined : (last ?? undefined)}
                               />
                             )}
-                            <span className="w-11 shrink-0">
-                              {score === null ? '—' : `${score}%`}
-                            </span>
+                            <span className="w-11 shrink-0">{displayRate(score)}</span>
                           </span>
                         </Td>
                         {roomy && (
