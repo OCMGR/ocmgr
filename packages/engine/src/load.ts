@@ -167,7 +167,11 @@ export async function loadProfileIdentities(
   tx: TenantTx,
   scope: IdentityScope,
 ): Promise<Identity[]> {
-  const accounts = await loadIdentities(tx, scope);
+  return profileIdentities(tx, await loadIdentities(tx, scope));
+}
+
+/** Project an already-loaded matcher snapshot for profile display. */
+export async function profileIdentities(tx: TenantTx, accounts: Identity[]): Promise<Identity[]> {
   const github = accounts.filter(
     (i) =>
       i.sourceKind === 'github' &&
@@ -180,8 +184,12 @@ export async function loadProfileIdentities(
   );
   if (legacy.length) {
     const hidden = new Set(legacy.map((row) => row.observation_id));
-    for (const i of github)
-      i.observations = i.observations.filter((o) => !o.id || !hidden.has(o.id));
+    const candidates = new Set(github);
+    return accounts.map((i) =>
+      candidates.has(i)
+        ? { ...i, observations: i.observations.filter((o) => !o.id || !hidden.has(o.id)) }
+        : i,
+    );
   }
   return accounts;
 }

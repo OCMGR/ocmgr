@@ -1,3 +1,4 @@
+import { datetime, jsonPointer } from '@ocmgr/connector-catalogue';
 import { type ConnectorContext, stripTrailingCharacters } from '@ocmgr/core';
 import { z } from 'zod';
 import type { PieceMapping } from './catalogue.js';
@@ -10,6 +11,22 @@ const eventUri = /^https:\/\/api\.calendly\.com\/scheduled_events\/([A-Za-z0-9-]
 export function listedCalendlyEventId(uri: string): string | null {
   const resource = stripTrailingCharacters(uri.trim().replace(/[?#].*$/s, ''), '/');
   return eventUri.exec(resource)?.[1] ?? null;
+}
+
+/** Calendly dates the envelope separately from the invitee action. Use the same
+ * clock as backfill, falling back to the envelope for older deliveries.
+ * Preserve the raw value for sub-millisecond precision. */
+export function calendlyInviteeRecord(input: unknown): unknown {
+  const name = jsonPointer(input, '/event');
+  const event = typeof name === 'string' ? name.trim() : '';
+  if (event !== 'invitee.created' && event !== 'invitee.canceled') return input;
+  const time = jsonPointer(
+    input,
+    event === 'invitee.canceled' ? '/payload/cancellation/created_at' : '/payload/created_at',
+  );
+  return typeof time === 'string' && datetime(time) !== null
+    ? { ...(input as Record<string, unknown>), created_at: time }
+    : input;
 }
 
 const CurrentEvent = z.object({

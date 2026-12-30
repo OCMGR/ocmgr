@@ -140,6 +140,46 @@ describe('reviewed analytics adapters', () => {
     );
     expect(payload(amplitude).events[0]).not.toHaveProperty('ip');
   });
+  it('skips only Mixpanel events whose group would overwrite or lose a property', async () => {
+    const fetch = capture('mixpanel');
+    const conflict = [
+      'source',
+      'Community Source',
+      'ip',
+      'time',
+      'distinct_id',
+      '$insert_id',
+      '$user_id',
+      '$ignore',
+    ];
+    const rows = conflict.map((key) =>
+      event({
+        properties: { source: 'generic', 'Community Source': 'YouTube' },
+        groups: { [key]: ['org-1'] },
+      }),
+    );
+    const ok = event({ groups: { company: ['org-1'] } });
+    const outcomes = await analyticsAdapter('mixpanel').track(
+      context(fetch),
+      [ok, ...rows, event({ userId: 'another-user' })],
+      { batch: true },
+    );
+    expect(outcomes).toMatchObject([
+      { status: 'ok' },
+      ...conflict.map(() => ({
+        status: 'skipped',
+        localIssue: 'validation',
+        reason: expect.stringContaining('group_type'),
+      })),
+      { status: 'ok' },
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(payload(fetch)).toMatchObject([
+      { properties: { company: 'org-1', source: 'github' } },
+      { properties: { distinct_id: 'another-user' } },
+    ]);
+  });
+
   it('disables request IP lookup for Mixpanel group sets and unsets', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ status: 1 }));
     await analyticsAdapter('mixpanel').group(context(fetch), [
@@ -683,6 +723,7 @@ describe('reviewed analytics adapters', () => {
         { status: 'retry', waitReason: 'admission_deadline' },
         { status: 'ok' },
       ]);
+      expect(result[0]).not.toHaveProperty('mayHaveWritten');
       expect(payload(fetch, 1)).toMatchObject([
         { $distinct_id: 'user-1', $set: { a: 1 } },
         { $distinct_id: 'user-1', $unset: ['b'] },
@@ -692,6 +733,31 @@ describe('reviewed analytics adapters', () => {
       clock.mockRestore();
     }
   });
+  it.each(['lease', 'throttle'])(
+    'records a possible copy when Mixpanel takes a set and a %s holds its unset',
+    async (cause) => {
+      const deadline = 8e15;
+      const clock = vi.spyOn(Date, 'now');
+      const fetch = capture('mixpanel');
+      fetch
+        .mockResolvedValueOnce(Response.json({}, { status: 413 }))
+        .mockImplementationOnce(async () => {
+          if (cause === 'lease') clock.mockReturnValue(deadline);
+          return Response.json({ status: 1 });
+        })
+        .mockResolvedValueOnce(Response.json({}, { status: 429 }));
+      try {
+        expect(
+          await analyticsAdapter('mixpanel').identify(
+            { ...context(fetch), admissionDeadline: deadline },
+            [{ userId: 'user', set: { a: 1 }, unset: ['b'] }],
+          ),
+        ).toMatchObject([{ status: 'retry', paced: true, mayHaveWritten: true }]);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
   it('leaves out a claim whose lease has no time left when its batch goes out', async () => {
     const dispatch = createAnalyticsBatcher();
     const fetch = capture('posthog');

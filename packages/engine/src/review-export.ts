@@ -11,10 +11,12 @@
 import {
   buildProfile,
   type Identity,
+  REOPEN_DELTA,
   type ReviewStatus,
   type ScoreBreakdown,
   type SignalContribution,
   type SourceKind,
+  shouldReopen,
 } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { and, asc, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
@@ -23,8 +25,8 @@ import { chunk } from './chunk.js';
 import { maskEmail, maskEmailsIn, maskEmailValues } from './email-masking.js';
 import { currentAvatarSql } from './entity-images.js';
 import { erasedIdentities } from './erasedGuard.js';
-import { judgmentsForPairs, type PairJudgment } from './judgment.js';
-import { loadProfileIdentities } from './load.js';
+import { displayedJudgments } from './judgment.js';
+import { loadIdentities, profileIdentities } from './load.js';
 import { ReviewFilterValidation } from './query-enums.js';
 
 const { activityEvents, identities, reviewItems } = schema;
@@ -275,7 +277,7 @@ export function describeActions(
   a: Pick<ReviewCard, 'label' | 'memberId' | 'memberSize' | 'memberActivity'>,
   b: Pick<ReviewCard, 'label' | 'memberId' | 'memberSize' | 'memberActivity'>,
   score: number,
-  reopenDelta = 0.1,
+  reopenDelta = REOPEN_DELTA,
 ): ReviewQueueItem['actions'] {
   const sameMember = a.memberId === b.memberId;
   const survivor =
@@ -292,7 +294,13 @@ export function describeActions(
   const notSame = sameMember
     ? `Would need a split first: both identities are already in member ${short(a.memberId)}.`
     : `Write ${pairs} negative ${plural(pairs, 'assertion', 'assertions')} — every identity of ${short(a.memberId)} × every identity of ${short(b.memberId)} — under one group id. The pair leaves candidate generation, the database trigger refuses any future link between the two members, and the item becomes rejected. Revocable by group.`;
-  const skip = `Mark the item skipped with skipped_at_score = ${score.toFixed(2)}. It reopens only when a re-score reaches ≥ ${Math.min(1, score + reopenDelta).toFixed(2)}, and the reopen note names the signals that grew. No links, no assertions.`;
+  // Four decimals for a person to read. The threshold rounds up, so a score at
+  // the number shown always reopens the item.
+  const threshold = Math.min(1, Math.ceil((score + reopenDelta) * 1e4 - 1e-8) / 1e4);
+  const reopen = !shouldReopen({ status: 'skipped', skippedAtScore: score }, 1, reopenDelta)
+    ? 'No possible re-score can reopen it because the required increase exceeds the maximum score of 1.'
+    : `It reopens only when a re-score reaches ≥ ${threshold}, and the reopen note names the signals that grew.`;
+  const skip = `Mark the item skipped with skipped_at_score = ${Number(score.toFixed(4))}. ${reopen} No links, no assertions.`;
   return { merge, notSame, skip };
 }
 
@@ -386,7 +394,7 @@ async function recentActivity(
         and(
           inArray(activityEvents.identityId, slice),
           sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
-          sql`${activityEvents.occurredAt} >= ${since.toISOString()}::timestamptz`,
+          sql`${activityEvents.occurredAt} between ${since.toISOString()}::timestamptz and ${now.toISOString()}::timestamptz`,
         ),
       )
       .groupBy(activityEvents.identityId);
@@ -439,7 +447,7 @@ export async function loadReviewQueue(
     .from(reviewItems)
     .where(eq(reviewItems.status, 'open'));
   const [count] = await tx.select({ n: sql<number>`count(*)::int` }).from(reviewItems).where(where);
-  const rows =
+  const page =
     limit === 0
       ? []
       : await tx
@@ -455,15 +463,21 @@ export async function loadReviewQueue(
           .limit(limit)
           .offset(offset);
 
+  // CLI review decide --rank uses priority order, including when the page
+  // is subsequently displayed in provider order.
+  const rows = page.map((r, index) => ({ ...r, rank: offset + index + 1 }));
   const ids = [...new Set(rows.flatMap((r) => [r.aIdentityId, r.bIdentityId]))];
-  const judgments =
-    rows.length === 0
-      ? new Map<string, PairJudgment>()
-      : await judgmentsForPairs(
-          tx,
-          rows.map((r) => ({ a: r.aIdentityId, b: r.bIdentityId })),
-        );
-  const loaded = await loadProfileIdentities(tx, ids);
+  const accounts = await loadIdentities(tx, ids);
+  const judgments = await displayedJudgments(
+    tx,
+    rows.map((r) => ({
+      a: r.aIdentityId,
+      b: r.bIdentityId,
+      breakdown: r.breakdown as unknown as ScoreBreakdown,
+    })),
+    accounts,
+  );
+  const loaded = await profileIdentities(tx, accounts);
   /*
    * `unmask: "emails"` never reaches an erased account's id: an email-keyed
    * tombstone keeps the address in `identities.external_id` by design (ADR
@@ -526,7 +540,7 @@ export async function loadReviewQueue(
     where i.id = any(${sql.param([...byId.keys()])}::uuid[])`)
     ).rows.map((row) => row.id),
   );
-  rows.forEach((r, index) => {
+  rows.forEach((r) => {
     const ia = byId.get(r.aIdentityId);
     const ib = byId.get(r.bIdentityId);
     if (ia === undefined || ib === undefined) return;
@@ -555,7 +569,7 @@ export async function loadReviewQueue(
     if (nb !== undefined) b.connectionName = nb;
     items.push({
       id: r.id,
-      rank: index + 1,
+      rank: r.rank,
       status: r.status,
       score: r.score,
       logit: r.logit,
@@ -582,7 +596,7 @@ export async function loadReviewQueue(
             probability: j.probability,
             confidence: j.confidence,
             at: j.createdAt,
-            current: j.stateHash !== null,
+            current: j.current,
           },
         };
       })(),
@@ -869,7 +883,7 @@ export function renderReviewHtml(q: ReviewQueueExport): string {
   const buckets = new Map<string, number>();
   for (const it of q.items) {
     tiers[it.tier] += 1;
-    const b = `${Math.floor(it.score * 10) / 10}`;
+    const b = `${Math.min(9, Math.floor(it.score * 10)) / 10}`;
     buckets.set(b, (buckets.get(b) ?? 0) + 1);
   }
   const histogram = [...buckets.entries()]

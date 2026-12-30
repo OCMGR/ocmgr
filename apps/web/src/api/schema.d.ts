@@ -20450,7 +20450,7 @@ export interface operations {
               createdAt: string;
               /** @description The review item id; pass it to resolve_review_item. */
               id: string;
-              /** @description Position in the queue as returned, 1 = decide this first. */
+              /** @description One-based priority position in the filtered queue, including the page offset. Sorting a page by judgment keeps each item's priority rank. */
               rank: number;
               /** @description open, skipped, accepted, rejected, linked or stale. */
               status: string;

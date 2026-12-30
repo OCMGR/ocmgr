@@ -233,6 +233,43 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
     expect(await t.db.tenant(ws, (tx) => reresolveAttributionFor(tx, [randomUUID()], {}))).toBe(0);
   });
 
+  it('credits a Calendly NA campaign over a competing link with no campaign', async () => {
+    const ws = await seedWorkspace(t.system);
+    const fields = {
+      target_url: 'https://calendly.com/acme/office-hours',
+      channel: 'newsletter',
+      utm_content: 'issue-12',
+    } as const;
+    await createTrackedLink(t.db, ws, fields, user, on);
+    const link = await createTrackedLink(t.db, ws, { ...fields, campaign: 'NA' }, user, on);
+    const mapping = mappingById('calendly', loadCatalogue(join(builtinCatalogueDir(), 'pieces')));
+    const activityId = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      const ingestRunId = await seedIngestRun(tx, connectionId);
+      const now = new Date().toISOString();
+      const { activities } = applyJsonRecord(
+        mapping,
+        'booked',
+        {
+          uri: 'https://api.calendly.com/scheduled_events/EV-1/invitees/INV-1',
+          name: 'Grace Hopper',
+          created_at: now,
+          tracking: Object.fromEntries(new URL(link.finalUrl).searchParams),
+          ocmgr_parent: { id: 'EV-1', title: 'Office hours' },
+        },
+        { connectionId, ingestRunId, observedAt: now },
+      );
+      const result = await ingest(tx, { connectionId, ingestRunId, activities, fragments: [] });
+      return result.activityEventIds[0];
+    });
+    if (!activityId) throw new Error('Expected one Calendly booking');
+    await sweep(ws);
+    expect(await storedFor(ws, activityId)).toMatchObject({
+      linkId: link.id,
+      basis: 'utm_link',
+    });
+  });
+
   it('attributes a Calendly booking made through a tracked link to it (utm_link)', async () => {
     const ws = await seedWorkspace(t.system);
     const link = await createTrackedLink(

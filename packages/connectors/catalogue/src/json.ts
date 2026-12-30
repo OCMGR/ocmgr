@@ -2,6 +2,7 @@ import type { BackfillPage, LabelAssertion } from '@ocmgr/core';
 import {
   type ActivityAttribution,
   attributionFrom,
+  compareInstants,
   IngestValidationError,
   linkSettingsFrom,
   transientBody,
@@ -254,6 +255,7 @@ export function applyJson(
     if (selected === undefined || selected === null) continue;
     const records = Array.isArray(selected) ? selected : [selected];
     const seen = new Set<string>();
+    const earliest = stream.earliest_per_activity ? new Map<string, MappedRecord>() : undefined;
     for (const record of records) {
       if (++count > 5000)
         throw new IngestValidationError('JSON delivery exceeds 5000 mapped records; split it');
@@ -279,6 +281,17 @@ export function applyJson(
         skipped += 1;
         continue;
       }
+      // Compare after mapping so invalid rows cannot claim a slot and optional
+      // identifiers do not split one actor. Keep the winning row's fragments too.
+      if (earliest) {
+        const activity = out.activities[0];
+        if (activity) {
+          const prior = earliest.get(activity.externalId)?.activities[0];
+          if (!prior || compareInstants(activity.occurredAt, prior.occurredAt) < 0)
+            earliest.set(activity.externalId, out);
+        }
+        continue;
+      }
       if (out.dedupeKey !== null && seen.has(out.dedupeKey)) continue;
       if (out.dedupeKey !== null) seen.add(out.dedupeKey);
       fragments.push(...out.fragments);
@@ -298,6 +311,11 @@ export function applyJson(
         }
       }
     }
+    if (earliest)
+      for (const out of earliest.values()) {
+        fragments.push(...out.fragments);
+        activities.push(...out.activities);
+      }
   }
   return {
     fragments,

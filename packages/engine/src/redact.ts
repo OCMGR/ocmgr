@@ -860,7 +860,11 @@ export async function redactMember(
             isNull(schema.presenceDays.redactedAt),
           ),
         );
-    if (identityIds.length)
+    if (identityIds.length) {
+      await tx.execute(sql`delete from crm_confirmations c using crm_assertions a
+        where a.workspace_id = c.workspace_id and a.connection_id = c.connection_id
+          and a.object_type = c.object_type and a.external_id = c.external_id and a.digest = c.digest
+          and a.identity_id = any(${sql.param(identityIds)}::uuid[])`);
       await tx
         .update(schema.crmAssertions)
         .set({ data: null, redactedAt: now })
@@ -870,6 +874,7 @@ export async function redactMember(
             isNull(schema.crmAssertions.redactedAt),
           ),
         );
+    }
     // Notes are history, attributed like every other row: one written on
     // this id before it held any of the person's accounts is somebody else's,
     // and one that came onto another id with a wrong merge is theirs

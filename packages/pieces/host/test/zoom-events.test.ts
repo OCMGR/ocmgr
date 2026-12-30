@@ -81,6 +81,61 @@ async function walk() {
 }
 
 describe('Zoom Events', () => {
+  it('keeps the first session title and exact arrival across offsets and fraction lengths', async () => {
+    const prefix = 'x'.repeat(511);
+    const start = '2026-10-30T10:00:00.123456Z';
+    const session = (session_id: string, session_name: string, session_join_time: string) => ({
+      session_id,
+      session_name,
+      session_join_time,
+      session_attendance: 'attended',
+    });
+    const read = async (path: string, query: Record<string, unknown>) => {
+      if (path === '/zoom_events/events')
+        return {
+          events: query.event_status_type === 'past' ? [{ ...event, start_time: start }] : [],
+        };
+      if (path.endsWith('/ticket_registration'))
+        return {
+          registrations: [
+            {
+              ...person,
+              display_name: `${prefix}🎉`,
+              register_date: '2026-10-29T10:00:00.000123Z',
+            },
+          ],
+        };
+      return {
+        attendees: [
+          {
+            ...attendance,
+            session_attendance: [
+              session('S1', 'Later', '2026-10-30T10:05:00.100011Z'),
+              session('S1', `${prefix}🪴`, '2026-10-30T11:05:00.10001+01:00'),
+              session('S2', 'Earlier', '2026-10-30T10:05:00.100Z'),
+            ],
+          },
+        ],
+      };
+    };
+    const pages = [];
+    let cursor: unknown = null;
+    for (let i = 0; i < 10; i++) {
+      const out = await zoomEventsPage(read, ctx, cursor);
+      pages.push(out.page);
+      cursor = out.cursor;
+      if (!cursor) break;
+    }
+    expect(cursor).toBeNull();
+    expect(pages.flatMap((p) => p.events ?? [])).toMatchObject([{ startsAt: start }]);
+    expect(pages.flatMap((p) => p.fragments)[0]?.value).toBe(prefix);
+    expect(pages.flatMap((p) => p.activities)).toMatchObject([
+      { occurredAt: '2026-10-29T10:00:00.000123Z' },
+      { type: 'event_attended', occurredAt: '2026-10-30T10:05:00.100Z' },
+      { occurredAt: '2026-10-30T10:05:00.10001Z', payload: { title: prefix } },
+      { payload: { title: 'Earlier' } },
+    ]);
+  });
   describe('a pagination token Zoom no longer accepts', () => {
     const later = { ...ctx, now: () => '2026-10-01T00:16:00.000Z' };
     const refuse = async () => {

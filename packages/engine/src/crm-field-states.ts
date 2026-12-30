@@ -33,12 +33,13 @@ export const crmTimestamp = (at: string) => sql`${microsecondBound(at, 'floor')}
 
 // Older snapshots stored milliseconds, newer ones store microseconds. Compare
 // the common precision first, then the remaining fraction from the validated
-// UTC JSON. Trim trailing zeros so equivalent spellings tie. Reading that JSON
-// for every old snapshot is slow, so select by latestCrmMillisecond first.
-export const latestCrmMillisecond = sql`date_trunc('milliseconds', a.source_updated_at) desc nulls last`;
+// UTC JSON. A missing source clock uses collection time, matching the
+// mapper and newerSnapshot. Trim trailing zeros so equivalent spellings tie.
+// Select by latestCrmMillisecond first to avoid reading JSON for old rows.
+export const latestCrmMillisecond = sql`date_trunc('milliseconds', coalesce(a.source_updated_at, a.fetched_at)) desc`;
 export const latestCrmOrder = sql`
   ${latestCrmMillisecond},
-  rtrim(split_part(a.data->>'sourceUpdatedAt', '.', 2), '0Z') collate "C" desc,
+  rtrim(split_part(coalesce(a.data->>'sourceUpdatedAt', a.data->>'fetchedAt'), '.', 2), '0Z') collate "C" desc,
   date_trunc('milliseconds', a.fetched_at) desc,
   rtrim(split_part(a.data->>'fetchedAt', '.', 2), '0Z') collate "C" desc,
   a.id desc`;
@@ -129,11 +130,17 @@ export interface CrmFieldRead {
   stored: CrmAssertion | null;
 }
 
-function newerSnapshot(a: CrmAssertion, b: CrmAssertion): boolean {
+export function newerSnapshot(a: CrmAssertion, b: CrmAssertion): boolean {
   return (
     compareSourceFieldReads({ ...a, propertyUpdatedAt: null }, { ...b, propertyUpdatedAt: null }) >
     0
   );
+}
+
+/** A snapshot as of its latest confirmation. That changes how the next read is
+ * ordered, never the original fetch time shown in the snapshot history. */
+export function confirmedSnapshot(data: CrmAssertion, confirmedAt: string | null): CrmAssertion {
+  return confirmedAt === null ? data : { ...data, fetchedAt: confirmedAt };
 }
 
 /**
@@ -294,14 +301,23 @@ export async function crmReassertions(
   // delayed value rounded to that same tick cannot undo a later clear.
   if (tied.size) {
     const ids = [...new Set([...tied.values()].map((v) => v.identityId))];
-    const { rows } = await tx.execute<{ identity_id: string; data: CrmAssertion }>(sql`
-      select distinct on (a.identity_id) a.identity_id, a.data
+    const { rows } = await tx.execute<{
+      identity_id: string;
+      data: CrmAssertion;
+      confirmed_at: string | null;
+    }>(sql`
+      select distinct on (a.identity_id) a.identity_id, a.data, c.confirmed_at
       from crm_assertions a
+      left join crm_confirmations c on c.workspace_id = a.workspace_id
+        and c.connection_id = a.connection_id and c.object_type = a.object_type
+        and c.external_id = a.external_id and c.digest = a.digest
       where a.workspace_id = ${tx.workspaceId}::uuid and a.connection_id = ${connectionId}::uuid
         and a.identity_id = any(${sql.param(ids)}::uuid[])
         and a.redacted_at is null and a.data is not null
       order by a.identity_id, ${latestCrmOrder}`);
-    const latest = new Map(rows.map((r) => [r.identity_id, r.data]));
+    const latest = new Map(
+      rows.map((r) => [r.identity_id, confirmedSnapshot(r.data, r.confirmed_at)]),
+    );
     for (const [key, { identityId, assertion }] of tied) {
       const snapshot = latest.get(identityId);
       if (snapshot && newerSnapshot(snapshot, assertion)) out.delete(key);

@@ -34,11 +34,14 @@ const GITHUB_NOREPLY =
  * the sentence the address was copied from. Keeping them would produce keys
  * that match nothing and let `jane@gmail.com.` escape the freemail list.
  */
-export function normaliseEmail(raw: string, options?: { storedSpelling: boolean }): string | null {
-  let s = raw.trim().toLowerCase();
+export function normaliseEmail(
+  raw: string,
+  options?: { storedSpelling?: boolean; preserveCase?: boolean },
+): string | null {
+  let s = options?.preserveCase ? raw.trim() : raw.trim().toLowerCase();
   const angle = s.match(/<([^<>]+)>/);
   if (angle?.[1]) s = angle[1].trim();
-  if (s.startsWith('mailto:')) s = s.slice(7);
+  if (/^mailto:/i.test(s)) s = s.slice(7);
   const bar = s.indexOf('|');
   if (bar !== -1) s = s.slice(0, bar);
   s = stripTrailingCharacters(s.trim(), '.;,>').replace(/^<+/, '');

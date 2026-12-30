@@ -6,11 +6,12 @@ import type {
   IdentityFragment,
   ObservationField,
 } from '@ocmgr/core';
+import { preciseIsoTimestamp } from '@ocmgr/core';
 import { z } from 'zod';
 import type { BettermodeConfig } from './config.js';
 export type Ctx = ConnectorContext<BettermodeConfig>;
 const id = z.string().min(1);
-const date = z.iso.datetime({ offset: true }).transform((value) => new Date(value).toISOString());
+const date = z.iso.datetime({ offset: true }).transform((value) => preciseIsoTimestamp(value));
 const optional = z.string().nullish();
 export const Member = z.object({
   id,
@@ -38,7 +39,8 @@ export const Post = z.object({
   url: optional,
   repliesCount: z.number().int().nonnegative().default(0),
   reactions: z.array(z.object({ reaction: id, count: z.number().int().nonnegative() })).nullish(),
-  createdBy: z.object({ member: Member.nullish() }).nullish(),
+  // The snapshot is optional evidence. Validate it separately in profile().
+  createdBy: z.object({ member: z.unknown().optional() }).nullish(),
   repliedTo: z
     .object({ id, spaceId: id.nullish(), createdById: id.nullish(), isAnonymous: z.boolean() })
     .nullish(),
@@ -88,6 +90,11 @@ export function profile(ctx: Ctx, input: unknown): IdentityFragment[] | null {
       : [],
   );
 }
+function eventId(ctx: Ctx, type: string, key: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([ctx.config.region, ctx.config.networkId, type, key]))
+    .digest('hex');
+}
 export function event(
   ctx: Ctx,
   type: string,
@@ -102,9 +109,7 @@ export function event(
     ...transientHtmlBody(body),
     source: 'bettermode',
     connectionId: ctx.connectionId,
-    externalId: createHash('sha256')
-      .update(JSON.stringify([ctx.config.region, ctx.config.networkId, type, key]))
-      .digest('hex'),
+    externalId: eventId(ctx, type, key),
     identityExternalId: account(ctx, actor),
     type: `bettermode.${type}`,
     occurredAt: date.parse(occurredAt),
@@ -114,13 +119,19 @@ export function event(
   };
 }
 /** One post row, or `null` for one this connector cannot use. */
-export function post(ctx: Ctx, input: unknown) {
+export function post(ctx: Ctx, input: unknown, replyPageParent?: string) {
   const parsed = Post.safeParse(input);
   if (!parsed.success) return null;
   const row = parsed.data;
   assertNetwork(ctx, row.networkId);
   if (ctx.config.spaceIds.length && !ctx.config.spaceIds.includes(row.spaceId)) return null;
+  // A replies page can omit the scalar parent ID. The nested post and
+  // the page itself still identify the parent.
+  row.repliedToId = row.repliedToId || row.repliedTo?.id || replyPageParent;
   const published = row.status === 'PUBLISHED' && !!row.publishedAt;
+  // An unpublished reply is not imported, so it must not stop the walk.
+  if (published && replyPageParent && row.repliedToId !== replyPageParent)
+    throw new Error('Bettermode returned a reply for a different post.');
   const author =
     !published || row.isAnonymous || !row.createdBy?.member
       ? []
@@ -129,30 +140,35 @@ export function post(ctx: Ctx, input: unknown) {
   // post: the activity below is keyed by `createdById`, not by that snapshot.
   const fragments = author ?? [];
   const activities: ActivityEvent[] = [];
-  if (!row.isAnonymous && row.status === 'PUBLISHED' && row.publishedAt && row.createdById)
-    activities.push(
-      event(
-        ctx,
-        row.repliedToId ? 'reply.published' : 'post.published',
-        row.createdById,
-        row.publishedAt,
-        `${row.id}:${row.publishedAt}`,
-        {
-          postId: row.id,
-          spaceId: row.spaceId,
-          ...(row.repliedToId ? { parentPostId: row.repliedToId } : {}),
-          ...(row.repliedTo &&
-          row.repliedTo.id === row.repliedToId &&
-          !row.repliedTo.isAnonymous &&
-          row.repliedTo.createdById &&
-          (!ctx.config.spaceIds.length ||
-            (row.repliedTo.spaceId && ctx.config.spaceIds.includes(row.repliedTo.spaceId)))
-            ? { parentIdentityExternalId: account(ctx, row.repliedTo.createdById) }
-            : {}),
-        },
-        row.url ?? undefined,
-        row.mappingFields?.find((f) => f.key === 'content')?.value,
-      ),
+  if (!row.isAnonymous && row.status === 'PUBLISHED' && row.publishedAt && row.createdById) {
+    // Keep the original millisecond key across upgrades. The activity itself
+    // carries the full publication time.
+    const key = `${row.id}:${new Date(row.publishedAt).toISOString()}`;
+    const activity = event(
+      ctx,
+      row.repliedToId ? 'reply.published' : 'post.published',
+      row.createdById,
+      row.publishedAt,
+      key,
+      {
+        postId: row.id,
+        spaceId: row.spaceId,
+        ...(row.repliedToId ? { parentPostId: row.repliedToId } : {}),
+        ...(row.repliedTo &&
+        row.repliedTo.id === row.repliedToId &&
+        !row.repliedTo.isAnonymous &&
+        row.repliedTo.createdById &&
+        (!ctx.config.spaceIds.length ||
+          (row.repliedTo.spaceId && ctx.config.spaceIds.includes(row.repliedTo.spaceId)))
+          ? { parentIdentityExternalId: account(ctx, row.repliedTo.createdById) }
+          : {}),
+      },
+      row.url ?? undefined,
+      row.mappingFields?.find((f) => f.key === 'content')?.value,
     );
+    // An older import may have labelled this reply as a top-level post.
+    if (row.repliedToId) activity.previousExternalIds = [eventId(ctx, 'post.published', key)];
+    activities.push(activity);
+  }
   return { row, fragments, activities, skippedAuthor: author === null };
 }

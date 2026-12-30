@@ -830,7 +830,7 @@ async function recentActivity(
         and(
           inSet(activityEvents.identityId, slice, 'uuid'),
           sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
-          sql`${activityEvents.occurredAt} >= now() - make_interval(days => ${days})`,
+          sql`${activityEvents.occurredAt} between now() - make_interval(days => ${days}) and now()`,
         ),
       )
       .groupBy(activityEvents.identityId);

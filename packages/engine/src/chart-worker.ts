@@ -30,7 +30,36 @@ const { parentPort, workerData } = require('node:worker_threads');
     workerData.modules.map(path => import(path))
   );
   globalThis.Function = function () { throw new Error('Runtime code generation is disabled'); };
-  const runtime = parse(compile(workerData.spec).spec, undefined, { ast: true });
+  const compiled = compile(workerData.spec).spec;
+  const style = workerData.lineLabels;
+  // Use Vega's compiled measure (including aggregates) and its actual line
+  // groups. A raw row cannot tell us which points survived the transforms.
+  const line = style && compiled.marks.flatMap(m => m.marks ?? [m]).find(m => m.type === 'line');
+  // A stacked line sits at its running total; its label is its own measure.
+  const plotted = line?.encode?.update?.y?.field;
+  const field = style?.stacked && typeof plotted === 'string'
+    ? plotted.replace(/_end$/, '') : plotted;
+  if (typeof field === 'string') {
+    line.encode.update.labelValue = { field };
+    compiled.data.push({ name: 'line_endpoints', values: [] });
+    compiled.marks.push({
+      type: 'text', from: { data: 'line_endpoints' },
+      encode: { update: {
+        x: { field: 'x', offset: 7 }, y: { field: 'y' },
+        text: { field: 'label' }, description: { field: 'description' },
+        fill: { field: 'fill' }, font: { value: style.font },
+        fontSize: { value: style.size }, baseline: { value: 'middle' }
+      }}
+    });
+  }
+  // Floating point noise must not reach the label or take room from the plot.
+  const labelText = value => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return String(value);
+    return String(Number.isInteger(n) ? n
+      : Number(Math.abs(n) >= 1 ? n.toFixed(2) : n.toPrecision(3)));
+  };
+  const runtime = parse(compiled, undefined, { ast: true });
   const blocked = async () => { throw new Error('External chart data is disabled'); };
   const view = new View(runtime, {
     expr: expressionInterpreter, renderer: 'none',
@@ -38,6 +67,34 @@ const { parentPort, workerData } = require('node:worker_threads');
   });
   try {
     await view.runAsync();
+    if (typeof field === 'string') {
+      let labels = [];
+      function visit(node) {
+        if (node.marktype === 'line' && node.role === 'mark') {
+          // Scene items follow the line's plotted order, including ordinal
+          // sorts. A trailing gap is not an observation.
+          const point = node.items.findLast(p => p.defined !== false &&
+            Number.isFinite(p.x) && Number.isFinite(p.y) && p.labelValue != null);
+          if (point) labels.push({
+            x: point.x, y: point.y, label: labelText(point.labelValue),
+            description: point.description || labelText(point.labelValue),
+            fill: line.encode.update.stroke?.scale ? point.stroke : style.fill
+          });
+        } else if (node.items) node.items.forEach(visit);
+      }
+      visit(view.scenegraph().root);
+      if (labels.length) {
+        // Keep the export's size and give the labels room on the right. The
+        // plot narrows to make it, so the end points are read again after.
+        const longest = Math.max(...labels.map(l => l.label.length));
+        const right = Math.max(35, Math.ceil(7 + longest * style.size * 0.62 + 4));
+        view.padding({ left: 0, top: 0, right, bottom: 0 }).resize();
+        await view.runAsync();
+        labels = [];
+        visit(view.scenegraph().root);
+        view.data('line_endpoints', labels);
+      }
+    }
     const svg = await view.toSVG();
     if (Buffer.byteLength(svg) > workerData.maxOutput) throw new Error('Chart output exceeds budget');
     parentPort.postMessage({ svg });
@@ -49,6 +106,7 @@ const { parentPort, workerData } = require('node:worker_threads');
 export async function renderChartSvg(
   spec: Record<string, unknown>,
   deadlineMs = CHART_RENDER_TIMEOUT_MS,
+  lineLabels?: { font: string; size: number; fill: string; stacked: boolean },
 ): Promise<string> {
   if (active >= MAX_CHART_RENDERERS) throw new ChartRendererBusyError();
   if (Buffer.byteLength(JSON.stringify(spec)) > MAX_CHART_INPUT_BYTES)
@@ -63,6 +121,7 @@ export async function renderChartSvg(
       resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
       workerData: {
         spec,
+        lineLabels,
         modules: ['vega', 'vega-lite', 'vega-interpreter'].map((name) => require.resolve(name)),
         maxOutput: MAX_CHART_SVG_BYTES,
       },

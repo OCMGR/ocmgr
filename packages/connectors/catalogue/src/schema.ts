@@ -96,6 +96,8 @@ export const ColumnMapping = z
      */
     aliases: HeaderNames.min(1),
     pointer: JsonPointer.optional(),
+    /** A reviewed piece column whose literal text may be a placeholder such as NA. */
+    keep_placeholder: z.boolean().optional(),
     /** The observation field the value becomes. */
     field: ObservationField.optional(),
     /**
@@ -384,6 +386,8 @@ export const StreamMapping = z.strictObject({
    * drops the activity.
    */
   activity_key: ColumnIds.default([]),
+  /** Keep the earliest valid row per resolved activity ID on a JSON page. */
+  earliest_per_activity: z.literal(true).optional(),
   /** Column id naming the activity's type (`activity` streams). */
   activity_type: ColumnId.optional(),
   /** Fallback activity type when the column is absent or empty. */

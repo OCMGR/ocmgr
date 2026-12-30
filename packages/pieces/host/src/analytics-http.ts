@@ -87,20 +87,30 @@ export function analyticsFailure(
     };
   return { status: 'skipped', code: status, reason: `${vendor} request refused (${status})` };
 }
-export const invalid = (vendor: string, localIssue?: 'size' | 'validation'): SinkOutcome => ({
+export const invalid = (
+  vendor: string,
+  localIssue?: 'size' | 'validation',
+  reason = `${vendor} record failed local validation`,
+): SinkOutcome => ({
   // A per-record refusal can arrive in an HTTP 200 batch. Its synthetic
   // code below is not the HTTP status.
   ...(localIssue ? { localIssue } : { issue: 'unconfirmed_record' as const }),
   status: 'skipped',
   code: 400,
-  reason: `${vendor} record failed local validation`,
+  reason,
 });
 export const ok = (id?: string): SinkOutcome => ({
   status: 'ok',
   ...(id === undefined ? {} : { farId: id }),
   response: {},
 });
-export type WireItem = { id: string; body: Record<string, unknown>; valid?: boolean };
+export type WireItem = {
+  id: string;
+  body: Record<string, unknown>;
+  valid?: boolean;
+  /** Fixed local diagnosis for an invalid item. Never included in the request. */
+  validationReason?: string;
+};
 interface AnalyticsRequest {
   ctx: AnalyticsContext;
   vendor: string;
@@ -133,7 +143,7 @@ async function sendItems(
     let next = 0;
     return items.map((item, i) =>
       bad[i]
-        ? invalid(vendor, item.valid === false ? 'validation' : 'size')
+        ? invalid(vendor, item.valid === false ? 'validation' : 'size', item.validationReason)
         : (good[next++] as SinkOutcome),
     );
   }
