@@ -25,7 +25,7 @@ import {
 } from '../src/migration/types.js';
 
 const extractedAt = '2026-09-11T10:00:00.000Z';
-const contact = (r: unknown, dialect: 's3' | 'api' = 'api') =>
+const contact = (r: unknown, dialect: 's3' | 'product' | 'api' | 'cli' = 'api') =>
   normalizeMigrationRecord(r, {
     dataset: 'contacts',
     dialect,
@@ -958,7 +958,7 @@ describe('Common Room migration extraction', () => {
       else expect(read(101).warnings).toHaveLength(1);
     }
   });
-  it('keeps the exact organization_name fallback and bounds repeated file warnings', () => {
+  it('never names a contact after their company, and bounds repeated file warnings', () => {
     const wide = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`Column ${i}`, 'x']));
     const record = contact(
       {
@@ -969,8 +969,10 @@ describe('Common Room migration extraction', () => {
       },
       's3',
     );
-    expect(record.name).toBe('Orbit');
-    expect(contact({ companyName: 'Orbit' }, 's3').name).toBeUndefined();
+    expect(record.name).toBeUndefined();
+    for (const dialect of ['s3', 'product', 'api', 'cli'] as const)
+      for (const key of ['organization_name', 'Organization Name', 'companyName'])
+        expect(contact({ id: 'c_1', [key]: 'Orbit' }, dialect).name).toBeUndefined();
     expect(record.attributes.company).toBe('Orbit');
     expect(record.warnings).toEqual(['Unrecognized account reference excluded.']);
     // API objects have fields that nobody chose to export.

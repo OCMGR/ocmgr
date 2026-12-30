@@ -277,14 +277,16 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       if (!domain) warnings.push('Invalid organization domain.');
     }
   }
-  let name = str(!file ? 'objectName' : isContact ? 'full_name' : 'name');
+  // A contact without a name is never named after their company.
+  let name = str(isContact ? (file ? 'full_name' : 'name') : file ? 'name' : 'objectName');
   if (file && isContact) {
     if (name) {
       every('first_name');
       every('last_name');
     } else name = [str('first_name'), str('last_name')].filter(Boolean).join(' ') || undefined;
   }
-  if (file) name ??= isOrganization ? str('companyName') : string(r.organization_name);
+  if (file && !isContact)
+    name ??= isOrganization ? str('companyName') : string(r.organization_name);
   const tags = list(pick('tags'));
   const fields = {
     version: 1,
