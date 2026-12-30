@@ -510,6 +510,19 @@ it('warehouse activity rows gate titles, refuse unsafe locators and retain tombs
     config: AnalyticsSinkConfig.parse({ include_titles: true }),
     personal: false,
   };
+  for (const size of [1022, 1023, 1024]) {
+    const prefix = 'x'.repeat(size);
+    const expected = size === 1022 ? `${prefix}🎲` : prefix;
+    const long = { ...input, personal: true, payload: { title: `${prefix}🎲 review` } };
+    expect(warehouseActivityRow(long).title).toBe(expected);
+    expect(
+      analyticsActivityEvent({
+        ...long,
+        adapter: 'segment',
+        config: { ...long.config, event_format: 'descriptive' },
+      }).properties?.community_title,
+    ).toBe(expected);
+  }
   const publicRow = warehouseActivityRow(input);
   expect(publicRow).toMatchObject({
     activity_id: 'a',

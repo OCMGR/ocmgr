@@ -321,6 +321,7 @@ it('releases reverted workspace fields before a refresh', async () => {
   await waitFor(() =>
     expect(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/settings')?.body).toEqual({
       reply_sla_hours: 54,
+      expected: { reply_sla_hours: SETTINGS.replySlaHours },
     }),
   );
 });

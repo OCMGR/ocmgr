@@ -22,6 +22,7 @@ export type FenceSite =
   | 'agent.send.receipt'
   | 'agent.send.subscription'
   | 'attendance.record'
+  | 'attention.preferences'
   | 'attribution.rebuild'
   | 'attribution.resolve'
   | 'backfill.erased'

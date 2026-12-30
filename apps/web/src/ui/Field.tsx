@@ -9,6 +9,7 @@ import {
   type TextareaHTMLAttributes,
   useId,
 } from 'react';
+import { isEnter } from '../lib/enter.js';
 import { ChevronDown, cx, describedBy, SearchIcon } from './primitives.js';
 
 /**
@@ -278,12 +279,7 @@ export function CustomFieldInput({
       rows={multiline ? 3 : 1}
       className={cx('max-h-60 [field-sizing:content]', className)}
       onKeyDown={(event) => {
-        if (
-          event.key === 'Enter' &&
-          !multiline &&
-          !event.shiftKey &&
-          !event.nativeEvent.isComposing
-        ) {
+        if (isEnter(event) && !multiline && !event.shiftKey) {
           event.preventDefault();
           event.currentTarget.form?.requestSubmit();
         }

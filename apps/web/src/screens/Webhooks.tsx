@@ -10,6 +10,7 @@ import { Card } from '../ui/Card.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { DoneLine, ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Control, controlClass } from '../ui/primitives.js';
@@ -184,11 +185,12 @@ export function Webhooks() {
     <Field label={name}>
       <Select value={value} disabled={create.isPending} onChange={(e) => change(e.target.value)}>
         <option value="">{all}</option>
-        {missing(value, choices) && (
-          <option value={value} disabled>
-            Selection unavailable
-          </option>
-        )}
+        <HeldOption
+          value={value}
+          choices={choices?.map((v) => v.id) ?? []}
+          loaded={options.isSuccess}
+          unavailable="Selection unavailable"
+        />
         {choices?.map((v) => (
           <option key={v.id} value={v.id}>
             {v.name}
@@ -389,6 +391,7 @@ export function Webhooks() {
               )}
               <ErrorLine>
                 {missingFilter &&
+                  options.isSuccess &&
                   'Choose a replacement for each unavailable filter or select the option for all events in that group.'}
               </ErrorLine>
               <ErrorLine>{create.error?.message}</ErrorLine>
@@ -607,6 +610,7 @@ export function WebhookHistory() {
           }}
         >
           <option value="">All webhooks</option>
+          <HeldOption value={hook} choices={hooks.map((h) => h.id)} loaded={query.isSuccess} />
           {hooks.map((h) => (
             <option value={h.id} key={h.id}>
               {h.name}

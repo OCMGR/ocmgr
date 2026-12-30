@@ -29,10 +29,11 @@ import {
 } from '../api/queries.js';
 import { useSegmentFields, useSegmentStatus, useSegments } from '../api/segments.js';
 import { docsUrl } from '../lib/docs.js';
+import { isEnter } from '../lib/enter.js';
 import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
 import { sourceDisplayName, sourceName } from '../lib/language.js';
 import { chipsToFilter, isOrganisationId } from '../lib/member-filter.js';
-import { memberTotalAsOf, memberTotalLabel } from '../lib/member-total.js';
+import { memberTotalAsOf, memberTotalInText, memberTotalLabel } from '../lib/member-total.js';
 import {
   MEMBER_FILTER_KEYS,
   MEMBER_VIEWS,
@@ -459,7 +460,7 @@ export function Members() {
           </div>
           <div className="daily-member-sort flex shrink-0 items-center gap-3">
             <span className="font-mono text-cap text-muted">
-              {query.data?.pages[0] ? memberTotalLabel(query.data.pages[0]) : '–'}{' '}
+              {query.data?.pages[0] ? memberTotalLabel(query.data.pages[0], true, false) : '–'}{' '}
               {(query.data?.pages[0]?.estimatedTotal ?? total) === 1 ? 'person' : 'people'}
             </span>
             <Menu
@@ -603,7 +604,7 @@ export function Members() {
             )}
             <span className="text-fine text-muted">
               {grouped(members.length)} of{' '}
-              {pages[0] ? memberTotalLabel(pages[0]) : grouped(members.length)} loaded
+              {pages[0] ? memberTotalInText(pages[0]) : grouped(members.length)} loaded
             </span>
           </div>
         )}
@@ -679,7 +680,7 @@ function SearchBox() {
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
+        if (isEnter(e)) commit();
       }}
       phone
       className="w-full md:w-[220px]"

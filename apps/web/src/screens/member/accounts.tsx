@@ -97,7 +97,7 @@ export function LinkedAccounts({
                   {identity.gamification.stats
                     ? [
                         `${identity.gamification.stats.totalPoints.toLocaleString()} points`,
-                        identity.gamification.stats.currentLevelName ??
+                        identity.gamification.stats.currentLevelName?.trim() ||
                           (identity.gamification.stats.currentLevel === null
                             ? null
                             : `Level ${identity.gamification.stats.currentLevel}`),

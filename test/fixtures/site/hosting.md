@@ -427,7 +427,8 @@ signature does not show that a backup is the newest one, so also check the date
 that `ocmgr restore` prints.
 
 To change the signing key, add the new public half to `OCMGR_BACKUP_VERIFY_KEYS`
-first. Keep the old one until the backups it signed expire.
+first. Then replace `OCMGR_BACKUP_SIGNING_KEY`. Keep the old public half until the
+backups it signed expire.
 
 Two things OCMGR deliberately does not do:
 

@@ -45,6 +45,7 @@ import { eventVerb, typeOptions, workspaceSources } from '../lib/activity-types.
 import { importRouteChunk } from '../lib/chunk-reload.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
+import { isEnter } from '../lib/enter.js';
 import { activityHref } from '../lib/href.js';
 import { sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
@@ -55,7 +56,7 @@ import { ago, dayKey, localDate, localMidnight } from '../lib/since.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
-import { Field, SearchInput, Select, TextInput } from '../ui/Field.js';
+import { SearchInput, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { ReportedTag, ViaTag } from '../ui/LinkVia.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -84,6 +85,7 @@ import { ToneSummary } from '../ui/ToneSummary.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { WriteAccess } from '../ui/WriteAccess.js';
 import type { ActionChoices } from './Actions.js';
+import { CardNote } from './member/card-note.js';
 import {
   AgentPane,
   agentSendToast,
@@ -1062,7 +1064,7 @@ function FilterMenu({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) apply();
+              if (isEnter(e)) apply();
             }}
             className="w-[220px]"
           />,
@@ -1893,6 +1895,7 @@ function RouteActivity({
               </div>
               <SlackTargetPicker
                 connections={picker.postable}
+                connectionsLoaded={picker.connectionsLoaded}
                 connectionId={picker.chosen}
                 onConnectionChange={(id) => {
                   picker.setConnectionId(id);
@@ -1911,13 +1914,13 @@ function RouteActivity({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <Field label="Note (optional)">
-                <TextInput
-                  disabled={send.isPending}
-                  value={picker.note}
-                  onChange={(e) => picker.setNote(e.target.value)}
-                />
-              </Field>
+              <CardNote
+                label="Note (optional)"
+                disabled={send.isPending}
+                value={picker.note}
+                problem={picker.noteProblem}
+                onChange={picker.setNote}
+              />
             </>
           )}
           {(send.isPending || progress > 0) && (
@@ -1941,7 +1944,7 @@ function RouteActivity({
             </Control>
             <Control
               className="max-md:w-full max-md:bg-accent max-md:text-on-accent"
-              disabled={send.isPending || !destination}
+              disabled={send.isPending || !!picker.noteProblem || !destination}
               onClick={() => send.mutate()}
             >
               {send.isPending

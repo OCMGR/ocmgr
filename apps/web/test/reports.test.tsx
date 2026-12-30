@@ -443,6 +443,8 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
       const report = reports.find((r) => r.id === params.id);
       if (!report) throw new Error('Unknown report');
       const patch = (await request.json()) as { remove_tags?: string[]; add_tags?: string[] };
+      // A colleague tags the second report while the first request is in flight.
+      if (!calls.length) reports[1]?.tags.push('Board');
       calls.push(patch);
       report.tags = [
         ...report.tags.filter((t) => !patch.remove_tags?.includes(t)),
@@ -471,6 +473,7 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
   await user.click(screen.getByRole('button', { name: 'Save tags' }));
   await screen.findByText('Report tags saved.');
   expect(calls[2]).toEqual({ remove_tags: ['Weekly'] });
+  expect(reports[1]?.tags).toEqual(['Board']);
   expect(reports[0]?.tags).toEqual(['Growth', 'Weekly']);
 });
 

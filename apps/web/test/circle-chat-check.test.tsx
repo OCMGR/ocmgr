@@ -53,6 +53,7 @@ it('saves only the selected diagnostic with the existing fixed actor and shows u
   expect(document.body).not.toHaveTextContent('synthetic-private-key');
   expect(requests).toEqual([
     {
+      expected: { config: { chatAccessCheck: null, chatEnabled: null, headlessMemberId: '2' } },
       config: {
         headlessMemberId: '2',
         chatEnabled: false,
@@ -88,7 +89,14 @@ it('removes only the diagnostic and never clears shared course access or echoes 
   await user.click(screen.getByLabelText('Select a community chat space'));
   await user.click(screen.getByRole('button', { name: 'Remove chat access check' }));
   await waitFor(() =>
-    expect(requests).toEqual([{ config: { chatAccessCheck: null, chatEnabled: false } }]),
+    expect(requests).toEqual([
+      {
+        expected: {
+          config: { chatAccessCheck: { spaceId: '11', roomUuid: uuid }, chatEnabled: null },
+        },
+        config: { chatAccessCheck: null, chatEnabled: false },
+      },
+    ]),
   );
   await screen.findByRole('alert');
   expect(screen.queryByText('private-provider-detail')).toBeNull();
@@ -175,6 +183,13 @@ it('requires an explicit collection choice and disables it when the selection is
   await user.click(screen.getByRole('button', { name: 'Save and check chat access' }));
   await screen.findByText('Selected space verified.');
   expect(requests[0]).toEqual({
+    expected: {
+      config: {
+        chatAccessCheck: { spaceId: '11', roomUuid: uuid, threadId: null },
+        chatEnabled: null,
+        headlessMemberId: '2',
+      },
+    },
     config: {
       headlessMemberId: '2',
       chatEnabled: true,
@@ -184,7 +199,10 @@ it('requires an explicit collection choice and disables it when the selection is
   await user.click(screen.getByLabelText('Select a community chat space'));
   await user.click(screen.getByRole('button', { name: 'Remove chat access check' }));
   await screen.findByText('Chat selection removed; collection is disabled.');
-  expect(requests[1]).toEqual({ config: { chatAccessCheck: null, chatEnabled: false } });
+  expect(requests[1]).toEqual({
+    expected: { config: { chatAccessCheck: { spaceId: '11', roomUuid: uuid }, chatEnabled: null } },
+    config: { chatAccessCheck: null, chatEnabled: false },
+  });
 });
 
 it('clears a saved thread by sending null, because a merge would otherwise keep it', async () => {
@@ -208,6 +226,13 @@ it('clears a saved thread by sending null, because a merge would otherwise keep 
   await screen.findByRole('status');
   expect(requests).toEqual([
     {
+      expected: {
+        config: {
+          chatAccessCheck: { spaceId: '11', roomUuid: uuid, threadId: '50' },
+          chatEnabled: null,
+          headlessMemberId: '2',
+        },
+      },
       config: {
         headlessMemberId: '2',
         chatEnabled: false,

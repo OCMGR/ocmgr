@@ -6,6 +6,7 @@ import { useScreenScope } from '../api/screen-request.js';
 import { Callout } from '../ui/Callout.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Select } from '../ui/Field.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { CrossIcon, IconButton, textLink } from '../ui/primitives.js';
 import { RadioCard } from '../ui/RadioCard.js';
 import { Tile } from '../ui/Tile.js';
@@ -90,11 +91,11 @@ function WorkflowSelect({
         </option>
       )}
       <option value="none">{none}</option>
-      {value && !o.starts.some((s) => s.id === value) && (
-        <option value={value} disabled>
-          Unavailable
-        </option>
-      )}
+      <HeldOption
+        value={value ?? ''}
+        choices={o.starts.map((s) => s.id)}
+        unavailable="Unavailable"
+      />
       {o.starts.map((s) => (
         <option key={s.id} value={s.id}>
           {s.name}

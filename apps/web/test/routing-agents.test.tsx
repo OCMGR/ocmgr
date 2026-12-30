@@ -221,6 +221,7 @@ it.each([{ topics: [] }, { topics: ['member.created'] }])(
     // Topics are sent only when this edit changed them.
     expect(patch).toEqual({
       ...(topics.length ? { topics: [] } : {}),
+      expected: { config: routine.config, ...(topics.length ? { topics } : {}) },
       config: { instructions: 'Manual briefing' },
     });
   },
@@ -369,7 +370,10 @@ it('saves instructions without changing topics or filters', async () => {
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(screen.queryByLabelText('Instructions')).toBeNull());
   expect(screen.getAllByText('Prepare a briefing')[0]).toBeVisible();
-  expect(patch).toEqual({ config: { instructions: 'Prepare a briefing' } });
+  expect(patch).toEqual({
+    config: { instructions: 'Prepare a briefing' },
+    expected: { config: routine.config },
+  });
 });
 
 it('gives members an empty-state explanation without offering creation', async () => {

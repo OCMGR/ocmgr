@@ -21,6 +21,7 @@ import {
   useArchiveTrackedLink,
   useLinkQr,
   useLinkSettings,
+  useTrackedLink,
   useTrackedLinks,
 } from '../api/links.js';
 import { useCanWrite } from '../api/permissions.js';
@@ -87,7 +88,11 @@ export function Links() {
       (a, b) => b.counts.conversions - a.counts.conversions || b.counts.clicks - a.counts.clicks,
     );
   const signups = search.view === 'signups';
-  const [editing, setEditing] = useState<TrackedLink | null>(null);
+  const [opened, setOpened] = useState<TrackedLink | null>(null);
+  const listed = opened && links.find((link) => link.id === opened.id);
+  // A concurrent rename can take the row out of the current search.
+  const detail = useTrackedLink(opened?.id ?? '', !!opened && !listed);
+  const editing = opened && (listed ?? detail.data ?? opened);
   const [duplicating, setDuplicating] = useState<TrackedLink | null>(null);
   const [qr, setQr] = useState<TrackedLink | null>(null);
   const [archiving, setArchiving] = useState<TrackedLink | null>(null);
@@ -223,7 +228,7 @@ export function Links() {
                     <LinkCard
                       key={link.id}
                       link={link}
-                      onEdit={() => setEditing(link)}
+                      onEdit={() => setOpened(link)}
                       onDuplicate={() => setDuplicating(link)}
                       onQr={() => setQr(link)}
                       onArchive={() => setArchiving(link)}
@@ -263,9 +268,10 @@ export function Links() {
         <LinkDialog
           hosts={settings.hosts}
           link={editing}
-          onClose={() => setEditing(null)}
+          source={listed ? 'list' : 'detail'}
+          onClose={() => setOpened(null)}
           onSaved={() => {
-            setEditing(null);
+            setOpened(null);
             toast({ message: 'Link saved' });
           }}
         />

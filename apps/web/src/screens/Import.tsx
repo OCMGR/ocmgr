@@ -22,6 +22,7 @@ import { csvHeader, csvUploadBatches } from '../lib/csv-upload.js';
 import { CopyButton } from '../ui/Copy.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Control, Panel } from '../ui/primitives.js';
 import { Page, PageHeader } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
@@ -280,6 +281,11 @@ function ImportForm() {
                     onChange={(e) => setSegment(e.target.value)}
                   >
                     <option value="">No segment</option>
+                    <HeldOption
+                      value={segment}
+                      choices={segments.data?.segments.map((s) => s.id) ?? []}
+                      loaded={segments.isSuccess}
+                    />
                     {(segments.data?.segments ?? []).map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
@@ -439,11 +445,13 @@ function BrowserImport({ file, proposal }: { file: File; proposal: Proposal }) {
             }}
           >
             <option value="">A new CSV source</option>
-            {target && (missing || !selected) && (
-              <option value={target} disabled={missing}>
-                {missing ? 'Source unavailable. Choose another source.' : sourceName}
-              </option>
-            )}
+            <HeldOption
+              value={target}
+              choices={uploadable.map((c) => c.id)}
+              loaded={connections.isSuccess && missing}
+              label={target === createdId ? sourceName : target}
+              unavailable="Source unavailable. Choose another source."
+            />
             {uploadable.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}

@@ -5,7 +5,7 @@ import { terminalActor } from '../actor.js';
 import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
-import { type GlobalOptions, withOutput } from './shared.js';
+import { DryRunRollback, type GlobalOptions, withOutput } from './shared.js';
 
 function register<I extends z.ZodObject, O extends z.ZodType>(
   root: Command,
@@ -20,6 +20,8 @@ function register<I extends z.ZodObject, O extends z.ZodType>(
     .option('--input <json>', 'JSON object matching the REST or MCP input');
   // Only the shorthands this input takes; the others would be refused after being advertised.
   const fields = tool.input.shape;
+  if ('expected' in fields)
+    command.option('--expected <json>', 'Require these fields to still match before saving');
   if ('id' in fields) command.option(idFlag, 'Record identifier');
   if ('limit' in fields) command.option('--limit <n>', 'Page size');
   if ('cursor' in fields) command.option('--cursor <cursor>', 'Next page');
@@ -42,6 +44,7 @@ function register<I extends z.ZodObject, O extends z.ZodType>(
         // A paging loop starts with an empty cursor, which is the first page.
         const input = {
           ...body,
+          ...(opts.expectedFields ? { expected: opts.expectedFields } : {}),
           ...(opts.limit === undefined ? {} : { limit: Number(opts.limit) }),
           ...(Object.hasOwn(opts, 'cursor') ? { cursor: opts.cursor } : {}),
           ...(opts.id === undefined ? {} : { id: opts.id }),
@@ -50,7 +53,7 @@ function register<I extends z.ZodObject, O extends z.ZodType>(
         if (typeof input.id === 'string' && !input.id.trim())
           throw new CliError('USAGE', 'Provide a non-empty record ID in --id or --input.');
         const q = tool.input.parse(input);
-        if (opts.dryRun && tool.write) {
+        if (opts.dryRun && tool.write && !('expected' in q && q.expected)) {
           out.result({ dryRun: true, action: tool.name });
           return;
         }
@@ -65,7 +68,19 @@ function register<I extends z.ZodObject, O extends z.ZodType>(
             writeEnabled: true,
             surface: 'cli',
           });
-          out.result(await tool.handler(ctx, q));
+          if (opts.dryRun && tool.write) {
+            const run = ctx.run;
+            ctx.run = (operation) =>
+              run(async (tx) => {
+                throw new DryRunRollback(await operation(tx));
+              });
+            try {
+              await tool.handler(ctx, q);
+            } catch (error) {
+              if (!(error instanceof DryRunRollback)) throw error;
+            }
+            out.result({ dryRun: true, action: tool.name });
+          } else out.result(await tool.handler(ctx, q));
         } finally {
           await h.close();
         }

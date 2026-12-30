@@ -1,6 +1,7 @@
 import { normalizeObjectSchema } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { isExpectedFields } from '@ocmgr/core';
 import { grants } from '@ocmgr/db';
 import { z } from 'zod';
 import { TOOL_UI } from './chart-app.js';
@@ -128,6 +129,25 @@ function rawJsonSchema(schema: AnyToolDefinition['input'], direction: 'input' | 
   throw new Error('MCP tool schemas must be objects');
 }
 
+function listedInput(input: AnyToolDefinition['input'], mode: ToolListMode) {
+  const schema = objectJsonSchema(input, 'input') as Tool['inputSchema'];
+  // Change only this discovery copy. submit_feedback also has an expected
+  // field, but it describes what the caller thought would happen.
+  if (
+    mode === 'compact' &&
+    input instanceof z.ZodObject &&
+    isExpectedFields(input.shape.expected) &&
+    schema.properties
+  ) {
+    schema.properties.expected = {
+      type: 'object',
+      description:
+        'Optional. Current values of the fields you are changing; the edit is refused if one has changed.',
+    };
+  }
+  return schema;
+}
+
 /** Use the same converter and options as McpServer's tools/list handler. */
 export function toolList(
   scopes?: readonly string[],
@@ -141,7 +161,7 @@ export function toolList(
       name: tool.name,
       title: tool.title,
       description: tool.description,
-      inputSchema: objectJsonSchema(tool.input, 'input') as Tool['inputSchema'],
+      inputSchema: listedInput(tool.input, mode),
       annotations: tool.annotations,
       ...(chartView && TOOL_UI[tool.name]
         ? { _meta: { ui: { resourceUri: TOOL_UI[tool.name] } } }

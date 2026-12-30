@@ -488,6 +488,101 @@ it('lets a viewer inspect links without offering split or undo', async () => {
   expect(within(dialog).queryByRole('button', { name: /^(Split |Undo )/ })).toBeNull();
 });
 
+it('says who put each tag on, and does not guess at a name', async () => {
+  const at = '2026-09-20T12:00:00Z';
+  const by = {
+    named: { type: 'user', name: 'Mira Sen' },
+    unnamed: { type: 'user' },
+    key: { type: 'api_key' },
+    terminal: { type: 'operator' },
+    source: { type: 'system' },
+  };
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        tags: Object.keys(by),
+        tagAssignments: Object.entries(by).map(([name, addedBy]) => ({
+          name,
+          addedAt: at,
+          addedBy,
+        })),
+      }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  const card = await screen.findByTestId('member-segments');
+  await within(card).findByText('named');
+  for (const words of [
+    'by Mira Sen',
+    'by a teammate',
+    'via API',
+    'from the terminal',
+    'automatically',
+  ])
+    expect(card).toHaveTextContent(`added 20 Sept 2026 ${words}`);
+});
+
+it('credits two tags that read the same to the people who added them', async () => {
+  const masked = 'a***@example.com';
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        tags: [masked, masked],
+        tagAssignments: ['Mira Sen', 'Sam Okafor'].map((name) => ({
+          name: masked,
+          addedAt: '2026-09-20T12:00:00Z',
+          addedBy: { type: 'user', name },
+        })),
+      }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  const card = await screen.findByTestId('member-segments');
+  await within(card).findByText(/by Mira Sen/);
+  // Order matters: each credit belongs to the tag in the same place.
+  expect(card.textContent?.match(/by (Mira Sen|Sam Okafor)/g)).toEqual([
+    'by Mira Sen',
+    'by Sam Okafor',
+  ]);
+});
+
+it.each([
+  [{ location_city: 'Bengaluru', location_country: 'IN' }, 'Bengaluru, IN'],
+  [{ location_city: ['Berlin, Germany'], location_country: 'Germany' }, 'Berlin, Germany'],
+  [{ location_country: 'Kenya' }, 'Kenya'],
+  [{ location_city: 'Columbus', location_country: 'US' }, 'Columbus, US'],
+])('shows where somebody is in the phone header (%o)', async (location, place) => {
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({ ...MEMBER, profile: { ...MEMBER.profile, ...location } }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  const line = await screen.findByTitle('Staff Engineer at Lattice');
+  // jsdom has no breakpoints: the phone's half of the line is the one hidden from `md` up.
+  expect(line.querySelector('.md\\:hidden')?.textContent).toBe(
+    `Staff Engineer at Lattice · ${place}`,
+  );
+});
+
+it('shows the location on a phone when it is all that is known', async () => {
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        organisations: [],
+        profile: { name: MEMBER.name, location_city: 'Lisbon' },
+      }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  const line = await screen.findByTitle('Lisbon');
+  expect(line).toHaveClass('md:hidden');
+  expect(line).toHaveTextContent(/^Lisbon$/);
+});
+
 it('does not describe disconnected accounts as additional anchors', async () => {
   server.use(http.get('/v1/members/:id/explain', () => HttpResponse.json({ links: [] })));
   mountAt('/members/mem-1');

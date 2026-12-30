@@ -34,8 +34,10 @@ import { uiErrorMessage, uiErrorText } from '../../lib/ui-error-text.js';
 import { ActionMenu } from '../../ui/ActionMenu.js';
 import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, Select, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
+import { HeldOption } from '../../ui/HeldOption.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { MemberCondition } from '../../ui/MemberCondition.js';
 import { Overlay, SheetFooter } from '../../ui/Overlay.js';
@@ -64,7 +66,6 @@ import {
   type Draft,
   isSegmentEvent,
   list,
-  ruleChanges,
   useRoutingSettings,
 } from './use-routing.js';
 
@@ -840,9 +841,19 @@ export function Routing({
       )}
       {skippedRule && <SkippedCards rule={skippedRule} onClose={() => setSkippedRule(null)} />}
 
-      {sheet !== null && <RuleSheet state={state} onTest={sendTest} />}
+      {sheet !== null && (
+        <RuleSheet
+          connectionsLoaded={connectionQuery?.isSuccess ?? true}
+          state={state}
+          onTest={sendTest}
+        />
+      )}
       <SettingsLeaveGuard
-        dirty={sheet !== null && (draft.name !== '' || draft.channel !== '')}
+        dirty={
+          sheet?.mode === 'edit'
+            ? state.form.dirty
+            : sheet !== null && (draft.name !== '' || draft.channel !== '')
+        }
         pending={create.isPending || update.isPending}
         onBlocked={state.onLeaveBlocked}
       />
@@ -1489,19 +1500,12 @@ const SOURCE_PROBLEM = 'Choose a supported activity source.';
 const SEGMENT_TRIGGER = '__segment';
 const ACTIVITY_TRIGGER = '__activity';
 
-// Discovery can refresh display names without moving the destination.
-function sameDestination(a: RoutingRule['destination'], b: RoutingRule['destination']) {
-  return (
-    a.connectionId === b.connectionId &&
-    a.kind === b.kind &&
-    (a.kind === 'user' ? a.userId === b.userId : a.channelId === b.channelId)
-  );
-}
-
 function RuleSheet({
+  connectionsLoaded,
   state,
   onTest,
 }: {
+  connectionsLoaded: boolean;
   state: ReturnType<typeof useRoutingSettings>;
   onTest: (rule: RoutingRule) => void;
 }) {
@@ -1532,7 +1536,7 @@ function RuleSheet({
     eventTypes,
   } = state;
   const [focusKey, setFocusKey] = useState<ConditionKey | null>(null);
-  const editing = sheet?.mode === 'edit' ? sheet.rule : undefined;
+  const editing = sheet?.mode === 'edit' ? (state.latest ?? sheet.rule) : undefined;
   const pending = create.isPending || update.isPending;
   // With no messaging connection there is nowhere to post, so creation waits.
   const noDestination = destinations.length === 0;
@@ -1686,21 +1690,18 @@ function RuleSheet({
       setFailure('Choose where to post it.');
       return false;
     }
-    const latest = state.rules.data?.rules.find((r) => r.id === rule.id);
-    const changes = latest && ruleChanges(rule, latest, draft, draft.name.trim() || generated);
-    if (
-      !latest ||
-      !changes ||
-      (destinationChanged && !sameDestination(latest.destination, rule.destination))
-    ) {
+    if (!state.latest) {
       setFailure(
         'This rule changed while you were editing. Reopen it to review the latest settings.',
       );
       return false;
     }
+    if (state.form.conflicts.length) return false;
+    const changes = state.changes(draft.name.trim() || generated);
     if (Object.keys(changes).length || destinationChanged) {
       await update.mutateAsync({
         id: rule.id,
+        saved: state.latest,
         ...changes,
         ...(chosen !== undefined && chosen !== rule.destination.connectionId
           ? { destinationConnectionId: chosen }
@@ -1835,7 +1836,7 @@ function RuleSheet({
                   <option value={SEGMENT_TRIGGER}>{segmentVerb}</option>
                   <option value={ACTIVITY_TRIGGER}>does something on a source</option>
                 </Token>
-                {segmentList.length > 0 ? (
+                {segmentList.length > 0 || draft.segment ? (
                   <Token
                     label="Segment"
                     value={draft.segment}
@@ -1843,9 +1844,11 @@ function RuleSheet({
                     disabled={pending}
                   >
                     <option value="">choose a segment</option>
-                    {draft.segment !== '' && !segmentList.some((s) => s.id === draft.segment) && (
-                      <option value={draft.segment}>{draft.segment}</option>
-                    )}
+                    <HeldOption
+                      value={draft.segment}
+                      choices={segmentList.map((s) => s.id)}
+                      loaded={state.segmentsLoaded}
+                    />
                     {segmentList.map((s) => (
                       <option key={s.id} value={s.id}>
                         the {s.name} segment
@@ -1869,10 +1872,15 @@ function RuleSheet({
                   <TextInput
                     key={draft.source}
                     aria-label="Event type"
-                    defaultValue={draft.eventTypes.join(',')}
+                    value={editing ? state.eventText : undefined}
+                    defaultValue={editing ? undefined : draft.eventTypes.join(',')}
                     disabled={pending}
                     placeholder="any event type"
-                    onChange={(e) => set({ eventTypes: list(e.target.value) })}
+                    onChange={(e) =>
+                      editing
+                        ? state.form.change('eventTypes', e.target.value)
+                        : set({ eventTypes: list(e.target.value) })
+                    }
                     className="w-[160px]"
                   />
                 ) : (
@@ -2057,7 +2065,7 @@ function RuleSheet({
 
         <div className="flex flex-col gap-2.5">
           <SectionLabel>Post to</SectionLabel>
-          {destinations.length === 0 ? (
+          {destinations.length === 0 && !chosen ? (
             <p className="text-base text-muted">
               No messaging connection yet.{' '}
               <Link
@@ -2084,6 +2092,7 @@ function RuleSheet({
                 target="Your direct messages"
               />
               <MessagingConnectionSelect
+                connectionsLoaded={connectionsLoaded}
                 connections={destinations}
                 connectionId={chosen}
                 disabled={pending}
@@ -2105,6 +2114,7 @@ function RuleSheet({
             </>
           ) : (
             <SlackTargetPicker
+              connectionsLoaded={connectionsLoaded}
               connections={destinations}
               connectionId={chosen}
               onConnectionChange={(connectionId) => {
@@ -2193,6 +2203,28 @@ function RuleSheet({
             Save destination changes before sending a test.
           </p>
         )}
+        <EditConflicts
+          conflicts={state.form.conflicts}
+          labels={{
+            name: 'Rule name',
+            trigger: 'Trigger',
+            source: 'Source',
+            segment: 'Segment',
+            member: 'Person',
+            tone: 'Tone',
+            dmMe: 'Message me',
+            eventTypes: 'Event types',
+            activityTag: 'Activity tag',
+            actorTag: 'Person tag',
+            organisationTags: 'Organization tags',
+            notTeam: 'Exclude team',
+            replyHours: 'No reply after hours',
+            destination: 'Post to',
+          }}
+          disabled={pending}
+          reset={state.form.resetConflicts}
+          subject="This rule"
+        />
         <ErrorLine id="routing-failure">{failure}</ErrorLine>
       </form>
       <SheetFooter
@@ -2273,7 +2305,13 @@ function RuleSheet({
             variant="solid"
             type="submit"
             form="routing-rule"
-            disabled={noDestination || unavailable || pending || invalidTrigger}
+            disabled={
+              noDestination ||
+              unavailable ||
+              pending ||
+              invalidTrigger ||
+              state.form.conflicts.length > 0
+            }
             aria-describedby={triggerless ? 'routing-trigger-hint' : undefined}
           >
             {pending

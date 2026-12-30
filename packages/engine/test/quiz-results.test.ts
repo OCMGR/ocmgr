@@ -102,6 +102,43 @@ describe.skipIf(databaseUrl() === null)('current account quiz results', () => {
       });
     });
   });
+  it.each(['one page', 'two pages'] as const)(
+    'keeps the latest attempt across %s and ignores stale replays',
+    async (mode) => {
+      const { ws, connectionId, identity } = await setup();
+      await t.db.tenant(ws, async (tx) => {
+        const write = async (quizResults: QuizResultSnapshot[]) =>
+          ingest(tx, {
+            connectionId,
+            ingestRunId: await seedIngestRun(tx, connectionId),
+            fragments: [],
+            activities: [],
+            quizResults,
+          });
+        const old = snapshot({ attemptCreatedAt: '2026-09-01T09:59:59.123100Z' });
+        const pass = snapshot({
+          attemptId: '31',
+          result: 'passed',
+          attemptCreatedAt: '2026-09-01T10:59:59.123783+01:00',
+        });
+        if (mode === 'two pages') await write([old]);
+        const result = await write(mode === 'one page' ? [old, pass] : [pass]);
+        expect(result.activityEvents).toBe(1);
+        expect((await write([{ ...old, observedAt: later }])).activityEvents).toBe(0);
+        expect((await readQuizResults(tx, [identity.id])).get(identity.id)?.records).toMatchObject([
+          { result: 'passed', attemptId: '31', attemptCreatedAt: '2026-09-01T09:59:59.123783Z' },
+        ]);
+        expect(await tx.select().from(schema.outboundEvents)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              payload: expect.objectContaining({ type: 'circle.quiz_passed' }),
+            }),
+          ]),
+        );
+      });
+    },
+  );
+
   it('updates mutable results, preserves stale/absent values and makes unknown explicit', async () => {
     const { ws, connectionId, identity } = await setup();
     await t.db.tenant(ws, async (tx) => {

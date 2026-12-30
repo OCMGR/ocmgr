@@ -1,4 +1,4 @@
-import type { ConnectorContext } from '@ocmgr/core';
+import { type ConnectorContext, setupVerificationMessage } from '@ocmgr/core';
 import { analyticsAdapter } from '@ocmgr/pieces-host';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -29,6 +29,31 @@ it('separates refused keys, quota waits and outages without displaying adapter t
     'temporarily unavailable',
   );
 });
+
+it.each([
+  ['posthog', posthogAnalyticsConnector, 'region or host'],
+  ['mixpanel', mixpanelConnector, 'Mixpanel region'],
+  ['segment', segmentConnector, 'Segment region'],
+])(
+  'says %s answered with something else, and the form can show it',
+  async (id, connector, hint) => {
+    vi.spyOn(analyticsAdapter(id), 'verify').mockResolvedValue({
+      status: 'skipped',
+      code: 200,
+      reason: 'private-provider-detail',
+    });
+    const ctx = {
+      config: {},
+      credentials: {},
+      now: () => '2026-12-29T00:00:00.000Z',
+    } as unknown as ConnectorContext<never>;
+    const result = await connector.verify(ctx);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('unexpected response');
+    expect(result.message).toContain(hint);
+    expect(setupVerificationMessage(connector.name, result.message, {})).toBe(result.message);
+  },
+);
 
 it.each([
   [

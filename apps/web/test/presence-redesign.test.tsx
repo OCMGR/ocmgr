@@ -112,6 +112,26 @@ it('reads exact B16 counts, stickiness and trend, and complete person strips', a
   expect(screen.queryByText('Daily history')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Visited without contributing' })).toBeNull();
 });
+it.each([
+  [0.875, 2.5 / 3, '88%', '▲ 4 pts'],
+  [0.875, 1, '88%', '▼ 13 pts'],
+  [1, 0.875, '100%', '▲ 13 pts'],
+  [0.575, 0.45, '58%', '▲ 13 pts'],
+  // 39 of 40 and 87 of 100 as the server divides them: 10.5 points, less noise.
+  [0.9749999999999999, 0.8700000000000001, '98%', '▲ 11 pts'],
+] as const)(
+  'rounds stickiness %s and the change from %s only for display',
+  async (stickiness, stickinessPrevious, value, trend) => {
+    server.use(
+      http.get('/v1/presence/summary', () =>
+        HttpResponse.json({ ...summary, stickiness, stickinessPrevious }),
+      ),
+    );
+    mountAt('/activity?view=presence');
+    expect(await screen.findByText(value)).toBeVisible();
+    expect(screen.getByText(trend)).toBeVisible();
+  },
+);
 it('does not save or link to the previous cohort while new filters load', async () => {
   const everyone = deferredResponse();
   server.use(
@@ -318,7 +338,7 @@ it('opens cohort and KPI explanations on hover and keyboard focus', async () => 
   expect(await screen.findByText('Present on 10 or more of the last 30 days.')).toBeVisible();
   await user.unhover(screen.getByText('Regulars'));
   keyboardFocus(screen.getByText('Stickiness'));
-  expect(await screen.findByText(/Average day ÷ people present/)).toBeVisible();
+  expect(await screen.findByText(/unrounded average daily visitor count/)).toBeVisible();
   expect(screen.getByRole('link', { name: /Learn more →/ })).toHaveAttribute(
     'href',
     'https://ocmgr.com/docs/activity/presence',

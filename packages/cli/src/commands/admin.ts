@@ -679,6 +679,7 @@ export function registerAdmin(program: Command): void {
 
   connection
     .command('update <connectionId>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .option('--status <status>', 'active to resume, paused to pause ingestion')
     .description("Merge a connection's config and credentials; JSON null removes a named input")
     .option('--config <json>', 'Config keys to set as JSON; a null value removes a key', '{}')
@@ -737,6 +738,7 @@ export function registerAdmin(program: Command): void {
           try {
             const prepared = await prepareConnectionUpdate((fn) => h.db.tenant(ws, fn), {
               connectionId,
+              expected: opts.expectedFields,
               ...(opts.status === undefined ? {} : { status: opts.status as 'active' | 'paused' }),
               config: raw as Record<string, unknown>,
               ...(expectedConfig === undefined

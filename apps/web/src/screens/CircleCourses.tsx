@@ -1,9 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useScreenRequest } from '../api/screen-request.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -20,6 +23,7 @@ export function CircleCourses({
   onScopeChange?: () => void;
 }) {
   const client = useQueryClient();
+  const record = useRecordConnectionSettings();
   const initialCourses = Array.isArray(config.courseIds) ? config.courseIds.join(', ') : '';
   const initialMember = typeof config.headlessMemberId === 'string' ? config.headlessMemberId : '';
   // The fixed admin is shared: the chat check reads as it, and the attendance
@@ -27,13 +31,25 @@ export function CircleCourses({
   const memberStillUsed =
     Boolean(config.chatAccessCheck) ||
     (Array.isArray(config.attendanceEvents) && config.attendanceEvents.length > 0);
-  const [memberDraft, setMemberDraft] = useState<string>();
-  // A saved draft follows later changes to the shared ID made elsewhere.
-  if (memberDraft !== undefined && memberDraft === initialMember) setMemberDraft(undefined);
-  const member = memberDraft ?? initialMember;
-  const [courses, setCourses] = useState(initialCourses);
+  const form = useEditForm(
+    connectionId,
+    { member: initialMember, courses: initialCourses, enabled: Boolean(initialCourses) },
+    {
+      equal: {
+        courses: (a, b) =>
+          a
+            .split(/[\s,]+/)
+            .filter(Boolean)
+            .join(',') ===
+          b
+            .split(/[\s,]+/)
+            .filter(Boolean)
+            .join(','),
+      },
+    },
+  );
+  const { enabled, member, courses } = form.values;
   const [token, setToken] = useState('');
-  const [enabled, setEnabled] = useState(Boolean(initialCourses));
   // A walk pins the ordered IDs, independent of the separators used to enter them.
   const courseIds = enabled ? courses.split(/[\s,]+/).filter(Boolean) : [];
   const nextMember = enabled ? member : memberStillUsed ? initialMember : '';
@@ -49,33 +65,25 @@ export function CircleCourses({
       )
         throw new Error('Enter the admin member ID and at least one numeric course ID.');
       // Secret stays in this form closure and request, never mutation variables/cache.
-      try {
-        await unwrap(
-          await api.PATCH('/v1/connections/{id}', {
-            params: { path: { id: connectionId } },
-            body: {
-              config: {
-                headlessMemberId: nextMember || null,
-                courseIds,
-              },
-              ...(enabled && token ? { credentials: { headlessAuthToken: token } } : {}),
-            },
-          }),
-        );
-      } catch {
-        throw new Error(
-          'Could not save course settings. Check the IDs and connection access, then retry.',
-        );
-      }
+
+      return saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        { headlessMemberId: nextMember || null, courseIds },
+        {
+          failure:
+            'Could not save course settings. Check the IDs and connection access, then retry.',
+          dependencies: enabled ? [] : ['chatAccessCheck', 'attendanceEvents'],
+          ...(enabled && token ? { credentials: { headlessAuthToken: token } } : {}),
+        },
+      );
     },
-    () => {
+    (updated) => {
       setToken('');
       if (scopeChanged) onScopeChange?.();
-      if (!enabled) {
-        setMemberDraft(undefined);
-        setCourses('');
-      }
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
+      record(updated, connectionId);
+      form.clearSubmitted();
       void client.invalidateQueries({ queryKey: ['connections'] });
     },
   );
@@ -103,7 +111,7 @@ export function CircleCourses({
           checked={enabled}
           disabled={save.isPending}
           onChange={(event) => {
-            setEnabled(event.target.checked);
+            form.change('enabled', event.target.checked);
             if (!event.target.checked) setToken('');
           }}
         />
@@ -124,14 +132,14 @@ export function CircleCourses({
                 value={member}
                 inputMode="numeric"
                 disabled={save.isPending}
-                onChange={(event) => setMemberDraft(event.target.value)}
+                onChange={(event) => form.change('member', event.target.value)}
               />
             </Field>
             <Field label="Course IDs" className="w-full">
               <TextInput
                 value={courses}
                 disabled={save.isPending}
-                onChange={(event) => setCourses(event.target.value)}
+                onChange={(event) => form.change('courses', event.target.value)}
                 placeholder="Comma-separated IDs, up to 25"
               />
             </Field>
@@ -141,6 +149,17 @@ export function CircleCourses({
             </p>
           </>
         )}
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{
+            enabled: 'Import quiz results',
+            member: 'Admin community member ID',
+            courses: 'Course IDs',
+          }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+          overwrite
+        />
         <Control type="submit" disabled={!dirty || save.isPending}>
           Save course settings
         </Control>

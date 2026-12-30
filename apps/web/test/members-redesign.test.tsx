@@ -421,6 +421,74 @@ describe('Members redesign bulk actions', () => {
     expect(screen.queryByRole('toolbar', { name: 'Bulk actions' })).toBeNull();
   });
 
+  it('starts a fresh tag operation after replacing the selected people', async () => {
+    people(3);
+    const { user } = mountAt('/members');
+    const first = await screen.findByRole('checkbox', { name: 'Select Person 1' });
+    await user.click(first);
+    const bar = within(await screen.findByRole('toolbar', { name: 'Bulk actions' }));
+    await user.click(bar.getByRole('button', { name: 'Tag' }));
+    await user.click(screen.getByLabelText('Take the tag off instead'));
+    await user.type(screen.getByLabelText('Tag to take off'), 'champion');
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('checkbox', { name: 'Select Person 2' }));
+    await user.click(first);
+    await user.click(bar.getByRole('button', { name: 'Tag' }));
+    expect(screen.getByLabelText('Take the tag off instead')).not.toBeChecked();
+    expect(screen.getByLabelText('New tag')).toHaveValue('');
+  });
+
+  it('requires a new messaging choice after removal and locks it during a bulk send', async () => {
+    people();
+    const choices = ['North', 'South'].map((name) => ({
+      id: name,
+      kind: 'slack',
+      connector: 'slack',
+      status: 'ready',
+      name,
+    }));
+    let connections = choices;
+    const held = deferredResponse();
+    const sent: string[] = [];
+    server.use(
+      http.get('/v1/connections', () => HttpResponse.json({ connections })),
+      http.post('/v1/members/:id/send-card', async ({ request, params }) => {
+        sent.push(((await request.json()) as { connection_id: string }).connection_id);
+        await held.promise;
+        return HttpResponse.json({ memberId: params.id, channelId: 'D123', sent: true });
+      }),
+    );
+    const { user, queryClient } = mountAt('/members');
+    const bar = await selectAll();
+    await user.click(within(bar).getByRole('button', { name: 'Notify me' }));
+    const picker = () => screen.getByLabelText('Messaging connection');
+    await user.selectOptions(picker(), 'South');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(within(bar).getByRole('button', { name: 'Notify me' }));
+    expect(picker()).toHaveValue('South');
+    const refresh = async (next: typeof choices) => {
+      connections = next;
+      await act(() => queryClient.refetchQueries({ queryKey: ['connections'] }));
+    };
+    await refresh([]);
+    expect(await screen.findByText('Connect Slack or Teams to send cards.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Send cards' })).toBeDisabled();
+    await refresh(choices.slice(0, 1));
+    expect(await screen.findByLabelText('Messaging connection')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Send cards' })).toBeDisabled();
+    await user.selectOptions(picker(), 'North');
+    await refresh(choices);
+    expect(await screen.findByLabelText('Messaging connection')).toHaveValue('North');
+    try {
+      await user.click(screen.getByRole('button', { name: 'Send cards' }));
+      await waitFor(() => expect(sent).toEqual(['North']));
+      expect(picker()).toBeDisabled();
+    } finally {
+      held.resolve();
+    }
+    await waitFor(() => expect(sent).toEqual(['North', 'North']));
+  });
+
   it.each(['Slack', 'Teams'])(
     'confirms before sending %s user_email cards and retains only skipped members',
     async (service) => {
@@ -721,6 +789,9 @@ describe('capped member view totals', () => {
     expect(
       await screen.findByRole('radio', { name: /All\s*About 553,214 · as of 20:00/ }),
     ).toBeInTheDocument();
+    // Inside a sentence the number carries no time: "1 of about 553,214 loaded".
+    expect(screen.getByText('1 of about 553,214 loaded')).toBeInTheDocument();
+    expect(screen.getByText('About 553,214 people')).toBeInTheDocument();
   });
   it('shows a plus when a capped filtered total has no estimate', async () => {
     server.use(

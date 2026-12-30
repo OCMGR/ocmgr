@@ -6,6 +6,7 @@ import workflow from '../../../../deploy/n8n/datum-workflow.json';
 import { api, unwrap } from '../api/client.js';
 import { useApiKeys } from '../api/session.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Control, Panel } from '../ui/primitives.js';
 
 export const automationNames: Record<string, string> = {
@@ -26,6 +27,7 @@ export function Reporter({
   disabled?: boolean;
 }) {
   const keys = useApiKeys(true);
+  const available = keys.data?.keys.filter((k) => !k.revokedAt && !k.scopes.length) ?? [];
   return (
     <label className="flex flex-col gap-1 text-fine text-muted">
       Reporting connection
@@ -38,13 +40,17 @@ export function Reporter({
         <option value="">
           {optional ? 'No individual step reports' : 'Choose a report-only key'}
         </option>
-        {keys.data?.keys
-          .filter((k) => !k.revokedAt && !k.scopes.length)
-          .map((k) => (
-            <option key={k.id} value={k.id}>
-              {k.name}
-            </option>
-          ))}
+        <HeldOption
+          value={value}
+          choices={available.map((k) => k.id)}
+          loaded={keys.isSuccess}
+          unavailable="Saved key unavailable"
+        />
+        {available.map((k) => (
+          <option key={k.id} value={k.id}>
+            {k.name}
+          </option>
+        ))}
       </Select>
       Create a dedicated “Workflow reports only” key in Settings → Access. Store the token in the
       workflow’s credentials.

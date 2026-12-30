@@ -60,6 +60,34 @@ describe.skipIf(databaseUrl() === null)('zone names a browser reports', () => {
     });
   });
 
+  it('counts both occurrences of midnight even at the start of the chart', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const identity = await seedIdentity(tx, connectionId);
+      const times = [
+        '2024-11-03T03:59:59Z',
+        '2024-11-03T04:30:00Z',
+        '2024-11-03T05:30:00Z',
+        '2024-11-04T05:00:00Z',
+      ];
+      await tx.insert(schema.activityEvents).values(
+        times.map((at) => ({
+          identityId: identity.id,
+          connectionId,
+          externalId: at,
+          type: 'issue',
+          occurredAt: new Date(at),
+        })),
+      );
+      const daily = (days: number) =>
+        activityDaily(tx, { tz: 'America/Havana', days }, new Date('2024-11-03T12:00:00Z'));
+      const today = { date: '2024-11-03', count: 2 };
+      expect(await daily(1)).toEqual([today]);
+      expect(await daily(2)).toEqual([{ date: '2024-11-02', count: 1 }, today]);
+    });
+  });
+
   it('saves the zone of a daily summary under the name the database knows', async () => {
     const ws = await seedWorkspace(t.system);
     const access = { human: true, owner: true, principal: 'user:asha' } as OperationsAccess;

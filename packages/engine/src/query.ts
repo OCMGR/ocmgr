@@ -105,9 +105,10 @@ import {
   threadReplyContributionSql,
   unansweredThreadSql,
 } from './thread-activity.js';
-import { titleWithFactSql } from './thread-facts.js';
+import { discordThreadTitleSql, titleWithFactSql } from './thread-facts.js';
 import { databaseTimeZone } from './time-zones.js';
 import { type ShownToneLabel, shownToneSql, type ToneLabel, toneSureSql } from './tone-state.js';
+import { trimmedTextSql } from './trim-sql.js';
 
 const { activityEvents, identities, links, memberProfiles, members, reviewItems } = schema;
 
@@ -555,7 +556,9 @@ export const TagAssignment = z.object({
       name: z
         .string()
         .optional()
-        .describe('Workspace user display name, never an address or member name.'),
+        .describe(
+          'Display name of the workspace user who added the tag, never an address or an id. Omitted at a terminal, for somebody who has left, and for viewers unless it is their own.',
+        ),
     })
     .optional(),
 });
@@ -572,6 +575,20 @@ export async function getMember(
   memberId: string,
   options: GetMemberOptions = {},
 ): Promise<MemberView> {
+  return (await getMemberWithTaggers(tx, memberId, options)).member;
+}
+
+/**
+ * The member, and beside it the workspace user behind each of its
+ * `tagAssignments`, in the same order. People's names live with sign-in, which
+ * no tenant transaction reads, so the caller looks them up after this one ends.
+ * The ids stay out of the member itself: one can be an address.
+ */
+export async function getMemberWithTaggers(
+  tx: TenantTx,
+  memberId: string,
+  options: GetMemberOptions = {},
+): Promise<{ member: MemberView; taggers: (string | null)[] }> {
   const resolved = await resolveMemberId(tx, memberId);
   const identityRows = await tx
     .select({
@@ -703,7 +720,7 @@ export async function getMember(
   const labels = (await memberLabels(tx, [resolved])).get(resolved) ?? NO_LABELS;
   // Reuse the protected label read: a second join can be quadratic under stale
   // tenant statistics. Both arrays share its order and snapshot. Actor ids can
-  // be addresses, so the projection reads only the actor type, never the id.
+  // be addresses, so the view carries only the actor type, never the id.
   view.tags = labels.tags.map((assignment) => assignment.name);
   view.tagAssignments = labels.tags.map((assignment) => ({
     name: assignment.name,
@@ -756,7 +773,10 @@ export async function getMember(
   }
   // Profile, provenance, custom values and URLs can also carry addresses.
   // Mask the complete projection so choosing another field group cannot bypass it.
-  return masking ? maskEmailValues(view) : view;
+  return {
+    member: masking ? maskEmailValues(view) : view,
+    taggers: labels.tags.map((assignment) => assignment.createdByUserId),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1167,8 +1187,14 @@ export async function activityDaily(
   const bounded = await underestimatedActivityRelations(tx);
   const clock = asOf === undefined ? sql`now()` : sql`${asOf.toISOString()}::timestamptz`;
   const today = sql`(${clock} at time zone ${tz})::date`;
-  const window = sql`a.occurred_at >= ((${today} - ${days - 1}::int)::timestamp at time zone ${tz})
-    and a.occurred_at < ((${today} + 1)::timestamp at time zone ${tz})`;
+  // A repeated local midnight resolves to the later instant. Also consider
+  // midnight using the preceding day's offset. The date join drops any
+  // earlier rows, and on ordinary days the indexed range stays unchanged.
+  const first = sql`(${today} - ${days - 1}::int)`;
+  const window = sql`a.occurred_at >= least(
+      ${first}::timestamp at time zone ${tz},
+      ((${first} - 1)::timestamp at time zone ${tz}) + interval '24 hours'
+    ) and a.occurred_at < ((${today} + 1)::timestamp at time zone ${tz})`;
   return (
     await tx.execute<{ date: string; count: number }>(sql`
     with counts as (
@@ -2175,10 +2201,10 @@ async function listBusyThreadsPage(
     from (
     select connection_id, thread_ref, cursor_event_id, source, ref, replies, participants, last_at, tone, negative,
            last_at::text as last_at_text,
-           -- The root's own title, else the thread fact's, else the event's
-           -- name, which only its signups carry.
+           -- Prefer the root title, including Discord's separate opening
+           -- metadata. Then try a thread fact or an event signup.
            coalesce(
-             (select nullif(btrim(e.payload->>'title'), '') from roots r
+             (select nullif(${trimmedTextSql(sql`e.payload->>'title'`)}, '') from roots r
                ${
                  boundedRoots
                    ? sql`cross join lateral (
@@ -2188,13 +2214,14 @@ async function listBusyThreadsPage(
                    : sql`join ${activityEvents} e on e.id = r.id`
 }
               where r.connection_id = ranked.connection_id and r.thread_ref = ranked.thread_ref),
-             (select nullif(btrim(tf.title), '') from thread_facts tf
+             ${discordThreadTitleSql(sql`ranked.connection_id`, sql`ranked.thread_ref`, sql`${asOf}`)},
+             (select nullif(${trimmedTextSql(sql`tf.title`)}, '') from thread_facts tf
               where tf.connection_id = ranked.connection_id and tf.thread_ref = ranked.thread_ref),
-             (select nullif(btrim(e.payload->>'title'), '') from ${activityEvents} e
+             (select nullif(${trimmedTextSql(sql`e.payload->>'title'`)}, '') from ${activityEvents} e
               where e.thread_ref = ranked.thread_ref and e.connection_id = ranked.connection_id
                 ${boundedRoots ? sql`and e.workspace_id = ${tx.workspaceId}::uuid` : sql``}
                 and not (${conversationTypeSql(sql`e.type`)}) and e.created_at <= ${asOf}::timestamptz
-                and nullif(btrim(e.payload->>'title'), '') is not null
+                and nullif(${trimmedTextSql(sql`e.payload->>'title'`)}, '') is not null
               order by e.occurred_at desc, e.id desc limit 1)
            ) as title,
            exists (select 1 from thread_facts tf

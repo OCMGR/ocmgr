@@ -45,12 +45,7 @@ it('shows disabled collection options and saves changes without replacing server
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    expectedConfig: {
-      guildId: '1565705540858810518',
-      messages: false,
-      enabled: false,
-      pageSize: 100,
-    },
+    expected: { config: { messages: false, enabled: false } },
     config: { messages: true, enabled: true },
   });
   expect(recorded.filter((r) => r.path === '/v1/connections/c1/verify')).toHaveLength(1);
@@ -74,7 +69,7 @@ it('uses connector defaults for older configs and can turn collection off', asyn
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    expectedConfig: { guildId: '1565705540858810518' },
+    expected: { config: { messages: null } },
     config: { messages: false },
   });
 });
@@ -179,7 +174,10 @@ it('refreshes a rejected configuration before retrying without losing the sync e
   expect(recorded.some((r) => r.path.endsWith('/verify'))).toBe(false);
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
-  expect(attempts[1]).toEqual({ expectedConfig: latest, config: { enabled: true } });
+  expect(attempts[1]).toEqual({
+    expected: { config: { enabled: false } },
+    config: { enabled: true },
+  });
 });
 
 it('saves again after a verify restores the authorization and rewrites the stored config', async () => {
@@ -192,8 +190,8 @@ it('saves again after a verify restores the authorization and rewrites the store
   server.use(
     http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })),
     http.patch('/v1/connections/:id', async ({ request }) => {
-      const body = (await request.json()) as Record<'config' | 'expectedConfig', object>;
-      expected.push(body.expectedConfig);
+      const body = (await request.json()) as Record<'config' | 'expected', object>;
+      expected.push(body.expected);
       config = { ...config, ...body.config };
       return HttpResponse.json({ id: 'c1', config });
     }),
@@ -220,5 +218,5 @@ it('saves again after a verify restores the authorization and rewrites the store
   await user.click(screen.getByRole('checkbox', { name: 'Sync automatically every 15 minutes' }));
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await waitFor(() => expect(expected).toHaveLength(2));
-  expect(expected[1]).toEqual({ messages: true, enabled: false });
+  expect(expected).toEqual([{ config: { messages: false } }, { config: { enabled: false } }]);
 });

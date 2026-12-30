@@ -64,7 +64,7 @@ describe('Discussion comment and reply checkpoints', () => {
             replies: {
               pageInfo: info(variables.after ? null : 'next-replies'),
               nodes: variables.after
-                ? [{ ...comment('reply101'), replyTo: { id: 'c0' } }]
+                ? [{ ...comment('reply101'), replyTo: null }]
                 : Array.from({ length: 100 }, (_, i) => ({
                     ...comment(`reply${i}`),
                     replyTo: { id: 'c0' },
@@ -94,6 +94,11 @@ describe('Discussion comment and reply checkpoints', () => {
     cursor = GitHubCursor.parse({ ...cursor, discussion: replies.discussion });
     const lastReply = await fetchStream(client, ctx, config, cursor, 'acme/widgets');
     expect(lastReply.activities).toHaveLength(1);
+    // The replies connection still names the parent when replyTo is absent.
+    expect(lastReply.activities[0]?.context?.response).toEqual({
+      kind: 'reply',
+      targetContentKey: 'discussion_comment:acme/widgets:c0',
+    });
     expect(lastReply.discussion?.replyParents).toEqual([]);
     cursor = GitHubCursor.parse({ ...cursor, discussion: lastReply.discussion });
     const lastComments = await fetchStream(client, ctx, config, cursor, 'acme/widgets');

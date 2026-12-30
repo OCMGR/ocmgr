@@ -5,6 +5,7 @@ import { isContributionSql, RECORDED_MILESTONE_SQL } from './analytics-contribut
 import type { Digest } from './digest-schema.js';
 import { notErasedActivitySetSql } from './erasedGuard.js';
 import { getWorkspaceSettings, isTeamMemberSetSql, nonPersonMemberIdsSql } from './team-state.js';
+import { conversationTypeSql } from './thread-activity.js';
 
 /** Probe current accounts, including old accounts linked by a later merge.
  * Like firstContributionSql, but once per active member/period, with the same
@@ -57,7 +58,9 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
   ), period_activity as materialized (
     select a.id, a.identity_id, a.connection_id, a.thread_ref, a.occurred_at,
       ${isContributionSql(sql`a.type`)} as is_contribution,
-      ${initiatedByMemberSql(sql`a.type`)} as is_initiated
+      ${initiatedByMemberSql(sql`a.type`)} as is_initiated,
+      ${conversationTypeSql(sql`a.type`)} as is_conversation,
+      a.type = 'thread_created' as is_thread_metadata
     from activity_events a where a.occurred_at >= ${digest.previous.start}::timestamptz
       and a.occurred_at < ${digest.period.end}::timestamptz
   ), recent as materialized (
@@ -76,12 +79,13 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
     from bounds b left join active p on p.period=b.period group by b.period
   ), candidates as (
     select connection_id, thread_ref, min(occurred_at) as started_at from recent
-    where not is_team and thread_ref is not null group by connection_id, thread_ref
+    where not is_team and thread_ref is not null and is_initiated and is_conversation group by connection_id, thread_ref
   ), starts as (
     select s.* from candidates s where not exists (
       select 1 from activity_events a where a.workspace_id=${tx.workspaceId}::uuid
         and a.thread_ref=s.thread_ref and a.connection_id=s.connection_id
-        and a.occurred_at < s.started_at and ${communityActivity}
+        and a.occurred_at < s.started_at and ${initiatedByMemberSql()} and ${conversationTypeSql(sql`a.type`)}
+        and ${communityActivity}
       offset 0
     )
   ), timeline as (
@@ -89,8 +93,9 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
     -- on the thread keys nested-loops under RLS (both CTEs estimate one row):
     -- 5k starts x 1k team posts was 9.7 s for a quarter on the demo. Team posts
     -- (kind 0) sort before a start at the same instant, so "after" stays strict.
+    -- Opening a Discord thread on somebody's message is not a reply to it.
     select connection_id, thread_ref, occurred_at, 0 as kind from recent
-    where is_team and thread_ref is not null
+    where is_team and thread_ref is not null and is_initiated and is_conversation and not is_thread_metadata
     union all select connection_id, thread_ref, started_at, 1 from starts
   ), next_team as (
     select connection_id, thread_ref, occurred_at as started_at, kind,

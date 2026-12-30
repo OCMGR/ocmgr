@@ -113,6 +113,7 @@ export const update_tag = defineTool({
       throw new RequestRefusedError('USAGE', 'give name, description, or both');
     return ctx.run((tx) =>
       updateTag(tx, {
+        expected: input.expected,
         tag: input.tag,
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
@@ -234,6 +235,8 @@ export const set_custom_field = defineTool({
   handler: (ctx, input) =>
     ctx.run((tx) =>
       setCustomField(tx, {
+        expected: input.expected,
+        agentChannel: ctx.agentChannel === true,
         ...(input.subject === undefined ? {} : { subject: input.subject }),
         memberId: input.member_id,
         field: input.field,
@@ -278,6 +281,8 @@ export const set_organisation_custom_field = defineTool({
   handler: (ctx, input) =>
     ctx.run((tx) =>
       setOrganisationCustomField(tx, {
+        expected: input.expected,
+        agentChannel: ctx.agentChannel === true,
         organisation: input.organisation,
         field: input.field,
         value: input.value,

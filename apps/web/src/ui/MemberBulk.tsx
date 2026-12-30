@@ -48,6 +48,8 @@ export interface MemberSelection {
   ids: ReadonlySet<string>;
   /** True when the selection is "every member the filter selects", walked by the server. */
   all: boolean;
+  /** Changes with every tick a person makes, and not when `forget` unticks somebody. */
+  choice: object;
   toggle(id: string): void;
   /** Tick or untick every row on the page. */
   setPage(ids: readonly string[], on: boolean): void;
@@ -62,13 +64,13 @@ export interface MemberSelection {
 }
 
 export function useMemberSelection(): MemberSelection {
-  // `choice` changes with every tick a person makes, and is what an action compares.
   const [state, setState] = useState<{ ids: ReadonlySet<string>; all: boolean; choice: object }>(
     () => ({ ids: new Set(), all: false, choice: {} }),
   );
   return {
     ids: state.ids,
     all: state.all,
+    choice: state.choice,
     forget: (gone) => {
       setState((current) => {
         if (current.all || !gone.some((id) => current.ids.has(id))) return current;
@@ -259,6 +261,7 @@ export function SelectionBar({
               <TagMenu
                 disabled={busy}
                 people={selection.ids}
+                choice={selection.choice}
                 preview={dryRun}
                 onPick={(tag, remove) =>
                   tagging.mutate(
@@ -357,17 +360,21 @@ export function SelectionBar({
 function TagMenu({
   disabled,
   people,
+  choice,
   preview,
   onPick,
 }: {
   disabled: boolean;
   people: ReadonlySet<string>;
+  choice: object;
   preview: boolean;
   onPick: (tag: string, remove: boolean) => void;
 }) {
-  const [draft, setDraft] = useState('');
-  const [remove, setRemove] = useState(false);
-  const { options, problem, submit } = useTagChoices(draft, remove, people, preview);
+  const { draft, setDraft, remove, setRemove, options, problem, submit } = useTagChoices(
+    people,
+    choice,
+    preview,
+  );
   if (disabled) return <Control disabled>Tag</Control>;
   return (
     <Menu label="Tag" align="left" placement="above">

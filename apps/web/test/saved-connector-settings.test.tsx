@@ -95,7 +95,9 @@ it('shows only reviewed collection fields, hides advanced limits, and patches ch
   await user.type(screen.getByLabelText('Records per API request'), '100');
   await user.click(screen.getByRole('button', { name: 'Save collection settings' }));
   await screen.findByRole('status');
-  expect(requests).toEqual([{ config: { posts: false, pageSize: 100 } }]);
+  expect(requests).toEqual([
+    { expected: { config: { posts: true, pageSize: 2 } }, config: { posts: false, pageSize: 100 } },
+  ]);
   expect(restart).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: 'Restart import' }));
   await waitFor(() => expect(restart).toHaveBeenCalledOnce());
@@ -142,8 +144,8 @@ it('changes the days until a Tightknit journey is stalled, with nothing about Ci
   await user.click(screen.getByRole('button', { name: 'Save collection settings' }));
   await waitFor(() =>
     expect(requests).toEqual([
-      { config: { stalledAfterDays: '7' } },
-      { config: { stalledAfterDays: null } },
+      { expected: { config: { stalledAfterDays: '30' } }, config: { stalledAfterDays: '7' } },
+      { expected: { config: { stalledAfterDays: '30' } }, config: { stalledAfterDays: null } },
     ]),
   );
 });
@@ -177,7 +179,10 @@ it('uses the server schema for invalid bounds and preserves the draft for correc
   await user.type(screen.getByLabelText('Records per API request'), '100');
   await user.click(screen.getByRole('button', { name: 'Save collection settings' }));
   await screen.findByRole('status');
-  expect(requests).toEqual([{ config: { pageSize: 101 } }, { config: { pageSize: 100 } }]);
+  expect(requests).toEqual([
+    { expected: { config: { pageSize: 2 } }, config: { pageSize: 101 } },
+    { expected: { config: { pageSize: 2 } }, config: { pageSize: 100 } },
+  ]);
 });
 
 it('does not overwrite unrelated settings refreshed while the form is dirty', async () => {
@@ -194,7 +199,9 @@ it('does not overwrite unrelated settings refreshed while the form is dirty', as
   expect(screen.getByLabelText('comments')).toHaveValue('false');
   await user.click(screen.getByRole('button', { name: 'Save collection settings' }));
   await screen.findByRole('status');
-  expect(requests).toEqual([{ config: { comments: false } }]);
+  expect(requests).toEqual([
+    { expected: { config: { comments: true } }, config: { comments: false } },
+  ]);
   await waitFor(() =>
     expect(screen.getByLabelText('Monthly OCMGR request budget')).toHaveValue(1200),
   );
@@ -213,7 +220,9 @@ it('keeps missing optional values as defaults and uses null to reset only an edi
   await user.selectOptions(screen.getByLabelText('comments'), '');
   await user.click(screen.getByRole('button', { name: 'Save collection settings' }));
   await screen.findByRole('status');
-  expect(requests).toEqual([{ config: { comments: null } }]);
+  expect(requests).toEqual([
+    { expected: { config: { comments: true } }, config: { comments: null } },
+  ]);
 });
 
 it('fails closed for unreviewed connectors or fields whose descriptor becomes secret', () => {

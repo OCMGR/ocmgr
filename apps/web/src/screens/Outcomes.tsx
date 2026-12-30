@@ -9,6 +9,7 @@ import { Confirm } from '../ui/Confirm.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { Select } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Control, cx } from '../ui/primitives.js';
@@ -150,7 +151,8 @@ export function Outcomes() {
         cancel={() => edit(undefined)}
         back={() => edit('choose')}
         done={async (id) => {
-          await query.refetch();
+          if (selected) void query.refetch();
+          else await query.refetch();
           go(id);
         }}
       />
@@ -313,6 +315,10 @@ export function Outcomes() {
                   onChange={(e) => group(e.target.value)}
                 >
                   <option value="">All audiences</option>
+                  <HeldOption
+                    value={groupId}
+                    choices={[...o.segments, ...o.tags].map((v) => v.id)}
+                  />
                   {[...o.segments, ...o.tags].map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}

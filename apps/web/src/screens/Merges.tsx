@@ -17,9 +17,11 @@ import { Fragment, useState } from 'react';
 import type { BulkUnmerged, LinkRow as Link } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useBulkUnmerge, useLinks, useUndoBulkAction, useUnmerge } from '../api/queries.js';
+import { useScreenScope } from '../api/screen-request.js';
 import { counted } from '../lib/counted.js';
 import { dayMonthYear, percent, sourceName } from '../lib/language.js';
 import { daysAgo } from '../lib/since.js';
+import { useReviewThenConfirm } from '../lib/use-review-then-confirm.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, Panel, Pill } from '../ui/primitives.js';
@@ -66,17 +68,24 @@ export function Merges() {
   const bulk = useBulkUnmerge();
   const undoBulk = useUndoBulkAction();
   const toast = useToast();
-  /** The dry run's answer, which is what the confirmation is *about*. */
-  const [confirming, setConfirming] = useState<BulkUnmerged | null>(null);
-
-  const filter = {
-    created_by: 'system' as const,
-    ...(days === 0 ? {} : { since: daysAgo(days) }),
-    ...(ceiling === undefined ? {} : { max_confidence: ceiling }),
-  };
-  const reason = `Undone in bulk from the auto-merge audit${
-    days === 0 ? '' : ` (last ${days} days)`
-  }.`;
+  const current = useScreenScope();
+  // A different period changes the table. The dialog still describes the
+  // count the person requested, including its upper bound.
+  const undo = useReviewThenConfirm(
+    'system',
+    (request: Omit<NonNullable<typeof bulk.variables>, 'dryRun'> & { window: string }) =>
+      bulk.mutateAsync(
+        { ...request, dryRun: true },
+        {
+          onError: (err) => toast(failed('Could not count what would be undone.', err)),
+        },
+      ),
+    (request) =>
+      bulk.mutateAsync(request, {
+        onError: (err) => toast(failed('Nothing was undone.', err)),
+      }),
+    'retry',
+  );
 
   const query = useLinks({
     createdBy: 'system',
@@ -105,28 +114,22 @@ export function Merges() {
         actions={
           canWrite && (
             <Control
-              disabled={bulk.isPending || total === 0}
+              disabled={undo.pending || total === 0}
               onClick={() => {
-                /*
-                 * The dry run *is* the confirmation.
-                 *
-                 * A dialog that says "undo 412 merges?" from the list's own
-                 * `total` would be a number from a different question — a
-                 * different page size, a filter the list applies and the undo
-                 * does not. Asking the server what it would do, with the filter
-                 * the write will use, is the only version of this that cannot
-                 * drift.
-                 */
-                bulk.mutate(
-                  { filter, reason, dryRun: true },
-                  {
-                    onSuccess: (result) => setConfirming(result),
-                    onError: (err) => toast(failed('Could not count what would be undone.', err)),
+                const now = Date.now();
+                void undo.review({
+                  filter: {
+                    created_by: 'system',
+                    ...(days === 0 ? {} : { since: daysAgo(days, now) }),
+                    ...(ceiling === undefined ? {} : { max_confidence: ceiling }),
+                    until: new Date(now).toISOString(),
                   },
-                );
+                  reason: `Undone in bulk from the auto-merge audit${days === 0 ? '' : ` (last ${days} days)`}.`,
+                  window: days === 0 ? 'all time' : `the last ${days} days`,
+                });
               }}
             >
-              {bulk.isPending && confirming === null ? 'Counting…' : 'Undo all of these'}
+              {undo.pending && !undo.reviewed ? 'Counting…' : 'Undo all of these'}
             </Control>
           )
         }
@@ -222,59 +225,52 @@ export function Merges() {
         </p>
       </Page>
 
-      {canWrite && confirming !== null && (
+      {canWrite && undo.reviewed && (
         <BulkConfirm
-          preview={confirming}
-          window={days === 0 ? 'all time' : `the last ${days} days`}
-          busy={bulk.isPending}
-          onClose={() => setConfirming(null)}
-          onConfirm={() => {
-            bulk.mutate(
-              { filter, reason },
-              {
-                onSuccess: (result) => {
-                  setConfirming(null);
-                  const groupId = result.groupId;
-                  toast({
-                    message: `${counted(result.removed, 'merge')} undone.`,
-                    detail:
-                      result.separated === 1
-                        ? '1 pair is two people again.'
-                        : `${counted(result.separated, 'pair')} are two people again.`,
-                    ...(groupId === undefined
-                      ? {}
-                      : {
-                          /*
-                           * The undo of the undo, offered where somebody will
-                           * actually see it. A bulk action that can only be
-                           * reversed by an agent holding the group id is
-                           * reversible in principle and not in the moment
-                           * somebody realises they were wrong.
-                           */
-                          action: {
-                            label: 'Put them back',
-                            run: async () => {
-                              const back = await undoBulk
-                                .mutateAsync({
-                                  groupId,
-                                  reason: 'Reversed from the auto-merge audit.',
-                                })
-                                .catch((err: unknown) => {
-                                  toast(failed('Those merges were not put back.', err));
-                                  return undefined;
-                                });
-                              if (back === undefined) return;
-                              toast({
-                                message: `${counted(back.relinked, 'merge')} restored.`,
-                              });
-                            },
-                          },
-                        }),
-                  });
-                },
-                onError: (err) => toast(failed('Nothing was undone.', err)),
-              },
-            );
+          preview={undo.reviewed.answer}
+          window={undo.reviewed.request.window}
+          busy={undo.pending}
+          onClose={undo.reset}
+          onConfirm={async () => {
+            const result = await undo.confirm();
+            if (!result || !current()) return;
+            const groupId = result.groupId;
+            toast({
+              message: `${counted(result.removed, 'merge')} undone.`,
+              detail:
+                result.separated === 1
+                  ? '1 pair is two people again.'
+                  : `${counted(result.separated, 'pair')} are two people again.`,
+              ...(groupId === undefined
+                ? {}
+                : {
+                    /*
+                     * The undo of the undo, offered where somebody will
+                     * actually see it. A bulk action that can only be
+                     * reversed by an agent holding the group id is
+                     * reversible in principle and not in the moment
+                     * somebody realises they were wrong.
+                     */
+                    action: {
+                      label: 'Put them back',
+                      run: async () => {
+                        const back = await undoBulk
+                          .mutateAsync({
+                            groupId,
+                            reason: 'Reversed from the auto-merge audit.',
+                          })
+                          .catch((err: unknown) => {
+                            toast(failed('Those merges were not put back.', err));
+                            return undefined;
+                          });
+                        if (back === undefined) return;
+                        toast({
+                          message: `${counted(back.relinked, 'merge')} restored.`,
+                        });
+                      },
+                    },
+                  }),
+            });
           }}
         />
       )}

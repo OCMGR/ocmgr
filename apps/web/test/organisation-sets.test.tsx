@@ -95,7 +95,7 @@ it('requires a fresh preview before saving and offers editing saved organization
   await region.findByText('2 organizations match.');
   await user.click(region.getByRole('button', { name: 'Save set' }));
   await region.findByText('Organization set saved.');
-  expect(saved).toEqual([{ name: 'Growing', filter: { all: [{ ...filter, value: 5 }] } }]);
+  expect(saved).toEqual([{ expected: { filter }, filter: { all: [{ ...filter, value: 5 }] } }]);
 });
 
 it.each(['Acme', undefined])(
@@ -211,4 +211,63 @@ it('keeps the next set and its preview when an earlier save finishes', async () 
   await waitFor(() =>
     expect(writes[1]).toMatchObject({ id: sets[1]?.id, body: { name: 'South East' } }),
   );
+});
+
+it('refreshes an open edit after the set has scrolled off the current page', async () => {
+  const id = '018f0000-0000-7000-8000-000000000001';
+  const set = {
+    id,
+    name: 'Growing',
+    organisationCount: 2,
+    filter: { field: 'organisation.members', op: 'gte', value: 3 },
+  };
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/organisation-sets', ({ request }) =>
+      HttpResponse.json(
+        new URL(request.url).searchParams.has('cursor')
+          ? { sets: [] }
+          : { sets: [set], nextCursor: 'next' },
+      ),
+    ),
+    http.get('/v1/organisation-sets/:id', () => HttpResponse.json({ set, organisations: [] })),
+    http.post('/v1/organisation-sets/preview', () => HttpResponse.json({ count: 2 })),
+    http.patch('/v1/organisation-sets/:id', async ({ request }) => {
+      writes.push(await request.json());
+      if (writes.length === 1) {
+        set.name = 'Remote';
+        return HttpResponse.json(
+          { error: { code: 'CONFLICT', message: 'Changed name' } },
+          { status: 409 },
+        );
+      }
+      set.name = 'Mine';
+      return HttpResponse.json(set);
+    }),
+  );
+  const { user } = mountAt('/organisations');
+  const click = async (name: string) => user.click(await screen.findByRole('button', { name }));
+  await click('Community');
+  await user.click(await screen.findByRole('menuitem', { name: 'Saved sets' }));
+  await click('Edit Growing');
+  await click('More sets');
+  await screen.findByText('No organization sets yet.');
+  const name = screen.getByLabelText('Set name');
+  await user.clear(name);
+  await user.type(name, 'Mine');
+  await click('Preview set');
+  await screen.findByText('2 organizations match.');
+  await click('Save set');
+  const reset = await screen.findByRole('button', { name: /Reset conflicting edits/ });
+  expect(name).toHaveValue('Mine');
+  await user.click(reset);
+  expect(name).toHaveValue('Remote');
+  await user.clear(name);
+  await user.type(name, 'Mine');
+  await click('Save set');
+  await screen.findByText('Organization set saved.');
+  expect(writes).toEqual([
+    { name: 'Mine', expected: { name: 'Growing' } },
+    { name: 'Mine', expected: { name: 'Remote' } },
+  ]);
 });

@@ -13,7 +13,7 @@
  */
 
 import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -26,6 +26,7 @@ import {
   presenceExportHref,
   usePresencePeople,
   usePresenceSummary,
+  useSavePresence,
   useSavePresenceCohort,
 } from '../api/presence.js';
 import { useConnections } from '../api/queries.js';
@@ -33,8 +34,10 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
 import { encodeFilter } from '../lib/filter-url.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -50,6 +53,14 @@ import { Tooltip } from '../ui/Tooltip.js';
 import { useWidth } from '../ui/useWidth.js';
 
 const DAY_MS = 86_400_000;
+
+// Ratios and their differences are in [-1, 1]. Allow for floating-point noise
+// at half points (0.575 * 100 is just below 57.5) and round both signs alike.
+// Subtracting two ratios can be off by more than Number.EPSILON.
+function wholePercent(ratio: number) {
+  return Math.sign(ratio) * Math.round((Math.abs(ratio) + 1e-9) * 100);
+}
+
 /** Circle collects during a daily walk, so a healthy source is often just over a day old. */
 const isStale = (source: { mode: string; lastSuccessAt: string | null }) =>
   source.lastSuccessAt !== null &&
@@ -657,7 +668,7 @@ function WorkspacePresence({
   const stickiness = summary.data?.stickiness;
   const trend =
     stickiness != null && summary.data?.stickinessPrevious != null
-      ? Math.round((stickiness - summary.data.stickinessPrevious) * 100)
+      ? wholePercent(stickiness - summary.data.stickinessPrevious)
       : null;
   const unavailable = query.isError ? 'Unavailable' : undefined;
   const stripDays = windowDays(from, to).slice(-30);
@@ -764,9 +775,9 @@ function WorkspacePresence({
                       ? undefined
                       : stickiness == null
                         ? '—'
-                        : `${Math.round(stickiness * 100)}%`
+                        : `${wholePercent(stickiness)}%`
                   }
-                  help={`Average day ÷ people present in ${'days' in range ? `${range.days} days` : 'this range'}. Higher means visits are becoming a habit.`}
+                  help="We divide the unrounded average daily visitor count by the number of distinct visitors in the selected period. Only days with observed visits count."
                   extra={
                     trend !== null && trend !== 0 ? (
                       <span
@@ -1703,22 +1714,15 @@ function usePresenceSources() {
 }
 
 export function SourcePresence({ connection }: { connection: Connection }) {
-  const client = useQueryClient();
   const existing = usePresenceSources();
   const source = existing.data?.sources.find((s) => s.connectionId === connection.id);
-  const [hostOverride, setHost] = useState<string>();
-  const [enabledOverride, setEnabled] = useState<boolean>();
-  const host = hostOverride ?? source?.host ?? '';
-  const enabled = enabledOverride ?? source?.enabled ?? false;
-  const save = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.POST('/v1/presence/sources', {
-          body: { connectionId: connection.id, enabled, ...(host ? { host } : {}) },
-        }),
-      ),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['presence'] }),
+  const form = useEditForm(connection.id, {
+    host: source?.host ?? '',
+    enabled: source?.enabled ?? false,
   });
+  const { value: host, setValue: setHost } = form.field('host');
+  const { value: enabled, setValue: setEnabled } = form.field('enabled');
+  const save = useSavePresence(connection.id, host, enabled, form.clearSubmitted);
   return (
     /*
      * The switch shows whether collection is on without opening a disclosure.
@@ -1747,6 +1751,7 @@ export function SourcePresence({ connection }: { connection: Connection }) {
             <TextInput
               required
               placeholder="forum.example.com"
+              disabled={save.isPending}
               value={host}
               onChange={(e) => setHost(e.target.value)}
             />
@@ -1754,8 +1759,16 @@ export function SourcePresence({ connection }: { connection: Connection }) {
         )}
         <Checkbox
           label="Collect presence"
+          disabled={save.isPending}
           checked={enabled}
           onChange={(e) => setEnabled(e.target.checked)}
+        />
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ host: 'Community hostname', enabled: 'Collect presence' }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+          overwrite
         />
         <Control type="submit" disabled={save.isPending || existing.isPending || existing.isError}>
           Save presence settings

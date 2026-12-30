@@ -119,7 +119,7 @@ function OwnerTrustedProviders({
       )}
       {isOwner && sheet && (
         <TrustedProviderSheet
-          initial={sheet === 'new' ? undefined : sheet}
+          initial={sheet === 'new' ? undefined : (rows.find((row) => row.id === sheet.id) ?? sheet)}
           sso={sso}
           onClose={() => setSheet(null)}
         />

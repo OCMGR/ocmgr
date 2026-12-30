@@ -101,6 +101,27 @@ describe.skipIf(databaseUrl() === null)('account gamification snapshots', () => 
       ).toEqual({ observedAt: first, stats });
     });
   });
+  it('orders snapshots within a millisecond in one page and across writes', async () => {
+    const { ws, connectionId, identity } = await setup();
+    await t.db.tenant(ws, async (tx) => {
+      const read = async () =>
+        (await getMember(tx, identity.memberId, { fields: ['gamification'] })).identities[0]
+          ?.gamification;
+      const old = snapshot('42:user:7', '2026-09-01T11:00:00.000278+01:00');
+      const lower = { ...stats, totalPoints: 12 };
+      const newer = snapshot('42:user:7', '2026-09-01T10:00:00.000536Z', lower);
+      await recordGamification(tx, connectionId, [old, newer, old]);
+      // Extra digits must not round up and block the next database tick.
+      const sameTick = snapshot('42:user:7', '2026-09-01T10:00:00.0005369Z');
+      expect((await recordGamification(tx, connectionId, [sameTick])).written).toBe(0);
+      expect(await read()).toEqual({ observedAt: newer.observedAt, stats: lower });
+      const clear = snapshot('42:user:7', '2026-09-01T10:00:00.000537Z', null);
+      await recordGamification(tx, connectionId, [clear]);
+      expect((await recordGamification(tx, connectionId, [newer])).written).toBe(0);
+      expect(await read()).toEqual({ observedAt: clear.observedAt, stats: null });
+    });
+  });
+
   it('replays idempotently, ignores stale snapshots and accepts lower points and level', async () => {
     const { ws, connectionId, identity } = await setup();
     await t.db.tenant(ws, async (tx) => {

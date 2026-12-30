@@ -770,15 +770,141 @@ it('keeps the reason if the lane unmounts before the first merge request', async
     await user.type(await screen.findByRole('textbox', { name: 'Reason' }), 'Checked in person');
     await user.click(screen.getByRole('button', { name: 'Use this reason' }));
     await user.click(screen.getByRole('button', { name: 'Merge selected (2)' }));
-    await user.click(screen.getByRole('button', { name: 'Merge 2' }));
-    await screen.findByText(/Merging 2/);
+    expect(await screen.findByRole('button', { name: 'Collecting…' })).toBeDisabled();
+    expect(screen.queryByRole('group', { name: 'Confirm batch merge' })).toBeNull();
     await resize();
     pending.resolve();
     await user.click(await screen.findByRole('button', { name: 'Merge selected (2)' }));
     expect(batches).toEqual([]);
-    expect(screen.getByText('Reason: “Checked in person”')).toBeVisible();
+    expect(await screen.findByText('Reason: “Checked in person”')).toBeVisible();
   } finally {
     pending.resolve();
     vi.unstubAllGlobals();
   }
+});
+
+function pagedLane(lastPage: () => Promise<Response>) {
+  const { batches } = laneServer();
+  server.use(
+    http.get('/v1/review', ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      if (q.has('cursor')) return lastPage();
+      const lane = q.has('min_score');
+      return HttpResponse.json({
+        items: lane ? high().slice(0, 1).map(maskItem) : [],
+        total: q.has('max_score') ? 0 : 2,
+        ...(lane ? { nextCursor: 'rest' } : {}),
+      });
+    }),
+  );
+  return batches;
+}
+
+async function reviewAll() {
+  const view = mountAt('/review');
+  await view.user.click(
+    await screen.findByRole('checkbox', { name: 'Select all high-confidence pairs' }),
+  );
+  await view.user.click(screen.getByRole('button', { name: 'Merge selected (2)' }));
+  return view;
+}
+
+it('excludes a new pair arriving on the last page after the merge question opens', async () => {
+  let later = high().slice(1);
+  const batches = pagedLane(async () =>
+    HttpResponse.json({ items: later.map(maskItem), total: 2 }),
+  );
+  const { user } = await reviewAll();
+  const confirm = await screen.findByRole('button', { name: 'Merge 2' });
+  later = [{ ...ITEMS[2], id: 'new', score: 0.99 }];
+  await user.click(confirm);
+  await waitFor(() => expect(batches).toHaveLength(1));
+  expect(batches[0]?.ids).toEqual(['high-0', 'high-1']);
+});
+
+it('keeps the question and its exact IDs through a reordered, growing lane reload', async () => {
+  const { batches } = laneServer();
+  const { user, queryClient } = await reviewAll();
+  await screen.findByRole('button', { name: 'Merge 2' });
+  const rows = [{ ...ITEMS[2], id: 'new', score: 0.99 }, ...high().reverse()];
+  server.use(
+    http.get('/v1/review', () => HttpResponse.json({ items: rows.map(maskItem), total: 3 })),
+  );
+  await act(() => queryClient.refetchQueries({ queryKey: ['review', 'open', 0.95] }));
+  await waitFor(() => expect(screen.getByText('High confidence ≥ 95%')).toHaveTextContent('· 3'));
+  const question = screen.getByRole('group', { name: 'Confirm batch merge' });
+  expect(question).toHaveTextContent('Merge 2 pairs?');
+  await user.click(within(question).getByRole('button', { name: 'Merge 2' }));
+  await waitFor(() => expect(batches).toHaveLength(1));
+  expect(batches[0]?.ids).toEqual(['high-0', 'high-1']);
+});
+
+it.each(['ticks', 'search', 'filter', 'cancel'])(
+  'drops the batch question on %s',
+  async (change) => {
+    const { batches } = laneServer();
+    const { user } = await reviewAll();
+    await screen.findByRole('button', { name: 'Merge 2' });
+    if (change === 'ticks')
+      await user.click(screen.getByRole('checkbox', { name: /Select Tomasz/ }));
+    if (change === 'search') {
+      await user.click(screen.getByRole('button', { name: 'Find in the loaded pairs' }));
+      await user.type(await screen.findByLabelText('Find in the loaded pairs'), 'tomwis');
+    }
+    if (change === 'filter') await user.selectOptions(screen.getByLabelText('Score floor'), '0.9');
+    if (change === 'cancel') await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('group', { name: 'Confirm batch merge' })).toBeNull();
+    expect(batches).toEqual([]);
+  },
+);
+
+it('discards a loading review when a tick changes and leaves the new ticks alone', async () => {
+  const held = deferredResponse();
+  const batches = pagedLane(async () => {
+    await held.promise;
+    return HttpResponse.json({ items: high().slice(1).map(maskItem), total: 2 });
+  });
+  const { user } = await reviewAll();
+  try {
+    expect(screen.getByRole('button', { name: /Collecting/ })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: /Select Priya/ }));
+  } finally {
+    held.resolve();
+  }
+  await screen.findByRole('checkbox', { name: /Select Tomasz/ });
+  expect(screen.queryByRole('group', { name: 'Confirm batch merge' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Merge selected (1)' })).toBeEnabled();
+  expect(batches).toEqual([]);
+});
+
+it('reports a failed page read before asking for a batch merge', async () => {
+  const batches = pagedLane(async () =>
+    HttpResponse.json({ error: { code: 'DATABASE', message: 'offline' } }, { status: 503 }),
+  );
+  await reviewAll();
+  expect(await screen.findByText(/Could not load the high-confidence pairs/)).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'Confirm batch merge' })).toBeNull();
+  expect(batches).toEqual([]);
+});
+
+it('asks about the number actually collected when the last page shrinks', async () => {
+  const batches = pagedLane(async () => HttpResponse.json({ items: [], total: 1 }));
+  const { user } = await reviewAll();
+  const question = await screen.findByRole('group', { name: 'Confirm batch merge' });
+  expect(question).toHaveTextContent('Merge 1 pair?');
+  await user.click(within(question).getByRole('button', { name: 'Merge 1' }));
+  await waitFor(() => expect(batches).toHaveLength(1));
+  expect(batches[0]?.ids).toEqual(['high-0']);
+});
+
+it('lets the server refuse reviewed pairs even if they all disappear on reload', async () => {
+  const { batches } = laneServer({ refuse: true });
+  const { user, queryClient } = await reviewAll();
+  await screen.findByRole('button', { name: 'Merge 2' });
+  server.use(http.get('/v1/review', () => HttpResponse.json({ items: [], total: 0 })));
+  await act(() => queryClient.refetchQueries({ queryKey: ['review', 'open', 0.95] }));
+  await waitFor(() => expect(screen.queryByRole('checkbox', { name: /Select Priya/ })).toBeNull());
+  await user.click(screen.getByRole('button', { name: 'Merge 2' }));
+  await screen.findByRole('button', { name: 'Show 1 refused pair' });
+  expect(batches[0]?.ids).toEqual(['high-0', 'high-1']);
 });

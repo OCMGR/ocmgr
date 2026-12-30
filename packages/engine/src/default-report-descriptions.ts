@@ -22,7 +22,7 @@ export const REPORT_DESCRIPTIONS = {
   },
   responsiveness: {
     rolling:
-      'Median hours from each known thread’s first non-team event to its first later team reply; weekly over 12 weeks, with known and answered coverage. No answer means null.',
+      'Median hours from each known thread’s first non-team post to its first later team reply; weekly over 12 weeks, with known and answered coverage. No answer means null.',
     selected:
       'Weekly median hours to the first team reply in known threads. Unanswered threads have no response time.',
   },

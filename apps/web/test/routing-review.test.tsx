@@ -74,7 +74,10 @@ it('shows names in saved conditions and keeps their IDs when saving', async () =
   await waitFor(() =>
     expect(
       recorded.find((r) => r.method === 'PATCH' && r.path.startsWith('/v1/routing-rules/'))?.body,
-    ).toEqual({ filter: { member, tags: [tag], needs_reply: { after_hours: 24 } } }),
+    ).toEqual({
+      expected: { filter: { member, tags: [tag] } },
+      filter: { member, tags: [tag], needs_reply: { after_hours: 24 } },
+    }),
   );
 });
 
@@ -171,7 +174,10 @@ it('preserves every existing tag name and ID when renaming a rule', async () => 
   await user.type(screen.getByLabelText('Name'), 'Renamed');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
-    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({ name: 'Renamed' }),
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      expected: { name: 'New issues → #support' },
+      name: 'Renamed',
+    }),
   );
 });
 
@@ -205,8 +211,8 @@ it.each(['rename', 'delay', 'conflict'])('preserves concurrent rule edits on %s'
     await waitFor(() =>
       expect(patch()?.body).toEqual(
         mode === 'rename'
-          ? { name: 'New name' }
-          : { filter: { ...filter, needs_reply: { after_hours: 12 } } },
+          ? { name: 'New name', expected: { name: 'New issues → #support' } }
+          : { expected: { filter }, filter: { ...filter, needs_reply: { after_hours: 12 } } },
       ),
     );
   }
@@ -416,6 +422,7 @@ it.each([
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
     expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      expected: { name: 'New issues → #support' },
       name: expect.stringContaining(` ${present} →`),
     }),
   );
@@ -655,7 +662,10 @@ it('preserves custom event names when editing an existing activity rule', async 
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Orders' } });
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
-    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({ name: 'Orders' }),
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      expected: { name: 'New issues → #support' },
+      name: 'Orders',
+    }),
   );
 });
 
@@ -671,4 +681,16 @@ it('still accepts a comma-separated list when typing types for CSV activity', as
       event_types: ['one', 'two'],
     }),
   );
+});
+
+it('keeps a saved condition in place while retyping until explicitly removed', async () => {
+  serveRule({ filter: { tags: ['Champions'] } });
+  const { user } = await edit();
+  const input = screen.getByLabelText('Person tag');
+  await user.clear(input);
+  expect(input).toHaveFocus();
+  await user.type(input, 'Partners');
+  expect(input).toHaveValue('Partners');
+  await user.click(screen.getByRole('button', { name: 'Remove condition: Person tag' }));
+  expect(screen.queryByLabelText('Person tag')).toBeNull();
 });

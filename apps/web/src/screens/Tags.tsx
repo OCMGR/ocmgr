@@ -28,13 +28,17 @@
 import { segmentReferencesTag } from '@ocmgr/core/segment-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
+import { expectedFor } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useUpdateTag } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { type TagRow, useAllTags, useCreateTag, useDeleteTag } from '../api/tags.js';
 import { counted } from '../lib/counted.js';
+import { isEnter } from '../lib/enter.js';
 import { shortAgo } from '../lib/since.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Confirm } from '../ui/Confirm.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, SearchInput, Textarea, TextInput } from '../ui/Field.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -96,6 +100,15 @@ export function Tags() {
         .filter((tag) => kind === 'people' || count(tag) > 0)
         .sort((a, b) => count(b) - count(a) || a.name.localeCompare(b.name))
     : allRows;
+  // Keep inline edits mounted if a rename stops matching the server search.
+  // Tags have no single-record GET. Read the unfiltered list for those IDs.
+  const [opened, setOpened] = useState<TagRow[]>([]);
+  const outside = opened.filter((tag) => !rows.some((row) => row.id === tag.id));
+  const keepOpen = !archived && query.trim() !== '' && outside.length > 0;
+  const unfiltered = useAllTags('', false, keepOpen);
+  const visible = keepOpen
+    ? [...rows, ...outside.map((tag) => unfiltered.data?.find((row) => row.id === tag.id) ?? tag)]
+    : rows;
   const openNew = () => void navigate({ to: '/tags', search: { new: true } });
   const closeNew = () => void navigate({ to: '/tags', search: {} });
 
@@ -132,9 +145,10 @@ export function Tags() {
             <Segmented
               label="Which tags"
               value={archived ? 'archived' : 'all'}
-              onChange={(tab) =>
-                void navigate({ to: '/tags', search: tab === 'archived' ? { tab } : {} })
-              }
+              onChange={(tab) => {
+                if (tab === 'archived') setOpened([]);
+                void navigate({ to: '/tags', search: tab === 'archived' ? { tab } : {} });
+              }}
               options={[
                 { value: 'all', label: 'All tags' },
                 { value: 'archived', label: 'Archived' },
@@ -147,7 +161,7 @@ export function Tags() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (phone && canWrite && e.key === 'Enter' && query.trim()) openNew();
+                if (phone && canWrite && isEnter(e) && query.trim()) openNew();
               }}
               className="order-first w-full md:order-none md:ml-auto md:w-[220px]"
             />
@@ -229,7 +243,7 @@ export function Tags() {
                       </td>
                     </tr>
                   ))}
-                {settled && rows.length === 0 && (
+                {settled && visible.length === 0 && (
                   <tr>
                     <td colSpan={7} className="px-6 py-8 text-base text-muted">
                       {query !== ''
@@ -242,8 +256,19 @@ export function Tags() {
                     </td>
                   </tr>
                 )}
-                {rows.map((tag) => (
-                  <Row key={tag.id} tag={tag} kind={kind} onArchive={() => setArchiving(tag)} />
+                {visible.map((tag) => (
+                  <Row
+                    key={tag.id}
+                    tag={tag}
+                    kind={kind}
+                    onArchive={() => setArchiving(tag)}
+                    editing={opened.some((row) => row.id === tag.id)}
+                    setEditing={(edit) =>
+                      setOpened((current) =>
+                        edit ? [...current, tag] : current.filter((row) => row.id !== tag.id),
+                      )
+                    }
+                  />
                 ))}
               </tbody>
             </Table>
@@ -351,11 +376,15 @@ function ArchiveConsequences({ tag }: { tag: TagRow }) {
 }
 
 function Row({
+  editing,
+  setEditing,
   tag,
   onArchive,
   kind,
 }: {
   tag: TagRow;
+  editing: boolean;
+  setEditing: (editing: boolean) => void;
   onArchive: () => void;
   kind: 'people' | 'companies' | 'activity';
 }) {
@@ -364,9 +393,12 @@ function Row({
   const reserved = tag.name === 'team';
   const update = useUpdateTag();
   const toast = useToast();
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(tag.name);
-  const [description, setDescription] = useState(tag.description ?? '');
+  const form = useEditForm(
+    editing ? tag.id : '',
+    { name: tag.name, description: tag.description ?? '' },
+    { pending: update.isPending, equal: { name: (a, b) => a.trim() === b.trim() } },
+  );
+  const { name, description } = form.values;
   /*
    * Inline, because a rename is a word (ADR 0036): `update_tag`, which keeps
    * the id — everybody who carries it keeps it, every audit row that names it
@@ -385,8 +417,9 @@ function Row({
               update.mutate(
                 {
                   tag: tag.id,
-                  ...(name.trim() !== tag.name ? { name: name.trim() } : {}),
-                  ...(description !== (tag.description ?? '') ? { description } : {}),
+                  ...expectedFor(form.patch, tag),
+                  ...(form.field('name').dirty ? { name: name.trim() } : {}),
+                  ...(form.field('description').dirty ? { description } : {}),
                 },
                 {
                   onSuccess: () => {
@@ -402,14 +435,14 @@ function Row({
               disabled={update.isPending}
               aria-label="Tag name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => form.change('name', e.target.value)}
               className="w-[200px]"
             />
             <TextInput
               disabled={update.isPending}
               aria-label="What it is for"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => form.change('description', e.target.value)}
               className="w-full md:min-w-[240px] grow"
             />
             <Control
@@ -419,6 +452,13 @@ function Row({
             >
               Save
             </Control>
+            <EditConflicts
+              conflicts={form.conflicts}
+              labels={{ name: 'Tag name', description: 'What it is for' }}
+              disabled={update.isPending}
+              reset={form.resetConflicts}
+              overwrite
+            />
             <Control variant="ghost" disabled={update.isPending} onClick={() => setEditing(false)}>
               Cancel
             </Control>
@@ -466,8 +506,6 @@ function Row({
             className="text-faint hover:text-muted"
             aria-label={`Say what ${tag.name} is for`}
             onClick={() => {
-              setName(tag.name);
-              setDescription('');
               setEditing(true);
             }}
           >
@@ -552,8 +590,6 @@ function Row({
               <>
                 <MenuItem
                   onClick={() => {
-                    setName(tag.name);
-                    setDescription(tag.description ?? '');
                     setEditing(true);
                     close();
                   }}
@@ -576,8 +612,6 @@ function Row({
             <Control
               variant="ghost"
               onClick={() => {
-                setName(tag.name);
-                setDescription(tag.description ?? '');
                 setEditing(true);
               }}
               aria-label={`Edit tag ${tag.name}`}

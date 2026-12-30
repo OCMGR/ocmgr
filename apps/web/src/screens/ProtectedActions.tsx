@@ -10,6 +10,7 @@ import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Control, panelStack } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
@@ -274,6 +275,12 @@ export function ProtectedActions({
                         }}
                       >
                         <option value="">No member data</option>
+                        <HeldOption
+                          value={rule.inputs[i.path]?.[0] ?? ''}
+                          choices={CONTACT_FIELDS.map((f) => f.field)}
+                          loaded={true}
+                          unavailable="Saved field unavailable"
+                        />
                         {CONTACT_FIELDS.map((f) => (
                           <option key={f.field} value={f.field}>
                             {f.label}
@@ -340,8 +347,8 @@ export function Reporting({
   const [delegated, select] = useState<string[]>([]);
   const enabled = useSession().data?.workflows;
   const workspace = useSession().data?.activeWorkspaceId;
-  const keys =
-    useApiKeys(!!enabled).data?.keys.filter((k) => !k.revokedAt && k.scopes?.length === 0) ?? [];
+  const keyList = useApiKeys(!!enabled);
+  const keys = keyList.data?.keys.filter((k) => !k.revokedAt && k.scopes?.length === 0) ?? [];
   const [name, setName] = useState('Community workflow');
   const [steps, setSteps] = useState('Prepare draft, Review, Send');
   const save = useMutation({
@@ -368,12 +375,18 @@ export function Reporting({
   return (
     <div ref={linked ? reveal : undefined}>
       <Disclosure title="Workflow reporting" defaultOpen={linked}>
-        <div className={panelStack}>
+        <fieldset disabled={save.isPending} className={panelStack}>
           {webhook ? (
             <>
               <Field label="Reporting key">
                 <Select value={key} onChange={(e) => setKey(e.target.value)}>
                   <option value="">Choose a key</option>
+                  <HeldOption
+                    value={key}
+                    choices={keys.map((k) => k.id)}
+                    loaded={keyList.isSuccess}
+                    unavailable="Saved key unavailable"
+                  />
                   {keys.map((k) => (
                     <option key={k.id} value={k.id}>
                       {k.name}
@@ -423,6 +436,12 @@ export function Reporting({
               }}
             >
               <option value="">No other service</option>
+              <HeldOption
+                value={executor}
+                choices={keys.filter((k) => k.id !== key).map((k) => k.id)}
+                loaded={keyList.isSuccess}
+                unavailable="Saved key unavailable"
+              />
               {keys
                 .filter((k) => k.id !== key)
                 .map((k) => (
@@ -477,7 +496,7 @@ export function Reporting({
             </p>
           )}
           {save.isError && <ErrorLine>Check the steps and subscription access.</ErrorLine>}
-        </div>
+        </fieldset>
       </Disclosure>
     </div>
   );

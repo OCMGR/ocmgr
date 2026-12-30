@@ -56,14 +56,14 @@ async function threadFirstReadAllowance(t: TestDatabase, ws: string, lo: string,
   const { rows } = await t.superuser.query<{ candidates: number; probes: number }>(
     `with w as (
        select distinct thread_id from analytics_private.thread_firsts
-       where workspace_id = $1 and first_at >= $2 and first_at < $3
+       where workspace_id = $1 and first_post_at >= $2 and first_post_at < $3
        union
        -- A dirty thread may gain an in-window first absent from its stored rows.
        select thread_id from analytics_private.thread_firsts_dirty where workspace_id = $1
      )
      select
        (select count(*)::int from analytics_private.thread_firsts
-         where workspace_id = $1 and first_at >= $2) as candidates,
+         where workspace_id = $1 and first_post_at >= $2) as candidates,
        (select count(*)::int from analytics_private.thread_firsts
          where workspace_id = $1 and thread_id in (select thread_id from w)) as probes`,
     [ws, lo, hi],
@@ -838,10 +838,21 @@ describe.skipIf(databaseUrl() === null)('six reports on the 20k spike fixture', 
   // Five defaults moved from analytics.activity to the rollups (P10). Each must
   // answer exactly as the SQL it replaced, whether the rows are rolled up, still
   // in the live tail, or both, and at every kind of bound.
+  // Compare the archived query plans on today's conversation population.
+  // Keep their shipped SQL unchanged for the upgrade and budget tests.
+  const conversationSql = (text: string) =>
+    text
+      .replaceAll('first_at', 'first_post_at')
+      .replace('thread_id is not null', 'thread_id is not null and is_thread_post')
+      .replace('and a.is_team and', 'and a.is_team and a.is_thread_post and');
   const REWRITTEN = Object.entries(LIVE_ACTIVITY_HOME_REPORTS).map(([key, [old]]) => {
     const current = DEFAULT_REPORTS.find((r) => r.key === key);
     if (!old || !current) throw new Error(`missing ${key}`);
-    return { key, old: old.sql, sql: current.sql };
+    return {
+      key,
+      old: key === 'responsiveness' ? conversationSql(old.sql) : old.sql,
+      sql: current.sql,
+    };
   });
   // And the rollup responsiveness it replaced, which kept the window only after
   // aggregating every thread's start.
@@ -851,7 +862,7 @@ describe.skipIf(databaseUrl() === null)('six reports on the 20k spike fixture', 
   ]) {
     const current = DEFAULT_REPORTS.find((r) => r.key === key);
     if (!old || !current) throw new Error(`missing ${key}`);
-    REWRITTEN.push({ key, old: old.sql, sql: current.sql });
+    REWRITTEN.push({ key, old: conversationSql(old.sql), sql: current.sql });
   }
   const BOUNDS = [
     { 1: null, 2: null },
@@ -1194,7 +1205,15 @@ describe.skipIf(databaseUrl() === null)('responsiveness with uneven workspace st
           /CREATE VIEW analytics\.thread_firsts[\s\S]*?;(?=--> statement-breakpoint)/,
         )?.[0];
         if (!view) throw new Error('missing archived thread_firsts view');
-        await h.superuser.query(view.replace('CREATE VIEW', 'CREATE OR REPLACE VIEW'));
+        // PostgreSQL requires the appended column even though the archived SQL never reads it.
+        await h.superuser.query(
+          view
+            .replace('CREATE VIEW', 'CREATE OR REPLACE VIEW')
+            .replace(
+              'r.first_at, m.is_team',
+              'r.first_at, m.is_team, null::timestamptz as first_post_at',
+            ),
+        );
       }
       const sizes = measure
         ? larger

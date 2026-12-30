@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AttributionHostname, LinkTeamFilter, UniqueLinkClicks } from './attribution.js';
+import { expectedFields } from './expected.js';
 
 /**
  * Tracked links (ADR 0046): the shapes every surface shares and the
@@ -31,7 +32,7 @@ export type LinkChannel = z.infer<typeof LinkChannel>;
 export const UtmPolicy = z
   .enum(['append', 'override', 'off'])
   .describe(
-    '`append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.',
+    '`append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.',
   );
 export type UtmPolicy = z.infer<typeof UtmPolicy>;
 
@@ -339,7 +340,7 @@ export const CreateTrackedLinkInput = z.strictObject({
 });
 export type CreateTrackedLinkInput = z.input<typeof CreateTrackedLinkInput>;
 
-export const UpdateTrackedLinkInput = z.strictObject({
+const UpdateTrackedLinkInputFields = z.strictObject({
   id: LinkId,
   slug: SlugText.optional().describe(
     'Make this custom slug current. Earlier slugs keep redirecting; one of the link’s own slugs is made current again.',
@@ -352,6 +353,20 @@ export const UpdateTrackedLinkInput = z.strictObject({
   utm_policy: UtmPolicy.optional(),
   pass_click_token: z.boolean().optional(),
   event_id: z.uuid().nullable().optional().describe('Set the event, or null to re-derive it.'),
+});
+export const UpdateTrackedLinkInput = UpdateTrackedLinkInputFields.extend({
+  expected: expectedFields(
+    UpdateTrackedLinkInputFields.shape,
+    'slug',
+    'note',
+    'channel',
+    'source',
+    'campaign',
+    'content',
+    'utm_policy',
+    'pass_click_token',
+    'event_id',
+  ),
 });
 export type UpdateTrackedLinkInput = z.input<typeof UpdateTrackedLinkInput>;
 

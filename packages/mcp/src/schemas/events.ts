@@ -145,6 +145,7 @@ export const PublishEventsInput = z.strictObject({
     .describe('Count matching events without writing or contacting the delivery service.'),
   event_id: z
     .string()
+    .refine((id) => id.trim() !== '', 'Provide an event ID or omit it.')
     .optional()
     .describe('One event to publish. Omit to publish everything still pending.'),
   limit: z

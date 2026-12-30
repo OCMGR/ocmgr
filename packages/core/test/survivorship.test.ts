@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { canonicalUrl } from '../src/normalise/url.js';
 import { buildProfile } from '../src/survivorship.js';
 import { SOURCE_RANK } from '../src/types.js';
 import { ident } from './helpers.js';
@@ -96,6 +97,44 @@ describe('buildProfile', () => {
         lost_on: 'source_rank',
       }),
     ]);
+  });
+
+  it('preserves distinct URL paths on one identity and across sources', () => {
+    const upper = 'https://notes.test/Event';
+    const lower = 'https://notes.test/event';
+    const gh = ident('gh', 'github', [
+      ['url', upper],
+      ['url', lower, { at: '2026-02-01T00:00:00Z' }],
+    ]);
+    const slack = ident('sl', 'slack', [['url', 'https://www.NOTES.test/Event/']]);
+    // ident lowercases all fields. Supply actual stored URL keys and exercise a missing key too.
+    for (const obs of gh.observations) obs.valueNorm = canonicalUrl(obs.value) ?? '';
+    for (const obs of slack.observations) obs.valueNorm = '';
+    const profile = buildProfile({ memberId: 'm', identities: [gh, slack] });
+    expect(profile.attrs.url).toEqual([lower, upper]);
+    expect(profile.why.url?.considered.map((c) => c.lost_on)).toEqual([
+      'won',
+      'won',
+      'source_rank',
+    ]);
+    expect(
+      buildProfile({
+        memberId: 'm',
+        identities: [{ ...gh, observations: gh.observations.slice(1) }, slack],
+      }).attrs.url,
+    ).toEqual([lower, 'https://www.NOTES.test/Event/']);
+  });
+
+  it.each([
+    ['https://github.com/Ada', 'http://www.github.com/ada/'],
+    ['https://twitter.com/Ada_L', 'https://twitter.com/ada_l'],
+    ['https://www.linkedin.com/in/Ada-L', 'https://linkedin.com/in/ada-l/'],
+  ])('lists one profile page once however its login is capitalised: %s', (first, second) => {
+    const gh = ident('gh', 'github', [['url', first]]);
+    const slack = ident('sl', 'slack', [['url', second]]);
+    for (const obs of [...gh.observations, ...slack.observations])
+      obs.valueNorm = canonicalUrl(obs.value) ?? '';
+    expect(buildProfile({ memberId: 'm', identities: [gh, slack] }).attrs.url).toEqual([first]);
   });
 
   it('is idempotent and independent of identity order', () => {

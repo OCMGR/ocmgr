@@ -76,6 +76,24 @@ async function command(args: string[]) {
   return JSON.parse(stderr.join('')) as { error: { code: string; message: string } };
 }
 
+it.each(['CANARY{', 'null', '{}', '{"CANARY":1}'])(
+  'rejects invalid --expected before opening a database (%s)',
+  async (raw) => {
+    const result = await command([
+      'tags',
+      'update',
+      'existing',
+      '--name',
+      'next',
+      '--expected',
+      raw,
+    ]);
+    expect(result.error.code).toBe('USAGE');
+    expect(result.error.message).toContain('--expected');
+    expect(JSON.stringify(result)).not.toContain('CANARY');
+  },
+);
+
 it.each([
   ['activity summary member', ['activity', 'summary']],
   ['activity summary window', ['activity', 'summary', '--member', workspace, '--days', '367']],
