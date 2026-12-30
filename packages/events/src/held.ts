@@ -1163,7 +1163,7 @@ async function ableToWait(
       .where(
         and(
           inArray(p.id, ids),
-          gt(p.createdAt, new Date(now.getTime() - HELD_MS + 5 * IN_FLIGHT_MS)),
+          gt(p.createdAt, new Date(now.getTime() - HELD_MS + 3 * IN_FLIGHT_MS)),
         ),
       ),
   );
@@ -1393,7 +1393,14 @@ export async function processHeldPage(
         decided++;
       }
     }
-  } while (pending.length === HELD_PAGE && undecided && decided < HELD_PAGE && !stopped());
+    // With a slow history, send what is ready before the slice ends.
+  } while (
+    pending.length === HELD_PAGE &&
+    undecided &&
+    decided < HELD_PAGE &&
+    (!unseen.length || now().getTime() - startedAt < HELD_SLICE_MS / 3) &&
+    !stopped()
+  );
   // Only senders need a body. Other paths check expiry from timestamps alone.
   const events =
     (hold.choice === 'deliver' && !paused) || !unseen.length

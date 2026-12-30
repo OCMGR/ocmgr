@@ -111,6 +111,7 @@ Two more configurations switch off a rule that the code already keeps, to show w
 What the model leaves out:
 
 - A destination that carries out a request after our call to it has ended. A late write can then replace a newer one.
+- A company that returns without a change event, for example when the last community member stops being team. Another sink that writes it through a row from before the cleanup can then have its write cleared, until the company next changes.
 - A sink that is replaced while a call of the old one is still running, and two live sinks that write the same record at the same time. Two connections to the same table do not see each other.
 - Other rows of the same person. For a warehouse of activities, each activity is a record of its own, and the rules compare rows of one activity.
 - Merges. A merge that fails six times stays failed until a person retries it.
