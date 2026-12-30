@@ -46,6 +46,76 @@ const company = {
   },
 };
 describe('HubSpot field states', () => {
+  it('keeps observation times and validation local to each version of a contact', () => {
+    const updated = {
+      ...contact,
+      updatedAt: now,
+      properties: { email: 'not an address', jobtitle: 'Manager' },
+    };
+    const map = (rows: unknown) => mapHubSpotRecords(mapping, 'contact', rows, ctx);
+    for (const rows of [
+      [contact, updated],
+      [updated, contact],
+    ]) {
+      const batch = map(rows);
+      const separate = rows.map(map);
+      expect(batch.fragments).toEqual(separate.flatMap((p) => p.fragments));
+      expect(batch.crmAssertions).toEqual(separate.flatMap((p) => p.crmAssertions));
+      expect(batch.fragments.find((f) => f.value === 'Manager')?.observedAt).toBe(now);
+      expect(batch.crmAssertions?.[rows.indexOf(updated)]?.fieldStates?.email).toMatchObject({
+        state: 'UNAVAILABLE',
+        reason: 'invalid',
+      });
+    }
+  });
+
+  it('validates each name component before using the joined name as evidence', () => {
+    const p = mapHubSpotRecords(
+      mapping,
+      'contact',
+      { ...contact, properties: { firstname: 'N/A', lastname: 'Lee' } },
+      ctx,
+    );
+    expect(p.fragments).toMatchObject([{ field: 'name', value: 'Lee' }]);
+    expect(p.crmAssertions?.[0]?.fieldStates).toMatchObject({
+      firstName: { state: 'UNAVAILABLE', reason: 'invalid' },
+      lastName: { state: 'VALUE' },
+    });
+  });
+
+  it('uses the same clear for field state and provenance and ignores superseded blanks', () => {
+    const old = { value: '', timestamp: contact.updatedAt, sourceType: 'IMPORT' };
+    const recent = { value: ' \t', timestamp: now, sourceType: 'CRM_UI' };
+    const fact = mapHubSpotRecords(
+      mapping,
+      'contact',
+      {
+        id: '1',
+        properties: { jobtitle: null },
+        propertiesWithHistory: {
+          jobtitle: [old, recent],
+          city: [{ ...recent, value: 'London' }, old],
+        },
+      },
+      ctx,
+    ).crmAssertions?.[0];
+    expect(fact?.fieldStates?.title).toMatchObject({ state: 'CLEARED', propertyUpdatedAt: now });
+    expect(fact?.propertySources.title).toMatchObject({ sourceType: 'CRM_UI', updatedAt: now });
+    expect(fact?.fieldStates?.city?.reason).toBe('omitted');
+    expect(fact?.propertySources.city).toMatchObject({ sourceType: null, updatedAt: null });
+  });
+
+  it('normalizes a padded bare domain like the corresponding URL', () => {
+    const p = mapHubSpotRecords(
+      mapping,
+      'company',
+      { ...company, properties: { domain: '  WWW.Acme.COM\u00a0' } },
+      ctx,
+    );
+    expect(p.crmAssertions?.[0]?.properties.domain).toBe('acme.com');
+    expect(p.crmAssertions?.[0]?.fieldStates?.domain?.state).toBe('VALUE');
+  });
+
   const stateOf = (row: object, key: string, kind: 'contact' | 'company' = 'contact') =>
     mapHubSpotRecords(mapping, kind, { ...contact, ...row }, ctx).crmAssertions?.[0]?.fieldStates?.[
       key

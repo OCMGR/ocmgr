@@ -57,6 +57,36 @@ export const crmAssertions = pgTable(
   ],
 );
 
+/** A repeated read can advance collection time without changing the snapshot.
+ * One confirmation per object, tied to its immutable digest. Keep the source
+ * precision of fetchedAt for ordering, even below one database tick. */
+export const crmConfirmations = pgTable(
+  'crm_confirmations',
+  {
+    workspaceId: workspaceIdColumn(),
+    connectionId: uuid('connection_id').notNull(),
+    objectType: text('object_type').notNull(),
+    externalId: text('external_id').notNull(),
+    digest: text('digest').notNull(),
+    confirmedAt: text('confirmed_at').notNull(),
+  },
+  (t) => [
+    tenantPolicy(),
+    primaryKey({ columns: [t.workspaceId, t.connectionId, t.objectType, t.externalId] }),
+    foreignKey({
+      name: 'crm_confirmations_assertion_fk',
+      columns: [t.workspaceId, t.connectionId, t.objectType, t.externalId, t.digest],
+      foreignColumns: [
+        crmAssertions.workspaceId,
+        crmAssertions.connectionId,
+        crmAssertions.objectType,
+        crmAssertions.externalId,
+        crmAssertions.digest,
+      ],
+    }),
+  ],
+);
+
 /**
  * The latest explicit clear of one source identity's field, and what followed
  * it. Written only for a connection with `crmClears: retract`, and only once

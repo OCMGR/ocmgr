@@ -1,4 +1,10 @@
-import { applyJson, HubSpotPropertyMap, type Mapping } from '@ocmgr/connector-catalogue';
+import {
+  applyJsonRecord,
+  HubSpotPropertyMap,
+  isEmptyValue,
+  type Mapping,
+  MappingBudget,
+} from '@ocmgr/connector-catalogue';
 import {
   type BackfillPage,
   type ConnectorContext,
@@ -118,38 +124,40 @@ function readQuery(ctx: ConnectorContext<PieceConfig>, kind: Kind) {
  * anything for a clear to remove. A blank in the newest history entry stands in
  * for a current value the read left out.
  */
-function fieldState(row: z.infer<typeof DataRow>, name: string): SourceFieldState {
+function readProperty(row: z.infer<typeof DataRow>, name: string) {
+  const history = [...(row.propertiesWithHistory?.[name] ?? [])].sort((a, b) =>
+    compareInstants(b.timestamp, a.timestamp),
+  );
+  const newest = history[0];
+  const value = row.properties[name];
+  const blank = !value?.trim();
+  // Null, empty and whitespace all mean the same blank. An earlier blank
+  // cannot explain an omission once a newer value has been recorded.
+  const entry = blank
+    ? newest?.value.trim()
+      ? undefined
+      : newest
+    : history.find((h) => h.value === value);
+  const updatedAt = entry ? preciseIsoTimestamp(entry.timestamp) : null;
   const unavailable = (reason: NonNullable<SourceFieldState['reason']>): SourceFieldState => ({
     state: 'UNAVAILABLE',
     property: name,
     reason,
     propertyUpdatedAt: null,
   });
-  if (row.archived) return unavailable('archived');
-  const history = row.propertiesWithHistory?.[name];
-  const newest = [...(history ?? [])].sort((a, b) => compareInstants(b.timestamp, a.timestamp))[0];
-  const at = (entry: { timestamp: string } | undefined) =>
-    entry === undefined ? null : preciseIsoTimestamp(entry.timestamp);
-  const blank = (value: string | null | undefined) => (value ?? '').trim().length === 0;
-  if (!(name in row.properties)) {
-    if (newest !== undefined && blank(newest.value))
-      return { state: 'CLEARED', property: name, reason: null, propertyUpdatedAt: at(newest) };
-    return unavailable('omitted');
-  }
-  if (!blank(row.properties[name])) {
-    const set = history?.filter((h) => h.value === row.properties[name]);
-    const when = set?.sort((a, b) => compareInstants(b.timestamp, a.timestamp))[0];
-    return { state: 'VALUE', property: name, reason: null, propertyUpdatedAt: at(when) };
-  }
-  // History was asked for and this property has none: nothing was ever cleared.
-  if (row.propertiesWithHistory !== undefined && newest === undefined)
-    return unavailable('never_set');
-  return {
-    state: 'CLEARED',
-    property: name,
-    reason: null,
-    propertyUpdatedAt: newest !== undefined && blank(newest.value) ? at(newest) : null,
-  };
+  let state: SourceFieldState;
+  if (row.archived) state = unavailable('archived');
+  else if (value === undefined && !entry) state = unavailable('omitted');
+  else if (blank && row.propertiesWithHistory !== undefined && !newest)
+    state = unavailable('never_set');
+  else
+    state = {
+      state: blank ? 'CLEARED' : 'VALUE',
+      property: name,
+      reason: null,
+      propertyUpdatedAt: updatedAt,
+    };
+  return { state, source: { property: name, updatedAt, sourceType: entry?.sourceType ?? null } };
 }
 export function mapHubSpotRecords(
   m: PieceMapping,
@@ -167,12 +175,15 @@ export function mapHubSpotRecords(
       sources: CrmAssertion['propertySources'] = {},
       fieldStates: Record<string, SourceFieldState> = {};
     for (const [key, name] of Object.entries(fields)) {
-      fieldStates[key] = fieldState(row, name);
+      const read = readProperty(row, name);
+      fieldStates[key] = read.state;
+      sources[key] = read.source;
       let value = row.properties[name] ?? null;
       if (value !== null && value.length > 4096)
         throw new Error('HubSpot property exceeds the supported length.');
       if (key === 'domain' && value?.trim()) {
         try {
+          value = value.trim();
           const u = new URL(value.includes('://') ? value : `https://${value}`);
           value = u.hostname.toLowerCase().replace(/^www\./, '');
           if (!value) throw new Error('Missing company hostname.');
@@ -187,14 +198,6 @@ export function mapHubSpotRecords(
         }
       }
       props[key] = value;
-      const history = row.propertiesWithHistory?.[name]
-        ?.filter((h) => h.value === (row.properties[name] ?? ''))
-        .sort((a, b) => compareInstants(b.timestamp, a.timestamp))[0];
-      sources[key] = {
-        property: name,
-        updatedAt: history ? preciseIsoTimestamp(history.timestamp) : null,
-        sourceType: history?.sourceType ?? null,
-      };
     }
     if (row.associations?.companies?.paging)
       throw new Error(
@@ -224,14 +227,6 @@ export function mapHubSpotRecords(
       nextCursor: null,
       stats: { companies: rows.length },
     };
-  const normalized = rows
-    .filter((row) => !row.archived)
-    .map((row) => ({
-      id: row.id,
-      properties: Object.fromEntries(
-        Object.entries(fields).map(([key, name]) => [key, row.properties[name]]),
-      ),
-    }));
   const columns: Record<string, unknown> = {
     id: { aliases: ['id'], pointer: '/id', skip: true },
     first: { aliases: ['firstName'], pointer: '/properties/firstName', skip: true },
@@ -265,38 +260,47 @@ export function mapHubSpotRecords(
       },
     },
   } as Mapping;
-  const page = applyJson(mapping, normalized, {
-    connectionId: ctx.connectionId,
-    ingestRunId: ctx.ingestRunId,
-    observedAt: ctx.now(),
-  });
-  page.fragments = page.fragments.map((f) => {
-    const a = assertions.find((a) => `id:${a.externalId}` === f.externalId);
-    return {
-      ...f,
-      source: 'generic',
-      verified: false,
-      observedAt: a?.sourceUpdatedAt ?? ctx.now(),
-    };
-  });
-  // A value the catalogue transform refused produced no fragment. The source
-  // still holds something, so the field was not cleared; it is just unreadable.
-  const invalidUnlessEmitted = (assertion: CrmAssertion, key: string, field: string) => {
-    const states = assertion.fieldStates;
-    const state = states?.[key];
-    if (states === undefined || state?.state !== 'VALUE') return;
-    const emitted = page.fragments.some(
-      (f) => f.externalId === `id:${assertion.externalId}` && f.field === field,
-    );
-    if (!emitted) states[key] = { ...state, state: 'UNAVAILABLE', reason: 'invalid' };
-  };
+  const budget = new MappingBudget();
+  const fragments: BackfillPage['fragments'] = [];
+  let records = 0;
   for (const assertion of assertions) {
     if (assertion.archived) continue;
+    records++;
+    // Each source version owns its timestamps and validation results, even
+    // when the same contact occurs twice on one page.
+    const mapped = applyJsonRecord(
+      mapping,
+      'contacts',
+      { id: assertion.externalId, properties: assertion.properties },
+      {
+        connectionId: ctx.connectionId,
+        ingestRunId: ctx.ingestRunId,
+        observedAt: assertion.sourceUpdatedAt ?? assertion.fetchedAt,
+      },
+      budget,
+    );
+    for (const f of mapped.fragments) fragments.push({ ...f, source: 'generic', verified: false });
+    const states = assertion.fieldStates;
+    if (!states) continue;
+    const validate = (key: string, usable: boolean) => {
+      const state = states[key];
+      if (state?.state === 'VALUE' && !usable)
+        states[key] = { ...state, state: 'UNAVAILABLE', reason: 'invalid' };
+    };
+    const emitted = new Set(mapped.fragments.map((f) => f.field));
     for (const [key, field] of Object.entries(CRM_CONTACT_PROFILE_FIELDS))
-      invalidUnlessEmitted(assertion, key, field);
-    for (const key of CRM_CONTACT_NAME_PROPERTIES) invalidUnlessEmitted(assertion, key, 'name');
+      validate(key, emitted.has(field));
+    for (const key of CRM_CONTACT_NAME_PROPERTIES)
+      validate(key, emitted.has('name') && !isEmptyValue(assertion.properties[key] ?? ''));
   }
-  return { ...page, crmAssertions: assertions };
+  return {
+    fragments,
+    activities: [],
+    labels: [],
+    nextCursor: null,
+    stats: { records },
+    crmAssertions: assertions,
+  };
 }
 async function completeAssociations(
   m: PieceMapping,

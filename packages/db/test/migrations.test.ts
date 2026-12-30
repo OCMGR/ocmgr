@@ -1224,6 +1224,8 @@ describe.skipIf(databaseUrl() === null)('migrations', () => {
       'attention_items',
       // A derived, replaceable credit of an erased member's conversion to a link (ADR 0046).
       'conversion_attributions',
+      // Confirmation times belong to the erased contact, not its immutable history.
+      'crm_confirmations',
       'enrichment_cache',
       'enrichment_requests',
       'entity_images',

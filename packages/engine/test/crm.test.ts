@@ -134,6 +134,38 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
       ).toHaveLength(1);
     });
   });
+  it('retains the latest confirmation without duplicating history or exposing it to another workspace', async () => {
+    const { ws, connectionId } = await setup(),
+      other = await seedWorkspace(t.system);
+    const read = (fraction: string, company = '9') =>
+      assertion('contact', '1', {
+        companyIds: [company],
+        fetchedAt: `2026-09-12T12:00:00.${fraction}Z`,
+      });
+    await t.db.tenant(ws, async (tx) => {
+      await recordCrmAssertions(tx, connectionId, [
+        read('000001'),
+        read('0000021'),
+        read('0000029'),
+        read('0000027', '8'),
+      ]);
+      expect(await tx.select().from(schema.crmAssertions)).toHaveLength(1);
+      expect(await tx.select().from(schema.crmConfirmations)).toMatchObject([
+        { confirmedAt: read('0000029').fetchedAt },
+      ]);
+      const current = await listCrmAssertions(tx, { includeData: true });
+      expect(current.records[0]?.data?.companyIds).toEqual(['9']);
+      expect(current.records[0]?.fetchedAt).toBe(read('000001').fetchedAt);
+      await recordCrmAssertions(tx, connectionId, [read('000003', '8'), read('000004', '8')]);
+      expect(await tx.select().from(schema.crmAssertions)).toHaveLength(2);
+      expect(await tx.select().from(schema.crmConfirmations)).toMatchObject([
+        { confirmedAt: read('000004').fetchedAt },
+      ]);
+    });
+    expect(await t.db.tenant(other, (tx) => tx.select().from(schema.crmConfirmations))).toEqual([]);
+    await expect(t.db.tenant(ws, (tx) => tx.delete(schema.crmConfirmations))).rejects.toThrow();
+  });
+
   it('retains webhook references without copying property values into the transport log', async () => {
     const { ws, connectionId } = await setup();
     await t.db.tenant(ws, async (tx) => {
@@ -384,8 +416,19 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
     await t.db.tenant(ws, (tx) =>
       recordCrmAssertions(tx, connectionId, [assertion('contact', '1'), assertion('company', '9')]),
     );
+    const later = { fetchedAt: '2026-09-13T12:00:00Z' };
+    await t.db.tenant(ws, async (tx) => {
+      await recordCrmAssertions(tx, connectionId, [
+        assertion('contact', '1', later),
+        assertion('company', '9', later),
+      ]);
+      expect(await tx.select().from(schema.crmConfirmations)).toHaveLength(2);
+    });
     await redactMember(t.db, ws, { memberId: identity.memberId, reason: 'test erasure' });
     await t.db.tenant(ws, async (tx) => {
+      expect(await tx.select().from(schema.crmConfirmations)).toMatchObject([
+        { objectType: 'company' },
+      ]);
       const run = await seedIngestRun(tx, connectionId);
       const result = await ingest(tx, {
         connectionId,
