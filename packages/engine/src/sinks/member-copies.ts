@@ -93,7 +93,7 @@ export function rewriteEventId(eventId: string, memberId: string): string {
  * erasure nulled where they sit). Keyed on the event and the member, so a replayed
  * event writes nothing new. Never for an erased member, a whole tombstone or
  * any id that is not active, and only to a live sink whose filter selects the
- * member now (a filter that no longer compiles selects nobody): a re-send is an ordinary write in every other respect, and a
+ * member now: a re-send is an ordinary write in every other respect, and a
  * sink switched off means "stop writing to my CRM".
  */
 export async function rewriteOtherCopy(
@@ -111,8 +111,14 @@ export async function rewriteOtherCopy(
     .from(members)
     .where(eq(members.id, memberId));
   if (member?.status !== 'active' || (await memberWasErased(tx, memberId))) return [];
-  if (await sinkFilterBroken(tx, sink)) return [];
-  if (!(await sinkSelects(tx, SinkFilter.parse(sink.filter ?? {}), memberId))) return [];
+  // The erasure is read once, so with a filter that no longer compiles the
+  // write is queued all the same: the claim asks the filter again, and it waits
+  // there until somebody mends it.
+  if (
+    !(await sinkFilterBroken(tx, sink)) &&
+    !(await sinkSelects(tx, SinkFilter.parse(sink.filter ?? {}), memberId))
+  )
+    return [];
   return insert(tx, [
     {
       sinkId: sink.id,
