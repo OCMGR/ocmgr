@@ -351,6 +351,12 @@ export function comments(
   }));
   const nodes = new Map<string, Row>();
   const children = new Map<string, Set<string>>();
+  // Keep every edge for moderation, but publish one parent. The reply's own
+  // `parent_comment_id` names it, from whichever copy carries one; nesting only
+  // names an enclosing comment, so it fills in when no copy has the field.
+  // `null` is a parent the copies disagree about.
+  const statedParents = new Map<string, string | null>();
+  const nestedParents = new Map<string, string | null>();
   const hidden = new Set<string>();
   // Build visibility relationships before emitting anything: a hidden parent can
   // appear after its reply in a global page, or the reply can also be top-level.
@@ -367,14 +373,17 @@ export function comments(
     }
     if (!nodes.has(key)) nodes.set(key, entry.record);
     if (entry.record.flagged_for_approval_at != null) hidden.add(key);
-    const parents = [
-      entry.parent,
+    const stated =
       entry.record.parent_comment_id == null
         ? undefined
-        : optionalId(entry.record.parent_comment_id),
-    ];
-    for (const parent of parents)
+        : optionalId(entry.record.parent_comment_id);
+    for (const [parent, known] of [
+      [entry.parent, nestedParents],
+      [stated, statedParents],
+    ] as const)
       if (parent) {
+        const previous = known.get(key);
+        known.set(key, previous === undefined || previous === parent ? parent : null);
         const descendants = children.get(parent) ?? new Set<string>();
         descendants.add(key);
         children.set(parent, descendants);
@@ -405,10 +414,15 @@ export function comments(
   }
   for (const [key, record] of nodes) {
     if (hidden.has(key)) continue;
+    const parent = statedParents.has(key) ? statedParents.get(key) : nestedParents.get(key);
     const parsed = content(ctx, record, 'comments');
     if (parsed === null) {
       skipped++;
       continue;
+    }
+    for (const activity of parsed.activities) {
+      if (parent === null) delete activity.payload.parentCommentId;
+      else if (parent) activity.payload.parentCommentId = parent;
     }
     fragments.push(...parsed.fragments);
     activities.push(...parsed.activities);

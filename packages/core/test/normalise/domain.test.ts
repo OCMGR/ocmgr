@@ -42,6 +42,15 @@ describe('companyDomainFromEmail', () => {
 });
 
 describe('companyNameKey', () => {
+  it('recognizes dotted legal forms only in suffix position', () => {
+    for (const form of ['L.L.C.', 'L.L.P.', 'P.L.C.', 'B.V.', 'S.A.', 'S.R.L.', 'A.G.', 'N.V.'])
+      expect(companyNameKey(`Acme ${form}`)).toBe('acme');
+    expect(companyNameKey('Acme B V')).toBe('acme b v');
+    expect(companyNameKey('B.V. Acme')).toBe('b v acme');
+    expect(companyNameKey('Studio La.bs')).toBe('studio la bs');
+    expect(companyNameKey('Studio C.O.M.P.A.N.Y.')).toBe('studio c o m p a n y');
+  });
+
   it('folds case, a leading @ and a trailing legal form to one key', () => {
     expect(companyNameKey('Acme, Inc.')).toBe('acme');
     expect(companyNameKey('@acme')).toBe('acme');

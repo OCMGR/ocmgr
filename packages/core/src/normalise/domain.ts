@@ -4,7 +4,8 @@
  */
 
 import { boundMarkRuns } from './suffix.js';
-import { NON_WORD, stripCombiningDiacritics } from './transliterate.js';
+import { stripCombiningDiacritics } from './transliterate.js';
+import { wordsWithSuffixes } from './words.js';
 
 export const FREEMAIL_DOMAINS: ReadonlySet<string> = new Set([
   // Google
@@ -309,13 +310,10 @@ const NON_EMPLOYERS: ReadonlySet<string> = new Set([
  * rather than trusted.
  */
 export function companyNameKey(value: string): string | null {
-  const cleaned = stripCombiningDiacritics(boundMarkRuns(value).normalize('NFKC').toLowerCase())
-    .replace(/^@+/, '')
-    // Marks are part of a word.
-    .replace(NON_WORD, ' ')
-    .trim();
-  if (cleaned.length === 0) return null;
-  const tokens = cleaned.split(' ').filter((t) => t.length > 0);
+  const cleaned = stripCombiningDiacritics(
+    boundMarkRuns(value).normalize('NFKC').toLowerCase(),
+  ).replace(/^@+/, '');
+  const tokens = wordsWithSuffixes(cleaned, COMPANY_SUFFIXES);
   while (tokens.length > 1 && COMPANY_SUFFIXES.has(tokens[tokens.length - 1] as string)) {
     tokens.pop();
   }
