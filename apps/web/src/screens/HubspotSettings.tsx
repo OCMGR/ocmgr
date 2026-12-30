@@ -5,7 +5,7 @@ import {
 } from '@ocmgr/connector-catalogue/browser';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { verifyConnection } from '../api/verification.js';
 import { docsUrl } from '../lib/docs.js';
@@ -53,18 +53,16 @@ function CrmClearsSetting({
   connectionId: string;
   config: Record<string, unknown>;
 }) {
+  const client = useQueryClient();
   const record = useRecordConnectionSettings();
   const saved = config.crmClears === 'retract';
   const form = useEditForm(connectionId, { retract: saved });
   const { value: retract, setValue: setRetract, dirty } = form.field('retract');
   const save = useMutation({
     mutationFn: async () => {
-      const updated = await unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: { crmClears: retract ? 'retract' : 'retain' } },
-        }),
-      );
+      const updated = await saveConnectionSettings(client, connectionId, config, {
+        crmClears: retract ? 'retract' : 'retain',
+      });
       record(updated, connectionId);
       form.clearSubmitted();
     },
@@ -143,12 +141,9 @@ export function HubspotSettings({
         );
       // Send concrete defaults: the stored map then says what was effective,
       // rather than depending on the defaults of the release that reads it.
-      const updated = await unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: { hubspotProperties: effective } },
-        }),
-      );
+      const updated = await saveConnectionSettings(cache, connectionId, config, {
+        hubspotProperties: effective,
+      });
       setStored(true);
       record(updated, connectionId);
       contact.clearSubmitted();

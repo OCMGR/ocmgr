@@ -1,4 +1,5 @@
-import { schema, type TenantTx } from '@ocmgr/db';
+import { checkExpected, expectedFields } from '@ocmgr/core';
+import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { forbidden, type OperationsAccess } from './operations-access.js';
@@ -7,7 +8,7 @@ import { databaseTimeZone } from './time-zones.js';
 
 const prefs = schema.attentionPreferences;
 export const preferencesQuery = z.strictObject({ target: z.enum(['workspace', 'personal']) });
-export const preferencesInput = preferencesQuery.extend({
+const preferencesInputFields = preferencesQuery.extend({
   connection: z.uuid(),
   destination: z.string().min(1).max(256),
   events: z
@@ -50,8 +51,22 @@ export const preferencesInput = preferencesQuery.extend({
     .default('UTC'),
   enabled: z.boolean(),
 });
+export const preferencesInput = preferencesInputFields.extend({
+  expected: expectedFields(
+    preferencesInputFields.shape,
+    'connection',
+    'destination',
+    'events',
+    'daily',
+    'first_failure',
+    'summary',
+    'time',
+    'timezone',
+    'enabled',
+  ),
+});
 export const preferencesView = z.object({
-  settings: preferencesInput.nullable(),
+  settings: preferencesInputFields.nullable(),
   configured: z.boolean(),
 });
 function recipient(a: OperationsAccess, q: z.infer<typeof preferencesQuery>) {
@@ -68,15 +83,24 @@ export async function readPreferences(
     .select()
     .from(prefs)
     .where(eq(prefs.recipient, recipient(a, q)));
-  return { settings: r ? preferencesInput.parse(r.settings) : null, configured: !!r };
+  return { settings: r ? preferencesInputFields.parse(r.settings) : null, configured: !!r };
 }
 export async function savePreferences(
   tx: TenantTx,
   a: OperationsAccess,
-  q: z.infer<typeof preferencesInput>,
+  { expected, ...q }: z.infer<typeof preferencesInput>,
   email?: string,
 ) {
   const who = recipient(a, q);
+  // The recipient may not have a row yet. Serialize first saves too.
+  await lockWorkspace(tx, 'exclusive', 'attention.preferences');
+  if (expected)
+    checkExpected(
+      expected,
+      (await readPreferences(tx, a, q)).settings ?? {},
+      ['events', 'daily'],
+      (key, v) => (key === 'timezone' && typeof v === 'string' ? databaseTimeZone(v) : v),
+    );
   if (
     q.enabled &&
     ((q.first_failure && q.target !== 'workspace') ||

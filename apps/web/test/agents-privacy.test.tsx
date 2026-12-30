@@ -204,7 +204,12 @@ describe('gateways', () => {
     await user.click(dialog.getByRole('checkbox', { name: 'All contact' }));
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts).toEqual([{ policy: { ...POLICY, fields: expected } }]);
+    expect(puts).toEqual([
+      {
+        expected: { policy: { ...POLICY, fields: initial } },
+        policy: { ...POLICY, fields: expected },
+      },
+    ]);
   });
 
   it('saves the data access policy with the fields, tools and limits chosen', async () => {
@@ -233,6 +238,7 @@ describe('gateways', () => {
 
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toEqual({
+      expected: { policy: POLICY },
       policy: {
         ...POLICY,
         fields: ['email', 'custom.plan', 'company'],
@@ -328,7 +334,9 @@ describe('gateway sheet tabs', () => {
     await refetch(reduced);
     await user.click(button('Save'));
     await screen.findByText(/^Saved\./);
-    expect(writes).toEqual([{ policy: { ...reduced, max_members_per_call: 20 } }]);
+    expect(writes).toEqual([
+      { expected: { policy: reduced }, policy: { ...reduced, max_members_per_call: 20 } },
+    ]);
     expect(button('Save')).toBeDisabled();
   });
 
@@ -346,7 +354,10 @@ describe('gateway sheet tabs', () => {
     await user.click(button('Save'));
     await screen.findByText(/^Saved\./);
     expect(writes).toEqual([
-      { policy: { ...POLICY, fields: ['title', 'company'], tools: ['ship', 'create_order'] } },
+      {
+        expected: { policy: { ...POLICY, fields: ['name', 'title'], tools: ['refund', 'ship'] } },
+        policy: { ...POLICY, fields: ['title', 'company'], tools: ['ship', 'create_order'] },
+      },
     ]);
     expect(button('Save')).toBeDisabled();
   });
@@ -358,7 +369,7 @@ describe('gateway sheet tabs', () => {
     await refetch();
     await user.click(button('Save'));
     await screen.findByText('Saved.');
-    expect(writes).toEqual([{ slug: 'swag-shop' }]);
+    expect(writes).toEqual([{ slug: 'swag-shop', expected: { slug: 'swag' } }]);
     expect(button('Save')).toBeDisabled();
   });
 

@@ -1107,7 +1107,7 @@ it('sets up a Claude routine with filters, volume advice and write-only credenti
   await waitFor(() => expect(screen.queryByLabelText('Token * · write-only')).toBeNull());
 });
 
-it('saves an existing automation with no event triggers', async () => {
+it('saves a local automation with its expected config and no event triggers', async () => {
   const existing = {
     ...destination,
     id: 'cr_edit',
@@ -1149,7 +1149,13 @@ it('saves an existing automation with no event triggers', async () => {
   await user.click(await screen.findByRole('button', { name: 'Edit' }));
   await user.type(await screen.findByDisplayValue('Hello'), ' again');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
-  await waitFor(() => expect(received).toEqual({ config: { workflow: 'Hello again' } }));
+  await waitFor(() =>
+    expect(received).toEqual({
+      config: { workflow: 'Hello again' },
+      expected: { config: { workflow: 'Hello' } },
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull());
 });
 
 async function editAutomation() {
@@ -1225,14 +1231,20 @@ it('sends only the edited workflow name when a refresh changes triggers', async 
     filters: { 'member.created': { source: 'slack' } },
   });
   await save();
-  await waitFor(() => expect(writes).toEqual([{ config: { workflow: 'Follow up' } }]));
+  await waitFor(() =>
+    expect(writes).toEqual([
+      { config: { workflow: 'Follow up' }, expected: { config: { workflow: 'Welcome' } } },
+    ]),
+  );
 });
 
 it('sends an explicit empty topic list when the last trigger is removed', async () => {
   const { user, save, writes } = await editAutomation();
   await user.click(screen.getByRole('checkbox', { name: /member.created/ }));
   await save();
-  await waitFor(() => expect(writes).toEqual([{ config: {}, topics: [] }]));
+  await waitFor(() =>
+    expect(writes).toEqual([{ config: {}, topics: [], expected: { topics: ['member.created'] } }]),
+  );
 });
 
 it('keeps a refreshed workflow name when clearing a trigger filter', async () => {
@@ -1240,7 +1252,15 @@ it('keeps a refreshed workflow name when clearing a trigger filter', async () =>
   fireEvent.change(source, { target: { value: '' } });
   await refresh({ config: { workflow: 'Follow up' } });
   await save();
-  await waitFor(() => expect(writes).toEqual([{ config: {}, filters: { 'member.created': {} } }]));
+  await waitFor(() =>
+    expect(writes).toEqual([
+      {
+        config: {},
+        filters: { 'member.created': {} },
+        expected: { filters: { 'member.created': { source: 'github' } } },
+      },
+    ]),
+  );
 });
 
 it('does not overwrite a concurrent edit to the same destination field', async () => {
@@ -1270,7 +1290,7 @@ it('closes without prompting after restoring the workflow, source and selected t
   expect(title).not.toBeInTheDocument();
 });
 
-it('keeps the stored token when an owner types then clears it while editing instructions', async () => {
+it('guards local routine instructions and keeps the stored token when a typed token is cleared', async () => {
   let received: unknown;
   server.use(
     http.get('/v1/destinations/types', () =>
@@ -1335,7 +1355,15 @@ it('keeps the stored token when an owner types then clears it while editing inst
   await user.type(screen.getByLabelText('Instructions'), 'Prepare a briefing');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(received).toBeDefined());
-  expect(received).toMatchObject({ config: { instructions: 'Prepare a briefing' } });
+  expect(received).toEqual({
+    config: { instructions: 'Prepare a briefing' },
+    expected: {
+      config: {
+        url: 'https://api.anthropic.com/v1/claude_code/routines/trig_TEST/fire',
+        instructions: 'Old instructions',
+      },
+    },
+  });
   expect(received).not.toHaveProperty('credentials');
   await waitFor(() => expect(screen.queryByLabelText('Token · write-only')).toBeNull());
 });
@@ -1812,3 +1840,25 @@ it.each(['row', 'detail'])(
     await waitFor(async () => expect(await enable()).toBeEnabled());
   },
 );
+
+it('omits expected when editing an Outpost webhook', async () => {
+  let received: unknown;
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, hosted: false, destinations: [destination] }),
+    ),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
+    http.get('/v1/destinations/webhook-1', () => HttpResponse.json(destination)),
+    http.patch('/v1/destinations/webhook-1', async ({ request }) => {
+      received = await request.json();
+      return HttpResponse.json({ destination });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations&destination=webhook-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit' }));
+  const url = 'https://example.com/updated';
+  fireEvent.change(await screen.findByDisplayValue(destination.target), { target: { value: url } });
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(received).toEqual({ config: { url } }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull());
+});

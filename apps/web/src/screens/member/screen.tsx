@@ -1,6 +1,7 @@
 import { Link, useParams, useRouterState } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ApiError } from '../../api/client.js';
+import { transientReadFailure } from '../../api/edit.js';
 import { useCanTag, useCanWrite } from '../../api/permissions.js';
 import type { SourceKind } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
@@ -94,7 +95,7 @@ function MemberScreen() {
   const session = useSession();
   const isOwner = activeWorkspace(session.data)?.role === 'owner';
   const copy = useCopy();
-  if (member.isError) {
+  if (member.isError && (!member.data || !transientReadFailure(member.error))) {
     const code = member.error instanceof ApiError ? member.error.code : undefined;
     return (
       <>

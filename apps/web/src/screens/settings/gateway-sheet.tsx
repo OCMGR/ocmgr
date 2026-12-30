@@ -5,6 +5,7 @@
  */
 import { useIsMutating } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { expectedFor } from '../../api/edit.js';
 import {
   type Gateway,
   type GatewayCreate,
@@ -348,7 +349,7 @@ function DataAccess({
   onGuard: (state: GuardState) => void;
 }) {
   const policy = gateway.policy;
-  const save = useSetGatewayPolicy(gateway.id);
+  const save = useSetGatewayPolicy(gateway.id, policy);
   const toast = useToast();
   const form = useEditForm(
     gateway.id,
@@ -871,7 +872,8 @@ function Settings({
       onSubmit={(e) => {
         e.preventDefault();
         if (!dirty || update.isPending || form.conflicts.length || name.trim() === '') return;
-        update.mutateAsync(body).then(
+        const { credentials, ...fields } = body;
+        update.mutateAsync({ ...body, ...expectedFor(fields, gateway) }).then(
           (saved) => {
             form.clearSubmitted();
             setClientId('');

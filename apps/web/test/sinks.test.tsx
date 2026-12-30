@@ -784,7 +784,10 @@ describe('Destinations → Sinks', () => {
     expect(screen.getByLabelText('a merge')).not.toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(bodyOf(recorded.find((r) => r.method === 'PATCH'))).toEqual({ name: 'Customers' }),
+      expect(bodyOf(recorded.find((r) => r.method === 'PATCH'))).toEqual({
+        name: 'Customers',
+        expected: { name: SINKS[0]?.name },
+      }),
     );
   });
 
@@ -808,6 +811,7 @@ describe('Destinations → Sinks', () => {
     await waitFor(() =>
       expect(bodyOf(recorded.find((r) => r.method === 'PATCH'))).toEqual({
         topics: SINKS[0]?.topics.filter((t) => t !== 'member.merged'),
+        expected: { topics: SINKS[0]?.topics },
       }),
     );
   });
@@ -835,7 +839,10 @@ describe('Destinations → Sinks', () => {
     await waitFor(() => expect(marker).toBeChecked());
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(bodyOf(recorded.find((r) => r.method === 'PATCH'))).toEqual({ name: 'Warehouse' }),
+      expect(bodyOf(recorded.find((r) => r.method === 'PATCH'))).toEqual({
+        name: 'Warehouse',
+        expected: { name: SINKS[1]?.name },
+      }),
     );
   });
 
@@ -910,7 +917,10 @@ describe('Destinations → Sinks', () => {
       http.get('/v1/connections', () => HttpResponse.json({ connections: [connection()] })),
       http.get('/v1/connections/:id', () => HttpResponse.json(connection())),
       http.patch('/v1/connections/:id', async ({ request }) => {
-        expect(await request.json()).toEqual({ config: { region: 'eu', host: null } });
+        expect(await request.json()).toEqual({
+          config: { region: 'eu', host: null },
+          expected: { config: { region: 'custom', host: 'https://old.example' } },
+        });
         config = { region: 'eu', projectId: '1' };
         return HttpResponse.json(connection());
       }),
@@ -1081,6 +1091,7 @@ describe('Destinations → Sinks', () => {
     ]);
     expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
       config: { projectId: 'last-edit' },
+      expected: { config: { projectId: 'last' } },
     });
   });
 

@@ -120,6 +120,7 @@ it('shows provider presence and saves explicit owner caps', async () => {
   await user.click(screen.getByRole('button', { name: 'Save caps' }));
   await waitFor(() =>
     expect(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/settings')?.body).toEqual({
+      expected: { enrichment_caps: { pdl: 0, apollo: 0, mcp: 0 } },
       enrichment_caps: { pdl: 25, apollo: 0, mcp: 0 },
     }),
   );
@@ -160,6 +161,7 @@ it('saves only intentional cap edits alongside refreshed provider limits', async
   await user.click(screen.getByRole('button', { name: 'Save caps' }));
   await waitFor(() =>
     expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      expected: { enrichment_caps: { pdl: 20, apollo: 90, mcp: 15 } },
       enrichment_caps: { pdl: 0, apollo: 90, mcp: 15 },
     }),
   );

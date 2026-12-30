@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { expectedFor } from '../../api/edit.js';
 import type { SsoProvider } from '../../api/sso.js';
 import {
   type TrustedIssuer,
@@ -90,7 +91,12 @@ export function TrustedProviderSheet({
     if (!valid || busy) return;
     const policy = { allowedGrants: grants, acceptedAudiences: audiences, enabled };
     try {
-      if (initial) await update.mutateAsync({ id: initial.id, ...edits });
+      if (initial)
+        await update.mutateAsync({
+          id: initial.id,
+          ...edits,
+          ...expectedFor(edits ?? {}, initial),
+        });
       else await add.mutateAsync({ ...(fromSso ? { fromSso: true } : { issuer }), ...policy });
       onClose();
     } catch {

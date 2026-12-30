@@ -9,6 +9,7 @@ import {
   useDestinationTypes,
   useEventTopics,
 } from '../api/destinations.js';
+import { isConflict } from '../api/edit.js';
 import { useAllTags } from '../api/queries/tags.js';
 import type { operations } from '../api/schema.js';
 import { useScreenScope } from '../api/screen-request.js';
@@ -395,11 +396,21 @@ export function DestinationForm({
               ? { credentials: nonEmptyCredentials }
               : {}),
           };
+          const expected =
+            existing && native
+              ? {
+                  ...(Object.keys(input.config).length ? { config: existing.config } : {}),
+                  ...(form.patch.topics ? { topics: existing.topics as typeof topics } : {}),
+                  ...(form.patch.filters ? { filters: existing.filters ?? {} } : {}),
+                }
+              : {};
           void saveDestination(
+            client,
             existing
               ? {
                   id: existing.id,
                   ...input,
+                  ...(Object.keys(expected).length ? { expected } : {}),
                   ...(form.patch.topics ? { topics } : {}),
                   ...(native && form.patch.filters ? { filters } : {}),
                 }
@@ -424,7 +435,7 @@ export function DestinationForm({
               const sensitive =
                 input.credentials ||
                 schema.configFields.some((field) => field.sensitive && input.config[field.key]);
-              if (!sensitive) setError(message(err));
+              if (!sensitive || isConflict(err)) setError(message(err));
               else if (
                 routine &&
                 err instanceof ApiError &&

@@ -1,4 +1,10 @@
-import { type Actor, type DeliveryStats, parseOrganisationFilter } from '@ocmgr/core';
+import {
+  type Actor,
+  checkExpected,
+  type DeliveryStats,
+  type Expected,
+  parseOrganisationFilter,
+} from '@ocmgr/core';
 import { lockWorkspace as lockGraph, type TenantTx } from '@ocmgr/db';
 import { eventsIncludePersonalData } from '@ocmgr/events';
 import {
@@ -36,7 +42,11 @@ import { excludedOrganisationSql } from '../organisation-exclusion-state.js';
 import { organisationFilterIsStatic, organisationPredicate } from '../organisation-filter.js';
 import { decodeCursor, encodeCursor } from '../query-helpers.js';
 import { type SegmentDefinition, segmentPredicate } from '../segment-filter.js';
-import { filterReferences, filterReferenceView } from '../segment-filter-references.js';
+import {
+  expectedFilterReferences,
+  filterReferences,
+  filterReferenceView,
+} from '../segment-filter-references.js';
 import { getSegment } from '../segment-store.js';
 import { sinkSegmentReference } from '../segment-usage.js';
 import { getWorkspaceSettings } from '../team-state.js';
@@ -363,6 +373,7 @@ export async function getSink(tx: TenantTx, sink: string): Promise<SinkView> {
 }
 
 export interface UpdateSinkInput {
+  expected?: Expected | undefined;
   name?: string;
   topics?: readonly string[];
   filter?: SinkFilter;
@@ -404,6 +415,21 @@ export async function updateSink(
     .where(eq(connections.id, current.connectionId))
     .for('share');
   const row = await sinkRow(tx, current.id, false, true);
+  if (input.expected) {
+    const view = await filterReferenceView(tx, sinkView(row));
+    checkExpected(
+      await expectedFilterReferences(tx, input.expected),
+      view,
+      ['topics', 'fields'],
+      (key, v) => {
+        if (key === 'filter' && v && typeof v === 'object' && 'segment_id' in v)
+          return { segmentId: v.segment_id };
+        if (key === 'config' && v && mapping.sink.kind === 'analytics')
+          return { event_format: 'classic', ...AnalyticsSinkConfig.parse(v) };
+        return v;
+      },
+    );
+  }
   const patch: Partial<typeof sinks.$inferInsert> = { updatedAt: new Date(), filter: row.filter };
   if (input.name !== undefined) patch.name = input.name;
   const subject = mapping.subject;

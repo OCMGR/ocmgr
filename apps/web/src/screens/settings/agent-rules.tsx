@@ -3,6 +3,7 @@ import { Link, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 import { api, type Destinations, unwrap } from '../../api/client.js';
 import { changeDestination, useDestination } from '../../api/destinations.js';
+import { transientReadFailure } from '../../api/edit.js';
 import { useEventSubscriptions } from '../../api/event-subscriptions.js';
 import { useDestinations } from '../../api/queries.js';
 import claudeLogo from '../../assets/agents/claude.svg';
@@ -282,7 +283,7 @@ function RoutineEditor({
   onSaved: () => void;
 }) {
   const destination = useDestination(id);
-  if (destination.isError)
+  if (destination.isError && (!destination.data || !transientReadFailure(destination.error)))
     return (
       <div className="flex flex-wrap items-center gap-2">
         <LoadError what="this routine" onRetry={() => void destination.refetch()} />

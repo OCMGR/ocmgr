@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import type { operations } from '../api/schema.js';
 import type { ConnectorSetup } from '../api/sources.js';
@@ -98,12 +98,7 @@ function SettingsForm({
                 ? value === 'true'
                 : Number(value);
       }
-      const updated = await unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: patch },
-        }),
-      );
+      const updated = await saveConnectionSettings(client, connectionId, config, patch);
       record(updated, connectionId);
       form.clearSubmitted();
       if (['posts', 'comments', 'events', 'pageSize'].some((name) => name in patch)) {

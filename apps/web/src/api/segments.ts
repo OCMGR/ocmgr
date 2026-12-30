@@ -20,6 +20,7 @@ import type {
   SegmentFilter,
 } from '../lib/segment-filter.js';
 import { api, type Json200, type Json201, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import { SEGMENT_DERIVED_TOUCHES } from './queries/keys.js';
 import { invalidate } from './queries/shared.js';
 import { useSessionScope } from './screen-request.js';
@@ -271,7 +272,7 @@ interface SegmentFields {
 // untouched fields on update so a rename cannot revert a newer set of rules.
 export type SaveSegmentInput =
   | (SegmentFields & { id?: never })
-  | (Partial<SegmentFields> & { id: string });
+  | (Partial<SegmentFields> & { id: string; expected?: Partial<SegmentFields> | undefined });
 
 export function useSaveSegment() {
   const current = useSessionScope();
@@ -333,10 +334,16 @@ export function useSaveSegment() {
         if (created.created === false) throw taken(created.name);
         return created;
       }
-      const updated = unwrap(
+      const updated = await unwrapEdit(
+        client,
+        ['segment', input.id],
         await api.PATCH('/v1/segments/{id}', {
           params: { path: { id: input.id } },
-          body: { ...body, ...(input.name !== undefined ? { name: input.name } : {}) },
+          body: {
+            ...body,
+            ...(input.expected ? { expected: input.expected } : {}),
+            ...(input.name !== undefined ? { name: input.name } : {}),
+          },
         }),
       );
       if (current())

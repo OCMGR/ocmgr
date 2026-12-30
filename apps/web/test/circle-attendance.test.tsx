@@ -59,7 +59,10 @@ it('discovers events only on request, projects selection, and saves pairs withou
   await user.click(screen.getByRole('button', { name: 'Save attendance events' }));
   await waitFor(() =>
     expect(requests).toEqual([
-      { config: { attendanceEvents: [{ eventId: '30', spaceId: '20' }], headlessMemberId: '2' } },
+      {
+        expected: { config: { attendanceEvents: null, headlessMemberId: null } },
+        config: { attendanceEvents: [{ eventId: '30', spaceId: '20' }], headlessMemberId: '2' },
+      },
     ]),
   );
   expect(discovers).toEqual([
@@ -188,7 +191,21 @@ it('leaves a fixed admin that courses or chat still read as, and clears one only
   expect(screen.getByLabelText(/Admin community member ID/)).toBeDisabled();
   await shared.user.click(screen.getByRole('button', { name: 'Remove' }));
   await shared.user.click(screen.getByRole('button', { name: 'Save attendance events' }));
-  await waitFor(() => expect(requests).toEqual([{ config: { attendanceEvents: [] } }]));
+  await waitFor(() =>
+    expect(requests).toEqual([
+      {
+        expected: {
+          config: {
+            attendanceEvents: [{ eventId: '30', spaceId: '20' }],
+            chatAccessCheck: null,
+            courseIds: ['10'],
+            headlessMemberId: '2',
+          },
+        },
+        config: { attendanceEvents: [] },
+      },
+    ]),
+  );
   cleanup();
   requests.length = 0;
 
@@ -198,7 +215,19 @@ it('leaves a fixed admin that courses or chat still read as, and clears one only
   await alone.user.click(screen.getByRole('button', { name: 'Remove' }));
   await alone.user.click(screen.getByRole('button', { name: 'Save attendance events' }));
   await waitFor(() =>
-    expect(requests).toEqual([{ config: { attendanceEvents: [], headlessMemberId: null } }]),
+    expect(requests).toEqual([
+      {
+        expected: {
+          config: {
+            attendanceEvents: [{ eventId: '30', spaceId: '20' }],
+            chatAccessCheck: null,
+            courseIds: null,
+            headlessMemberId: '2',
+          },
+        },
+        config: { attendanceEvents: [], headlessMemberId: null },
+      },
+    ]),
   );
 });
 

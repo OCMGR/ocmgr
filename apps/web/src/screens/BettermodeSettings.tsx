@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useEditForm } from '../lib/use-edit-form.js';
 import { EditConflicts } from '../ui/EditConflicts.js';
@@ -42,18 +42,18 @@ export function BettermodeSettings({
   const invalid = ids.length > 100 || ids.some((id) => /[\s,]/.test(id));
   const save = useMutation({
     mutationFn: async () => {
-      try {
-        const updated = await unwrap(
-          await api.PATCH('/v1/connections/{id}', {
-            params: { path: { id: connectionId } },
-            body: { config: { spaceIds: ids } },
-          }),
-        );
-        record(updated, connectionId);
-        form.clearSubmitted();
-      } catch {
-        throw new Error('Could not save the space scope. Your changes are still here; try again.');
-      }
+      const updated = await saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        {
+          spaceIds: ids,
+        },
+        { failure: 'Could not save the space scope. Your changes are still here; try again.' },
+      );
+      record(updated, connectionId);
+      form.clearSubmitted();
+
       void client.invalidateQueries({ queryKey: ['connections'] });
       return true;
     },

@@ -1,6 +1,7 @@
 import type { ChartPalette, ChartTheme } from '@ocmgr/chart-theme';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, type Json200, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import { withReportRenderer } from './report-render-queue.js';
 import { useSessionScope } from './screen-request.js';
 export type Report = Json200<'get_report'>;
@@ -87,6 +88,7 @@ export function useSaveReport() {
   return useMutation({
     mutationFn: async (input: {
       id: string;
+      expected?: { name?: string | null; description?: string | null; params?: ReportParams };
       name?: string;
       description?: string | null;
       params?: ReportParams;
@@ -94,7 +96,11 @@ export function useSaveReport() {
       starred?: boolean;
     }) => {
       const { id, ...body } = input;
-      return unwrap(await api.PATCH('/v1/reports/{id}', { params: { path: { id } }, body }));
+      return await unwrapEdit(
+        cache,
+        ['reports'],
+        await api.PATCH('/v1/reports/{id}', { params: { path: { id } }, body }),
+      );
     },
     onSuccess: async (updated, input) => {
       store(updated);

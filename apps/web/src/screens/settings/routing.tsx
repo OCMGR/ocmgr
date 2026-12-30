@@ -1701,6 +1701,7 @@ function RuleSheet({
     if (Object.keys(changes).length || destinationChanged) {
       await update.mutateAsync({
         id: rule.id,
+        saved: state.latest,
         ...changes,
         ...(chosen !== undefined && chosen !== rule.destination.connectionId
           ? { destinationConnectionId: chosen }

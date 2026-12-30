@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useSaveAndVerify, verifyConnection } from '../api/verification.js';
 import { useEditForm } from '../lib/use-edit-form.js';
@@ -46,17 +46,16 @@ function SingleFormSettings({
   const save = useMutation({
     mutationFn: async () => {
       setStored(false);
-      const updated = await unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: {
-            config: {
-              form_id: selection.form,
-              email_field_ref: selection.email || null,
-              identity_field: selection.identity || null,
-            },
-          },
-        }),
+      const updated = await saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        {
+          form_id: selection.form,
+          email_field_ref: selection.email || null,
+          identity_field: selection.identity || null,
+        },
+        { dependencies: ['form_mode'] },
       );
       record(updated, connectionId);
       editor.clearSubmitted();

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   AddEnterpriseClientInput,
+  checkExpected,
   type EnterpriseClient,
   EnterpriseClientView,
   UpdateEnterpriseClientInput,
@@ -154,7 +155,7 @@ export function enterpriseClientAccess(
     action = 'idp.update_enterprise_client',
   ) {
     await owner();
-    const config = UpdateEnterpriseClientInput.parse(raw);
+    const { expected, ...config } = UpdateEnterpriseClientInput.parse(raw);
     // Discover before taking the workspace lock; re-read authority and registration inside it.
     if (config.jwksUri !== undefined) {
       const current = await find(auth.db, id);
@@ -164,6 +165,8 @@ export function enterpriseClientAccess(
     }
     const result = await mutate(action, async (tx) => {
       const current = await find(tx, id);
+      if (expected)
+        checkExpected(expected, view(current.registration, current.clientId), ['allowedGrants']);
       const now = new Date();
       const [row] = await tx
         .update(clients)

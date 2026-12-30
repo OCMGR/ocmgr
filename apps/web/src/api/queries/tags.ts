@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, type Member, type TagPage, unwrap } from '../client.js';
+import { unwrapEdit } from '../edit.js';
 import { useCanTag } from '../permissions.js';
 import { useSessionScope } from '../screen-request.js';
 import { SEGMENT_DERIVED_TOUCHES, TAG_TOUCHES } from './keys.js';
@@ -188,11 +189,27 @@ export function useSetCustomField(privateClient?: QueryClient) {
   const current = useSessionScope();
   return useMutation(
     {
-      mutationFn: async (input: { memberId: string; field: string; value: string | null }) =>
-        unwrap(
+      mutationFn: async (input: {
+        memberId: string;
+        // After a merge the profile URL can still use the old member ID.
+        readId?: string;
+        field: string;
+        value: string | null;
+        expected?: { value: string | null };
+        revealed?: boolean;
+      }) =>
+        unwrapEdit(
+          input.revealed && privateClient ? privateClient : client,
+          input.revealed
+            ? ['revealed-member', input.memberId]
+            : ['member', input.readId ?? input.memberId],
           await api.POST('/v1/members/{id}/custom-fields', {
             params: { path: { id: input.memberId } },
-            body: { field: input.field, value: input.value },
+            body: {
+              field: input.field,
+              value: input.value,
+              ...(input.expected ? { expected: input.expected } : {}),
+            },
           }),
         ),
       onSuccess: (result, input) => {
@@ -212,8 +229,11 @@ export function useSetCustomField(privateClient?: QueryClient) {
           update,
         );
         // A write can echo an unmasked address. Only the masked read may publish it.
-        if (!value?.includes('@'))
+        if (!value?.includes('@')) {
           client.setQueriesData<Member>({ queryKey: ['member', input.memberId] }, update);
+          if (input.readId && input.readId !== input.memberId)
+            client.setQueriesData<Member>({ queryKey: ['member', input.readId] }, update);
+        }
       },
       onSettled: () => {
         // A custom field is a segment condition too (`contact.custom.*`), and
@@ -239,11 +259,19 @@ export function useUpdateTag() {
   const client = useQueryClient();
   const current = useSessionScope();
   return useMutation({
-    mutationFn: async (input: { tag: string; name?: string; description?: string }) =>
-      unwrap(
+    mutationFn: async (input: {
+      tag: string;
+      name?: string;
+      description?: string;
+      expected?: { name?: string | null; description?: string | null } | undefined;
+    }) =>
+      await unwrapEdit(
+        client,
+        ['tags', 'every'],
         await api.PATCH('/v1/tags/{id}', {
           params: { path: { id: input.tag } },
           body: {
+            ...(input.expected ? { expected: input.expected } : {}),
             ...(input.name !== undefined ? { name: input.name } : {}),
             ...(input.description !== undefined ? { description: input.description } : {}),
           },

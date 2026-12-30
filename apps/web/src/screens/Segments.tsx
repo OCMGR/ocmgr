@@ -898,6 +898,14 @@ function Detail({
         ? { name: name.trim(), description, definition: nextDefinition, statuses }
         : {
             id,
+            expected: form.expected && {
+              ...(form.expected.name !== undefined ? { name: form.expected.name } : {}),
+              ...(form.expected.description !== undefined
+                ? { description: form.expected.description }
+                : {}),
+              ...(form.expected.definition ? { definition: form.expected.definition.source } : {}),
+              ...(form.expected.statuses ? { statuses: form.expected.statuses } : {}),
+            },
             ...(form.patch.name !== undefined ? { name: name.trim() } : {}),
             ...(form.patch.description !== undefined ? { description } : {}),
             ...(form.patch.definition !== undefined ? { definition: nextDefinition } : {}),

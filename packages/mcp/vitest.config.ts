@@ -3,6 +3,7 @@ import { workspaceAliases } from '../../scripts/workspace-aliases.mjs';
 
 /** Checks that need no database and no CLI build. */
 const UNIT = [
+  'test/expected.test.ts',
   'test/feedback-email.test.ts',
   'test/mcp-events.test.ts',
   'test/held-contract.test.ts',

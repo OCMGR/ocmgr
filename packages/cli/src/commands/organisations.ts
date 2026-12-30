@@ -269,6 +269,7 @@ export function registerOrganisations(program: Command): void {
     );
   sets
     .command('update <id>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Update a saved organisation filter')
     .option('--name <name>', 'New name')
     .option('--filter <json>', 'Replacement organisation filter')
@@ -281,6 +282,7 @@ export function registerOrganisations(program: Command): void {
           id: string,
         ) => {
           const input = OrganisationSetUpdateInput.parse({
+            expected: opts.expectedFields,
             id,
             name: opts.name,
             description: opts.description,
@@ -829,6 +831,7 @@ export function registerWorkspaceSettings(program: Command): void {
 
   settings
     .command('set')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Replace the team domains, or change the reply window')
     // `[domain...]`, optional, so a bare `--team-domains` reaches the action
     // and is refused there with a hint, rather than as commander's "argument
@@ -931,6 +934,7 @@ export function registerWorkspaceSettings(program: Command): void {
               : EnrichmentCaps.parse(parseJsonFlag(opts.enrichmentCaps, '--enrichment-caps'));
           const result = await write(ws, opts.dryRun === true, (tx) =>
             setWorkspaceSettings(tx, {
+              expected: opts.expectedFields,
               // An explicit empty list is how the engine clears it, and
               // only --clear-team-domains sends one.
               ...(opts.agentPrivacy === undefined

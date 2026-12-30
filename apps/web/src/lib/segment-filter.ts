@@ -33,7 +33,7 @@ export type SegmentFieldGroup = SegmentFieldDescriptor['group'];
  * both so reading a saved definition does not silently drop its filter.
  */
 export type SegmentDefinition = StoredSegmentDefinition & {
-  seen_since?: StoredSegmentDefinition['activeSince'];
+  seen_since?: string;
 };
 
 export const CUSTOM_FIELD_PREFIX = 'contact.custom.';

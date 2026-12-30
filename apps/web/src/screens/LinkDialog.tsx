@@ -11,6 +11,7 @@
  */
 import { customSlugProblem, normaliseSlug } from '@ocmgr/core';
 import { useEffect, useState } from 'react';
+import { expectedFor } from '../api/edit.js';
 import {
   bare,
   CHANNELS,
@@ -83,6 +84,7 @@ const linkProblem = (message: string) =>
 export function LinkDialog({
   hosts,
   link,
+  source,
   from,
   onClose,
   onSaved,
@@ -90,6 +92,7 @@ export function LinkDialog({
   hosts: LinkHost[];
   /** Present when editing. */
   link?: TrackedLink;
+  source?: 'list' | 'detail';
   /** Present when duplicating: a new link starting from this one's values, with a fresh slug. */
   from?: TrackedLink;
   onClose: () => void;
@@ -100,7 +103,7 @@ export function LinkDialog({
   const startHost =
     link?.host ?? (from && ordered.some((h) => h.host === from.host) ? from.host : undefined);
   const create = useCreateTrackedLink();
-  const update = useUpdateTrackedLink();
+  const update = useUpdateTrackedLink(source);
   const busy = create.isPending || update.isPending;
   const form = useEditForm(
     link?.id ?? `new:${from?.id ?? ''}`,
@@ -189,7 +192,7 @@ export function LinkDialog({
       onClose();
       return;
     }
-    update.mutate({ id: link.id, body }, done);
+    update.mutate({ id: link.id, body: { ...body, ...expectedFor(body, link) } }, done);
   };
 
   return (

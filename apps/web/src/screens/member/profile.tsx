@@ -350,7 +350,8 @@ export function Profile({
             key={field.key}
             memberId={member.memberId}
             field={field}
-            revealed={canWrite && revealed}
+            readId={maskedMember?.requestedMemberId ?? member.memberId}
+            revealed={addressesVisible}
             editable={!containsMask([field.key, field.value])}
           />
         ))}
@@ -391,12 +392,14 @@ function containsMask(value: unknown): boolean {
  */
 function CustomFieldRow({
   privateClient,
+  readId,
   memberId,
   field,
   editable,
   revealed,
 }: {
   privateClient: QueryClient;
+  readId: string;
   revealed: boolean;
   memberId: string;
   editable: boolean;
@@ -422,7 +425,14 @@ function CustomFieldRow({
   const value = field.valueType === 'string' && /[\r\n]/.test(draft) ? draft : draft.trim();
   const save = () =>
     setField.mutate(
-      { memberId, field: field.key, value: draft.trim() === '' ? null : value },
+      {
+        memberId,
+        readId,
+        field: field.key,
+        revealed,
+        expected: { value: field.value },
+        value: draft.trim() === '' ? null : value,
+      },
       {
         onSuccess: () => {
           form.clearSubmitted();

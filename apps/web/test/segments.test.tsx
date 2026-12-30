@@ -950,7 +950,10 @@ describe('the filter builder', () => {
 
     const saves = () => requestsTo('/v1/segments/seg-8').filter((r) => r.method === 'PATCH');
     await waitFor(() => expect(saves()).toHaveLength(1));
-    expect(bodyOf(saves()[0])).toEqual({ name: 'Acme people (EMEA)' });
+    expect(bodyOf(saves()[0])).toEqual({
+      name: 'Acme people (EMEA)',
+      expected: { name: 'Acme people' },
+    });
   });
 
   it('keeps newer rules, statuses and description on a rename after refresh', async () => {
@@ -973,6 +976,7 @@ describe('the filter builder', () => {
     await waitFor(() =>
       expect(bodyOf(requestsTo('/v1/segments/seg-1').find((r) => r.method === 'PATCH'))).toEqual({
         name: 'Prospects',
+        expected: { name: SEGMENTS[0]?.name },
       }),
     );
   });

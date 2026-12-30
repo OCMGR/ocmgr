@@ -2,6 +2,7 @@ import {
   DeliveryStats,
   DeliveryWindowDays,
   DiscoveryOptions,
+  expectedFields,
   RoutingFilterInput as RoutingFilterSchema,
   SourceKind,
 } from '@ocmgr/core';
@@ -172,7 +173,7 @@ export const CreateRoutingRuleInput = z.strictObject({
     ),
 });
 
-export const UpdateRoutingRuleInput = z.strictObject({
+const UpdateRoutingRuleInputFields = z.strictObject({
   rule: routingRuleRef,
   destination_user_email: z
     .email()
@@ -206,6 +207,21 @@ export const UpdateRoutingRuleInput = z.strictObject({
     .boolean()
     .optional()
     .describe('Switching a rule on checks that its destination can post.'),
+});
+export const UpdateRoutingRuleInput = UpdateRoutingRuleInputFields.extend({
+  expected: expectedFields(
+    UpdateRoutingRuleInputFields.shape,
+    'name',
+    'event_types',
+    'filter',
+    'destination_connection_id',
+    'destination_channel_id',
+    'destination_channel_name',
+    'destination_user_id',
+    'destination_user_name',
+    'template',
+    'enabled',
+  ),
 });
 
 export const DeleteRoutingRuleInput = z.strictObject({ rule: routingRuleRef });

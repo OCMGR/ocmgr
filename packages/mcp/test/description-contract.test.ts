@@ -9,6 +9,7 @@
  * No database: the engine calls are replaced, so this runs as a unit test.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { compactInputFixture } from './tool-list-fixture.js';
 
 const calls: { fn: string; options: Record<string, unknown> }[] = [];
 
@@ -113,7 +114,10 @@ it('preserves descriptions and annotations in compact and act discovery', async 
       const original = full.find((candidate) => candidate.name === tool.name);
       expect(tool.description).toBe(original?.description);
       expect(tool.annotations).toEqual(original?.annotations);
-      expect(tool.inputSchema).toEqual(original?.inputSchema);
+      if (!original) throw new Error(tool.name);
+      expect(tool.inputSchema).toEqual(
+        mode === 'compact' ? compactInputFixture(original.inputSchema) : original.inputSchema,
+      );
       expect(tool).not.toHaveProperty('outputSchema');
     }
 });

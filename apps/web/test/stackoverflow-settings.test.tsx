@@ -45,7 +45,7 @@ it('shows disabled collection options and saves changes without replacing tags o
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    expectedConfig: { tags: ['discourse'], comments: false, enabled: false, pageSize: 100 },
+    expected: { config: { comments: false, enabled: false } },
     config: { comments: true, enabled: true },
   });
   expect(recorded.filter((r) => r.path === '/v1/connections/c1/verify')).toHaveLength(1);
@@ -69,7 +69,7 @@ it('uses connector defaults for older configs and can turn collection off', asyn
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    expectedConfig: { tags: ['discourse'] },
+    expected: { config: { comments: null } },
     config: { comments: false },
   });
 });

@@ -458,6 +458,7 @@ export const set_workspace_settings = defineTool({
         : input.eventsIncludePersonalData;
     const saved = await ctx.run(async (tx) => ({
       ...(await setWorkspaceSettings(tx, {
+        expected: input.expected,
         ...(input.requireTwoFactor !== undefined
           ? { requireTwoFactor: input.requireTwoFactor }
           : {}),

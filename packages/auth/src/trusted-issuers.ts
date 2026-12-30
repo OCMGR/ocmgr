@@ -2,6 +2,7 @@ import { createPublicKey, randomUUID } from 'node:crypto';
 import {
   AddTrustedIssuerInput,
   CopyTrustedIssuerInput,
+  checkExpected,
   type TrustedIssuer,
   TrustedIssuerView,
   UpdateTrustedIssuerInput,
@@ -224,8 +225,17 @@ export function trustedIssuerAccess(
       return mutate('idp.add_trusted_issuer', (tx) => insert(tx, config, discovery));
     },
     async update(id: string, raw: z.input<typeof UpdateTrustedIssuerInput>) {
-      const config = UpdateTrustedIssuerInput.parse(raw);
+      const { expected, ...config } = UpdateTrustedIssuerInput.parse(raw);
       return mutate('idp.update_trusted_issuer', async (tx) => {
+        if (expected) {
+          const [current] = await tx
+            .select()
+            .from(issuers)
+            .where(and(scoped, eq(issuers.id, id)));
+          if (!current)
+            throw new SsoError('NOT_FOUND', 'Trusted issuer not found in this workspace.');
+          checkExpected(expected, view(current), ['acceptedAudiences', 'allowedGrants']);
+        }
         const [row] = await tx
           .update(issuers)
           .set({

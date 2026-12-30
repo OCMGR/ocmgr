@@ -586,15 +586,14 @@ export function sweepTools(t: TestDatabase, exportDir: string) {
         valueNorm: valueNorm(field, value),
         observedAt: new Date(),
       });
-      await tx
-        .insert(schema.observations)
-        .values([
-          observed('name', NAME),
-          observed('name', SECOND_NAME),
-          observed('handle', HANDLE),
-          observed('email', EMAIL),
-          observed('profile_url', URL),
-        ]);
+      await tx.insert(schema.observations).values([
+        observed('name', NAME),
+        // The newest name is the profile's, so the clock must not choose between them.
+        { ...observed('name', SECOND_NAME), observedAt: new Date(Date.now() - 60_000) },
+        observed('handle', HANDLE),
+        observed('email', EMAIL),
+        observed('profile_url', URL),
+      ]);
       const [review] = await tx
         .insert(schema.reviewItems)
         .values({

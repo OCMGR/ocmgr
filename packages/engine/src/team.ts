@@ -7,6 +7,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { Actor } from '@ocmgr/core';
+import { checkExpected, type Expected } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { INCLUDE_PERSONAL_DATA_KEY, setEventsIncludePersonalData } from '@ocmgr/events';
 import { and, eq, sql } from 'drizzle-orm';
@@ -29,6 +30,7 @@ export * from './team-state.js';
 const { auditEvents, workspaceSettings } = schema;
 
 export interface SetWorkspaceSettingsInput {
+  expected?: Expected | undefined;
   requireTwoFactor?: boolean;
   ssoDefaultRole?: 'member' | 'viewer';
   agentPrivacy?: AgentPrivacyMode;
@@ -66,11 +68,30 @@ export async function setWorkspaceSettings(
   // compare before/after to release enrichment holds: a concurrent save must
   // not read an old enabled cap, restore it over a disable, and skip release
   // because its stale before value appeared unchanged.
+  // Also covers the first save, when there is no settings row to lock.
+  await lockWorkspace(tx, 'exclusive', 'workspace.settings');
+  if (input.expected) {
+    const current = await getWorkspaceSettings(tx);
+    checkExpected(
+      input.expected,
+      {
+        ...current,
+        team_domains: current.teamDomains,
+        reply_sla_hours: current.replySlaHours,
+        enrichment_caps: current.enrichmentCaps,
+        events_include_personal_data: current.eventsIncludePersonalData,
+        judgment: { enabled: current.judgmentEnabled },
+      },
+      ['teamDomains', 'team_domains'],
+      (key, v) =>
+        (key === 'team_domains' || key === 'teamDomains') && Array.isArray(v)
+          ? v.map(normaliseTeamDomain)
+          : v,
+    );
+  }
   if (input.agentPrivacy !== undefined)
     await setAgentPrivacyMode(tx, input.agentPrivacy, actor, input.agentChannel);
   const changesPredicates = input.teamDomains !== undefined || input.replySlaHours !== undefined;
-  if (changesPredicates || input.enrichmentCaps !== undefined)
-    await lockWorkspace(tx, 'exclusive', 'workspace.settings');
   const beforePredicates = changesPredicates ? await getWorkspaceSettings(tx) : undefined;
   let segmentsChanged = false;
   let enrichmentChanged = false;

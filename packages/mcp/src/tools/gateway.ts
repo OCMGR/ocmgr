@@ -182,7 +182,9 @@ export const set_gateway_policy = defineTool({
   handler: (ctx, input) => {
     requireOwnerReview(ctx, 'policy');
     requireConnectionAdmin(ctx);
-    return ctx.run((tx) => setGatewayPolicy(tx, input.id, input.policy, ctx.actor, ctx.publicUrl));
+    return ctx.run((tx) =>
+      setGatewayPolicy(tx, input.id, input.policy, ctx.actor, ctx.publicUrl, input.expected),
+    );
   },
 });
 

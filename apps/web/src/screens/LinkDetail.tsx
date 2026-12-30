@@ -266,7 +266,13 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
             disabled={update.isPending}
             onClick={() =>
               update.mutate(
-                { id: link.id, body: { note: text.trim() === '' ? null : text } },
+                {
+                  id: link.id,
+                  body: {
+                    expected: { note: link.note ?? null },
+                    note: text.trim() === '' ? null : text,
+                  },
+                },
                 {
                   onSuccess: () => {
                     form.clearSubmitted();

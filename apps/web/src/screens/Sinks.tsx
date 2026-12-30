@@ -33,6 +33,7 @@ import {
   type SinkTopic,
   unwrap,
 } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import {
   closeSinkErasure,
@@ -1403,12 +1404,21 @@ export function SinkForm({
   const client = useQueryClient();
   const record = useRecordConnectionSettings();
   const regionWrite = useMutation({
-    mutationFn: async ({ id, value }: { id: string; value: Record<string, unknown> }) =>
-      unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id } },
-          body: { config: value },
-        }),
+    mutationFn: async ({
+      id,
+      value,
+      base,
+    }: {
+      id: string;
+      value: Record<string, unknown>;
+      base: Record<string, unknown>;
+    }) =>
+      saveConnectionSettings(
+        client,
+        id,
+        base,
+        value,
+        value.host !== undefined ? { dependencies: ['region'] } : {},
       ),
     onSuccess: (updated, { id }) => {
       record(updated, id);
@@ -2133,7 +2143,11 @@ export function SinkForm({
           onClick={async () => {
             if (isAnalytics && projectChanged) {
               try {
-                await regionWrite.mutateAsync({ id: connectionId, value: projectPatch });
+                await regionWrite.mutateAsync({
+                  id: connectionId,
+                  value: projectPatch,
+                  base: analyticsConnection.data?.config ?? {},
+                });
                 project.clearSubmitted();
               } catch (err) {
                 toast({ message: message(err), tone: 'error' });
@@ -2191,7 +2205,7 @@ export function SinkForm({
               create.mutate({ ...draft, name, mapping, connectionId }, done);
             } else {
               update.mutate(
-                { id: sink.id, ...(name !== saved.name ? { name } : {}), ...draft },
+                { id: sink.id, saved: sink, ...(name !== saved.name ? { name } : {}), ...draft },
                 done,
               );
             }
