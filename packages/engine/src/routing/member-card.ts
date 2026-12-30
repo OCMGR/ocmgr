@@ -2,9 +2,9 @@ import { looksLikeEmail } from '@ocmgr/core';
 
 import type { TenantTx } from '@ocmgr/db';
 
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 
-import { notErasedIdentitySql } from '../erasedGuard.js';
+import { idScopeWhere, notErasedIdentitySql } from '../erasedGuard.js';
 import { legacyGithubCommitLoginSql } from '../github-commit-profile.js';
 
 import type { locationOf } from '../routing-match.js';
@@ -68,8 +68,9 @@ export const attr = (attrs: Record<string, unknown>, key: string): string | unde
  * appear, and "we only put some of what we fetched on the card" is a weaker
  * guarantee than not fetching it.
  *
- * Activity cards exclude just the acting account. Profile and segment cards
- * have no actor, so every account is eligible for a chip.
+ * Activity cards exclude just the acting account, including a copy of it that
+ * another connection read. Profile and segment cards have no actor, so every
+ * account is eligible for a chip.
  */
 export async function memberCardOf(
   tx: TenantTx,
@@ -88,6 +89,7 @@ export async function memberCardOf(
   const identityRows = await tx
     .select({
       id: identities.id,
+      connectionId: identities.connectionId,
       source: identities.sourceKind,
       externalId: identities.externalId,
       firstSeen: identities.firstSeen,
@@ -96,11 +98,34 @@ export async function memberCardOf(
     .where(and(eq(identities.memberId, memberId), notErasedIdentitySql(sql`${identities.id}`)))
     .orderBy(identities.sourceKind, identities.externalId);
 
+  // One account read by two connections (a Slack export beside the Slack API) is
+  // still the account that acted, not another one to list.
+  const actor = identityRows.find((i) => i.id === actorIdentityId);
+  const acting = new Set(actor && [actor.id]);
+  const copies = identityRows.filter(
+    (i) => i.externalId === actor?.externalId && i.id !== actor.id,
+  );
+  if (actor && copies.length > 0) {
+    const sameAccount = await tx
+      .select({ id: identities.id })
+      .from(identities)
+      .where(
+        and(
+          inArray(
+            identities.id,
+            copies.map((i) => i.id),
+          ),
+          await idScopeWhere(tx, actor.connectionId),
+        ),
+      );
+    for (const i of sameAccount) acting.add(i.id);
+  }
+
   // Per account, not per source: a member with two GitHub accounts has two
   // handles, and keying them by source would label both chips with whichever
   // was observed last, linking each to the same profile.
   // Let Postgres order the latest observations at their stored precision.
-  // The first handle is the profile fallback (alphabetical source, newest account).
+  // The first usable handle is the profile fallback (alphabetical source, newest account).
   const handles = await tx.execute<{
     identity_id: string;
     value: string;
@@ -149,7 +174,7 @@ export async function memberCardOf(
    * address. ADR 0007's answer is not to print it, and the account is counted
    * into `moreIdentities` rather than silently disappearing.
    */
-  const shown = identityRows.filter((i) => i.id !== actorIdentityId);
+  const shown = identityRows.filter((i) => !acting.has(i.id));
   const chips: IdentityChip[] = [];
   for (const i of shown) {
     const handle =
@@ -170,11 +195,10 @@ export async function memberCardOf(
   // `'Somebody'` is the honest answer when every candidate is an address.
   const name =
     notAnAddress(attr(attrs, 'name')) ??
-    notAnAddress(
-      actorIdentityId === undefined
-        ? handleByIdentity.values().next().value
-        : handleByIdentity.get(actorIdentityId),
-    ) ??
+    [...handleByIdentity]
+      .filter(([id]) => actorIdentityId === undefined || acting.has(id))
+      .map(([, handle]) => notAnAddress(handle))
+      .find((handle) => handle !== undefined) ??
     'Somebody';
   // Company and job title are golden-record strings a source chose too, so an
   // address in either is left off rather than printed (ADR 0007).

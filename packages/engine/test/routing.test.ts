@@ -1183,6 +1183,47 @@ describe.skipIf(!hasDb)('routing', () => {
       });
     });
 
+    it('does not list the acting account again when a second connection read it', async () => {
+      await dbx.db.tenant(ws, async (tx) => {
+        const copyConnection = await seedConnection(tx, 'github');
+        const [acting] = await tx
+          .select({ externalId: schema.identities.externalId })
+          .from(schema.identities)
+          .where(eq(schema.identities.id, identityId));
+        if (!acting) throw new Error('missing acting account');
+        const [copy] = await tx
+          .insert(schema.identities)
+          .values({
+            connectionId: copyConnection,
+            sourceKind: 'github',
+            externalId: acting.externalId,
+            memberId,
+          })
+          .returning({ id: schema.identities.id });
+        if (!copy) throw new Error('missing copy');
+        await tx.insert(schema.observations).values({
+          identityId: copy.id,
+          field: 'handle',
+          value: 'ada-copy',
+          valueNorm: 'ada-copy',
+          observedAt: new Date(),
+          ingestRunId: await seedIngestRun(tx, copyConnection),
+        });
+      });
+      const deliveryId = await deliveryFor();
+      await dbx.db.tenant(ws, async (tx) => {
+        const { subject } = await loadDeliverySubject(tx, deliveryId);
+        expect(subject.member.identities).toEqual([]);
+        expect(subject.member.moreIdentities).toBeUndefined();
+        // It is the same account, so its handle names the actor.
+        await tx
+          .update(schema.memberProfiles)
+          .set({ attrs: {} })
+          .where(eq(schema.memberProfiles.memberId, memberId));
+        expect((await loadDeliverySubject(tx, deliveryId)).subject.member.name).toBe('ada-copy');
+      });
+    });
+
     it('never puts an email address on the card', async () => {
       await dbx.db.tenant(ws, async (tx) => {
         await tx
