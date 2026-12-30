@@ -103,3 +103,22 @@ it('gives a measure that is zero in every row an axis from 0 to 1', () => {
   expect(y([])).toEqual({ field: 'members', type: 'quantitative' });
   expect(y(zero, { scale: { domain: [0, 10] } })).toMatchObject({ scale: { domain: [0, 10] } });
 });
+
+it.each(['x', 'y'])('leaves the %s domain open for ranges with a zero baseline', (channel) => {
+  const baseline = { field: 'low', type: 'quantitative' };
+  const encoding = { [channel]: baseline, [`${channel}2`]: { field: 'high' } };
+  const result = themedSpec({ mark: 'bar', encoding }, [
+    { low: 0, high: 15 },
+    { low: 0, high: 32 },
+  ]);
+  expect(result.encoding).toEqual(encoding);
+});
+it.each([7, 28])('preserves a hidden axis for dates %i days apart', (gap) => {
+  const rows = [0, 1, 2].map((i) => ({
+    date: new Date(Date.UTC(2026, 0, 1 + i * gap)).toISOString(),
+  }));
+  const x = { field: 'date', type: 'temporal', axis: null };
+  expect(themedSpec({ mark: 'line', encoding: { x } }, rows)).toMatchObject({
+    encoding: { x: { axis: null, scale: { type: 'utc' } } },
+  });
+});

@@ -251,8 +251,8 @@ export async function renderChart(input: {
     input.rows,
     input.theme,
     input.palette,
-    input.compact ? 552 : PLOT.width,
-    input.compact ? 224 : PLOT.height,
+    input.compact ? PREVIEW.width : PLOT.width,
+    input.compact ? PREVIEW.height : PLOT.height,
   );
   if (input.compact) compactSpec(spec);
   const mark =
@@ -260,38 +260,20 @@ export async function renderChart(input: {
       ? input.chart.mark
       : (input.chart.mark as { type?: string } | undefined)?.type;
   const encoding = spec.encoding as Record<string, Record<string, unknown>> | undefined;
-  if (
+  const labelLines =
     !input.compact &&
     mark === 'line' &&
     typeof encoding?.x?.field === 'string' &&
-    typeof encoding.y?.field === 'string'
-  ) {
-    // PNGs have no hover: label the last observed value of each series.
-    const xField = encoding.x.field;
-    const yField = encoding.y.field;
-    const colorField = encoding.color?.field;
-    const last = new Map<string, Record<string, unknown>>();
-    const position = (row: Record<string, unknown>) =>
-      encoding.x?.type === 'temporal' ? Date.parse(String(row[xField])) : Number(row[xField]);
-    for (const row of input.rows) {
-      const key = typeof colorField === 'string' ? String(row[colorField]) : '';
-      const before = last.get(key);
-      if (!before || position(row) >= position(before)) last.set(key, row);
-    }
-    spec.layer = [
-      { mark: spec.mark, encoding },
-      {
-        data: { values: [...last.values()].map((row) => ({ ...row })) },
-        mark: { type: 'text', align: 'left', dx: 7, fontSize: appText.cap, color: t.text },
-        encoding: { ...encoding, text: { field: yField, type: 'quantitative' } },
-      },
-    ];
-    delete spec.mark;
-    delete spec.encoding;
-    spec.padding = { left: 0, top: 0, right: 35, bottom: 0 };
-  }
+    typeof encoding.y?.field === 'string' &&
+    !encoding.row &&
+    !encoding.column &&
+    !encoding.facet;
   let inner = hatchTeamSvg(
-    await renderChartSvg(spec).catch((error: unknown) => {
+    await renderChartSvg(
+      spec,
+      undefined,
+      labelLines ? { font: appFonts.mono, size: appText.cap, fill: t.text } : undefined,
+    ).catch((error: unknown) => {
       if (error instanceof ChartRendererBusyError) throw error;
       throw new AnalyticsQueryError(
         error instanceof Error ? error.message : 'Chart rendering failed',
@@ -305,7 +287,16 @@ export async function renderChart(input: {
       'This chart draws more marks than an export can show; aggregate the rows or narrow the range',
       CHART_HINT,
     );
-  if (input.compact) return output(inner.replace(XML_INVALID, ''), input.format);
+  if (input.compact) {
+    // Vega sizes a facet or concatenation per panel. Fit the entire viewBox
+    // in the preview slot, retaining axes, legends and the panel aspect ratio.
+    const preview = inner.replace(/^<svg[^>]*>/, (open) =>
+      open
+        .replace(/width="[\d.]+"/, `width="${PREVIEW.width}"`)
+        .replace(/height="[\d.]+"/, `height="${PREVIEW.height}"`),
+    );
+    return output(preview.replace(XML_INVALID, ''), input.format);
+  }
   const instant = (input.now ?? new Date()).toISOString();
   const stamp = `${instant.slice(0, 10)} · ${instant.slice(11, 19)}`;
   const open = inner.match(/^<svg[^>]*>/)?.[0] ?? '';
@@ -323,7 +314,7 @@ export async function renderChart(input: {
       : inner;
   const right = x + width;
   const truncation = input.truncated
-    ? `<path d="M${x} ${y + height + 1}H${right}" stroke="${c.rule}" stroke-dasharray="4 4"/><text x="${right}" y="${y + height + 14}" text-anchor="end" fill="${t.muted}" font-size="${appText.cap}">Truncated at 10,000 rows</text>`
+    ? `<path d="M${x} ${y + height + 1}H${right}" stroke="${c.rule}" stroke-dasharray="4 4"/><text x="${right}" y="${y + height + 14}" text-anchor="end" fill="${t.muted}" font-size="${appText.cap}">Result truncated · ${input.rows.length.toLocaleString('en-US')} ${input.rows.length === 1 ? 'row' : 'rows'} returned</text>`
     : '';
   /*
    * The frame is one of the app's panels: the ground, a 1px pencil rule and
@@ -353,6 +344,7 @@ export async function renderChart(input: {
 
 /** The 800 by 450 export, and where the plot sits inside it. */
 const FRAME = { width: 800, height: 450 };
+const PREVIEW = { width: 552, height: 224 };
 const PLOT = { x: 32, y: 104, width: 736, height: 296 };
 
 /**
@@ -383,8 +375,8 @@ export async function chartSvgToPng(svg: string): Promise<string> {
 /** Home previews retain scales and labels without the export frame. */
 function compactSpec(node: Record<string, unknown>): void {
   delete node.title;
-  node.width = 552;
-  node.height = 224;
+  node.width = PREVIEW.width;
+  node.height = PREVIEW.height;
   node.padding = 8;
   for (const key of ['layer', 'hconcat', 'vconcat', 'concat'])
     if (Array.isArray(node[key]))

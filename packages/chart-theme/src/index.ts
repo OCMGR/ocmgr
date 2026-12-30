@@ -256,7 +256,7 @@ export function themedSpec(
         .map((d, i) => (d - (dates[i] ?? d)) / 86400000)
         .sort((a, b) => a - b);
       const grain = gaps[Math.floor(gaps.length / 2)] ?? 0;
-      if (grain >= 6 && grain <= 8) {
+      if (x.axis !== null && grain >= 6 && grain <= 8) {
         const months = new Set<string>();
         const ticks = dates.filter((d) => {
           const month = new Date(d).toISOString().slice(0, 7);
@@ -270,7 +270,7 @@ export function themedSpec(
           format: '%b',
           labelExpr: undefined,
         };
-      } else if (grain >= 25 && grain <= 35) {
+      } else if (x.axis !== null && grain >= 25 && grain <= 35) {
         x.axis = {
           ...((x.axis as object) ?? {}),
           values: dates.filter((_d, i) => i % 3 === 0).map(tickDate),
@@ -280,8 +280,9 @@ export function themedSpec(
       }
     }
     if (!transformed) {
-      openZeroAxis(encoding?.x, rows);
-      openZeroAxis(encoding?.y, rows);
+      // A zero baseline says nothing about the other end of a range.
+      if (!encoding?.x2) openZeroAxis(encoding?.x, rows);
+      if (!encoding?.y2) openZeroAxis(encoding?.y, rows);
     }
     const color = encoding?.color;
     if (color && typeof color.field === 'string') {
@@ -300,6 +301,8 @@ export function themedSpec(
       if (color.field === 'is_team')
         color.scale = { domain: [false, true], range: [chartTokens[theme].link, TEAM_FILL] };
     }
+    if (node.spec && typeof node.spec === 'object')
+      decorate(node.spec as Record<string, unknown>, transformed);
     for (const key of ['layer', 'hconcat', 'vconcat', 'concat'])
       if (Array.isArray(node[key]))
         for (const child of node[key])

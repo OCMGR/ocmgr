@@ -988,7 +988,8 @@ function ReportDetail({
       />
       {result.data?.truncated && (
         <p className="text-fine text-muted">
-          Truncated at 10,000 rows · CSV exports these rows. Narrow the range for a complete result.
+          Result truncated · The CSV contains only the rows shown. Narrow the range for a complete
+          result.
         </p>
       )}
       {result.data && <ReportTable result={result.data} />}

@@ -2,8 +2,9 @@
  * What the exported PNG/SVG actually draws, rendered through the same Vega
  * path the report image routes use. No database: the renderer is pure.
  */
+import sharp from 'sharp';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { rasterFontFamilies, renderChart, wrapDescription } from '../src/charts.js';
+import { chartSvgToPng, rasterFontFamilies, renderChart, wrapDescription } from '../src/charts.js';
 import { DEFAULT_REPORTS } from '../src/default-reports.js';
 
 const report = (key: string) => {
@@ -188,5 +189,142 @@ describe('the export frame is one of the app’s panels', () => {
       'font-family="&quot;JetBrains Mono&quot;, &quot;DejaVu Sans Mono&quot;, monospace"',
     );
     expect(raster).not.toContain('system-ui');
+  });
+});
+
+describe('saved chart exports', () => {
+  const data = { name: 'rows' };
+  const x = { field: 'period', type: 'quantitative' };
+  const y = { field: 'n', type: 'quantitative' };
+  const series = { field: 'series', type: 'nominal' };
+  const line = (encoding: object = {}, transform: object[] = []) => ({
+    data,
+    mark: { type: 'line', point: true },
+    encoding: { x, y, ...encoding },
+    transform,
+  });
+  const input = {
+    name: 'Activity',
+    description: null,
+    id: 'activity',
+    theme: 'light' as const,
+    palette: 'categorical' as const,
+    format: 'svg' as const,
+  };
+  const rows = [
+    { period: 1, n: 15 },
+    { period: 2, n: 27 },
+    { period: 3, n: 32 },
+  ];
+  const labels = (svg: string) =>
+    Array.from(
+      svg.matchAll(/<text [^>]*aria-roledescription="text mark"[^>]*>([^<]+)<\/text>/g),
+      (m) => m[1],
+    ).sort();
+  it('labels the aggregate even when the last two inputs swap', async () => {
+    const chart = line({ y: { ...y, aggregate: 'sum' } });
+    const values = [...rows, { period: 3, n: 5 }];
+    for (const order of [values, [...values].reverse()]) {
+      const svg = await renderChart({ ...input, chart, rows: order });
+      expect(svg).toContain('period: 3; Sum of n: 37');
+      expect(labels(svg)).toEqual(['37']);
+    }
+  });
+  it('uses only the points left by the filter', async () => {
+    const chart = line({}, [{ filter: { field: 'period', lt: 3 } }]);
+    const svg = await renderChart({ ...input, chart, rows });
+    expect(labels(svg)).toEqual(['27']);
+    expect(svg).not.toContain('period: 3;');
+  });
+  it('follows the category order even when the rows arrive in another order', async () => {
+    const chart = line({ x: { ...x, type: 'ordinal', sort: ['First', 'Middle', 'Last'] } });
+    const svg = await renderChart({
+      ...input,
+      chart,
+      rows: [
+        { period: 'Middle', n: 10 },
+        { period: 'Last', n: 0 },
+        { period: 'First', n: 15 },
+      ],
+    });
+    expect(labels(svg)).toEqual(['0']);
+  });
+  it('leaves space for a long value on a line without point markers', async () => {
+    const svg = await render('active-weekly', [
+      { week: '2026-06-01', members: 1 },
+      { week: '2026-06-08', members: 1234567 },
+    ]);
+    expect(labels(svg)).toEqual(['1234567']);
+    // The plot fits 736px before labelling. The viewBox must grow to include the text.
+    const width = svg.match(/<svg x="32" [^>]*viewBox="0 0 ([\d.]+) /)?.[1];
+    expect(Number(width)).toBeGreaterThan(736);
+  });
+  it('does not label a series with no measured points', async () => {
+    const svg = await render('responsiveness', [{ week: '2026-06-01', median_hours: null }]);
+    expect(labels(svg)).toEqual([]);
+  });
+  it('labels the last answered week through a trailing gap', async () => {
+    const svg = await render('responsiveness', [
+      { week: '2026-06-01', median_hours: 5 },
+      { week: '2026-06-08', median_hours: 2 },
+      { week: '2026-06-15', median_hours: null },
+    ]);
+    expect(labels(svg)).toEqual(['2']);
+  });
+  it.each(['color', 'detail'])('labels every line grouped by %s', async (channel) => {
+    const svg = await renderChart({
+      ...input,
+      chart: line({ [channel]: series }),
+      rows: rows.flatMap((r) => [
+        { ...r, series: 'A' },
+        { ...r, series: 'B', n: r.n + 13 },
+      ]),
+    });
+    expect(labels(svg)).toEqual(['32', '45']);
+  });
+  it('labels both measures after a fold', async () => {
+    const chart = line({ color: { ...series, field: 'key' }, y: { ...y, field: 'value' } }, [
+      { fold: ['n', 'other'] },
+    ]);
+    const svg = await renderChart({
+      ...input,
+      chart,
+      rows: rows.map((r) => ({ ...r, other: r.n + 13 })),
+    });
+    expect(labels(svg)).toEqual(['32', '45']);
+  });
+  it('fits the whole facet into one thumbnail while keeping the team hatch', async () => {
+    const chart = {
+      data,
+      facet: { column: { field: 'panel', type: 'nominal' } },
+      spec: {
+        mark: 'bar',
+        encoding: { x: { ...x, type: 'ordinal' }, y, color: { field: 'is_team', type: 'nominal' } },
+      },
+    };
+    const svg = await renderChart({
+      ...input,
+      chart,
+      compact: true,
+      rows: rows.map((r) => ({
+        ...r,
+        panel: r.period === 1 ? 'East' : 'West',
+        is_team: r.period === 2,
+      })),
+    });
+    expect(svg).toMatch(/^<svg[^>]*width="552" height="224" viewBox="0 0 /);
+    expect(svg).toMatch(/<path [^>]*is_team: true[^>]*fill="url\(#ocmgr-team-hatch\)"/);
+    expect(svg).toContain('East');
+    expect(svg).toContain('West');
+    const png = await chartSvgToPng(svg);
+    expect(await sharp(Buffer.from(png, 'base64')).metadata()).toMatchObject({
+      width: 552,
+      height: 224,
+    });
+  });
+  it('reports the returned row count on a truncated export', async () => {
+    const svg = await renderChart({ ...input, chart: line(), rows, truncated: true });
+    expect(svg).toContain('Result truncated · 3 rows returned');
+    expect(svg).not.toContain('10,000');
   });
 });
