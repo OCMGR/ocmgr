@@ -1,3 +1,4 @@
+import { isShownSource } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { journal, type NewSourceIssue, openSourceIssues, recoverAttention } from './attention.js';
@@ -94,8 +95,7 @@ export async function projectSources(
   const newIssues: NewSourceIssue[] = [];
   for (const c of views) {
     const f = byId.get(c.id);
-    if (!f || c.internal || c.direction === 'sink' || (c.connector ?? c.kind) === 'judgment')
-      continue;
+    if (!f || !isShownSource(c)) continue;
     const reason = c.health.reason;
     const paused = c.status === 'paused';
     const healthy = c.status === 'active';

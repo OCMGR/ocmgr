@@ -1,3 +1,4 @@
+import { isQuietSourceDrop, isShownSource, sourceSuccessAt } from '@ocmgr/core';
 import { type TenantTx, withStatementTimeout } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import type { z } from 'zod';
@@ -80,13 +81,29 @@ const QUESTION_SOURCES = new Set([
 
 function sourceProblem(c: ConnectionSummaryView): boolean {
   return (
-    !c.internal &&
-    (c.health.state === 'attention' ||
-      (c.health.state === 'no_recent_data' &&
-        !['csv', 'slack-export', 'generic', 'commonroom', 'enrichment'].includes(
-          c.connector ?? c.kind,
-        )))
+    c.health.state === 'attention' ||
+    (c.health.state === 'no_recent_data' &&
+      !['csv', 'slack-export', 'generic', 'commonroom', 'enrichment'].includes(
+        c.connector ?? c.kind,
+      ))
   );
+}
+
+function problemSince(c: ConnectionSummaryView): string | null {
+  if (c.health.since) return c.health.since;
+  if (c.lastRun?.status === 'failed') return c.lastRun.finishedAt ?? c.lastRun.startedAt;
+  if (c.lastVerify?.ok === false) return c.lastVerify.checkedAt;
+  return c.lastSuccessAt ?? c.lastEventAt ?? null;
+}
+
+function oldestSuccess(sources: ConnectionSummaryView[]): string | null {
+  let oldest: string | null = null;
+  for (const source of sources) {
+    const at = sourceSuccessAt(source);
+    if (!at) return null;
+    if (!oldest || at < oldest) oldest = at;
+  }
+  return oldest;
 }
 
 export async function getDigest(
@@ -112,7 +129,7 @@ export async function getDigest(
   const sources = async () => {
     // Health, routing scopes and source timestamps do not need matching coverage.
     sourceResult ??= runtime.connections(now, { counts: false }).then(
-      (value) => ({ value }),
+      (connections) => ({ value: connections.filter(isShownSource) }),
       (error: unknown) => ({ error }),
     );
     const result = await sourceResult;
@@ -150,10 +167,7 @@ export async function getDigest(
       }),
     );
     await add('unanswered', async () => {
-      if (
-        !(await sources()).some((c) => !c.internal && QUESTION_SOURCES.has(c.connector ?? c.kind))
-      )
-        return null;
+      if (!(await sources()).some((c) => QUESTION_SOURCES.has(c.connector ?? c.kind))) return null;
       return runtime.run(async (tx) => {
         const settings = await getWorkspaceSettings(tx);
         // Keep Activity's predicate, but bound Home independently of its selected period.
@@ -216,8 +230,8 @@ export async function getDigest(
     });
     await add('newcomers', () => runtime.run((tx) => digestNewcomers(tx, result.period)));
     await add('routing', async () => {
-      const destinations = (await sources()).filter(
-        (c) => !c.internal && ['slack', 'teams'].includes(c.connector ?? c.kind),
+      const destinations = (await sources()).filter((c) =>
+        ['slack', 'teams'].includes(c.connector ?? c.kind),
       );
       if (!destinations.length) return null;
       // Deterministic repair target: a missing posting scope first, otherwise the first source.
@@ -257,29 +271,21 @@ export async function getDigest(
       });
     });
     await add('sources', async () => {
-      const shown = (await sources()).filter((c) => !c.internal);
+      const shown = await sources();
       if (!shown.length) return null;
       const problems = shown.filter(sourceProblem).map((c) => ({
         connection_id: c.id,
         name: maskEmailsIn(c.name),
         kind: c.connector ?? c.kind,
         health: c.health,
-        since:
-          c.lastRun?.status === 'failed'
-            ? (c.lastRun.finishedAt ?? c.lastRun.startedAt)
-            : c.lastVerify?.ok === false
-              ? c.lastVerify.checkedAt
-              : (c.lastSuccessAt ?? c.lastEventAt ?? null),
+        since: problemSince(c),
       }));
-      const oldest = shown.some((c) => !c.lastSuccessAt)
-        ? null
-        : (shown.flatMap((c) => (c.lastSuccessAt ? [c.lastSuccessAt] : [])).sort()[0] ?? null);
       return {
         kind: 'sources',
         open: problems.length > 0,
         total: shown.length,
         needing_attention: problems.length,
-        oldest_success_at: oldest,
+        oldest_success_at: oldestSuccess(shown),
         problems,
       };
     });
@@ -304,10 +310,7 @@ export async function getDigest(
           'contributions',
         ] as const) {
           const metric = result.kpis[key];
-          const percent = metric.previous
-            ? Math.round(((metric.value - metric.previous) / metric.previous) * 100)
-            : 0;
-          if (metric.previous > 0 && (metric.value === 0 || percent <= -50))
+          if (isQuietSourceDrop(metric))
             metric.quiet_source = {
               connection_id: problem.id,
               name: maskEmailsIn(problem.name),
