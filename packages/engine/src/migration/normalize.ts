@@ -40,13 +40,17 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       .filter(Boolean);
   };
   const warnings: string[] = [];
-  const tokens = list(pick('contact_tokens', 'contactTokens', 'Contact Tokens', 'contact_token'));
-  const vendorId =
-    ctx.dataset === 'activities'
-      ? str('id', 'ID', 'activityId', 'activity_id')
-      : ctx.dataset === 'contacts'
-        ? str('id', 'ID', 'contactId', 'Contact ID')
-        : str('id', 'ID', 'organizationId');
+  const tokenKeys = ['contact_token', 'Contact Token', 'contactToken'];
+  const tokens = list(pick('contact_tokens', 'contactTokens', 'Contact Tokens', ...tokenKeys));
+  const contactId = str('contactId', 'contact_id', 'Contact ID');
+  const contactToken = str(...tokenKeys);
+  const organizationId = str('organizationId', 'organization_id');
+  // A membership's organization is its target. Without a row ID, keep the
+  // bundle row key so different contacts can belong to the same organization.
+  let vendorId = str('id', 'ID');
+  if (ctx.dataset === 'activities') vendorId ??= str('activityId', 'activity_id', 'Activity ID');
+  if (ctx.dataset === 'contacts') vendorId ??= contactId;
+  if (ctx.dataset === 'organizations') vendorId ??= organizationId;
   // Tokens are a separate namespace; they are never mistaken for API contact IDs.
   const recordId =
     vendorId ?? (ctx.dataset === 'contacts' && tokens[0] ? `token:${tokens[0]}` : ctx.fallbackId);
@@ -152,9 +156,18 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       if (typeof v === 'number' || typeof v === 'string') custom[`reported_${key}`] = v;
     }
   }
-  const contactId = str('contactId', 'contact_id', 'Contact ID');
-  const contactToken = str('contact_token', 'Contact Token');
-  const timestamp = str('activityTime', 'activity_timestamp', 'occurredAt', 'timestamp', 'Date');
+  const timestamp = str(
+    'activityTime',
+    'activity_timestamp',
+    'occurredAt',
+    'timestamp',
+    'Date',
+    'Activity Timestamp',
+    'activityTimestamp',
+    'activity_time',
+    'Timestamp',
+    'occurred_at',
+  );
   const activityTime =
     timestamp && /^\d{4}-\d{2}-\d{2}/.test(timestamp) ? iso(timestamp) : undefined;
   const url = str('url', 'URL', 'activity_url', 'Activity URL');
@@ -218,7 +231,7 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       ? {
           contactId: contactId ?? (contactToken ? `token:${contactToken}` : undefined),
           occurredAt: activityTime,
-          activityType: str('type', 'activity_type', 'activityType'),
+          activityType: str('type', 'activity_type', 'activityType', 'Activity Type', 'Type'),
           provider: str('providerName', 'service_name', 'provider', 'source'),
           sourceEventId: str('sourceEventId', 'source_event_id'),
           sourceContainer: str('sourceContainer', 'source_container', 'providerId'),
@@ -227,7 +240,7 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
         }
       : {}),
     ...(domain ? { domain } : {}),
-    organizationId: str('organizationId', 'organization_id'),
+    organizationId,
     ...(ctx.dataset === 'memberships'
       ? {
           contactId: contactId ?? (contactToken ? `token:${contactToken}` : undefined),

@@ -34,6 +34,7 @@ import {
 import {
   commitMigrationPage,
   expireMigrationPages,
+  migrationReport,
   previewMigrationStep,
   runMigrationStep,
 } from '../src/migration/worker.js';
@@ -175,6 +176,124 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
         expect(dataset.warnings).toContain(
           'Reserved team tag skipped; staff classification requires workspace administration.',
         );
+    });
+  });
+  it('applies segments from repeated contacts within and across pages without replaying profile data', async () => {
+    const { ws, run } = await setup(['segments', 'contacts']);
+    const commit = (
+      dataset: MigrationDataset,
+      records: MigrationRecord[],
+      cursor: string | null = null,
+      nextCursor: string | null = null,
+    ) =>
+      t.db.tenant(ws, (tx) =>
+        commitMigrationPage(tx, {
+          id: run.id,
+          dataset,
+          cursor,
+          page: page(records, nextCursor, dataset === 'contacts' ? 4 : 1),
+        }),
+      );
+    await commit('segments', [
+      MigrationRecord.parse({
+        dataset: 'segments',
+        version: 1,
+        id: 's_1',
+        name: 'Readers',
+        extractedAt: time,
+      }),
+    ]);
+    const first = MigrationRecord.parse({
+      version: 1,
+      id: 'c_1',
+      dataset: 'contacts',
+      name: 'Ada',
+      segments: ['Speakers'],
+      extractedAt: time,
+    });
+    const repeat = {
+      ...first,
+      name: 'Later',
+      tags: ['Ignored'],
+      segments: ['Mentors', 'Speakers'],
+    };
+    await commit('contacts', [first, repeat], null, 'second');
+    const later = '2026-09-12T10:00:00.000Z';
+    const rest = [
+      { ...repeat, segments: [], segmentIds: ['s_1'] },
+      { ...repeat, segments: ['Writers'], extractedAt: later },
+    ];
+    await commit('contacts', rest, 'second');
+    expect(await commit('contacts', rest, 'second')).toMatchObject({ duplicate: true });
+    await t.db.tenant(ws, async (tx) => {
+      const rows = await tx
+        .select({ name: schema.segments.name, member: schema.segmentMembers.memberId })
+        .from(schema.segmentMembers)
+        .innerJoin(schema.segments, eq(schema.segmentMembers.segmentId, schema.segments.id));
+      expect(rows.map((r) => r.name).sort()).toEqual(
+        ['Mentors', 'Readers', 'Speakers', 'Writers'].map((name) => `Common Room: ${name}`),
+      );
+      expect(new Set(rows.map((r) => r.member)).size).toBe(1);
+      const history = await tx
+        .select({ name: schema.segments.name, at: schema.segmentMemberships.enteredAt })
+        .from(schema.segmentMemberships)
+        .innerJoin(schema.segments, eq(schema.segmentMemberships.segmentId, schema.segments.id));
+      expect(history).toHaveLength(4);
+      for (const row of history)
+        expect(row.at.toISOString()).toBe(row.name === 'Common Room: Writers' ? later : time);
+      const snapshots = await tx
+        .select()
+        .from(schema.migrationRecords)
+        .where(eq(schema.migrationRecords.dataset, 'contacts'));
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]?.data?.name).toBe('Ada');
+      expect(await tx.select().from(schema.tags)).toHaveLength(0);
+      expect(await tx.select().from(schema.outboundEvents)).toHaveLength(0);
+      const status = await migrationStatus(tx, run.id);
+      expect(status.datasets.find((d) => d.dataset === 'contacts')).toMatchObject({
+        imported: 1,
+        duplicates: 3,
+        retrieved: 4,
+        unresolved: 0,
+      });
+    });
+  });
+  it('keeps precise coverage endpoints and imports one event per Activity ID', async () => {
+    const { ws, run } = await setup();
+    const oldest = '2026-09-01T12:34:56.123Z';
+    const newest = '2026-09-01T12:34:56.123000001Z';
+    const activity = (id: string, date: string) =>
+      normalizeMigrationRecord(
+        {
+          'Activity ID': id,
+          'Contact ID': 'c_1',
+          'Activity Type': 'message',
+          'Activity Timestamp': date,
+        },
+        { dataset: 'activities', dialect: 'product', extractedAt: time, fallbackId: randomUUID() },
+      );
+    await t.db.tenant(ws, (tx) =>
+      commitMigrationPage(tx, {
+        id: run.id,
+        dataset: 'contacts',
+        cursor: null,
+        page: page([contact()]),
+      }),
+    );
+    await t.db.tenant(ws, (tx) =>
+      commitMigrationPage(tx, {
+        id: run.id,
+        dataset: 'activities',
+        cursor: null,
+        page: page([activity('a_1', newest), activity('a_2', oldest), activity('a_1', newest)]),
+      }),
+    );
+    const report = await t.db.tenant(ws, (tx) => migrationReport(tx, run.id));
+    expect(report.coverage).toMatchObject([{ records: 2, oldest, newest }]);
+    expect(report.datasets.find((d) => d.dataset === 'activities')).toMatchObject({
+      imported: 2,
+      duplicates: 1,
+      retrieved: 3,
     });
   });
   it('reports the exact activity range when the source writes long fractional seconds', async () => {

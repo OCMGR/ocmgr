@@ -5,7 +5,7 @@ import {
   ObservationField,
 } from '@ocmgr/core';
 import { link, schema, type TenantTx } from '@ocmgr/db';
-import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { chunk } from '../chunk.js';
 import { MigrationSourceError } from '../errors.js';
 import { ingest } from '../ingest.js';
@@ -76,6 +76,69 @@ async function writeRecordResults(tx: TenantTx, updates: RecordUpdate[]) {
       v(id,identity_id,status,detail) where r.id=v.id`);
   }
 }
+
+/**
+ * A contact can occur in several segment exports. Its first snapshot owns
+ * the profile and account claims, but each file can add memberships. Resolve
+ * repeats only against contacts already imported in this run, including
+ * earlier rows of this page. Never recreate or relink a contact here.
+ */
+async function applyRepeatedSegments(tx: TenantTx, run: Run, repeats: MigrationRecord[]) {
+  if (!repeats.length) return 0;
+  const anchors = await tx
+    .select({ externalId: records.externalId, identityId: records.identityId })
+    .from(records)
+    .where(
+      and(
+        eq(records.runId, run.id),
+        eq(records.dataset, 'contacts'),
+        isNull(records.redactedAt),
+        inArray(
+          records.externalKey,
+          repeats.map((r) => refKey('contacts', r.id)),
+        ),
+      ),
+    );
+  const identityIds = new Map<string, string>();
+  for (const row of anchors)
+    if (row.identityId) identityIds.set(contactKey(row.externalId), row.identityId);
+  const dictionary = await references(
+    tx,
+    run,
+    repeats.flatMap((r) => r.segmentIds.map((id) => refKey('segments', id))),
+  );
+  // Most bundles share one extraction time. Batch those writes while
+  // preserving the source date on individually dated snapshots.
+  let unresolved = 0;
+  const labels: LabelAssertion[] = [];
+  let extractedAt: string | undefined;
+  const flush = async () => {
+    if (!labels.length || !extractedAt) return;
+    await applyLabelAssertions(tx, labels, identityIds, {
+      actor: { type: 'import', id: run.id },
+      historical: true,
+      now: new Date(extractedAt),
+    });
+    labels.length = 0;
+  };
+  for (const r of repeats) {
+    const externalId = contactKey(r.id);
+    if (!identityIds.has(externalId)) continue;
+    if (r.extractedAt !== extractedAt || labels.length >= 500) await flush();
+    extractedAt = r.extractedAt;
+    const names = new Set(r.segments);
+    for (const id of r.segmentIds) {
+      const segment = dictionary.get(refKey('segments', id))?.record;
+      if (!segment?.data?.name || segment.redactedAt) unresolved++;
+      else names.add(String(segment.data.name));
+    }
+    for (const name of names)
+      labels.push({ externalId, kind: 'segment', key: `Common Room: ${name}` });
+  }
+  await flush();
+  return unresolved;
+}
+
 export async function applyMigrationRecords(tx: TenantTx, run: Run, page: MigrationPage) {
   page = await filterErasedMigrationPage(tx, run.connectionId, page);
   let duplicates = 0,
@@ -591,6 +654,16 @@ export async function applyMigrationRecords(tx: TenantTx, run: Run, page: Migrat
     imported++;
   }
   await writeRecordResults(tx, updates);
+  if (duplicates) {
+    const newContacts = new Set(contacts.map(({ r }) => r.id));
+    const repeats: MigrationRecord[] = [];
+    for (const r of page.records) {
+      // Skip only the first occurrence of a contact inserted by this page.
+      if (r.dataset !== 'contacts' || newContacts.delete(r.id)) continue;
+      if (r.segments.length || r.segmentIds.length) repeats.push(r);
+    }
+    unresolved += await applyRepeatedSegments(tx, run, repeats);
+  }
   for (const rows of chunk(relatedRows))
     await tx.insert(schema.migrationRecordIdentities).values(rows).onConflictDoNothing();
   return { duplicates, rejected, unresolved, imported, skippedTeamTag };
