@@ -50,7 +50,7 @@ import {
   updateSink,
   verifySink,
 } from '@ocmgr/engine';
-import { CloseSinkErasureInput, ListSinkDeliveriesInput } from '@ocmgr/mcp';
+import { CloseSinkErasureInput, ListSinkDeliveriesInput, PreviewScopeVersion } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
@@ -406,6 +406,10 @@ export function registerSinks(program: Command): void {
 
   sink
     .command('backfill <sink>')
+    .option(
+      '--scope-version <digest>',
+      'Check the preview’s sink settings and full audience before the live walk',
+    )
     .option('--preview', 'Count users, events and groups without starting')
     .description(
       'Send the selected members and, with mark_merges enabled, mark previously exported retired IDs',
@@ -413,15 +417,25 @@ export function registerSinks(program: Command): void {
     .option('--restart', 'Start from the beginning rather than resuming the stored cursor')
     .action(
       withOutput(
-        async (out, opts: GlobalOptions & { restart?: boolean; preview?: boolean }, id: string) => {
+        async (
+          out,
+          opts: GlobalOptions & { restart?: boolean; preview?: boolean; scopeVersion?: string },
+          id: string,
+        ) => {
           const ws = requireWorkspace(opts.workspace);
           const h = openHandles();
           try {
             if (opts.dryRun === true || opts.preview === true) {
+              if (opts.scopeVersion !== undefined)
+                throw new CliError('USAGE', 'Use --scope-version only when confirming a backfill.');
               const found = await h.db.tenant(ws, (tx) => getSink(tx, id));
+              const { scopeVersion, ...preview } = await h.db.tenant(ws, (tx) =>
+                previewSinkBackfill(tx, found.id),
+              );
               out.result({
                 dryRun: true,
-                preview: await h.db.tenant(ws, (tx) => previewSinkBackfill(tx, id)),
+                scopeVersion,
+                preview,
                 sinkId: found.id,
                 filter: found.filter,
                 cursor: found.backfill.cursor ?? null,
@@ -430,6 +444,9 @@ export function registerSinks(program: Command): void {
             }
             const started = await h.db.tenant(ws, (tx) =>
               backfillSink(tx, id, {
+                ...(opts.scopeVersion !== undefined
+                  ? { scopeVersion: PreviewScopeVersion.parse(opts.scopeVersion) }
+                  : {}),
                 ...(opts.restart === true ? { restart: true } : {}),
                 actor: terminalActor(),
               }),

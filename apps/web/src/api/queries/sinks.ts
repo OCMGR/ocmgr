@@ -304,10 +304,13 @@ export function useVerifySink() {
 
 export function useBackfillSink() {
   const client = useQueryClient();
-  return useMutation<{ id: string; queued: boolean }, Error, string>({
-    mutationFn: async (id) =>
+  return useMutation<{ id: string; queued: boolean }, Error, { id: string; scopeVersion: string }>({
+    mutationFn: async ({ id, scopeVersion }) =>
       unwrap(
-        await api.POST('/v1/sinks/{id}/backfill', { params: { path: { id } }, body: {} as never }),
+        await api.POST('/v1/sinks/{id}/backfill', {
+          params: { path: { id } },
+          body: { scope_version: scopeVersion },
+        }),
       ),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: SINKS_KEY });

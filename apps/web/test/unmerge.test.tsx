@@ -167,7 +167,12 @@ describe('the member page', () => {
 
 describe('recent auto-merges', () => {
   it('undoes the merges it counted when the period changes while counting', async () => {
-    type Request = { dry_run?: boolean; filter: { until: string }; reason: string };
+    type Request = {
+      dry_run?: boolean;
+      filter: { until?: string };
+      reason: string;
+      scope_version?: string;
+    };
     const sent: Request[] = [];
     const held = deferredResponse();
     server.use(
@@ -177,6 +182,8 @@ describe('recent auto-merges', () => {
         if (body.dry_run) await held.promise;
         return HttpResponse.json({
           dryRun: body.dry_run === true,
+          until: '2026-10-08T11:22:33.987654Z',
+          scopeVersion: 'a'.repeat(64),
           selected: 4,
           pinned: 0,
           erased: 0,
@@ -189,12 +196,9 @@ describe('recent auto-merges', () => {
     );
     const { user } = mountAt('/merges');
     await screen.findByText('github:priyar');
-    const before = Date.now();
     await user.click(screen.getByRole('button', { name: 'Undo all of these' }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    const until = Date.parse(sent[0]?.filter.until ?? '');
-    expect(until).toBeGreaterThanOrEqual(before);
-    expect(until).toBeLessThanOrEqual(Date.now());
+    expect(sent[0]?.filter).not.toHaveProperty('until');
     await user.click(screen.getByText('All time'));
     await user.click(screen.getByText('Any confidence'));
     held.resolve();
@@ -202,10 +206,14 @@ describe('recent auto-merges', () => {
     expect(dialog).toHaveTextContent('the last 30 days');
     await user.click(within(dialog).getByRole('button', { name: 'Undo 4 merges' }));
     await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toEqual({ filter: sent[0]?.filter, reason: sent[0]?.reason });
+    expect(sent[1]).toEqual({
+      filter: { ...sent[0]?.filter, until: '2026-10-08T11:22:33.987654Z' },
+      scope_version: 'a'.repeat(64),
+      reason: sent[0]?.reason,
+    });
     expect(sent[0]).toMatchObject({
       dry_run: true,
-      filter: { since: expect.any(String), until: expect.any(String), max_confidence: 0.95 },
+      filter: { since: expect.any(String), max_confidence: 0.95 },
       reason: expect.stringContaining('last 30 days'),
     });
   });
@@ -216,6 +224,8 @@ describe('recent auto-merges', () => {
       http.post('/v1/merges\\:bulk-undo', () =>
         HttpResponse.json({
           dryRun: true,
+          until: '2026-11-01T00:00:00.123456Z',
+          scopeVersion: 'a'.repeat(64),
           selected: 4,
           pinned: 1,
           erased: 2,
@@ -400,6 +410,8 @@ it('keeps a submitted bulk undo busy and reports its outcome after the dialog cl
       if (!dry_run) await held.promise;
       return HttpResponse.json({
         dryRun: !!dry_run,
+        until: '2026-11-01T00:00:00.123456Z',
+        scopeVersion: 'a'.repeat(64),
         selected: 4,
         pinned: 0,
         erased: 0,
@@ -428,4 +440,64 @@ it('keeps a submitted bulk undo busy and reports its outcome after the dialog cl
   expect(await screen.findByText('4 merges undone.')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Undo all of these' })).toBeEnabled();
   expect(requests).toEqual([true, false]);
+});
+
+it('retries a lost bulk undo but requires a new count after a conflict', async () => {
+  const held = deferredResponse();
+  const writes: unknown[] = [];
+  let reviews = 0;
+  server.use(
+    http.post('/v1/merges\\:bulk-undo', async ({ request }) => {
+      const body = (await request.json()) as { dry_run?: boolean };
+      if (body.dry_run) {
+        if (++reviews === 2) await held.promise;
+      } else {
+        writes.push(body);
+        if (writes.length === 1) return HttpResponse.error();
+        if (writes.length === 2)
+          return HttpResponse.json(
+            { error: { code: 'CONFLICT', message: 'Preview again.' } },
+            { status: 409 },
+          );
+      }
+      return HttpResponse.json({
+        dryRun: !!body.dry_run,
+        selected: reviews + 1,
+        pinned: 0,
+        erased: 0,
+        removed: 3,
+        separated: 3,
+        members: [],
+        preview: [],
+        until: `2026-12-01T00:00:00.00000${reviews}Z`,
+        scopeVersion: String(reviews).repeat(64),
+      });
+    }),
+  );
+  const { user } = mountAt('/merges');
+  await screen.findByText('github:priyar');
+  const start = () => screen.getByRole('button', { name: 'Undo all of these' });
+  await user.click(start());
+  await user.click(await screen.findByRole('button', { name: 'Undo 2 merges' }));
+  await screen.findByText(/Could not confirm the undo/);
+  expect(screen.queryByText(/Nothing was undone/)).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Undo 2 merges' }));
+  await screen.findByText(/merges have changed/i);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(writes[0]).toMatchObject({
+    scope_version: '1'.repeat(64),
+    filter: { until: '2026-12-01T00:00:00.000001Z' },
+  });
+  expect(writes[1]).toEqual(writes[0]);
+  await user.click(start());
+  expect(await screen.findByRole('button', { name: 'Counting…' })).toBeDisabled();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  held.resolve();
+  await user.click(await screen.findByRole('button', { name: 'Undo 3 merges' }));
+  await waitFor(() =>
+    expect(writes[2]).toMatchObject({
+      scope_version: '2'.repeat(64),
+      filter: { until: '2026-12-01T00:00:00.000002Z' },
+    }),
+  );
 });

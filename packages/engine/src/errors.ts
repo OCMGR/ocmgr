@@ -352,6 +352,12 @@ export class CustomFieldSubjectError extends Error {
 
 export { RequestRefusedError } from '@ocmgr/core';
 
+export class PreviewChangedError extends RequestRefusedError {
+  constructor() {
+    super('CONFLICT', 'The reviewed selection has changed.', 'Preview again before confirming.');
+  }
+}
+
 export class AccessServiceUnavailableError extends Error {}
 
 export class UniqueConflictError extends RequestRefusedError {

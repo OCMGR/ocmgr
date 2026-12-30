@@ -32,7 +32,7 @@ import {
   WarehouseMemberConfig,
 } from '@ocmgr/pieces-host';
 import { z } from 'zod';
-import { cursor } from './shared.js';
+import { cursor, PreviewScopeVersion } from './shared.js';
 
 /**
  * The catalogue's sink mapping ids, sorted.
@@ -392,6 +392,9 @@ export const VerifySinkOutput = z.object({
 });
 
 export const BackfillSinkInput = z.strictObject({
+  scope_version: PreviewScopeVersion.optional().describe(
+    'Pass scopeVersion to check settings and the full audience before starting or resuming.',
+  ),
   preview: z
     .boolean()
     .optional()
@@ -408,6 +411,9 @@ export const BackfillSinkInput = z.strictObject({
 });
 
 export const BackfillSinkOutput = z.object({
+  scopeVersion: PreviewScopeVersion.optional().describe(
+    'Preview digest of sink settings and audience IDs.',
+  ),
   id: z.string().describe('The sink.'),
   startedAt: z.iso.datetime().optional().describe('When this walk began; absent on preview.'),
   preview: z.object({ users: z.int(), events: z.int(), groups: z.int() }).optional(),

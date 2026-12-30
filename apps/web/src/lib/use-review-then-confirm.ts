@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { isConflict } from '../api/edit.js';
 
 // Only freeze our copy of the JSON request, never the caller's form state.
 function freeze<T>(value: T): T {
@@ -67,7 +68,8 @@ export function useReviewThenConfirm<Request, Answer, Result>(
       reset();
       return receipt;
     } catch (err) {
-      if (onFailure === 'review' || reviewed.ticket !== generation.current) reset();
+      if (onFailure === 'review' || isConflict(err) || reviewed.ticket !== generation.current)
+        reset();
       setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
       confirming.current = false;

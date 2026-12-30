@@ -316,12 +316,14 @@ $WRITE --method tools/call --tool-name split_identity \
   --tool-arg member_id=<memberId> --tool-arg identity_id=<identityId>
 
 # Undoing a whole run, and undoing that. Both need admin, so over stdio they
-# refuse and name the scope — which is the thing to check here. The dry run is
-# the important half: the count it returns is the count the real call removes,
-# because both go through the same filter.
+# refuse and name the scope. With hosted admin access, review the dry run,
+# then copy its inclusive until and scopeVersion exactly.
 $WRITE --method tools/call --tool-name bulk_unmerge \
   --tool-arg filter='{"created_by":"system","since":"2026-09-01T00:00:00Z"}' \
   --tool-arg reason='smoke test' --tool-arg dry_run=true
+$WRITE --method tools/call --tool-name bulk_unmerge \
+  --tool-arg filter='{"created_by":"system","since":"2026-09-01T00:00:00Z","until":"<until>"}' \
+  --tool-arg reason='smoke test' --tool-arg scope_version=<scopeVersion>
 $WRITE --method tools/call --tool-name undo_bulk_action \
   --tool-arg group_id=<groupId> --tool-arg reason='smoke test'
 
@@ -428,7 +430,11 @@ $WRITE --method tools/call --tool-name create_sink \
 $WRITE --method tools/call --tool-name update_sink \
   --tool-arg sink=<sinkId> --tool-arg enabled=false
 $WRITE --method tools/call --tool-name verify_sink --tool-arg sink=<sinkId>
-$WRITE --method tools/call --tool-name backfill_sink --tool-arg sink=<sinkId>
+# With admin access and a verified, enabled test sink, review the counts first.
+$WRITE --method tools/call --tool-name backfill_sink --tool-arg sink=<sinkId> --tool-arg preview=true
+# Use the returned scopeVersion. Pages read the live audience after start.
+$WRITE --method tools/call --tool-name backfill_sink --tool-arg sink=<sinkId> --tool-arg scope_version=<scopeVersion>
+# On CONFLICT for backfill or bulk undo, preview and review again.
 $WRITE --method tools/call --tool-name send_to_sink \
   --tool-arg sink=<sinkId> --tool-arg 'member_ids=["<memberId>"]' --tool-arg dry_run=true
 $WRITE --method tools/call --tool-name send_sink_test \
@@ -474,7 +480,9 @@ $INSPECT --method tools/call --tool-name list_destinations --tool-arg window_day
 # Refused over stdio: both need the admin scope, and an agent at a stdio
 # server does not hold it. Expect messages naming `ocmgr events publish` and
 # `ocmgr events portal`.
-$WRITE --method tools/call --tool-name publish_events --tool-arg limit=5
+$WRITE --method tools/call --tool-name publish_events --tool-arg limit=5 --tool-arg dry_run=true
+# With admin access, review matchedTotal and use the same non-null throughPosition for each batch.
+$WRITE --method tools/call --tool-name publish_events --tool-arg limit=5 --tool-arg through_position=<throughPosition>
 $WRITE --method tools/call --tool-name create_destinations_portal
 ```
 

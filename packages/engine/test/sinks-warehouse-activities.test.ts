@@ -712,6 +712,7 @@ describe.skipIf(databaseUrl() === null)('Postgres activity warehouse end to end'
       earlier = await activity(f, 1, '2026-09-14T00:00:00.123455Z');
     await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, true));
     expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toEqual({
+      scopeVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
       users: 0,
       events: 2,
       groups: 0,

@@ -33,7 +33,7 @@ import {
   type SinkTopic,
   unwrap,
 } from '../api/client.js';
-import { saveConnectionSettings } from '../api/edit.js';
+import { isConflict, saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import {
   closeSinkErasure,
@@ -444,6 +444,7 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
   const backfillPreview = useQuery({
     queryKey: ['sink-backfill-preview', sink.id, sink.updatedAt],
     enabled: confirming === 'backfill',
+    retry: false,
     staleTime: 0,
     queryFn: async () =>
       unwrap(
@@ -453,6 +454,12 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
         }),
       ),
   });
+  // Query data survives a refetch and even a failed refresh. Only offer the
+  // count and version together once the current request has succeeded.
+  const review =
+    backfillPreview.isSuccess && backfillPreview.fetchStatus === 'idle'
+      ? backfillPreview.data
+      : undefined;
   const verified = sink.verifiedAt != null;
   const subject = sink.subject === 'organisation' ? 'organisation' : 'member';
 
@@ -473,7 +480,10 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
       label: backfill.isPending ? 'Starting…' : 'Backfill',
       disabled: backfillBlocked !== undefined || backfill.isPending,
       ...(backfillBlocked ? { title: backfillBlocked, docsHref: setupDocs } : {}),
-      onSelect: () => setConfirming('backfill'),
+      onSelect: () => {
+        backfill.reset();
+        setConfirming('backfill');
+      },
     },
     {
       label: sink.enabled ? 'Switch off' : 'Switch on',
@@ -602,45 +612,75 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
         <Confirm
           title={`Backfill ${sink.name}?`}
           action="Start the backfill"
-          busy={backfill.isPending || backfillPreview.isPending || !backfillPreview.data?.preview}
+          busy={backfill.isPending}
+          hold={backfill.isPending}
+          disabled={!review?.preview || !review.scopeVersion}
           onClose={() => setConfirming(null)}
           onConfirm={() => {
-            setConfirming(null);
-            backfill.mutate(sink.id, {
-              onError: (err) => toast({ message: message(err), tone: 'error' }),
-              onSuccess: (result) =>
-                toast(
-                  result.queued
-                    ? {
-                        message: 'Walking.',
-                        detail:
-                          sink.kind === 'warehouse' && sink.subject === 'activity'
-                            ? 'One hundred activity rows a page; the row shows what has landed.'
-                            : 'Five hundred records a page; the row shows what has landed.',
-                      }
-                    : {
-                        message: 'Nothing is walking it.',
-                        detail:
-                          'The place was saved, but no worker is running the pieces queue. Start one and press this again.',
-                        tone: 'error' as const,
-                      },
-                ),
-            });
+            if (!review?.preview || !review.scopeVersion) return;
+            backfill.mutate(
+              { id: sink.id, scopeVersion: review.scopeVersion },
+              {
+                onError: (err) => {
+                  if (isConflict(err)) {
+                    void backfillPreview.refetch();
+                    return;
+                  }
+                  setConfirming(null);
+                  toast({ message: message(err), tone: 'error' });
+                },
+                onSuccess: (result) => {
+                  setConfirming(null);
+                  toast(
+                    result.queued
+                      ? {
+                          message: 'Backfill queued.',
+                          detail:
+                            sink.kind === 'warehouse' && sink.subject === 'activity'
+                              ? 'Check progress here as each batch of 100 activities finishes.'
+                              : 'Check progress here as each batch of 500 records finishes.',
+                        }
+                      : {
+                          message: 'Backfill could not start.',
+                          detail:
+                            'Your place was saved. Start a worker for the pieces queue, then press Backfill again.',
+                          tone: 'error' as const,
+                        },
+                  );
+                },
+              },
+            );
           }}
         >
-          {backfillPreview.error
-            ? `Preview failed: ${message(backfillPreview.error)}`
-            : backfillPreview.data?.preview
-              ? sink.kind === 'warehouse' && sink.subject === 'activity'
-                ? `This will send ${backfillPreview.data.preview.events} activity rows. `
-                : sink.subject === 'organisation'
-                  ? `This will send ${counted(backfillPreview.data.preview.groups, 'organization')}. `
-                  : markingMerges
-                    ? `This will send ${counted(backfillPreview.data.preview.users, 'member row')}, including old IDs that still need a merge marker. `
-                    : sink.kind !== 'analytics'
-                      ? `This will send ${people(backfillPreview.data.preview.users)}. `
-                      : `This will send ${counted(backfillPreview.data.preview.users, 'user')} and ${counted(backfillPreview.data.preview.events, 'event')} (${counted(backfillPreview.data.preview.groups, 'group')}). `
-              : 'Counting users, events and groups… '}
+          {isConflict(backfill.error) && (
+            <ErrorLine as="span" className="mb-2 block">
+              The audience or settings changed since the last count. Review the new count before
+              starting.
+            </ErrorLine>
+          )}
+          {backfillPreview.isError && !backfillPreview.isFetching ? (
+            <ErrorLine
+              as="span"
+              className="mb-2 block"
+              onRetry={() => void backfillPreview.refetch()}
+            >
+              Could not count the records. {message(backfillPreview.error)}
+            </ErrorLine>
+          ) : review?.preview ? (
+            sink.kind === 'warehouse' && sink.subject === 'activity' ? (
+              `This will send ${review.preview.events} activity rows. `
+            ) : sink.subject === 'organisation' ? (
+              `This will send ${counted(review.preview.groups, 'organization')}. `
+            ) : markingMerges ? (
+              `This will send ${counted(review.preview.users, 'member row')}, including old IDs that still need a merge marker. `
+            ) : sink.kind !== 'analytics' ? (
+              `This will send ${people(review.preview.users)}. `
+            ) : (
+              `This will send ${counted(review.preview.users, 'user')} and ${counted(review.preview.events, 'event')} (${counted(review.preview.groups, 'group')}). `
+            )
+          ) : (
+            'Counting users, events and groups… '
+          )}
           {markingMerges ? (
             <>
               Current profiles follow the audience you selected. Old IDs previously sent by this
@@ -667,7 +707,7 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
                 ? 'one hundred'
                 : 'five hundred'}{' '}
               at a time. If this sink has no filter, that is a record over there for every one of
-              them. It resumes where it stopped and running it twice writes nothing new.
+              them. It resumes where it stopped and checks the current audience on each page.
             </>
           )}
         </Confirm>

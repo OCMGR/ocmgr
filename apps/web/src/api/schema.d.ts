@@ -3591,7 +3591,7 @@ export interface paths {
     put?: never;
     /**
      * Undo every merge a filter selects
-     * @description Undo a whole run of merges at once — a bad night of matching, or everything a CSV import joined together. The filter is exactly list_links’s, so read the rows first, then pass the identical filter here. Always call it with dry_run first: it returns the count and a page of what would change, and that count is what the real call removes, because both go through the same selection. The whole batch gets one id, and passing that id to undo_bulk_action puts every one of the merges back, so this is reversible in one action rather than several hundred. Merges somebody pinned are left alone and counted unless you pass force. A reason is required.
+     * @description Undo a whole run of merges at once — a bad night of matching, or everything a CSV import joined together. The filter is exactly list_links’s, so read the rows first, then pass the identical filter here. Call with dry_run first. Pass until back as filter.until and scopeVersion as scope_version. Keep force and allow_relink unchanged. The version checks only the IDs to remove. The whole batch gets one id, and passing that id to undo_bulk_action puts every one of the merges back, so this is reversible in one action rather than several hundred. Merges somebody pinned are left alone and counted unless you pass force. A reason is required.
      *
      *     Needs the `admin` scope. The same capability is `bulk_unmerge` over MCP and `ocmgr merge bulk-undo` at a terminal.
      */
@@ -5041,7 +5041,7 @@ export interface paths {
     put?: never;
     /**
      * Publish pending events
-     * @description Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.
+     * @description Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. Use dry_run first. Pass throughPosition back as through_position for each batch to exclude later commits. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.
      *
      *     Needs the `admin` scope. The same capability is `publish_events` over MCP and `ocmgr events publish` at a terminal.
      */
@@ -5605,7 +5605,7 @@ export interface paths {
     put?: never;
     /**
      * Backfill a sink
-     * @description Set preview:true to count users, events and groups without writing. Analytics backfills identify users, optionally identify groups, then walk activities oldest-first; backfill is free. Otherwise walk every member the sink’s filter selects into the far side, five hundred at a time, through the same mapping a live delivery uses. This writes a record per member into somebody’s CRM, so it is admin and it is worth reading `filter` on the sink first — a sink meant for customers and champions, pointed at the whole community, is how a CRM gains forty thousand contacts on a Tuesday. It resumes from its stored cursor rather than starting again, and re-running a page writes nothing new, because a backfill’s delivery ids are deterministic. `queued: false` means the cursor moved and no worker took it: start one, or run `ocmgr sink backfill` at a terminal.
+     * @description Use preview:true to count users, events and groups. Pass scopeVersion back as scope_version. The check covers settings and the full audience at start or resume. Each subsequent page reads the live audience. Analytics backfills identify users, optionally identify groups, then walk activities oldest-first; backfill is free. Otherwise walk every member the sink’s filter selects into the far side, five hundred at a time, through the same mapping a live delivery uses. This writes a record per member into somebody’s CRM, so it is admin and it is worth reading `filter` on the sink first — a sink meant for customers and champions, pointed at the whole community, is how a CRM gains forty thousand contacts on a Tuesday. It resumes from its stored cursor rather than starting again, and re-running a page writes nothing new, because a backfill’s delivery ids are deterministic. `queued: false` means the cursor moved and no worker took it: start one, or run `ocmgr sink backfill` at a terminal.
      *
      *     Needs the `admin` scope. The same capability is `backfill_sink` over MCP and `ocmgr sink backfill` at a terminal.
      */
@@ -24433,6 +24433,8 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /** @description On confirmation pass scopeVersion to require the same removable links. */
+          scope_version?: string;
           /** @description Which merges to undo. At least one field; an empty filter is refused. */
           filter: {
             /**
@@ -24477,7 +24479,7 @@ export interface operations {
           };
           /** @description Why. Required — unlike a single undo — because the audit trail’s answer to "why is this community suddenly two thousand people bigger" must not be blank. Stored on every removal in the batch. */
           reason: string;
-          /** @description Count and preview without writing anything. Do this first: the count it returns is the count the real call removes, because both go through the same filter. */
+          /** @description Preview without writing. Pass until back in filter.until and scopeVersion in scope_version. */
           dry_run?: boolean;
           /** @description Leave every separated pair open to being merged again. By default the batch records that the pairs it actually separated are not the same people, so the next match run does not simply put them back. */
           allow_relink?: boolean;
@@ -24500,6 +24502,13 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /**
+             * Format: date-time
+             * @description Inclusive upper bound used for this dry run.
+             */
+            until?: string;
+            /** @description Digest of the removable link IDs on a dry run. */
+            scopeVersion?: string;
             /** @description The one id this whole action answers to. Pass it to undo_bulk_action to put every one of these merges back. Absent on a dry run, which wrote nothing to name. */
             groupId?: string;
             /** @description True when nothing was written. */
@@ -31682,6 +31691,8 @@ export interface operations {
     requestBody?: {
       content: {
         'application/json': {
+          /** @description Pass the dry run’s throughPosition to include only commits through that position. Omit event_id. */
+          through_position?: string;
           /**
            * Format: date-time
            * @description Explicitly include unpublished history at or after this instant. Admin scope required.
@@ -31708,6 +31719,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description Supplied bound or newest log position at selection. Null for an empty log. */
+            throughPosition: string | null;
             /** @description Events selected in this bounded batch, including in a dry run. */
             matched: number;
             /** @description Events the same since (or default) filter selects across every batch, still unpublished when this call finished; with event_id, the same as matched. A dry run reports the whole preview here in one call. */
@@ -34696,6 +34709,8 @@ export interface operations {
     requestBody?: {
       content: {
         'application/json': {
+          /** @description Pass scopeVersion to check settings and the full audience before starting or resuming. */
+          scope_version?: string;
           /** @description Count planned writes without changing the cursor or sending anything. With mark_merges enabled the user count includes retired keys awaiting a marker. */
           preview?: boolean;
           /** @description Start again from the beginning rather than resuming the stored cursor. Defaults to restarting only when the last walk finished. */
@@ -34715,6 +34730,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description Preview digest of sink settings and audience IDs. */
+            scopeVersion?: string;
             /** @description The sink. */
             id: string;
             /**

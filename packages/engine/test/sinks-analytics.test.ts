@@ -610,6 +610,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       await tagMember(tx, { memberId: f.memberId, tag: tag.id });
     });
     expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toEqual({
+      scopeVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
       users: 0,
       events: 0,
       groups: 0,
@@ -630,6 +631,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       }),
     );
     expect(await t.db.tenant(bot.ws, (tx) => previewSinkBackfill(tx, bot.sink.id))).toEqual({
+      scopeVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
       users: 0,
       events: 0,
       groups: 0,
@@ -1755,6 +1757,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     });
     await activity(f);
     expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toEqual({
+      scopeVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
       users: 1,
       events: 1,
       groups: 1,
@@ -2427,6 +2430,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     const newer = await activity(f, '2022-01-01T00:00:00Z');
     const older = await activity(f, '2020-01-01T00:00:00Z');
     expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toEqual({
+      scopeVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
       users: 1,
       events: 2,
       groups: 0,

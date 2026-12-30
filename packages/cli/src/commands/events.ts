@@ -294,6 +294,7 @@ export function registerEvents(program: Command): void {
       '--since <iso>',
       'Include unpublished history at or after this instant (admin recovery)',
     )
+    .option('--through <position>', 'Include commits through the dry run’s throughPosition')
     .option('--dry-run', 'Count the selected batch without writing or sending')
     .option(
       '--id <eventId>',
@@ -304,7 +305,13 @@ export function registerEvents(program: Command): void {
       withOutput(
         async (
           out,
-          opts: GlobalOptions & { id?: string; limit?: string; since?: string; dryRun?: boolean },
+          opts: GlobalOptions & {
+            id?: string;
+            through?: string;
+            limit?: string;
+            since?: string;
+            dryRun?: boolean;
+          },
         ) => {
           const ws = requireWorkspace(opts.workspace);
           const client = eventsClientFromEnv();
@@ -312,6 +319,7 @@ export function registerEvents(program: Command): void {
           try {
             const run = <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => h.db.tenant(ws, fn);
             const input = PublishEventsInput.parse({
+              through_position: opts.through,
               event_id: opts.id,
               since: isoDate(opts.since, '--since'),
               limit: positiveInt(opts.limit, '--limit'),

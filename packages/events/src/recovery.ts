@@ -1,5 +1,5 @@
 /** One explicit recovery implementation for CLI, REST and MCP. */
-import { compareInstants } from '@ocmgr/core';
+import { compareInstants, RequestRefusedError } from '@ocmgr/core';
 import { movementPaused } from '@ocmgr/db';
 import {
   eventsDeliverySince,
@@ -8,10 +8,12 @@ import {
 } from './availability.js';
 import {
   countPendingEvents,
-  eventCounts,
+  decodePosition,
   getEvent,
   isOwnedByLivePublishJob,
+  newestEventPosition,
   pendingEventIds,
+  remainingPublications,
 } from './log.js';
 import type { EventsClient } from './outpost.js';
 import { publishEvent, type TenantRunner } from './publish.js';
@@ -32,6 +34,7 @@ export async function publishRecordedEvents(
   workspaceId: string,
   client: EventsClient | null,
   input: {
+    through_position?: string | undefined;
     event_id?: string | undefined;
     since?: string | undefined;
     limit?: number | undefined;
@@ -41,6 +44,18 @@ export async function publishRecordedEvents(
   hosted = false,
   availableSince?: () => Promise<Date | string | undefined>,
 ) {
+  const supplied = input.through_position;
+  let bound: { position: string; seq: string } | undefined;
+  if (supplied !== undefined) {
+    if (input.event_id !== undefined)
+      throw new RequestRefusedError(
+        'USAGE',
+        'Use through_position only for a batch, without event_id.',
+      );
+    const position = decodePosition(supplied);
+    // Retention may already have swept the event that supplied the position.
+    bound = { position: supplied, seq: position.seq };
+  }
   // Explicit recovery also works without a worker. A dry run never probes or writes.
   // Use the sweep's instance availability for a later workspace too; only the
   // first database registration after a successful probe chooses the shared time.
@@ -51,13 +66,23 @@ export async function publishRecordedEvents(
     }
     await run((tx) => markBeforeDeliveryUnpublished(tx));
   }
+  const head = bound ?? (await run(newestEventPosition));
+  // An empty snapshot admits nothing, even if a writer commits before the count.
+  const throughPosition = head?.position ?? null;
+  const throughSeq = head?.seq ?? '-1';
   const ids =
     input.event_id !== undefined
       ? [input.event_id]
-      : await run((tx) =>
-          pendingEventIds(tx, input.limit ?? 100, input.since, { erasuresFirst: true }),
-        );
+      : throughPosition === null
+        ? []
+        : await run((tx) =>
+            pendingEventIds(tx, input.limit ?? 100, input.since, {
+              erasuresFirst: true,
+              throughSeq,
+            }),
+          );
   const result = {
+    throughPosition,
     matchedTotal: 0,
     published: 0,
     alreadyPublished: 0,
@@ -75,7 +100,9 @@ export async function publishRecordedEvents(
   };
   result.paused = await run((tx) => movementPaused(tx, hosted, new Date()));
   for (const eventId of ids) {
-    const row = await run((tx) => getEvent(tx, eventId));
+    const row = await run((tx) =>
+      getEvent(tx, eventId, input.event_id === undefined ? { throughSeq } : {}),
+    );
     if (row === undefined) continue;
     if (row.unpublishedAt !== null && input.since === undefined) continue;
     if (input.since !== undefined && compareInstants(row.occurredAtIso, input.since) < 0) continue;
@@ -112,8 +139,10 @@ export async function publishRecordedEvents(
   result.matchedTotal =
     input.event_id !== undefined
       ? result.matched
-      : await run((tx) => countPendingEvents(tx, input.since));
-  result.pendingRemaining = (await run(eventCounts)).pending;
+      : throughPosition === null
+        ? 0
+        : await run((tx) => countPendingEvents(tx, input.since, throughSeq));
+  result.pendingRemaining = await run(remainingPublications);
   const out: typeof result & { hint?: string } = result.paused
     ? { ...result, hint: EVENTS_PAUSED_HINT }
     : result.matched === 0 && input.since === undefined && (await run(eventsDeliverySince)) === null

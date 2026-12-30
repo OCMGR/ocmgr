@@ -1975,6 +1975,7 @@ export const handlers = [
       return HttpResponse.json({
         id: String(params.id),
         queued: false,
+        scopeVersion: 'a'.repeat(64),
         preview: { users: 12, events: 24, groups: 0 },
       });
     return HttpResponse.json({ id: String(params.id), startedAt: iso(0), queued: true });

@@ -9,6 +9,7 @@ import { audience, rearmableActivityDelivery, rearmDeliveries } from './activity
 import { analyticsUserKey } from './analytics-render.js';
 import { testEntries, testEvents } from './analytics-tests.js';
 import type { BackfillSinkPageResult } from './backfill.js';
+import { backfillScopeVersion } from './backfill-scope.js';
 import {
   organisationSinkPredicate,
   sinkPredicate,
@@ -21,6 +22,7 @@ import { backfillEventId, deterministicId, SinkFilter, type SinkRow } from './sh
 import { previewWorkflowEvents, workflowPage } from './workflow-events.js';
 
 export interface SinkBackfillPreview {
+  scopeVersion: string;
   users: number;
   events: number;
   groups: number;
@@ -28,7 +30,9 @@ export interface SinkBackfillPreview {
 /** Read-only, same audience and key guards as delivery. No cursor or audit writes. */
 export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<SinkBackfillPreview> {
   const sink = await sinkRow(tx, ref);
-  const result = { users: 0, events: 0, groups: 0 };
+  // Bind first so an arrival during the counts invalidates confirmation.
+  const scopeVersion = await backfillScopeVersion(tx, sink);
+  const result = { scopeVersion, users: 0, events: 0, groups: 0 };
   if (sink.subject === 'organisation') {
     const predicate = await organisationSinkPredicate(tx, SinkFilter.parse(sink.filter));
     result.groups = Number(

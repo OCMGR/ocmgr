@@ -19205,7 +19205,7 @@
   {
     "name": "publish_events",
     "title": "Publish pending events",
-    "description": "Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.",
+    "description": "Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. Use dry_run first. Pass throughPosition back as through_position for each batch to exclude later commits. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.",
     "group": "events",
     "write": true,
     "scope": "admin",
@@ -19217,6 +19217,10 @@
       {
         "flags": "--since <iso>",
         "description": "Include unpublished history at or after this instant (admin recovery)"
+      },
+      {
+        "flags": "--through <position>",
+        "description": "Include commits through the dry run’s throughPosition"
       },
       {
         "flags": "--dry-run",
@@ -19235,6 +19239,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "through_position": {
+          "description": "Pass the dry run’s throughPosition to include only commits through that position. Omit event_id.",
+          "type": "string",
+          "minLength": 1
+        },
         "since": {
           "description": "Explicitly include unpublished history at or after this instant. Admin scope required.",
           "type": "string",
@@ -20867,7 +20876,7 @@
   {
     "name": "bulk_unmerge",
     "title": "Undo every merge a filter selects",
-    "description": "Undo a whole run of merges at once — a bad night of matching, or everything a CSV import joined together. The filter is exactly list_links’s, so read the rows first, then pass the identical filter here. Always call it with dry_run first: it returns the count and a page of what would change, and that count is what the real call removes, because both go through the same selection. The whole batch gets one id, and passing that id to undo_bulk_action puts every one of the merges back, so this is reversible in one action rather than several hundred. Merges somebody pinned are left alone and counted unless you pass force. A reason is required.",
+    "description": "Undo a whole run of merges at once — a bad night of matching, or everything a CSV import joined together. The filter is exactly list_links’s, so read the rows first, then pass the identical filter here. Call with dry_run first. Pass until back as filter.until and scopeVersion as scope_version. Keep force and allow_relink unchanged. The version checks only the IDs to remove. The whole batch gets one id, and passing that id to undo_bulk_action puts every one of the merges back, so this is reversible in one action rather than several hundred. Merges somebody pinned are left alone and counted unless you pass force. A reason is required.",
     "group": "identity",
     "write": true,
     "scope": "admin",
@@ -20918,6 +20927,10 @@
         "description": "Include merges somebody pinned. Off by default: a filter that happens to catch one leaves it alone and counts it"
       },
       {
+        "flags": "--scope-version <digest>",
+        "description": "Require the same removable links as the dry run. Also pass its --until"
+      },
+      {
         "flags": "--preview <n>",
         "description": "Rows of preview to print",
         "default": "25"
@@ -20927,6 +20940,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "scope_version": {
+          "description": "On confirmation pass scopeVersion to require the same removable links.",
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
         "filter": {
           "type": "object",
           "properties": {
@@ -20998,7 +21016,7 @@
           "description": "Why. Required — unlike a single undo — because the audit trail’s answer to \"why is this community suddenly two thousand people bigger\" must not be blank. Stored on every removal in the batch."
         },
         "dry_run": {
-          "description": "Count and preview without writing anything. Do this first: the count it returns is the count the real call removes, because both go through the same filter.",
+          "description": "Preview without writing. Pass until back in filter.until and scopeVersion in scope_version.",
           "type": "boolean"
         },
         "allow_relink": {
@@ -22013,7 +22031,7 @@
   {
     "name": "backfill_sink",
     "title": "Backfill a sink",
-    "description": "Set preview:true to count users, events and groups without writing. Analytics backfills identify users, optionally identify groups, then walk activities oldest-first; backfill is free. Otherwise walk every member the sink’s filter selects into the far side, five hundred at a time, through the same mapping a live delivery uses. This writes a record per member into somebody’s CRM, so it is admin and it is worth reading `filter` on the sink first — a sink meant for customers and champions, pointed at the whole community, is how a CRM gains forty thousand contacts on a Tuesday. It resumes from its stored cursor rather than starting again, and re-running a page writes nothing new, because a backfill’s delivery ids are deterministic. `queued: false` means the cursor moved and no worker took it: start one, or run `ocmgr sink backfill` at a terminal.",
+    "description": "Use preview:true to count users, events and groups. Pass scopeVersion back as scope_version. The check covers settings and the full audience at start or resume. Each subsequent page reads the live audience. Analytics backfills identify users, optionally identify groups, then walk activities oldest-first; backfill is free. Otherwise walk every member the sink’s filter selects into the far side, five hundred at a time, through the same mapping a live delivery uses. This writes a record per member into somebody’s CRM, so it is admin and it is worth reading `filter` on the sink first — a sink meant for customers and champions, pointed at the whole community, is how a CRM gains forty thousand contacts on a Tuesday. It resumes from its stored cursor rather than starting again, and re-running a page writes nothing new, because a backfill’s delivery ids are deterministic. `queued: false` means the cursor moved and no worker took it: start one, or run `ocmgr sink backfill` at a terminal.",
     "group": "sinks",
     "write": true,
     "scope": "admin",
@@ -22024,6 +22042,10 @@
       "<sink>"
     ],
     "cliOptions": [
+      {
+        "flags": "--scope-version <digest>",
+        "description": "Check the preview’s sink settings and full audience before the live walk"
+      },
       {
         "flags": "--preview",
         "description": "Count users, events and groups without starting"
@@ -22037,6 +22059,11 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "scope_version": {
+          "description": "Pass scopeVersion to check settings and the full audience before starting or resuming.",
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
         "preview": {
           "description": "Count planned writes without changing the cursor or sending anything. With mark_merges enabled the user count includes retired keys awaiting a marker.",
           "type": "boolean"

@@ -420,7 +420,10 @@ describe('Destinations → Sinks', () => {
     await user.click(dialog.getByRole('button', { name: 'Start the backfill' }));
     await waitFor(() =>
       expect(
-        recorded.some((r) => r.path === '/v1/sinks/sink-1/backfill' && bodyOf(r).preview !== true),
+        recorded.some(
+          (r) =>
+            r.path === '/v1/sinks/sink-1/backfill' && bodyOf(r).scope_version === 'a'.repeat(64),
+        ),
       ).toBe(true),
     );
   });
@@ -1725,4 +1728,116 @@ describe('a member page', () => {
     await screen.findByTestId('member-segments');
     await waitFor(() => expect(screen.queryByTestId('member-sinks')).toBeNull());
   });
+});
+
+it('keeps backfill open and recounts a changed audience before confirming again', async () => {
+  const held = deferredResponse();
+  const writes: unknown[] = [];
+  let count = 0;
+  server.use(
+    http.post('/v1/sinks/:id/backfill', async ({ request }) => {
+      const body = (await request.json()) as { preview?: boolean };
+      if (body.preview) {
+        if (++count === 2) await held.promise;
+        return HttpResponse.json({
+          scopeVersion: String(count).repeat(64),
+          preview: { users: count + 10, events: 0, groups: 0 },
+        });
+      }
+      writes.push(body);
+      if (writes.length === 1)
+        return HttpResponse.json(
+          { error: { code: 'CONFLICT', message: 'Preview again.' } },
+          { status: 409 },
+        );
+      return HttpResponse.json({ id: 'sink-1', queued: true });
+    }),
+  );
+  const { user } = await openSinks();
+  await user.click(
+    (await menuOf(user, 'Champions → HubSpot')).getByRole('menuitem', { name: 'Backfill' }),
+  );
+  const dialog = within(await screen.findByRole('dialog', { name: /^Backfill / }));
+  const start = () => dialog.getByRole('button', { name: /Start the backfill/ });
+  await dialog.findByText(/This will send 11 people/);
+  await user.click(start());
+  await dialog.findByText(/audience or settings changed/i);
+  expect(start()).toBeDisabled();
+  expect(dialog.queryByText(/This will send 11 people/)).toBeNull();
+  held.resolve();
+  await dialog.findByText(/This will send 12 people/);
+  expect(start()).toBeEnabled();
+  await user.click(start());
+  await waitFor(() =>
+    expect(writes).toEqual([{ scope_version: '1'.repeat(64) }, { scope_version: '2'.repeat(64) }]),
+  );
+});
+
+it('blocks backfill during a refetch and after failure, then uses the visible count', async () => {
+  const held = deferredResponse();
+  const writes: unknown[] = [];
+  let count = 0;
+  server.use(
+    http.post('/v1/sinks/:id/backfill', async ({ request }) => {
+      const body = (await request.json()) as { preview?: boolean };
+      if (body.preview) {
+        if (++count === 2) {
+          await held.promise;
+          return HttpResponse.error();
+        }
+        return HttpResponse.json({
+          scopeVersion: String(count).repeat(64),
+          preview: { users: count + 10, events: 0, groups: 0 },
+        });
+      }
+      writes.push(body);
+      if (writes.length === 1) return HttpResponse.error();
+      return HttpResponse.json({ id: 'sink-1', queued: true });
+    }),
+  );
+  const { user, queryClient } = await openSinks();
+  const open = async () =>
+    user.click(
+      (await menuOf(user, 'Champions → HubSpot')).getByRole('menuitem', { name: 'Backfill' }),
+    );
+  await open();
+  const start = () => screen.getByRole('button', { name: /Start the backfill/ });
+  await screen.findByText(/This will send 11 people/);
+  act(() => {
+    void queryClient.invalidateQueries({ queryKey: ['sink-backfill-preview'] });
+  });
+  await waitFor(() => expect(start()).toBeDisabled());
+  expect(screen.queryByText(/This will send 11 people/)).toBeNull();
+  held.resolve();
+  await screen.findByText(/Could not count the records/);
+  expect(start()).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByText(/This will send 13 people/);
+  await user.click(start());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await open();
+  await screen.findByText(/This will send 14 people/);
+  await user.click(start());
+  await waitFor(() =>
+    expect(writes).toEqual([{ scope_version: '3'.repeat(64) }, { scope_version: '4'.repeat(64) }]),
+  );
+});
+
+it('shows why the server refused the backfill preview and offers a retry', async () => {
+  server.use(
+    http.post('/v1/sinks/:id/backfill', () =>
+      HttpResponse.json(
+        { error: { code: 'USAGE', message: 'Choose a valid email property.' } },
+        { status: 400 },
+      ),
+    ),
+  );
+  const { user } = await openSinks();
+  await user.click(
+    (await menuOf(user, 'Champions → HubSpot')).getByRole('menuitem', { name: 'Backfill' }),
+  );
+  const dialog = within(await screen.findByRole('dialog', { name: /^Backfill / }));
+  expect(await dialog.findByText(/Choose a valid email property/)).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  expect(dialog.getByRole('button', { name: 'Start the backfill' })).toBeDisabled();
 });

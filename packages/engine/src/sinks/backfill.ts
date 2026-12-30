@@ -7,19 +7,18 @@ import {
   sinkMappingById,
 } from '@ocmgr/pieces-host';
 import { eq, sql } from 'drizzle-orm';
-import { SinkNotVerifiedError } from '../errors.js';
+import { PreviewChangedError, SinkNotVerifiedError } from '../errors.js';
 import { workspaceMemberEstimate, workspaceMemberWitness } from '../member-plan-estimate.js';
-import { staffOnlyOrganisationIds, staffOnlyOrganisationSql } from '../organisation-community.js';
-import { getWorkspaceSettings } from '../team-state.js';
+import { staffOnlyOrganisationIds } from '../organisation-community.js';
 import { analyticsBackfillPage } from './analytics-backfill.js';
+import { backfillScopeVersion, organisationBackfillPredicate } from './backfill-scope.js';
 import {
   assertConnectionCarriesPiece,
-  organisationSinkPredicate,
   sinkPredicate,
   sinkRow,
   validateAnalyticsConfig,
 } from './configuration.js';
-import { memberBackfillPredicate, possibleSinkCopy } from './copy-evidence.js';
+import { memberBackfillPredicate } from './copy-evidence.js';
 import { lockSinkReconciliation, reconcileStaffOnlyCopies } from './organisation-cleanup.js';
 import { sinkAuditRow } from './runtime.js';
 import {
@@ -137,7 +136,6 @@ export async function backfillSinkPage(
   // The committed cursor wins over stale queued payloads (and cannot move backwards).
   const cursor = sink.backfillCursor;
   const subject: SinkSubjectKind = sink.subject === 'organisation' ? 'organisation' : 'member';
-  const filter = SinkFilter.parse(sink.filter ?? {});
   /*
    * The organisation walk is the member walk with the other table and the
    * other filter compiler, and the two things that make the member one correct
@@ -149,21 +147,17 @@ export async function backfillSinkPage(
   const rows =
     subject === 'organisation'
       ? await (async () => {
-          // Never null: it leaves out aliased organisations whatever the filter.
-          const predicate = await organisationSinkPredicate(tx, filter);
-          const staffOnly = staffOnlyOrganisationSql(await getWorkspaceSettings(tx));
+          const predicate = await organisationBackfillPredicate(tx, sink);
           return tx.execute<{ id: string }>(sql`
             select o.id from ${organisations} o
-            where (${predicate} or (${staffOnly} and exists (
-              select 1 from sink_deliveries d where d.sink_id = ${sinkId}::uuid
-                and d.organisation_id = o.id and ${possibleSinkCopy('d')})))
+            where ${predicate}
               ${cursor === null || cursor === undefined ? sql`` : sql` and o.id > ${cursor}::uuid`}
             order by o.id
             limit ${size}
           `);
         })()
       : await (async () => {
-          const predicate = await sinkPredicate(tx, filter);
+          const predicate = await sinkPredicate(tx, SinkFilter.parse(sink.filter ?? {}));
           // A late cursor can make an underestimated tenant rescan a long
           // profile prefix for every member. Unlike event selection, filtering
           // can inspect more than the page size, so retain healthy hash/filter
@@ -275,12 +269,18 @@ export async function backfillSink(
   sinkId: string,
   options: {
     restart?: boolean;
+    scopeVersion?: string;
     now?: Date;
     actor?: Actor;
     catalogue?: (id: string) => SinkMapping;
   } = {},
 ): Promise<{ id: string; startedAt: string; cursor?: string }> {
   const sink = await sinkRow(tx, sinkId, false, true);
+  if (
+    options.scopeVersion !== undefined &&
+    options.scopeVersion !== (await backfillScopeVersion(tx, sink))
+  )
+    throw new PreviewChangedError();
   sinkId = sink.id;
   const now = options.now ?? new Date();
   if (!sink.enabled || sink.verifiedAt === null)
