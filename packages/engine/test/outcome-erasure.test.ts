@@ -270,6 +270,12 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
     });
     if (other) {
       await redactMember(t.db, ws, { memberId: other, reason: 'erase third account first' });
+      // As such an erasure left it before it kept other people's activity.
+      await t.superuser.query(
+        `update outbound_events set redacted_at = now(),
+           payload = payload - array['activity_id', 'identity_id', 'type', 'ref'] where id = $1`,
+        [moved],
+      );
       await t.db.tenant(ws, async (tx) => {
         expect(
           (await tx.execute(sql`select activity_id from outbound_events where id=${moved}`)).rows,
