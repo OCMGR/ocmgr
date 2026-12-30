@@ -255,9 +255,61 @@ describe('saved chart exports', () => {
       { week: '2026-06-08', members: 1234567 },
     ]);
     expect(labels(svg)).toEqual(['1234567']);
-    // The plot fits 736px before labelling. The viewBox must grow to include the text.
-    const width = svg.match(/<svg x="32" [^>]*viewBox="0 0 ([\d.]+) /)?.[1];
-    expect(Number(width)).toBeGreaterThan(736);
+    // The export keeps its size and the plot gives up the room the text needs.
+    expect(svg).toContain('viewBox="0 0 736 296"');
+    const left = Number(svg.match(/fill="none"[^>]*translate\(([\d.]+),/)?.[1]);
+    const at = Number(svg.match(/translate\(([\d.]+),[\d.]+\)"[^>]*>1234567</)?.[1]);
+    expect(at).toBeGreaterThan(500);
+    // Seven monospaced digits at 11px, each 0.6em wide.
+    expect(left + at + 7 * 6.6).toBeLessThanOrEqual(736);
+  });
+  it('rounds a fractional label', async () => {
+    const chart = line({ y: { ...y, aggregate: 'mean' } });
+    const at = async (...n: number[]) =>
+      labels(await renderChart({ ...input, chart, rows: n.map((v) => ({ period: 1, n: v })) }));
+    expect(await at(1, 1, 2)).toEqual(['1.33']);
+    expect(await at(0.1 + 0.2)).toEqual(['0.3']);
+    expect(await at(0.012345)).toEqual(['0.0123']);
+  });
+  it('labels a stacked line with its own value, not the running total', async () => {
+    const svg = await renderChart({
+      ...input,
+      chart: line({ color: series, y: { ...y, stack: 'zero' } }),
+      rows: rows.flatMap((r) => [
+        { ...r, series: 'A' },
+        { ...r, series: 'B', n: r.n + 13 },
+      ]),
+    });
+    expect(labels(svg)).toEqual(['32', '45']);
+  });
+  it('keeps the chart at full size beside a legend wider than the export', async () => {
+    const svg = await renderChart({
+      ...input,
+      chart: line({ color: series }),
+      rows: Array.from({ length: 24 }, (_, i) => ({
+        period: i % 2,
+        n: i,
+        series: `community-channel-${Math.floor(i / 2)}`,
+      })),
+    });
+    expect(svg).toContain('viewBox="0 0 736 296"');
+    expect(labels(svg)).toHaveLength(12);
+  });
+  it('draws a layer whose neighbour is zero in every row', async () => {
+    const layered = await renderChart({
+      ...input,
+      chart: {
+        data,
+        encoding: { x: { ...x, type: 'ordinal' } },
+        layer: [
+          { mark: 'line', encoding: { y: { ...y, field: 'none' } } },
+          { mark: 'bar', encoding: { y } },
+        ],
+      },
+      rows: rows.map((r) => ({ ...r, none: 0 })),
+    });
+    // The value axis runs to the bars' 32, not to 1.
+    expect(layered).toMatch(/linear scale with values from 0 to 3[25]/);
   });
   it('does not label a series with no measured points', async () => {
     const svg = await render('responsiveness', [{ week: '2026-06-01', median_hours: null }]);

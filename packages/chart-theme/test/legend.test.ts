@@ -112,6 +112,16 @@ it.each(['x', 'y'])('leaves the %s domain open for ranges with a zero baseline',
     { low: 0, high: 32 },
   ]);
   expect(result.encoding).toEqual(encoding);
+  // Either end may come from the encoding that the layers share.
+  const layered = { layer: [{ mark: 'bar', encoding: { [`${channel}2`]: { field: 'high' } } }] };
+  const rows = [{ low: 0, high: 15 }];
+  expect(themedSpec({ ...layered, encoding: { [channel]: baseline } }, rows).encoding).toEqual({
+    [channel]: baseline,
+  });
+  // With both ends at zero there is still no range to read.
+  expect(themedSpec({ mark: 'bar', encoding }, [{ low: 0, high: 0 }]).encoding).toMatchObject({
+    [channel]: { scale: { domainMax: 1 } },
+  });
 });
 it.each([7, 28])('preserves a hidden axis for dates %i days apart', (gap) => {
   const rows = [0, 1, 2].map((i) => ({

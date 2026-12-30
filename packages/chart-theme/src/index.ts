@@ -222,6 +222,29 @@ function openZeroAxis(
   channel.scale = { ...scale, domainMax: 1 };
   if (channel.axis !== null) channel.axis = { ...((channel.axis as object) ?? {}), tickCount: 1 };
 }
+/**
+ * Whether every measure drawn on an axis is zero in every row. Layers share one
+ * scale and a range has two ends, so any of them can need more than 0 to 1.
+ */
+function zeroAxis(
+  node: Record<string, unknown>,
+  axis: 'x' | 'y',
+  rows: Record<string, unknown>[],
+): boolean {
+  const encoding = node.encoding as Record<string, Record<string, unknown>> | undefined;
+  for (const channel of [encoding?.[axis], encoding?.[`${axis}2`]]) {
+    if (!channel) continue;
+    if (channel.aggregate || channel.bin || channel.timeUnit) return false;
+    const { field, datum } = channel;
+    if (field !== undefined && typeof field !== 'string') return false;
+    const values = typeof field === 'string' ? rows.map((r) => r[field]) : [datum];
+    if (values.some((v) => v !== null && v !== undefined && Number(v) !== 0)) return false;
+  }
+  return (
+    !Array.isArray(node.layer) ||
+    node.layer.every((child) => zeroAxis(child as Record<string, unknown>, axis, rows))
+  );
+}
 export function themedSpec(
   chart: Record<string, unknown>,
   rows: Record<string, unknown>[],
@@ -232,7 +255,11 @@ export function themedSpec(
   fonts: { sans: string; mono: string } = appFonts,
 ): Record<string, unknown> {
   const styled = structuredClone(chart);
-  const decorate = (node: Record<string, unknown>, transformed = false) => {
+  const decorate = (
+    node: Record<string, unknown>,
+    transformed = false,
+    zero = { x: zeroAxis(node, 'x', rows), y: zeroAxis(node, 'y', rows) },
+  ) => {
     transformed ||= transformsRows(node);
     const encoding = node.encoding as Record<string, Record<string, unknown>> | undefined;
     const x = encoding?.x;
@@ -280,9 +307,8 @@ export function themedSpec(
       }
     }
     if (!transformed) {
-      // A zero baseline says nothing about the other end of a range.
-      if (!encoding?.x2) openZeroAxis(encoding?.x, rows);
-      if (!encoding?.y2) openZeroAxis(encoding?.y, rows);
+      if (zero.x) openZeroAxis(encoding?.x, rows);
+      if (zero.y) openZeroAxis(encoding?.y, rows);
     }
     const color = encoding?.color;
     if (color && typeof color.field === 'string') {
@@ -307,7 +333,11 @@ export function themedSpec(
       if (Array.isArray(node[key]))
         for (const child of node[key])
           if (child && typeof child === 'object')
-            decorate(child as Record<string, unknown>, transformed);
+            decorate(
+              child as Record<string, unknown>,
+              transformed,
+              key === 'layer' ? zero : undefined,
+            );
   };
   decorate(styled);
   return {

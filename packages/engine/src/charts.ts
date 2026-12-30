@@ -265,6 +265,7 @@ export async function renderChart(input: {
     mark === 'line' &&
     typeof encoding?.x?.field === 'string' &&
     typeof encoding.y?.field === 'string' &&
+    encoding.y.type === 'quantitative' &&
     !encoding.row &&
     !encoding.column &&
     !encoding.facet;
@@ -272,7 +273,14 @@ export async function renderChart(input: {
     await renderChartSvg(
       spec,
       undefined,
-      labelLines ? { font: appFonts.mono, size: appText.cap, fill: t.text } : undefined,
+      labelLines
+        ? {
+            font: appFonts.mono,
+            size: appText.cap,
+            fill: t.text,
+            stacked: Boolean(encoding?.y?.stack),
+          }
+        : undefined,
     ).catch((error: unknown) => {
       if (error instanceof ChartRendererBusyError) throw error;
       throw new AnalyticsQueryError(
