@@ -266,10 +266,24 @@ describe('browser Slack ZIP reader', () => {
         archive({
           'users.json': users,
           'channels.json': channels,
-          'general/2026-01-01.json': { messages: [] },
+          'general/2026-01-01.json': { messages: null },
         }),
       ),
     ).rejects.toThrow('invalid JSON');
+  });
+  it('reads an empty day, wrapped or not, as a day with no messages', async () => {
+    const person = { user: 'U1', ts: '1700000000.000001', text: 'hello' };
+    const parsed = await readSlackArchive(
+      archive({
+        'users.json': users,
+        'channels.json': channels,
+        'general/2026-01-01.json': { messages: [] },
+        'general/2026-01-02.json': [],
+        'general/2026-01-03.json': [person],
+      }),
+    );
+    const messages = (await collect(parsed)).filter((batch) => batch.kind === 'messages');
+    expect(messages.flatMap((batch) => batch.records)).toEqual([person]);
   });
   it('leaves bot joins, messages and reactions out of the batches it sends', async () => {
     const parsed = await readSlackArchive(

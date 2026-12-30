@@ -148,10 +148,9 @@ function takeRows(
   const text = new TextDecoder('utf-8', { fatal: true }).decode(entries.get(path));
   entries.delete(path);
   let value: unknown = JSON.parse(text);
-  // parseMessages treats an empty wrapper as malformed. A flat empty array is valid.
   if (kind === 'messages' && value !== null && typeof value === 'object' && 'messages' in value) {
     const { messages } = value;
-    if (Array.isArray(messages) && messages.length > 0) value = messages;
+    if (Array.isArray(messages)) value = messages;
   }
   if (
     !Array.isArray(value) ||
