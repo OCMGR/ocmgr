@@ -618,7 +618,11 @@ export async function analyticsProperties(
     : applySinkFields(loaded.mapping, subject, {
         includePersonalData: personal,
         allow: loaded.sink.fields,
+        // An undone merge can leave them without the name they were sent with.
+        clearEmpty: sticky !== undefined,
       });
+  const unset = Object.keys(properties).filter((key) => properties[key] === null);
+  for (const key of unset) delete properties[key];
   // Names and labels have the same bounded strings as track properties.
   for (const [key, value] of Object.entries(properties))
     properties[key] =
@@ -638,6 +642,7 @@ export async function analyticsProperties(
         ocmgr_member_id: memberId,
         ocmgr_segments: subject.segments.map(analyticsText),
       },
+      ...(unset.length ? { unset } : {}),
     },
   };
 }

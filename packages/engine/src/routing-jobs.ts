@@ -265,6 +265,11 @@ export function routingJobs(runtime: RoutingRuntime) {
         });
         return;
       }
+      if (outcome.status === 'sent' && outcome.outdated !== undefined)
+        await ctx.enqueue(relabel, {
+          workspaceId: payload.workspaceId,
+          memberId: outcome.outdated,
+        });
       // A retryable failure is thrown, so pg-boss counts the attempt and
       // eventually dead-letters it. A skip is not: it is the final answer.
       if (outcome.status === 'failed') throw new Error(outcome.reason);
@@ -328,7 +333,7 @@ export function routingJobs(runtime: RoutingRuntime) {
   const relabel = defineSystemJob({
     name: 'route.relabel',
     schema: RouteRelabelPayload,
-    queue: { policy: 'short', retryLimit: 2, retryDelay: 30, retryBackoff: true },
+    queue: { policy: 'short', retryLimit: 5, retryDelay: 30, retryBackoff: true },
     work: { localConcurrency: 2 },
     sendOptions: (payload) => ({ singletonKey: payload.memberId }),
     run: async (payload, ctx: JobContext) => {
@@ -343,6 +348,7 @@ export function routingJobs(runtime: RoutingRuntime) {
         destinationsForMember(tx, payload.memberId),
       );
       let retry = false;
+      let unedited = 0;
       for (const connectionId of connectionIds) {
         // An edit through a connection that cannot authenticate waits for the
         // next merge after the reconnect, rather than failing the job.
@@ -384,10 +390,14 @@ export function routingJobs(runtime: RoutingRuntime) {
         if (result.edited > 0 || result.failed > 0) {
           ctx.log('routing: relabelled posted cards', { member_id: payload.memberId, ...result });
         }
+        unedited += result.retryable ?? 0;
       }
       // A provider outage or replaced config is temporary. Re-send without
       // spending bounded job retries, so the edit survives until it can run.
       if (retry) await ctx.enqueue(relabel, payload, { startAfter: 60 });
+      // Slack was busy or gave no answer. The queue tries again a few times:
+      // editing a card twice to the same thing changes nothing.
+      if (unedited > 0) throw new Error(`${unedited} posted cards could not be edited`);
     },
   });
 

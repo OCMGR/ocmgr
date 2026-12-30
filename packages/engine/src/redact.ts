@@ -93,6 +93,7 @@ import {
 } from './erasedGuard.js';
 import {
   eraseWindowedProvenance,
+  type SaidFact,
   twinOnlyHolders,
   windowedProvenanceObservations,
 } from './erasure-provenance.js';
@@ -1679,12 +1680,14 @@ async function eraseOperatorReasons(
  * emptied fact can quote the erased person, on a member that never held an
  * account of theirs. Only a value one of those facts `said` goes: what that
  * member's own corrections replaced since, and the new value, are theirs. A
- * field with many values keeps its others.
+ * field with many values keeps its others. The row that wrote an emptied fact
+ * loses the value too, whoever held the account: one typed just after a split
+ * is dated within the slack of the erased person's window.
  */
 async function eraseCorrectedFrom(
   tx: TenantTx,
   records: ErasureScope,
-  said: readonly { field: string; value: string }[],
+  said: readonly SaidFact[],
 ): Promise<void> {
   const quotes = (value: SQL) => sql`exists (
     select 1 from jsonb_to_recordset(${JSON.stringify(said)}::jsonb) as f(field text, value text)
@@ -1702,6 +1705,11 @@ async function eraseCorrectedFrom(
           case jsonb_typeof(${before}) when 'array' then ${before}
             else jsonb_build_array(${before}) end) v
         where ${quotes(sql`v.value #>> '{}'`)})`);
+  await tx.execute(sql`update ${auditEvents} a set after = null
+    from jsonb_to_recordset(${JSON.stringify(said)}::jsonb) as f("identityId" text, field text, value text)
+    where a.action = 'profile.corrected' and a.after is not null
+      and a.subjects ->> 'identityId' = f."identityId" and a.subjects ->> 'field' = f.field
+      and lower(trim(a.after ->> 'value')) = lower(f.value)`);
 }
 
 /**

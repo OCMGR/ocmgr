@@ -2700,7 +2700,9 @@ async function processInboundOnce(
               : 'share',
         );
       if (!current || JSON.stringify(current.config) !== JSON.stringify(loaded.connection.config))
-        throw new Error('Connection changed while preparing delivery');
+        // Settings saved, or a sign-in restored, since the page was prepared. The
+        // delivery is as good as before: prepare it again under what is stored now.
+        throw new PieceStateConflictError();
       // An older Calendly booking can depend on consent that was withdrawn
       // during provider preparation without editing the connection settings.
       if (row.adapter === 'connector' && loaded.calendlyAuthority !== undefined) {

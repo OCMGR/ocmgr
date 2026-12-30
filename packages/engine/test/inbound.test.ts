@@ -17,6 +17,7 @@ import {
 import {
   getInbound,
   INBOUND_RETENTION_DAYS,
+  type InboundPrepare,
   inboundHealth,
   listInbound,
   markInboundDispatched,
@@ -1208,6 +1209,53 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
         .where(eq(schema.observations.value, 'Committed webhook')),
     );
     expect(rows).toHaveLength(1);
+  });
+  it('keeps a delivery that was being prepared while the settings were saved', async () => {
+    const native = await run((tx) => seedConnection(tx, 'github'));
+    const { inbound_event_id: id } = await run((tx) =>
+      recordInbound(tx, { connectionId: native, raw: Buffer.from('{}'), verified: true }),
+    );
+    const prepared: unknown[] = [];
+    const prepare: InboundPrepare = async ({ row, connection: { config }, runId }) => {
+      prepared.push(config.org);
+      if (prepared.length === 1)
+        await run((tx) =>
+          tx
+            .update(schema.connections)
+            .set({ config: { org: 'renamed' } })
+            .where(eq(schema.connections.id, native)),
+        );
+      return {
+        page: {
+          fragments: [
+            {
+              source: 'github',
+              connectionId: native,
+              externalId: 'settings-saved',
+              field: 'name',
+              value: 'Kept',
+              verified: false,
+              observedAt: row.observedAt.toISOString(),
+              ingestRunId: runId,
+            },
+          ],
+          activities: [],
+        },
+      };
+    };
+    await processInbound(t.db, ws, id, prepare);
+    const waiting = await run((tx) => getInbound(tx, id));
+    expect(waiting).toMatchObject({
+      status: 'received',
+      error: expect.stringContaining('attempt 1 of 6'),
+    });
+    const due = () => new Date(waiting.nextAttemptAt ?? 0);
+    expect(await processInbound(t.db, ws, id, prepare, due)).toMatchObject({
+      identityIds: [expect.any(String)],
+    });
+    // Prepared again under the settings that were saved.
+    expect(prepared).toEqual([undefined, 'renamed']);
+    expect(await run((tx) => getInbound(tx, id))).toMatchObject({ status: 'processed' });
   });
   it('keeps one retry budget when database pressure and piece revision conflicts alternate', async () => {
     const native = await run((tx) => seedConnection(tx, 'github'));

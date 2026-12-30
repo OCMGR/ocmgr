@@ -11,14 +11,16 @@
  *
  * Rule names (GR-1, IN-5, ...) are the ones the formal models use.
  */
-import { randomUUID } from 'node:crypto';
-import type { BackfillPage, Connector } from '@ocmgr/core';
-import type { TenantDb, TenantTx } from '@ocmgr/db';
+import { createHash, randomUUID } from 'node:crypto';
+import { type BackfillPage, type Connector, MessageDeliveryError } from '@ocmgr/core';
+import { lockWorkspace, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { createRoutine, deliverRoutine, scanRoutineEvents, sweepRoutines } from '@ocmgr/events';
 import type { JobContext, JobDefinition } from '@ocmgr/jobs';
-import { JobDeferredError } from '@ocmgr/jobs';
+import { defineSystemJob, JobDeferredError } from '@ocmgr/jobs';
 import { createPieceConnector, pieceMapping, sinkMappingById } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { amplitudeConnector } from '../../connectors/registry/src/amplitude.js';
 import {
   seedConnection,
   seedWorkspaceWithPersonalData,
@@ -26,21 +28,41 @@ import {
 } from '../../db/test/harness.js';
 import { type Interleaver, SimulatedCrash } from '../../db/test/interleave.js';
 import { backfillPageJob } from '../src/backfill-jobs.js';
-import { createConnection } from '../src/connections.js';
+import {
+  connectionActivated,
+  connectionNeedsReauth,
+  HELD_UNTIL_ACTIVE,
+  statusAfterAuthorization,
+} from '../src/connection-activation.js';
+import { createConnection, updateConnection } from '../src/connections.js';
 import { inboundJobs } from '../src/inbound-jobs.js';
 import * as E from '../src/index.js';
 import { pipelineJobs } from '../src/pipeline-jobs.js';
 import { redactMember } from '../src/redact.js';
+import { ROUTING_RECONNECT_ERROR } from '../src/routing/shared.js';
+import { ChannelPacer, loadDeliverySubject, membersWithRecentCards } from '../src/routing.js';
+import { routingJobs } from '../src/routing-jobs.js';
+import { buildRoutingMessage } from '../src/routing-message.js';
 import { segmentJobs, singleWorkspaceSegmentRuntime } from '../src/segment-jobs.js';
 import { createSink, type SinkRuntime, updateSink, verifySink } from '../src/sinks.js';
 import { sinkJobs } from '../src/sinks-jobs.js';
+import { FarAnalytics } from './far-analytics.js';
+import { FarCrm } from './far-crm.js';
+import { FarSlack } from './far-slack.js';
 
+/** What the Claude routine in these worlds is started for. */
+const ROUTINE_TOPICS = ['member.merged', 'member.redacted', 'segment.member_entered'] as const;
+/** Rows waiting for a connection to work again say so with a time this late. */
+const HELD = `'${HELD_UNTIL_ACTIVE.toISOString()}'::timestamptz`;
+const PUBLIC_URL = 'https://datum.example';
 const by = { type: 'user' as const, id: 'tester' };
 
 /** Every operation, and how often chance picks it. */
 const WEIGHTS = {
   deliver: 27,
   import: 5,
+  pause: 4,
+  configure: 3,
   worker: 14,
   merge: 7,
   // The third seed's, which is the first with a warehouse.
@@ -77,7 +99,7 @@ interface Person {
   n: number;
   /** Appears in every value this account carries, and nowhere else. */
   token: string;
-  source: 'slack' | 'github' | 'discourse';
+  source: 'slack' | 'github' | 'discourse' | 'csv';
   connection: string;
   externalId: string;
   /** What the source last said about them. */
@@ -116,6 +138,8 @@ const warehouseConnector = createPieceConnector(
   pieceMapping('postgres'),
   {},
 ) as unknown as Connector;
+const crmConnector = createPieceConnector(pieceMapping('hubspot'), {}) as unknown as Connector;
+const analyticsConnector = amplitudeConnector as unknown as Connector;
 const warehouseColumns = sinkMappingById('postgres').fields.map((f) => f.to);
 
 export class World {
@@ -127,18 +151,49 @@ export class World {
   private clock = 0;
   private serial = 0;
   private readonly groups: string[] = [];
+  /** Everything that can be paused or signed out: sources, Slack, the CRM and so on. */
+  private connections: { id: string; name: string }[] = [];
   /** Every value somebody typed as a fact, and who had one taken off again. */
   private readonly typed: string[] = [];
   private readonly lenders: string[] = [];
   private aliased: { canonical: string; alias: string } | undefined;
   private excluded: string | undefined;
-  private readonly pipeline = pipelineJobs();
+  /** When things happen in this world: after its rules were made, near enough. */
+  private readonly began = new Date().toISOString();
+  private readonly pipeline = pipelineJobs({
+    relabel: (tx, ctx, _workspaceId, ids) => this.relabel(tx, ctx, ids),
+  });
+  private slack: FarSlack | undefined;
+  private readonly routing = routingJobs({
+    publicUrl: PUBLIC_URL,
+    pacer: new ChannelPacer(0),
+    posterFor: async () => (this.slack ? { poster: this.slack } : { skip: 'no Slack' }),
+    workspacesWithSegmentRules: async () => [this.ws],
+  });
   private readonly sentJobs = new Set<string>();
   /** Keys of the running jobs whose queue runs one of a key at a time. */
   private readonly running = new Set<string>();
   /** A customer's members table, when this world has one. */
   private warehouse: string | undefined;
   private sinks: ReturnType<typeof sinkJobs> | undefined;
+  /** Every start a Claude routine accepted, by the event it was for. */
+  private runs: Map<string, { answered: boolean }[]> | undefined;
+  /** `routine.deliver` and `routine.sweep` as the worker has them, with our own transport. */
+  private readonly routineDeliver = defineSystemJob({
+    name: 'routine.deliver',
+    schema: z.object({ deliveryId: z.string() }),
+    queue: { policy: 'short', retryLimit: 0 },
+    sendOptions: (payload) => ({ singletonKey: payload.deliveryId }),
+    run: ({ deliveryId }) =>
+      deliverRoutine((fn) => this.tenant(fn), deliveryId, {
+        fetch: this.fire,
+        now: this.now(),
+      }),
+  });
+  /** Product analytics projects by the key each one is written with. */
+  private readonly projects = new Map<string, FarAnalytics>();
+  /** CRM accounts by the token each one is written with. */
+  private readonly crms = new Map<string, FarCrm>();
   /** Refuses nothing and loses no answer while the run settles. */
   private calm = true;
   private readonly backfill: ReturnType<typeof backfillPageJob>;
@@ -159,6 +214,7 @@ export class World {
       onDerived: async (ctx, workspaceId) => {
         await ctx.enqueue(this.pipeline.derived, { workspaceId });
       },
+      onActivityEvents: async (ctx, _workspaceId, ids) => this.route(ctx, ids),
       onIdentities: async (ctx, workspaceId, ids) => {
         for (const identityId of ids)
           await ctx.enqueue(this.pipeline.matchIdentity, { workspaceId, identityId });
@@ -185,6 +241,7 @@ export class World {
       dispatch: async (ctx, workspaceId, effects) => {
         if (effects.dispatchInspection?.derivedDirty)
           await ctx.enqueue(this.pipeline.derived, { workspaceId });
+        await this.route(ctx, effects.activityIds);
         for (const identityId of new Set([
           ...effects.identityIds,
           ...(effects.rematchIdentityIds ?? []),
@@ -192,6 +249,57 @@ export class World {
           await ctx.enqueue(this.pipeline.matchIdentity, { workspaceId, identityId });
       },
     });
+  }
+
+  /** Pause or resume a connection, as its settings page does. */
+  private turn(
+    connectionId: string,
+    status: 'active' | 'paused' | undefined,
+    config: Record<string, unknown> = {},
+  ): Promise<unknown> {
+    return this.tenant((tx) =>
+      updateConnection(tx, {
+        connectionId,
+        config,
+        ...(status === undefined ? {} : { status }),
+        actor: by,
+        connectorFor: (row) => {
+          const name = String(row.config.connector ?? row.kind);
+          const theirs: Record<string, Connector> = {
+            'piece:postgres': warehouseConnector,
+            'piece:hubspot': crmConnector,
+            amplitude: analyticsConnector,
+          };
+          return theirs[name] ?? { ...this.source(row), name };
+        },
+      }),
+    );
+  }
+
+  /** Somebody signs in to the service again, which ends a stop unless it was a pause. */
+  private reconnect(connectionId: string): Promise<unknown> {
+    return this.tenant(async (tx) => {
+      await lockWorkspace(tx, 'exclusive');
+      await tx.execute(sql`update connections set status = ${statusAfterAuthorization}
+        where id = ${connectionId}::uuid`);
+      await connectionActivated(tx, connectionId);
+    });
+  }
+
+  /** Every connection works again. */
+  private async resume(): Promise<void> {
+    const at = (status: string) =>
+      this.rows<{ id: string }>(
+        `select id from connections where workspace_id = $1 and status = $2`,
+        status,
+      );
+    for (const { id } of await at('needs_reauth')) await this.reconnect(id);
+    for (const { id } of await at('paused')) await this.turn(id, 'active');
+    const stopped = await this.rows(
+      `select id, status from connections where workspace_id = $1 and status <> 'active'`,
+    );
+    if (stopped.length)
+      this.problems.push({ rule: 'BF-5 a connection stays stopped', detail: stopped });
   }
 
   /** Two accounts to a page, with everything the source knows about them. */
@@ -228,7 +336,8 @@ export class World {
       externalId,
       identityExternalId: person.externalId,
       type: 'message',
-      occurredAt: '2026-03-01T00:00:00.000Z',
+      occurredAt: this.began,
+      ref: `https://x.example/${externalId}`,
       payload: { title: `Title ${person.token}`, url: `https://x.example/${person.token}` },
     };
   }
@@ -238,20 +347,29 @@ export class World {
     i: Interleaver,
     random: () => number,
     tag: string,
-    options: { warehouse?: boolean } = {},
+    options: {
+      warehouse?: boolean;
+      analytics?: boolean;
+      crm?: boolean;
+      slack?: boolean;
+      routine?: boolean;
+    } = {},
   ): Promise<World> {
     const ws = await seedWorkspaceWithPersonalData(t.system);
     const world = new World(ws, t, i, random, tag);
     // Two connections read GitHub, so one account can be known twice.
-    const sources = ['slack', 'github', 'discourse', 'github'] as const;
+    const sources = ['slack', 'github', 'discourse', 'csv', 'github'] as const;
     const connections = await i.db.tenant(ws, async (tx) => {
       const ids: string[] = [];
       for (const source of sources) ids.push(await seedConnection(tx, source));
+      // Files somebody picks in the browser, sent as batches of rows.
+      await tx.execute(sql`update connections
+        set config = '{"connector": "csv", "browserUpload": true}' where id = ${ids[3]}::uuid`);
       return ids;
     });
     const count = 3 + world.below(4);
     for (let n = 0; n < count; n++) {
-      const at = world.below(3);
+      const at = world.below(4);
       const token = `zq${tag}w${n}z`;
       const account = (connection: string): Person => ({
         n,
@@ -261,11 +379,15 @@ export class World {
         externalId: `ext-${tag}-${n}`,
         profile: [],
         accepted: new Set(),
-        history: Array.from({ length: world.below(2) }, () => `old-${tag}-${world.serial++}`),
+        // Nothing imports a file again but the person who has it.
+        history:
+          at === 3
+            ? []
+            : Array.from({ length: world.below(2) }, () => `old-${tag}-${world.serial++}`),
         sent: new Set(),
       });
       world.people.push(account(connections[at] as string));
-      if (at === 1 && world.random() < 0.5) world.people.push(account(connections[3] as string));
+      if (at === 1 && world.random() < 0.5) world.people.push(account(connections[4] as string));
     }
     await world.tenant(async (tx) => {
       await E.createTag(tx, { name: 'vip', actor: by });
@@ -288,7 +410,15 @@ export class World {
       for (const [name, filter] of filters)
         await E.createSegment(tx, { name, definition: { filter } } as never);
     });
+    if (options.slack) await world.openSlack();
+    if (options.routine) await world.openRoutine();
     if (options.warehouse) await world.openWarehouse();
+    if (options.analytics) await world.openProject('live');
+    if (options.crm) await world.openCrm('live-crm');
+    world.connections = await world.rows(
+      `select id, coalesce(config->>'connector', kind::text) as name from connections
+       where workspace_id = $1 order by created_at, id`,
+    );
     // Most people are known before the run; the rest arrive during it.
     for (const person of world.people)
       if (world.random() < 0.8) await world.deliver(person, world.below(3)).run();
@@ -296,27 +426,429 @@ export class World {
     return world;
   }
 
-  /** A members table in somebody's Postgres, written by the real statements. */
+  /** Somebody else's systems, written by the real statements and requests. */
   private runtime(): SinkRuntime {
     const turn = () => this.tenant((tx) => tx.execute(sql`select 1`));
     return {
-      connectorFor: () => warehouseConnector,
+      connectorFor: ({ kind }) =>
+        kind === 'amplitude'
+          ? analyticsConnector
+          : kind === 'piece:hubspot'
+            ? crmConnector
+            : warehouseConnector,
       now: this.now,
-      invoke: async (_mapping, { propsValue }) => {
+      invoke: async (_mapping, { propsValue, auth }) => {
         const trouble = this.calm ? 1 : this.random();
         // The call takes a while: others act before it arrives and after.
         if (!this.calm) await turn();
         if (trouble < 0.08) return { ok: false, error: 'http', httpStatus: 503 };
-        const { rows } = await this.t.superuser.query(
-          String(propsValue.query),
-          propsValue.args as unknown[],
-        );
+        const crm = [...this.crms].find(([token]) => JSON.stringify(auth).includes(`"${token}"`));
+        const result = crm
+          ? crm[1].receive(propsValue)
+          : (await this.t.superuser.query(String(propsValue.query), propsValue.args as unknown[]))
+              .rows;
         if (!this.calm) await turn();
         // Written, and the answer never came.
         if (trouble < 0.2) return { ok: false, error: 'timeout' };
-        return { ok: true, result: rows, store: {} };
+        return { ok: true, result, store: {} };
+      },
+      amplitudeFetch: async (input, init) => {
+        const trouble = this.calm ? 1 : this.random();
+        if (!this.calm) await turn();
+        if (trouble < 0.08) return Response.json({}, { status: 503 });
+        const body = String(init?.body ?? '');
+        const key =
+          new URLSearchParams(body).get('api_key') ??
+          /"api_key":"(\w+)"/.exec(body)?.[1] ??
+          atob(new Headers(init?.headers).get('authorization')?.slice(6) ?? '').split(':')[0];
+        const project = this.projects.get(key as string);
+        if (!project) throw new Error(`No analytics project for ${key}`);
+        const answer = project.receive(new URL(String(input)).pathname, body);
+        if (!this.calm) await turn();
+        // Accepted, and the answer never came.
+        if (trouble < 0.2) throw new Error('socket hang up');
+        return Response.json(answer);
       },
     };
+  }
+
+  // -- Slack ----------------------------------------------------------------
+
+  private async route(ctx: JobContext, ids: readonly string[]): Promise<void> {
+    if (!this.slack) return;
+    for (const activityId of ids)
+      await ctx.enqueue(this.routing.evaluate, { workspaceId: this.ws, activityId });
+  }
+
+  private async relabel(tx: TenantTx, ctx: JobContext, ids: readonly string[]): Promise<void> {
+    if (!this.slack) return;
+    for (const memberId of await membersWithRecentCards(tx, ids))
+      await ctx.enqueue(this.routing.relabel, { workspaceId: this.ws, memberId });
+  }
+
+  /** What the API does after somebody's merge, undo or split has committed. */
+  private async changed<T extends object>(result: T): Promise<T> {
+    const { memberId, merged, members, a, b } = result as Record<string, unknown> & {
+      merged?: string[];
+      members?: string[];
+      a?: { memberId?: string };
+      b?: { memberId?: string };
+    };
+    const ids = [memberId, ...(merged ?? []), ...(members ?? []), a?.memberId, b?.memberId].filter(
+      (id): id is string => typeof id === 'string',
+    );
+    if (this.slack && ids.length)
+      await this.tenant((tx) => this.relabel(tx, this.context(), [...new Set(ids)]));
+    return result;
+  }
+
+  /** A rule for each source, and one for who is tagged. */
+  private async openSlack(): Promise<void> {
+    const turn = () => this.tenant((tx) => tx.execute(sql`select 1`));
+    this.slack = new FarSlack(async (said, accept) => {
+      const trouble = this.calm ? 1 : this.random();
+      if (this.calm) {
+        // Everything started has ended, so an erasure this could see is over.
+        const gone = await this.rows<{ external_id: string }>(
+          `select i.external_id from identities i join audit_events a
+             on a.workspace_id = i.workspace_id and a.action = 'member.redacted'
+            and a.subjects->'identityIds' ? i.id::text where i.workspace_id = $1`,
+        );
+        for (const person of this.people)
+          if (gone.some((i) => i.external_id === person.externalId) && said.includes(person.token))
+            this.problems.push({
+              rule: 'RO-3 a card about an erased person was sent',
+              detail: said,
+            });
+      } else await turn();
+      if (trouble < 0.08) throw new MessageDeliveryError('internal_error', 'try again', true);
+      if (trouble < 0.12) throw new MessageDeliveryError('ratelimited', 'slow down', true, 3);
+      accept();
+      if (!this.calm) await turn();
+      // Posted, and the answer never came.
+      if (trouble < 0.2) throw new MessageDeliveryError('timeout', 'no answer', true);
+    });
+    await this.tenant(async (tx) => {
+      const connection = await seedConnection(tx, 'slack');
+      const to = { destinationConnectionId: connection, destinationChannelId: 'C0CARDS01' };
+      for (const source of ['slack', 'github', 'discourse', 'csv'] as const)
+        await E.createRoutingRule(tx, {
+          name: `From ${source}`,
+          source,
+          eventTypes: ['message'],
+          enabled: true,
+          ...to,
+        } as never);
+      await E.createRoutingRule(tx, {
+        name: 'Tagged',
+        eventTypes: ['segment.entered', 'segment.left'],
+        filter: { segment: 'Tagged' },
+        enabled: true,
+        ...to,
+      } as never);
+    });
+  }
+
+  /**
+   * RO-1: everything that was accepted has its card, and one card, unless an
+   * answer was lost. RO-4: a card is about whoever holds the account now.
+   */
+  private async checkSlack(gone: ReadonlySet<string>): Promise<void> {
+    if (!this.slack) return;
+    const bad = (rule: string, detail: unknown) => this.problems.push({ rule, detail });
+    const deliveries = await this.rows<{
+      id: string;
+      status: string;
+      error: string | null;
+      slack_ts: string | null;
+      attempts: number;
+      activity: string | null;
+      account: string | null;
+      member_id: string | null;
+    }>(
+      `select d.id, d.status, d.error, d.slack_ts, d.attempts, d.member_id,
+         a.external_id as activity, i.external_id as account
+       from deliveries d left join activity_events a on a.id = d.activity_id
+       left join identities i on i.id = a.identity_id where d.workspace_id = $1`,
+    );
+    const stopped = this.log.some((line) => line.endsWith(': stopped'));
+    // `ocmgr match` edits no cards, and a request that was stopped asks for none.
+    // Nor can a card be edited while Slack is signed out.
+    const edited =
+      !stopped && !this.log.some((line) => /^(match all|pause slack as signed out)/.test(line));
+    for (const row of deliveries) {
+      if (row.account !== null && gone.has(row.account)) continue;
+      const about = await this.tenant((tx) =>
+        loadDeliverySubject(tx, row.id, { publicUrl: PUBLIC_URL }),
+      );
+      const erased = await this.rows(
+        `select 1 from audit_events where workspace_id = $1 and action = 'member.redacted'
+           and subjects->>'memberId' = $2`,
+        about.subject.member.id,
+      );
+      if (erased.length) continue;
+      if (row.status !== 'sent') {
+        bad('RO-1 a card was never posted', row);
+        continue;
+      }
+      if (row.activity !== null) {
+        const mine = this.slack.cards.filter(
+          ({ said }) =>
+            said.includes(`https://x.example/${row.activity}|`) ||
+            said.includes(`https://x.example/${row.activity}"`),
+        );
+        if (mine.length === 0) bad('RO-1 no card for an activity', row);
+        if (!stopped && mine.filter(({ lost }) => !lost).length > 1)
+          bad('RO-1 one activity has two cards', { row, mine });
+      }
+      const card = this.slack.cards.find(({ ts }) => ts === row.slack_ts);
+      if (!card) bad('RO-1 the card on record is not in Slack', row);
+      else if (edited && !card.said.includes(about.subject.memberUrl as string))
+        bad('RO-4 a card names somebody else', {
+          row,
+          card,
+          now: buildRoutingMessage(about.subject),
+        });
+    }
+    for (const person of this.people)
+      if (!gone.has(person.externalId))
+        for (const id of person.accepted)
+          if (!deliveries.some(({ activity }) => activity === id))
+            bad('RO-1 no rule looked at an activity', id);
+  }
+
+  // -- a Claude routine -----------------------------------------------------
+
+  private readonly fire = (async (_url: unknown, init?: RequestInit) => {
+    const turn = () => this.tenant((tx) => tx.execute(sql`select 1`));
+    const trouble = this.calm ? 1 : this.random();
+    if (!this.calm) await turn();
+    if (trouble < 0.1) return new Response(null, { status: 503 });
+    const event = /data\.event_id: ([\w-]+)/.exec(String(init?.body))?.[1] as string;
+    const run = { answered: false };
+    this.runs?.set(event, [...(this.runs.get(event) ?? []), run]);
+    if (!this.calm) await turn();
+    // Started, and the answer never came.
+    if (trouble < 0.2) throw new Error('socket hang up');
+    run.answered = true;
+    return Response.json({ claude_code_session_url: 'https://claude.ai/code/session_TEST' });
+  }) as typeof fetch;
+
+  private async openRoutine(): Promise<void> {
+    this.runs = new Map();
+    await this.tenant((tx) =>
+      createRoutine(
+        tx,
+        {
+          type: 'claude_routine',
+          topics: [...ROUTINE_TOPICS],
+          config: { url: 'https://api.anthropic.com/v1/claude_code/routines/trig_TEST/fire' },
+          credentials: { token: 'token' },
+        },
+        by,
+      ),
+    );
+  }
+
+  private async sweepRoutine(): Promise<void> {
+    for (;;) {
+      const { more } = await this.tenant((tx) => scanRoutineEvents(tx, this.now()));
+      if (!more) break;
+    }
+    for (const { id, startAfter } of await this.tenant((tx) => sweepRoutines(tx, this.now())))
+      await this.context().enqueue(
+        this.routineDeliver,
+        { deliveryId: id },
+        startAfter === undefined ? {} : { startAfter },
+      );
+  }
+
+  /**
+   * RO-2: a routine is started once for each event it asked for, never twice,
+   * and not at all only when the event was erased or an answer was lost.
+   */
+  private async checkRoutine(): Promise<void> {
+    if (!this.runs) return;
+    const bad = (rule: string, detail: unknown) => this.problems.push({ rule, detail });
+    for (const [event, runs] of this.runs)
+      if (runs.length > 1) bad('RO-2 a routine was started twice', { event, runs });
+    for (const row of await this.rows<{
+      id: string;
+      topic: string;
+      redacted: boolean;
+      status: string | null;
+      code: string | null;
+    }>(
+      `select e.id, e.topic, e.redacted_at is not null as redacted, d.status, d.error_code as code
+       from outbound_events e left join routine_deliveries d on d.event_id = e.id::text
+       where e.workspace_id = $1 and e.topic = any($2::text[])
+         and e.created_at >= (select min(coalesce(enabled_at, created_at)) from routine_destinations
+                              where workspace_id = $1)`,
+      ROUTINE_TOPICS,
+    )) {
+      const ran = this.runs.get(row.id)?.length ?? 0;
+      const ok =
+        (row.status === 'success' && ran === 1) ||
+        (row.status === 'skipped' && row.code === 'redacted' && row.redacted && ran === 0) ||
+        // The answer was lost, or the worker that asked was stopped.
+        (row.status === 'failed' && row.code === 'outcome_unknown');
+      if (!ok) bad('RO-2 an event did not start the routine', { ...row, ran });
+    }
+  }
+
+  /** A product analytics project, keyed on our own member ID. */
+  private async openProject(name: string): Promise<string> {
+    this.sinks ??= sinkJobs(this.runtime());
+    this.projects.set(name, new FarAnalytics());
+    return this.tenant(async (tx) => {
+      const connection = await createConnection(
+        tx,
+        {
+          kind: 'amplitude',
+          config: { connector: 'amplitude', region: 'eu' },
+          credentials: { apiKey: name, secretKey: 'secret' },
+        },
+        analyticsConnector,
+      );
+      const { id } = await createSink(tx, {
+        name,
+        mapping: 'amplitude',
+        connectionId: connection.id,
+        config: { user_key: 'member_id' },
+      });
+      await tx.execute(sql`update sinks set verified_at = now() where id = ${id}::uuid`);
+      await updateSink(tx, id, { enabled: true });
+      return id;
+    });
+  }
+
+  /**
+   * SK-2, SK-4, SK-5 in product analytics: everybody who is here has the
+   * properties a fresh copy gives them, only an erased person's users were
+   * deleted, and nothing was sent to one of those afterwards.
+   */
+  private async checkProject(erased: ReadonlySet<string>): Promise<void> {
+    const live = this.projects.get('live');
+    if (live === undefined || this.sinks === undefined) return;
+    const bad = (rule: string, detail: unknown) => this.problems.push({ rule, detail });
+    const theirs = new Set(
+      (
+        await this.rows<{ member: string }>(
+          `select distinct m.member_id as member from identity_moves m
+           join identities i on i.id = m.identity_id
+           where i.workspace_id = $1 and (i.member_id = any($2::uuid[]) or i.id::text in (
+             select jsonb_array_elements_text(a.subjects->'identityIds') from audit_events a
+             where a.workspace_id = $1 and a.action = 'member.redacted'))`,
+          [...erased],
+        )
+      ).map((row) => row.member),
+    );
+    for (const id of live.deleted)
+      if (!theirs.has(id)) bad("ER-3 somebody else's analytics user was deleted", id);
+    for (const id of live.lateWrites) bad('SK-5 sent to a deleted analytics user', id);
+    for (const id of erased)
+      if (live.users.has(id)) bad('SK-5 an erased person is still an analytics user', id);
+    const seen = new Map<unknown, string>();
+    for (const [insertId, event] of live.events) {
+      const activity = event.event_properties?.ocmgr_activity_id;
+      if (seen.has(activity)) bad('SK-4 one activity was counted twice', event);
+      seen.set(activity, insertId);
+    }
+    const id = await this.openProject('fresh');
+    await this.context().enqueue(this.sinks.backfillPage, { workspaceId: this.ws, sinkId: id });
+    await this.settle();
+    const fresh = this.projects.get('fresh') as FarAnalytics;
+    const said = (user: Record<string, unknown> | undefined) =>
+      JSON.stringify(Object.entries(user ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
+    for (const [member, want] of fresh.users)
+      if (!live.deleted.has(member) && said(live.users.get(member)) !== said(want))
+        bad('SK-2 the analytics user is not the latest', {
+          member,
+          have: live.users.get(member),
+          want,
+        });
+    for (const [member, have] of live.users)
+      if (!fresh.users.has(member) && !have.ocmgr_merged_into)
+        bad('SK-6 a member who is not here is still a live analytics user', { member, have });
+    // An activity sent under a user who was deleted went with that user: two
+    // people merged by mistake share one, and the vendor deletes all of it.
+    const deleted = new Set<unknown>(
+      (
+        await this.rows<{ activity_id: string }>(
+          `select d.activity_id from sink_deliveries d join sinks s on s.id = d.sink_id
+           where d.workspace_id = $1 and s.name = 'live' and d.activity_id is not null
+             and d.attempts > 0 and d.far_id = any($2::text[])`,
+          [...live.deleted],
+        )
+      ).map((row) => row.activity_id),
+    );
+    for (const event of fresh.events.values()) {
+      const activity = event.event_properties?.ocmgr_activity_id;
+      if (!seen.has(activity) && !live.deleted.has(event.user_id) && !deleted.has(activity))
+        bad('SK-1 an activity never reached analytics', {
+          activity,
+          sent: await this.rows(
+            `select d.sequence, d.action, d.status, d.last_error, d.member_id, d.activity_id,
+               d.attempts, d.far_id, d.created_at, d.sent_at
+             from sink_deliveries d join sinks s on s.id = d.sink_id
+             where d.workspace_id = $1 and s.name = 'live' order by d.sequence`,
+          ),
+        });
+    }
+  }
+
+  private async openCrm(name: string): Promise<string> {
+    this.sinks ??= sinkJobs(this.runtime());
+    this.crms.set(name, new FarCrm());
+    return this.tenant(async (tx) => {
+      const connection = await createConnection(
+        tx,
+        {
+          kind: 'piece:hubspot',
+          config: { connector: 'piece:hubspot' },
+          credentials: { access_token: name },
+        },
+        crmConnector,
+      );
+      const { id } = await createSink(tx, {
+        name,
+        mapping: 'hubspot',
+        connectionId: connection.id,
+      });
+      await tx.execute(sql`update sinks set verified_at = now() where id = ${id}::uuid`);
+      await updateSink(tx, id, { enabled: true });
+      return id;
+    });
+  }
+
+  /**
+   * SK-2, SK-5, SK-6 in a CRM: every property a fresh copy writes is the same
+   * in the live one, a merged-away contact points at the survivor, and an
+   * erased person's says nothing. A property a fresh copy has no answer for is
+   * left alone, because staff type into those fields.
+   */
+  private async checkCrm(erased: readonly string[]): Promise<void> {
+    const live = this.crms.get('live-crm');
+    if (live === undefined || this.sinks === undefined) return;
+    const bad = (rule: string, detail: unknown) => this.problems.push({ rule, detail });
+    const id = await this.openCrm('fresh-crm');
+    await this.context().enqueue(this.sinks.backfillPage, { workspaceId: this.ws, sinkId: id });
+    await this.settle();
+    const fresh = this.crms.get('fresh-crm') as FarCrm;
+    for (const [member, want] of fresh.contacts) {
+      const have = live.contacts.get(member);
+      const { company: _company, ...said } = want;
+      if (Object.entries(said).some(([name, value]) => have?.[name] !== value))
+        bad('SK-2 the CRM contact is not the latest', { member, have, want });
+    }
+    for (const [member, have] of live.contacts) {
+      if (fresh.contacts.has(member)) continue;
+      const { ocmgr_member_id: _key, ocmgr_merged_into: into, ...rest } = have;
+      const said = Object.values(rest).some((value) => value !== '');
+      if (erased.includes(member) && (said || into))
+        bad('SK-5 an erased contact says something', have);
+      else if (said && !into) bad('SK-6 a member who is not here is still a live contact', have);
+    }
   }
 
   private async openTable(name: string): Promise<string> {
@@ -349,7 +881,7 @@ export class World {
   }
 
   private async openWarehouse(): Promise<void> {
-    this.sinks = sinkJobs(this.runtime());
+    this.sinks ??= sinkJobs(this.runtime());
     this.warehouse = `far_${this.tag}`;
     await this.openTable(this.warehouse);
   }
@@ -361,11 +893,6 @@ export class World {
   private async checkWarehouse(erased: readonly string[]): Promise<void> {
     if (this.warehouse === undefined || this.sinks === undefined) return;
     const bad = (rule: string, detail: unknown) => this.problems.push({ rule, detail });
-    for (const row of await this.rows(
-      `select action, status, attempts, last_error, member_id from sink_deliveries
-       where workspace_id = $1 and status not in ('sent', 'skipped')`,
-    ))
-      bad('SK-7 delivery never finished', row);
     const fresh = `${this.warehouse}_fresh`;
     const id = await this.openTable(fresh);
     await this.context().enqueue(this.sinks.backfillPage, {
@@ -449,7 +976,8 @@ export class World {
       db: this.i.db as TenantDb,
       now: this.now,
       log: (text, fields) => {
-        if (/failed/.test(text)) this.log.push(`  ${text} ${JSON.stringify(fields)}`);
+        if (/failed|could not edit/.test(text))
+          this.log.push(`  ${text} ${JSON.stringify(fields)}`);
       },
       enqueue: async (job, payload, options) => {
         // A stopped worker sends nothing more.
@@ -533,6 +1061,9 @@ export class World {
   /** Run every job and sweep until nothing is left, moving the clock on. */
   async settle(): Promise<void> {
     this.calm = true;
+    // Work is held while its connection is paused, however long the clock runs.
+    if (this.random() < 0.3) await this.drain();
+    await this.resume();
     await this.drain();
   }
 
@@ -541,7 +1072,8 @@ export class World {
       if (this.queue.length === 0) {
         const waiting = await this.rows<{ id: string; at: Date | null }>(
           `select id, next_attempt_at as at from inbound_events
-           where workspace_id = $1 and dispatched_at is null and status <> 'failed'`,
+           where workspace_id = $1 and dispatched_at is null and status <> 'failed'
+             and coalesce(next_attempt_at, now()) < ${HELD}`,
         );
         for (const receipt of waiting) {
           if (receipt.at && receipt.at > this.now())
@@ -561,11 +1093,36 @@ export class World {
           await this.segments.sweep.run({}, this.context());
           this.clock = before;
         }
+        if (this.queue.length === 0 && this.slack) {
+          await this.routing.segmentSweep.run({ workspaceId: this.ws }, this.context());
+          const [owed] = await this.rows(
+            `select 1 from deliveries where workspace_id = $1 and status = 'pending'
+               and error is distinct from '${ROUTING_RECONNECT_ERROR}' limit 1`,
+          );
+          // A card nothing will post is offered again after an hour and a quarter.
+          if (owed && this.queue.length === 0) {
+            this.clock += 76 * 60_000;
+            continue;
+          }
+        }
+        if (this.queue.length === 0 && this.runs) {
+          await this.sweepRoutine();
+          const [owed] = await this.rows(
+            `select 1 from routine_deliveries
+             where workspace_id = $1 and status in ('pending', 'sending') limit 1`,
+          );
+          // A routine takes thirty starts an hour.
+          if (owed && this.queue.length === 0) {
+            this.clock += 20 * 60_000;
+            continue;
+          }
+        }
         if (this.queue.length === 0 && this.sinks) {
           await this.sinks.sweep.run({ workspaceId: this.ws, prune: false }, this.context());
           const [owed] = await this.rows<{ at: Date | null }>(
             `select min(greatest(next_attempt_at, leased_until)) as at from sink_deliveries
-             where workspace_id = $1 and status = 'pending' having count(*) > 0`,
+             where workspace_id = $1 and status = 'pending'
+               and coalesce(next_attempt_at, now()) < ${HELD} having count(*) > 0`,
           );
           // Recovery looks at rows half a minute old, and at a dead worker's
           // once its lease ends.
@@ -628,15 +1185,18 @@ export class World {
       run: async () => {
         person.profile = fragments;
         for (const activity of activities) person.sent.add(activity.externalId);
-        const receipt = await this.tenant((tx) =>
-          E.recordInbound(tx, {
-            connectionId: person.connection,
-            providerEventId: eventId,
-            raw,
-            verified: true,
-            rememberDelivery: true,
-          }),
-        );
+        const receipt =
+          person.source === 'csv'
+            ? await this.upload(person, eventId, fragments, activities)
+            : await this.tenant((tx) =>
+                E.recordInbound(tx, {
+                  connectionId: person.connection,
+                  providerEventId: eventId,
+                  raw,
+                  verified: true,
+                  rememberDelivery: true,
+                }),
+              );
         for (const activity of activities) person.accepted.add(activity.externalId);
         await this.context().enqueue(
           this.inbound.process as never,
@@ -647,6 +1207,58 @@ export class World {
         );
       },
     };
+  }
+
+  /**
+   * One batch of a file. The browser sends it again when no answer comes, and a
+   * second tab reads the same file at another moment: one delivery all the same.
+   */
+  private async upload(
+    person: Person,
+    name: string,
+    fragments: object[],
+    activities: object[],
+  ): Promise<{ inbound_event_id: string }> {
+    const send = (observedAt: string) =>
+      this.tenant((tx) =>
+        E.importCsvBatch(
+          tx,
+          {
+            id: person.connection,
+            batchId: createHash('sha256').update(name).digest('hex'),
+            observedAt,
+            file: 'people.csv',
+            headers: ['id'],
+            rows: [[person.externalId]],
+          },
+          by,
+          (_config, _input, at) => ({
+            columns: [],
+            fragments: fragments.map((f) => ({ ...f, ...at })) as never,
+            activities: activities.map((a) => ({
+              ...a,
+              connectionId: at.connectionId,
+              ingestRunId: at.ingestRunId,
+            })) as never,
+            labels: [],
+            stats: { identities: 1 },
+          }),
+        ),
+      );
+    const read = Date.now() - 60_000;
+    const again = this.random() < 0.6;
+    const sent = await Promise.allSettled([
+      send(new Date(read).toISOString()),
+      ...(again ? [send(new Date(read + 1000).toISOString())] : []),
+    ]);
+    const receipts = sent.map((one) => {
+      if (one.status === 'rejected') throw one.reason;
+      return one.value;
+    });
+    const [first] = receipts as [(typeof receipts)[number]];
+    if (receipts.some((one) => one.inbound_event_id !== first.inbound_event_id))
+      this.problems.push({ rule: 'IN-1 one batch of a file is two deliveries', detail: receipts });
+    return { inbound_event_id: first.inbound_event_id as string };
   }
 
   /** A worker taking jobs as they come. */
@@ -693,12 +1305,17 @@ export class World {
       name,
       run: () => this.tenant(fn),
     });
+    const regroup = (name: string, fn: (tx: TenantTx) => Promise<object>): Op => ({
+      name,
+      run: async () => this.changed(await this.tenant(fn)),
+    });
     const label = (id: string) => known.findIndex((k) => k.member_id === id);
     /** Undefined when there is nothing here for it to act on. */
     const build = (kind: Kind): Op | undefined => {
       if (kind === 'deliver') return this.deliver(this.pick(this.people), 1 + this.below(2));
       if (kind === 'import') {
-        const connectionId = this.pick(this.people).connection;
+        const connectionId = this.pick(this.people.filter((p) => p.source !== 'csv'))?.connection;
+        if (connectionId === undefined) return undefined;
         const cursor = this.random() < 0.6 ? { cursor: null } : {};
         return {
           name: `import ${this.people.filter((p) => p.connection === connectionId).map((p) => p.n)}`,
@@ -711,7 +1328,30 @@ export class World {
             }),
         };
       }
+      if (kind === 'configure') {
+        const person = this.pick(this.people);
+        const settings = { note: this.serial++ };
+        return {
+          name: `configure ${person.source}`,
+          run: () => this.turn(person.connection, undefined, settings),
+        };
+      }
+      if (kind === 'pause') {
+        const paused = this.pick(this.connections);
+        const back = this.random() < 0.5;
+        const lost = this.random() < 0.4;
+        return {
+          name: `pause ${paused.name}${lost ? ' as signed out' : ''}${back ? ' and back' : ''}`,
+          run: async () => {
+            if (lost) await this.tenant((tx) => connectionNeedsReauth(tx, paused.id));
+            else await this.turn(paused.id, 'paused');
+            if (back) await (lost ? this.reconnect(paused.id) : this.turn(paused.id, 'active'));
+          },
+        };
+      }
       if (kind === 'worker') return this.worker((this.sinks ? 3 : 1) + this.below(4));
+      if (kind === 'sink sweep' && this.runs && (!this.sinks || this.random() < 0.5))
+        return { name: 'routine sweep', run: () => this.sweepRoutine() };
       if (kind === 'sink sweep') {
         if (!this.sinks) return undefined;
         const { sweep } = this.sinks;
@@ -751,17 +1391,17 @@ export class World {
           if (others.length === 0) return undefined;
           const other = this.pick(others).member_id;
           const overrideAssertion = this.random() < 0.7;
-          return write(`merge ${label(memberId)} ${label(other)}`, (tx) =>
+          return regroup(`merge ${label(memberId)} ${label(other)}`, (tx) =>
             E.mergeMembers(tx, { memberId, otherMemberId: other, overrideAssertion, actor: by }),
           );
         }
         case 'unmerge': {
           if (open.length === 0) return undefined;
           const link = this.pick(open).id;
-          return write('unmerge', (tx) => E.unmergeLink(tx, link, undo));
+          return regroup('unmerge', (tx) => E.unmergeLink(tx, link, undo));
         }
         case 'split':
-          return write(`split ${a.external_id}`, (tx) =>
+          return regroup(`split ${a.external_id}`, (tx) =>
             E.splitMemberIdentity(tx, a.id, {
               by,
               reason: 'x',
@@ -770,15 +1410,16 @@ export class World {
             }),
           );
         case 'bulk unmerge':
-          return write('bulk unmerge', async (tx) => {
+          return regroup('bulk unmerge', async (tx) => {
             const filter = { member: memberId };
-            const { groupId } = await E.bulkUnmerge(tx, { filter, ...undo } as never);
-            if (groupId) this.groups.push(groupId);
+            const result = await E.bulkUnmerge(tx, { filter, ...undo } as never);
+            if (result.groupId) this.groups.push(result.groupId);
+            return result;
           });
         case 'undo bulk': {
           const group = this.groups.at(-1);
           if (group !== undefined)
-            return write('undo bulk', (tx) => E.undoGroup(tx, group, { by }));
+            return regroup('undo bulk', (tx) => E.undoGroup(tx, group, { by }));
           const linked = known.find((k) =>
             known.some((o) => o !== k && o.member_id === k.member_id),
           );
@@ -788,10 +1429,11 @@ export class World {
             name: 'undo bulk',
             run: async () => {
               const filter = { member: linked.member_id };
-              const { groupId } = await this.tenant((tx) =>
-                E.bulkUnmerge(tx, { filter, ...undo } as never),
+              const { groupId } = await this.changed(
+                await this.tenant((tx) => E.bulkUnmerge(tx, { filter, ...undo } as never)),
               );
-              if (groupId) await this.tenant((tx) => E.undoGroup(tx, groupId, { by }));
+              if (groupId)
+                await this.changed(await this.tenant((tx) => E.undoGroup(tx, groupId, { by })));
             },
           };
         }
@@ -799,7 +1441,7 @@ export class World {
           if (review.length === 0) return undefined;
           const reviewItemId = this.pick(review).id;
           const decision = this.pick(['merge', 'not_same', 'skip'] as const);
-          return write(`review ${decision}`, (tx) =>
+          return regroup(`review ${decision}`, (tx) =>
             E.resolveReviewItem(tx, { reviewItemId, decision, by, reason: 'x' } as never),
           );
         }
@@ -842,29 +1484,32 @@ export class World {
             run: async () => {
               const value = await fact();
               this.lenders.push(memberId);
-              const carrier = await this.tenant(async (tx) => {
+              const { carrier, ...undone } = await this.tenant(async (tx) => {
                 const { rows } = await tx.execute<{ link: string; carrier: string }>(sql`
                   select l.id as link, o.identity_id as carrier from observations o
                   join links l on l.removed_at is null
                     and o.identity_id in (l.a_identity_id, l.b_identity_id)
                   where o.value = ${value} order by l.created_at limit 1`);
-                if (rows[0]) await E.unmergeLink(tx, rows[0].link, undo);
-                return rows[0]?.carrier;
+                const result = rows[0] ? await E.unmergeLink(tx, rows[0].link, undo) : {};
+                return { ...result, carrier: rows[0]?.carrier };
               });
+              await this.changed(undone);
               if (carrier === undefined || right === undefined) return;
-              await this.tenant(async (tx) => {
+              const joined = await this.tenant(async (tx) => {
                 const { rows } = await tx.execute<{ id: string }>(
                   sql`select member_id as id from identities where id = ${carrier}::uuid`,
                 );
                 const holder = rows[0]?.id as string;
-                if (holder !== right)
-                  await E.mergeMembers(tx, {
-                    memberId: holder,
-                    otherMemberId: right,
-                    overrideAssertion: true,
-                    actor: by,
-                  });
+                return holder === right
+                  ? {}
+                  : E.mergeMembers(tx, {
+                      memberId: holder,
+                      otherMemberId: right,
+                      overrideAssertion: true,
+                      actor: by,
+                    });
               });
+              await this.changed(joined);
             },
           };
         }
@@ -900,6 +1545,8 @@ export class World {
     // all, and the rest by chance.
     const ops = [build(KINDS[turn % KINDS.length] as Kind)].filter((op) => op !== undefined);
     if (this.lenders.length && this.random() < 0.6) ops.push(build('erase') as Op);
+    const often = process.env.CONCURRENCY_OFTEN as Kind | undefined;
+    if (often) ops.push(...[build(often)].filter((op) => op !== undefined));
     const chances = KINDS.flatMap((kind) => Array<Kind>(WEIGHTS[kind]).fill(kind));
     while (ops.length < count) {
       const op = build(this.pick(chances));
@@ -1092,7 +1739,16 @@ export class World {
     for (const { subjects } of erasures)
       for (const id of subjects.identityIds ?? [])
         if (!erased.has(memberOf.get(id) ?? '')) bad('ER-2 erased account is live again', id);
+    for (const row of await this.rows(
+      `select action, status, attempts, last_error, member_id from sink_deliveries
+       where workspace_id = $1 and status not in ('sent', 'skipped')`,
+    ))
+      bad('SK-7 delivery never finished', row);
     await this.checkWarehouse([...erased]);
+    await this.checkProject(erased);
+    await this.checkCrm([...erased]);
+    await this.checkSlack(new Set(gone.map((p) => p.externalId)));
+    await this.checkRoutine();
     if (gone.length) await this.scan(gone.map((p) => p.token));
     await this.checkFacts();
     await this.checkBystanders(erased, new Set(gone.map((p) => p.externalId)));
@@ -1229,13 +1885,26 @@ export class World {
           at.getTime() <= s.to,
       );
     const bad = (rule: string, detail: unknown) => this.problems.push({ rule, detail });
-    for (const event of await this.rows<{ topic: string; member: string; at: Date }>(
-      `select e.topic, m.id as member, e.created_at as at from outbound_events e
+    // One written late in the undo that ended the span is dated by its start,
+    // and the split itself says whom it let go.
+    for (const event of await this.rows<{
+      topic: string;
+      member: string;
+      at: Date;
+      occurred: Date;
+      let_go: string[] | null;
+    }>(
+      `select e.topic, m.id as member, e.created_at as at,
+         e.occurred_at as occurred, e.payload->'new_member_ids' as let_go from outbound_events e
        join members m on m.id::text = e.payload->>'member_id' and m.status = 'active'
        where e.workspace_id = $1 and e.redacted_at is not null
          and (e.topic like 'member.%' or e.topic like 'segment.member_%')`,
     ))
-      if (!erased.has(event.member) && !held(event.member, event.at, false))
+      if (
+        !erased.has(event.member) &&
+        !event.let_go?.some((id) => erased.has(id)) &&
+        ![event.at, event.occurred].some((at) => held(event.member, at, false))
+      )
         bad("ER-3 somebody else's event was cleared", event);
     for (const fact of await this.rows<{ identity: string; now_on: string; at: Date }>(
       `select o.identity_id as identity, i.member_id as now_on, o.created_at as at
@@ -1324,6 +1993,15 @@ export class World {
       );
       found.rows.push(...far.rows);
     }
+    const quoted = new RegExp(tokens.join('|'), 'i');
+    for (const project of this.projects.values())
+      for (const kept of [...project.users, ...project.events])
+        if (quoted.test(JSON.stringify(kept)))
+          found.rows.push({ tbl: 'analytics', row: JSON.stringify(kept).slice(0, 500) });
+    for (const crm of this.crms.values())
+      for (const kept of crm.contacts)
+        if (quoted.test(JSON.stringify(kept)))
+          found.rows.push({ tbl: 'the CRM', row: JSON.stringify(kept).slice(0, 500) });
     for (const { tbl, row } of found.rows)
       this.problems.push({ rule: `ER-1 erased value in ${tbl}`, detail: row });
   }

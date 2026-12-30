@@ -194,12 +194,17 @@ export function isSqlWarehouse(mapping: Pick<SinkMapping, 'sink'>): boolean {
   );
 }
 
+/** What an erasure empties in an activity row, and most activities lack. */
+const ACTIVITY_DETAILS = ['title', 'container', 'ref', 'url'];
+
 /**
  * The columns of a SQL warehouse that have to accept null: a field the graph
  * has nothing for is written as null there, and an erasure blanks a person's
  * row with it. `verify` refuses a table that would reject either.
  */
 export function nullableSinkColumns(mapping: SinkMapping): string[] {
+  // Activity rows always name every column. Workflow events have no connection.
+  if (mapping.subject === 'activity') return ['connection_id', ...ACTIVITY_DETAILS];
   const erased = mapping.subject === 'member' ? redactSinkFields(mapping, 'key') : {};
   return mapping.fields
     .filter(
@@ -514,7 +519,7 @@ export function redactWarehouseActivityFields(
   const out = Object.fromEntries(
     WAREHOUSE_ACTIVITY_COLUMNS.map((key) => [key, subject[key] ?? null]),
   );
-  for (const key of ['title', 'container', 'ref', 'url']) out[key] = null;
+  for (const key of ACTIVITY_DETAILS) out[key] = null;
   out.tags = [];
   out.organisation_ids = [];
   out.redacted = true;

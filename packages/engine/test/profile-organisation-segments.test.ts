@@ -87,6 +87,52 @@ describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers seg
     });
   });
 
+  it('brings back a coworker looked at while an erasure hid the organisation', async () => {
+    // An erasure hides its person's organisations until its second transaction
+    // has recounted them. A coworker whose own update lands in between leaves
+    // the segment, and the count that comes back is the one there was before.
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const run = await seedIngestRun(tx, connection);
+      const seed = async (email: string) => {
+        const { id: identityId, memberId } = await seedIdentity(tx, connection);
+        await tx.insert(schema.observations).values({
+          identityId,
+          ingestRunId: run,
+          field: 'email',
+          value: email,
+          valueNorm: email,
+          verified: true,
+          observedAt: new Date(),
+        });
+        await recomputeProfiles(tx, [memberId]);
+        return memberId;
+      };
+      const held = await seed('held@hidden.example');
+      const coworker = await seed('coworker@hidden.example');
+      const segment = await createSegment(tx, {
+        name: 'Hidden employer',
+        definition: { filter: { field: 'organisation.member_count', op: 'eq', value: 2 } },
+      });
+      const open = async () =>
+        (
+          await tx.execute<{ member_id: string }>(sql`
+            select member_id from segment_memberships
+            where segment_id = ${segment.id}::uuid and left_at is null
+          `)
+        ).rows.map((row) => row.member_id);
+      expect((await open()).sort()).toEqual([held, coworker].sort());
+      await tx.execute(sql`
+        update organisation_members set erasure_pending = true where member_id = ${held}::uuid
+      `);
+      await recomputeProfiles(tx, [coworker]);
+      expect(await open()).not.toContain(coworker);
+      await recomputeProfiles(tx, [held]);
+      expect((await open()).sort()).toEqual([held, coworker].sort());
+    });
+  });
+
   it('defers a large coworker scope instead of evaluating only the profiled member', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

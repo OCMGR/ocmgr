@@ -7,11 +7,20 @@
  *    cooldown and the record must follow the person the card is about.
  * 2. A segment card keeps the id it was made for. Only that id's job should
  *    edit it, even when the card now shows somebody else's name.
+ * 3. A merge that commits while Slack is answering, or while it is down, must
+ *    not leave a card naming the person it was about before.
  */
-import type { MessagePost, MessagePoster, MessagePostResult, MessageRef } from '@ocmgr/core';
+import {
+  MessageDeliveryError,
+  type MessagePost,
+  type MessagePoster,
+  type MessagePostResult,
+  type MessageRef,
+} from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
+import type { JobContext } from '@ocmgr/jobs';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -28,6 +37,8 @@ import {
   refreshDeliveriesForMember,
   sendMemberCard,
 } from '../src/index.js';
+import { ChannelPacer } from '../src/routing.js';
+import { routingJobs } from '../src/routing-jobs.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 
 class RecordedSlack implements MessagePoster {
@@ -396,6 +407,104 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
         .set({ anchorIdentityId: null })
         .where(eq(schema.members.id, a.memberId));
       expect(await membersWithRecentCards(tx, [split])).toEqual([a.memberId]);
+    });
+  });
+
+  describe('a merge while Slack is busy with the card', () => {
+    /** Ada's segment card, and the merge that makes her Bea. */
+    async function card(status: 'pending' | 'sent') {
+      const ws = await seedWorkspace(t.system);
+      const { a, b, connection } = await t.db.tenant(ws, async (tx) => {
+        const source = await seedConnection(tx);
+        const connection = await seedConnection(tx, 'slack');
+        const a = await seedIdentity(tx, source);
+        const b = await seedIdentity(tx, source, { activity: 2 });
+        await name(tx, a.memberId, 'Ada');
+        await name(tx, b.memberId, 'Bea');
+        await segmentCards(tx, connection, a.memberId, ['1.0001']);
+        if (status === 'pending')
+          await tx
+            .update(schema.deliveries)
+            .set({ status, slackTs: null, postedAt: null, postedConnectionId: null });
+        return { a, b, connection };
+      });
+      const slack = new RecordedSlack();
+      const jobs = routingJobs({
+        publicUrl: 'https://datum.example',
+        pacer: new ChannelPacer(0),
+        posterFor: async () => ({ poster: slack }),
+      });
+      const enqueue = vi.fn();
+      const ctx = {
+        db: t.db,
+        now: () => new Date(),
+        log: vi.fn(),
+        enqueue,
+      } as unknown as JobContext;
+      const merge = () =>
+        t.db.tenant(ws, async (tx) => {
+          await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
+          await name(tx, b.memberId, 'Bea');
+        });
+      const [delivery] = await t.db.tenant(ws, (tx) => tx.select().from(schema.deliveries));
+      if (!delivery) throw new Error('Missing delivery');
+      return { ws, a, b, connection, slack, jobs, ctx, enqueue, merge, deliveryId: delivery.id };
+    }
+
+    it('edits a card that was being posted when the merge looked for cards', async () => {
+      const f = await card('pending');
+      const post = f.slack.post.bind(f.slack);
+      f.slack.post = async (message) => {
+        const result = await post(message);
+        await f.merge();
+        // The card is in Slack and not on record, so the merge finds none.
+        expect(
+          await t.db.tenant(f.ws, (tx) => membersWithRecentCards(tx, [f.a.memberId, f.b.memberId])),
+        ).toEqual([]);
+        return result;
+      };
+      await f.jobs.deliver.run({ workspaceId: f.ws, deliveryId: f.deliveryId }, f.ctx);
+      expect(JSON.stringify(f.slack.posts)).toContain('Ada');
+      const payload = { workspaceId: f.ws, memberId: f.a.memberId };
+      expect(f.enqueue.mock.calls).toEqual([[f.jobs.relabel, payload]]);
+      await f.jobs.relabel.run(payload, f.ctx);
+      expect(f.slack.updates).toHaveLength(1);
+      expect(JSON.stringify(f.slack.updates)).toContain(`/members/${f.b.memberId}`);
+    });
+
+    it('asks for no edit when nothing changed meanwhile', async () => {
+      const f = await card('pending');
+      await f.jobs.deliver.run({ workspaceId: f.ws, deliveryId: f.deliveryId }, f.ctx);
+      expect(f.slack.posts).toHaveLength(1);
+      expect(f.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('edits again when the member changed during the edit', async () => {
+      const f = await card('sent');
+      const update = f.slack.update.bind(f.slack);
+      f.slack.update = async (ref, message) => {
+        await update(ref, message);
+        if (f.slack.updates.length === 1) await f.merge();
+      };
+      await f.jobs.relabel.run({ workspaceId: f.ws, memberId: f.a.memberId }, f.ctx);
+      expect(f.slack.updates).toHaveLength(2);
+      expect(JSON.stringify(f.slack.updates[0])).toContain(`/members/${f.a.memberId}`);
+      expect(JSON.stringify(f.slack.updates[1])).toContain(`/members/${f.b.memberId}`);
+    });
+
+    it.each([
+      [true, 'tries'],
+      [false, 'does not try'],
+    ])('with an error that is retryable: %s, %s the edit again', async (retryable) => {
+      const f = await card('sent');
+      f.slack.update = async () => {
+        throw new MessageDeliveryError('service_unavailable', 'later', retryable);
+      };
+      const run = f.jobs.relabel.run({ workspaceId: f.ws, memberId: f.a.memberId }, f.ctx);
+      // The queue retries a job that throws.
+      if (retryable) await expect(run).rejects.toThrow('1 posted cards could not be edited');
+      else await expect(run).resolves.toBeUndefined();
+      expect(f.jobs.relabel.queue?.retryLimit).toBeGreaterThan(2);
     });
   });
 });

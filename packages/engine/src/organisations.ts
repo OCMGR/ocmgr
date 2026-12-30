@@ -472,13 +472,22 @@ export async function rebuildOrganisations(
 
   // Organisations these members were in before, so a departure is recounted too.
   const touchedIds = new Set<string>();
+  // Those an unfinished erasure was hiding (`organisationReadySql`): until this
+  // rebuild, every segment read them as if they were not there.
+  const hiddenIds = new Set<string>();
   if (ids !== null) {
     for (const slice of chunk(ids)) {
       const rows = await tx
-        .select({ id: organisationMembers.organisationId })
+        .select({
+          id: organisationMembers.organisationId,
+          hidden: organisationMembers.erasurePending,
+        })
         .from(organisationMembers)
         .where(inArray(organisationMembers.memberId, slice));
-      for (const r of rows) touchedIds.add(r.id);
+      for (const r of rows) {
+        touchedIds.add(r.id);
+        if (r.hidden) hiddenIds.add(r.id);
+      }
     }
   }
 
@@ -892,14 +901,21 @@ export async function rebuildOrganisations(
       // of this rebuild as it went in changes nobody's membership. Reading
       // its coworkers anyway would turn every profile write at a large employer
       // into a coworker scan, and past INLINE_MEMBER_LIMIT into marking every
-      // filter segment stale, on each recompute of a backfill.
+      // filter segment stale, on each recompute of a backfill. One that was
+      // hidden comes out unchanged and is still news to whoever was looked at
+      // meanwhile.
       const renamed: string[] = [];
       const moved: string[] = [];
       for (const id of new Set([...touchedIds, ...after.keys(), ...before.keys()])) {
         const was = before.get(id);
         const now = after.get(id);
         if (was && now && was.name !== now.name) renamed.push(id);
-        else if (!was || !now || SEGMENT_READABLE.some((field) => was[field] !== now[field]))
+        else if (
+          !was ||
+          !now ||
+          hiddenIds.has(id) ||
+          SEGMENT_READABLE.some((field) => was[field] !== now[field])
+        )
           moved.push(id);
       }
       // Bound the two lookups separately: a large count change must neither
