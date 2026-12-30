@@ -539,11 +539,8 @@ export async function clearMemberLabels(
     .where(sql`${memberCustomValues.memberId} = any(${sql.param(ids)}::uuid[])`)
     .returning({ fieldId: memberCustomValues.fieldId });
   /*
-   * Rows on other ids, by key *and* write stamp. The first
-   * transaction decided on these rows; between the two, a person may have
-   * removed one and added it again, or rewritten a value, and the row now
-   * under that key is a new write nobody attributed. Only a row still
-   * carrying the decided stamp goes.
+   * Rows on other ids, by key *and* write stamp: only the row that was
+   * decided on goes, never a later write under the same key.
    */
   const stamped = <T extends { memberId: string; stamp: string }>(
     rows: readonly T[],

@@ -677,14 +677,18 @@ describe.skipIf(databaseUrl() === null)('shared import intake fence', () => {
       });
       const db: TenantDb = {
         ...t.db,
-        redactor: (ws, run) =>
-          t.db.redactor(ws, async (tx) => {
-            await tx.execute(sql`set local statement_timeout = '10s'`);
-            pid =
-              (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)).rows[0]
-                ?.pid ?? 0;
-            return run(tx);
-          }),
+        erasure: (ws, run, finish) =>
+          t.db.erasure(
+            ws,
+            async (tx) => {
+              await tx.execute(sql`set local statement_timeout = '10s'`);
+              pid =
+                (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)).rows[0]
+                  ?.pid ?? 0;
+              return run(tx);
+            },
+            finish,
+          ),
       };
       let erasure: ReturnType<typeof redactMember> | undefined;
       try {
@@ -720,13 +724,17 @@ describe.skipIf(databaseUrl() === null)('shared import intake fence', () => {
       let held = false;
       const db: TenantDb = {
         ...t.db,
-        redactor: (ws, run) =>
-          t.db.redactor(ws, async (tx) => {
-            const result = await run(tx);
-            held = true;
-            await release.promise;
-            return result;
-          }),
+        erasure: (ws, run, finish) =>
+          t.db.erasure(
+            ws,
+            async (tx) => {
+              const result = await run(tx);
+              held = true;
+              await release.promise;
+              return result;
+            },
+            finish,
+          ),
       };
       const erasure = redactMember(db, p.ws, {
         memberId: p.memberId,

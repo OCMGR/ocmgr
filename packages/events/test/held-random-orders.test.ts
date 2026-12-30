@@ -9,7 +9,8 @@
  * - an event that a person skipped never arrived;
  * - an event arrived twice only if it was still being published during an
  *   outage (models/README.md, "What the model leaves out");
- * - nothing was sent about an erased person.
+ * - no delivery still waits to be sent;
+ * - nothing was sent about an erased person, in any later round.
  *
  * For a longer search: CONCURRENCY_SEEDS=1000-1400.
  */
@@ -54,7 +55,8 @@ const earlier = (at: string, ms: number) =>
  * Outpost 1.11.1 as this code sees it. A publish that matches nothing leaves no
  * trace, a delivery or a retry that comes due while the destination is off is
  * dropped without one, an ID is refused for an hour, and an attempt reaches the
- * history up to ten seconds late.
+ * history up to ten seconds late. Outpost writes it up to five minutes late when
+ * its log store is down, which no order here has (models/README.md).
  */
 class Outpost {
   private d: DestinationView = {
@@ -292,7 +294,10 @@ describe.skipIf(databaseUrl() === null)('held replay in random orders', () => {
         try {
           return await catchUp();
         } catch (error) {
-          if (error instanceof DestinationConfigError || tries === 20) return;
+          if (error instanceof DestinationConfigError) return;
+          if (tries < 20) continue;
+          problems.push({ rule: 'the catch-up keeps failing', detail: String(error) });
+          return;
         }
     };
     /** Time goes on, with the workers alive. */
@@ -418,6 +423,9 @@ describe.skipIf(databaseUrl() === null)('held replay in random orders', () => {
     const holds = await run((tx) => tx.select().from(schema.destinationHolds));
     const receipts = await run((tx) => tx.select().from(schema.destinationHeldDeliveries));
     const skipped = holds.filter((h) => h.choice === 'skip' && h.decidedAt);
+    for (const row of receipts)
+      if (['held', 'cancelled', 'sending'].includes(row.state))
+        problems.push({ rule: 'still waiting', event: row.eventId, state: row.state });
     for (const { id, at } of events) {
       const count = remote.arrivals(id).length;
       const mine = receipts.filter((r) => r.eventId === id);

@@ -851,27 +851,20 @@ export function widenScope(scope: ErasureScope, windows: readonly ErasureWindow[
 }
 
 /**
- * The scope with every window that reaches past `at` ended there: the
- * erasure's second transaction reads it for what was written between the
- * two, when the first had decided everything up to `at`. A window open "to
- * this day" is one whose member still holds the person's accounts (a twin's
- * holder), and it closes at the erasure; a row written after that, while the
- * second transaction queued for its lock, is about the live member. The same
+ * The scope with every window still open closed at `at`, when an erasure that
+ * was left half done decided. A window open "to this day" is one whose member
+ * still holds the person's accounts (a twin's holder): it closes at the
+ * erasure, and a row written after that is about the live member. The same
  * slack as every other bound.
  */
 export function closeScopeAt(scope: ErasureScope, at: Date): ErasureScope {
   return { ...scope, windows: closeWindowsAt(scope.windows, at) };
 }
 
-/**
- * `windows` with every one that reaches past `at` ended there, with the slack
- * of every other bound. Not only the open ones: when an interrupted erasure is
- * finished later, a twin may have left its holder since, and that closed the
- * holder's window at the split.
- */
+/** `windows` with every one still open closed at `at`, with the slack of every other bound. */
 export function closeWindowsAt(windows: readonly ErasureWindow[], at: Date): ErasureWindow[] {
   const until = new Date(at.getTime() + SKEW_MS);
-  return windows.map((w) => (w.to === null || w.to > until ? { ...w, to: until } : w));
+  return windows.map((w) => (w.to === null ? { ...w, to: until } : w));
 }
 
 /** A scope in which every row on these member ids is a copy, whatever its date. */

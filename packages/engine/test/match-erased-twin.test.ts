@@ -1,4 +1,4 @@
-import { schema, type TenantDb } from '@ocmgr/db';
+import { schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -13,9 +13,10 @@ import {
 } from '../../db/test/harness.js';
 import { ingest } from '../src/ingest.js';
 import { rebuildKeys } from '../src/keys.js';
-import { type MatchReport, matchIdentities } from '../src/match.js';
+import { matchIdentities } from '../src/match.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
+import { halfErased } from './helpers/erasure.js';
 
 describe.skipIf(databaseUrl() === null)('matching during erased twin cleanup', () => {
   let t: TestDatabase;
@@ -85,33 +86,23 @@ describe.skipIf(databaseUrl() === null)('matching during erased twin cleanup', (
         await rebuildKeys(tx, 'all');
         return { original, twin, live, claimant, twinSource, claimantSource };
       });
-      let report: MatchReport | undefined;
-      const interleaved: TenantDb = {
-        ...t.db,
-        redactor: async (workspaceId, run) => {
-          const result = await t.db.redactor(workspaceId, run);
-          // The real destructive phase has committed; its real derived keys
-          // have not yet been cleaned by the following app-role transaction.
-          report = await t.db.tenant(ws, (tx) =>
-            matchIdentities(
-              tx,
-              scope === 'all' ? 'all' : [scope === 'twin' ? f.twin.id : f.claimant.id],
-            ),
-          );
-          return result;
-        },
-      };
-      await redactMember(interleaved, ws, {
-        memberId: f.original.memberId,
-        reason: 'erase account before matching',
-      });
+      const erasure = { memberId: f.original.memberId, reason: 'erase account before matching' };
+      await expect(redactMember(halfErased(t.db), ws, erasure)).rejects.toThrow('stopped');
+      // The values are gone; the keys derived from them are still there.
+      const report = await t.db.tenant(ws, (tx) =>
+        matchIdentities(
+          tx,
+          scope === 'all' ? 'all' : [scope === 'twin' ? f.twin.id : f.claimant.id],
+        ),
+      );
+      await redactMember(t.db, ws, erasure);
       const [holder, claimant] = await t.db.tenant(ws, async (tx) => [
         await memberOf(tx, f.live.id),
         await memberOf(tx, f.claimant.id),
       ]);
       expect({
-        links: report?.links.total,
-        reviews: report?.review.created,
+        links: report.links.total,
+        reviews: report.review.created,
         sameMember: holder === claimant,
       }).toEqual({ links: 0, reviews: 0, sameMember: false });
       // Erasing the twin must not fence the holder's unrelated live account out

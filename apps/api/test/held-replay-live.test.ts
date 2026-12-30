@@ -173,7 +173,8 @@ describe.skipIf(!live)('held replay through a real Outpost', () => {
     await d.arrived([before]);
     await waitFor(async () => (await d.attempts(before)).length > 0);
     await d.disable();
-    const during = [await d.publish(), await d.publish()];
+    // The last one is recorded, and publishing never reaches it.
+    const during = [await d.publish(), await d.publish(), await d.record()];
     await sleep(2000);
     // Outpost keeps nothing for a destination that is off.
     for (const event of during) {
@@ -185,7 +186,7 @@ describe.skipIf(!live)('held replay through a real Outpost', () => {
     await d.arrived(during);
     await d.settle();
     await sleep(2000);
-    expect([before, ...during].map(d.deliveries)).toEqual([1, 1, 1]);
+    expect([before, ...during].map(d.deliveries)).toEqual([1, 1, 1, 1]);
   });
 
   it('sends nothing after a skip, and nothing more after a later deliver', async () => {

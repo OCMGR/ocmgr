@@ -1090,9 +1090,9 @@ async function matchPass(
       timer,
     );
   }
-  // Erasure preserves account rows and clears blocking keys in a second
-  // transaction. Those old keys, left between the two phases, must not let the
-  // automatic matcher move identities off their erased member and remove the
+  // Erasure preserves account rows. An old version cleared their blocking keys
+  // in a second transaction, which a restart could skip, and a twin can gain
+  // keys again. Neither may let the automatic matcher move identities off their erased member and remove the
   // protection that manual merges and splits also preserve. (A returning
   // account cannot add fresh observations: the source-identity tombstone drops
   // them at ingest, and a returning person arrives under a new external ID as a

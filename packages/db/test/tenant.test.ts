@@ -27,6 +27,23 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
   });
   afterAll(async () => t?.close());
 
+  it('erases as the redactor and finishes as the app role, in one transaction', async () => {
+    const db = createDb(t.pool);
+    const at = async (tx: Tx) =>
+      (
+        await tx.execute<{ role: string; xact: string; workspace: string; timeout: string }>(sql`
+          select current_user as role, pg_current_xact_id()::text as xact,
+            current_setting('app.workspace_id') as workspace,
+            current_setting('statement_timeout') as timeout`)
+      ).rows[0];
+    const [first, last] = await db.erasure(workspaceId, at, async (tx, redacted) => [
+      redacted,
+      await at(tx),
+    ]);
+    expect(first).toMatchObject({ role: 'ocmgr_redactor', workspace: workspaceId });
+    expect(last).toEqual({ ...first, role: 'ocmgr_app' });
+  });
+
   it('keeps transaction setup bounded and resets role and settings on pooled reuse', async () => {
     const pool = new pg.Pool({ connectionString: t.url, max: 1, application_name: 'ocmgr-worker' });
     const stopMetrics = installRegistry({ record() {}, observe: () => () => {} });

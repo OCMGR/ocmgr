@@ -50,6 +50,7 @@ What the model leaves out:
 - A delivery history that takes more than ten seconds to read. The catch-up job then sends nothing in that run.
 - Two clocks. The code compares retry times from Outpost with its own time for the enable. When a retry came due within the last ten minutes, or is due within two minutes of the enable, it waits for the delivery history to show if the retry ran.
 - An attempt that is not in the delivery history yet when a person switches the destination off and on quickly. The model finds this repeat only with `NoRepeatOfOneEvent`. The code waits: for one minute after a disable, catch-up sends no event that Outpost already has and that has no attempt in the history.
+- An attempt that reaches the delivery history more than a minute late. Outpost writes again for up to five minutes when its log store is down. An event that arrived in that time can be sent once more.
 - An event whose transaction stays open for more than 15 minutes (`TimePasses`).
 - Rows from an older release: a window that was opened, and receipts that were recorded, before the repairs.
 
@@ -124,8 +125,8 @@ What the model leaves out:
 ## Graph
 
 Accounts and members while deliveries, the matcher, profile rebuilds, merges and undos by people, an enrichment answer and an erasure all work at the same time.
-Code: `packages/db/src/workspace-lock.ts` and `cluster.ts`; `packages/engine/src/ingest.ts`, `match.ts`, `merge-members.ts`, `unmerge.ts`, `profiles.ts`, `redact.ts`, `erasure-recovery.ts` and `enrichment.ts`.
-Tests: `packages/engine/test/member-erasure-preview.test.ts` runs the faulty order against the real code and a real database.
+Code: `packages/db/src/workspace-lock.ts` and `cluster.ts`; `packages/engine/src/ingest.ts`, `match.ts`, `merge-members.ts`, `unmerge.ts`, `profiles.ts`, `redact.ts` and `enrichment.ts`.
+Tests: `packages/engine/test/erasure-atomic.test.ts` stops an erasure at several points, against the real code and a real database. `concurrency-graph.test.ts` in the same folder runs orders that a seed decides.
 
 | Rule | Meaning |
 |---|---|
@@ -133,7 +134,7 @@ Tests: `packages/engine/test/member-erasure-preview.test.ts` runs the faulty ord
 | `KeptApart` | A "not the same person" decision always wins. |
 | `StaysGone` | Nothing about an erased account is stored, also not by a delivery or an answer that comes later. |
 | `KeysGoLast` | The matching keys of an erased account are gone when its erasure has finished. |
-| `ErasureFinishes` | Every erasure that began is finished, also when the process stops halfway. |
+| `ErasureFinishes` | Every erasure that began is finished, also when the process stops. |
 | `ProfilesCurrent` | A profile matches the stored facts, unless a rebuild of it is waiting. |
 
 The model found one faulty order:
@@ -142,7 +143,7 @@ The model found one faulty order:
 |---|---|---|
 | E1 | The process stops between the two transactions of an erasure. | The matching keys, tags and segments stayed, and no CRM or webhook was told, until somebody erased the same member again. |
 
-The repair is an hourly job that finishes an erasure when its last run is at least 15 minutes old. It waits longer after each failed try, and stops after 60 days. The model has no clock, so it does not show these limits.
+The repair is one transaction for the whole erasure. When the process stops, nothing is erased, and the person who asked sees that it failed. `fail-E1` runs the old two transactions. An erasure that an older release left half done is finished when somebody erases the same member again.
 
 Every other order passes. Four more configurations switch off a protection that the code already has, to show what it is for:
 
@@ -159,6 +160,7 @@ What the model leaves out:
 - What the matcher decides. The model lets it link any two accounts that have keys.
 - Deadlocks. The code locks members in the order of their IDs. The model takes all of them in one step.
 - Tags, segments, notes and organisations, and which side of an undo gets them.
+- Duplicate accounts that an erasure takes with it, and merges and undos of a member that still holds an erased account.
 - A rebuild of all matching keys after an upgrade. It holds the lock that keeps erasures out, page by page.
 - Pinned links.
 
@@ -184,3 +186,4 @@ What the model leaves out:
 - More than one page in a channel, replies in threads, and channels that are added later.
 - Changed settings, a paused connection, rate limits, and a page that is saved in more than one part.
 - Rows that change at the source after they were read. The model only counts new ones.
+- An import that a person starts from a named page. When a restart comes after it reads the connection and before it registers its run, it can take the position of the newer import, and pages are skipped until somebody imports from the beginning again.

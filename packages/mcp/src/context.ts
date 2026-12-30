@@ -385,6 +385,8 @@ export function directContext(options: DirectContextOptions): ToolContext {
       tenant: (workspaceId, fn) => withEventActor(actor, () => database.tenant(workspaceId, fn)),
       redactor: (workspaceId, fn) =>
         withEventActor(actor, () => database.redactor(workspaceId, fn)),
+      erasure: (workspaceId, redact, finish) =>
+        withEventActor(actor, () => database.erasure(workspaceId, redact, finish)),
     },
   };
   /*

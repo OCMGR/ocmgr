@@ -28,7 +28,7 @@ CONSTANTS
   RereadOwners,   \* read who owns an account again after locking its member
   TombstoneUnderFence, \* a delivery checks for an erasure inside the fence
   RecheckLookup,  \* an enrichment answer is checked again before it is saved
-  FinishErasures  \* an erasure that stopped halfway is finished later
+  OneTransaction  \* an erasure is one transaction, not two
 
 None == "none"
 Pairs == {p \in SUBSET Ids : Cardinality(p) = 2}
@@ -50,7 +50,7 @@ VARIABLES
   lookup,   \* the enrichment call in the air
   answers,  \* accounts whose enrichment answer is stored
   keys,     \* accounts with matching keys, made from their stored facts
-  half,     \* erased accounts that still wait for the second transaction
+  half,     \* erased accounts that wait for a second transaction (old code)
   alive,    \* the process that runs an erasure has not stopped
   steps, erasures, lookups
 
@@ -225,13 +225,16 @@ Erase(m) ==
                                THEN IF n = m THEN Empty ELSE Facts(owner, facts, n)
                                ELSE profile[n]]
   /\ answers' = answers \ Of(owner, m)
-  /\ half' = half \cup Of(owner, m) /\ alive' = TRUE
+  \* The matching keys go too, and every holder of a copy is told.
+  /\ IF OneTransaction
+     THEN keys' = keys \ Of(owner, m) /\ UNCHANGED <<half, alive>>
+     ELSE half' = half \cup Of(owner, m) /\ alive' = TRUE /\ UNCHANGED keys
   /\ erasures' = erasures - 1
-  /\ UNCHANGED <<owner, held, links, apart, dirty, left, holder, w, lookup, keys, steps, lookups>>
+  /\ UNCHANGED <<owner, held, links, apart, dirty, left, holder, w, lookup, steps, lookups>>
 
-\* The second transaction removes the keys and tells every holder of a copy.
+\* The old code did that in a second transaction, which a stop could prevent.
 Finish ==
-  /\ half # {} /\ Alone /\ (alive \/ FinishErasures)
+  /\ half # {} /\ Alone /\ alive
   /\ keys' = keys \ half /\ half' = {}
   /\ UNCHANGED <<owner, held, links, apart, facts, erased, profile, dirty, left, holder, w,
                  lookup, answers, alive, steps, erasures, lookups>>
@@ -274,7 +277,7 @@ Partition == \A i, j \in Ids : (owner[i] = owner[j]) <=> (j \in Reach({i}, links
 KeptApart == \A p \in apart : \A i, j \in p : i # j => owner[i] # owner[j]
 \* ER-1 and ER-2: nothing about an erased account is stored, now or later.
 StaysGone == \A i \in erased : facts[i] = 0 /\ i \notin answers /\ \A m \in Ids : profile[m][i] = 0
-\* ER-1: the matching keys of an erased account go away in the second transaction.
+\* ER-1: the matching keys of an erased account go away with its erasure.
 KeysGoLast == keys \cap erased \subseteq half
 \* DV-1: a profile with no rebuild waiting matches the facts.
 ProfilesCurrent ==
@@ -282,8 +285,9 @@ ProfilesCurrent ==
 \* The database holds back nothing forever: no lock outlives its transaction.
 NoStrayLock == \A m \in Ids : holder[m] # None => w[holder[m]].at # "idle"
 
-\* ER-4: every erasure that began is finished, if no writer waits forever. This
-\* rule is about time, so it has its own small configurations without symmetry.
+\* ER-4: every erasure that began is finished, if no writer waits forever. With
+\* one transaction this always holds. The rule is about time, so the old code has
+\* its own small configuration without symmetry.
 Works(x) == IngestSkip(x) \/ IngestLock(x) \/ IngestMoved(x) \/ IngestRead(x) \/ IngestCommit(x)
             \/ MatchLock(x) \/ MatchCommit(x) \/ RebuildCommit(x)
 FairSpec == Spec /\ SF_vars(Finish) /\ \A x \in Workers : SF_vars(Works(x))

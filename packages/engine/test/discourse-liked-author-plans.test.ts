@@ -37,6 +37,15 @@ it.skipIf(databaseUrl() === null)(
           if (benchmark) await tx.execute(sql`set local statement_timeout='5s'`);
           return fn(tx);
         }),
+      erasure: (ws, redact, finish) =>
+        original.erasure(
+          ws,
+          async (tx) => {
+            if (benchmark) await tx.execute(sql`set local statement_timeout='5s'`);
+            return redact(tx);
+          },
+          finish,
+        ),
     };
     const report: { error?: unknown; [key: string]: unknown }[] = [];
     try {

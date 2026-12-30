@@ -33,6 +33,7 @@ import { deliverSink } from '../src/sinks/delivery.js';
 import { rewriteEventId } from '../src/sinks/member-copies.js';
 import { createSink, enqueueSinkDeliveries, sweepSinkEvents, updateSink } from '../src/sinks.js';
 import { unmergeLink } from '../src/unmerge.js';
+import { halfErased } from './helpers/erasure.js';
 
 const by = { type: 'user' as const, id: 'tester' };
 const tick = () => new Promise((r) => setTimeout(r, 150));
@@ -386,19 +387,9 @@ describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active 
     const f = await scenario({ pre: true, post: true });
     const holder = await splitCorrection(f);
     await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
-    // Stopped between its two transactions, and run again later.
+    // An older version left it half done, and it is run again later.
     await expect(
-      redactMember(
-        {
-          ...t.db,
-          redactor: async (ws, run) => {
-            await t.db.redactor(ws, run);
-            throw new Error('stopped between the two');
-          },
-        },
-        f.ws,
-        { memberId: f.adaNow, reason: 'erasure request' },
-      ),
+      redactMember(halfErased(t.db), f.ws, { memberId: f.adaNow, reason: 'erasure request' }),
     ).rejects.toThrow('stopped between the two');
     await tick();
     await sent(f, holder, 'their own title');
