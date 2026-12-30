@@ -22,6 +22,10 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 ## [0.8.1] - 2026-12-30
 
+### Added
+
+- Refuse an edit when somebody else has changed the same field ([#278](https://github.com/OCMGR/ocmgr/pull/278)). Datum saves nothing and names the field, and the web form keeps what you typed. In REST, MCP and the CLI, this is optional: send the values that you last read in `expected` (`--expected` in the CLI). Without it, edits work as before. Destinations that the delivery service holds don't have this check.
+
 ### Fixed
 
 - Correct text that said message text is never stored ([#238](https://github.com/OCMGR/ocmgr/pull/238)). Activity records hold no message text, but incoming webhook records can hold it until they expire after 14 days.
