@@ -69,7 +69,20 @@ export function useReportRun(
     staleTime: 30000,
   });
 }
+function useStoreReport() {
+  const cache = useQueryClient();
+  const current = useSessionScope();
+  return (updated: Report) => {
+    if (!current()) return;
+    cache.setQueryData<Json200<'list_reports'>>(
+      ['reports'],
+      (data) =>
+        data && { ...data, reports: data.reports.map((r) => (r.id === updated.id ? updated : r)) },
+    );
+  };
+}
 export function useSaveReport() {
+  const store = useStoreReport();
   const cache = useQueryClient();
   return useMutation({
     mutationFn: async (input: {
@@ -83,8 +96,9 @@ export function useSaveReport() {
       const { id, ...body } = input;
       return unwrap(await api.PATCH('/v1/reports/{id}', { params: { path: { id } }, body }));
     },
-    onSuccess: async (_, input) => {
-      await cache.invalidateQueries({ queryKey: ['reports'] });
+    onSuccess: async (updated, input) => {
+      store(updated);
+      void cache.invalidateQueries({ queryKey: ['reports'] });
       if (input.starred === undefined)
         await cache.invalidateQueries({ queryKey: ['report-run', input.id] });
     },
@@ -158,6 +172,7 @@ export class ReportTagLimitError extends Error {
 // Finish a submitted batch across navigation, but never send a write in a new session.
 // Apply additions and removals together, so an edit cannot overwrite a concurrent tag.
 export function useReportTags() {
+  const store = useStoreReport();
   const cache = useQueryClient();
   const current = useSessionScope();
   return useMutation({
@@ -195,15 +210,18 @@ export function useReportTags() {
           ) {
             throw new ReportTagLimitError(id, progress);
           }
-          unwrap(result);
+          const updated = unwrap(result);
+          if (ids.length === 1) store(updated);
         } catch (error) {
           if (!i || error instanceof ReportTagLimitError) throw error;
           throw new Error(`${progress}${error instanceof Error ? error.message : 'Please retry.'}`);
         }
       }
     },
-    onSettled: async () => {
-      if (current()) await cache.invalidateQueries({ queryKey: ['reports'] });
+    onSettled: (_, error, { ids }) => {
+      if (!current()) return;
+      const refresh = cache.invalidateQueries({ queryKey: ['reports'] });
+      if (error || ids.length !== 1) return refresh;
     },
   });
 }

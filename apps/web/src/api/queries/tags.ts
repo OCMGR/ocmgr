@@ -1,7 +1,14 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api, type TagPage, unwrap } from '../client.js';
+import { api, type Member, type TagPage, unwrap } from '../client.js';
 import { useCanTag } from '../permissions.js';
+import { useSessionScope } from '../screen-request.js';
 import { SEGMENT_DERIVED_TOUCHES, TAG_TOUCHES } from './keys.js';
 import { invalidate } from './shared.js';
 
@@ -176,36 +183,61 @@ export function useCustomFields(enabled = true) {
 }
 
 /** One custom-field value, written inline from the Profile card (ADR 0036, decision 10). */
-export function useSetCustomField() {
+export function useSetCustomField(privateClient?: QueryClient) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: { memberId: string; field: string; value: string | null }) =>
-      unwrap(
-        await api.POST('/v1/members/{id}/custom-fields', {
-          params: { path: { id: input.memberId } },
-          body: { field: input.field, value: input.value },
-        }),
-      ),
-    onSettled: () => {
-      // A custom field is a segment condition too (`contact.custom.*`), and
-      // setting one re-evaluates this person's segments as it is written.
-      for (const key of [
-        ...SEGMENT_DERIVED_TOUCHES,
-        ['custom-fields'],
-        ['segment-fields'],
-        ['segments'],
-        ['segment'],
-        ['segment-history'],
-      ]) {
-        void client.invalidateQueries({ queryKey: key });
-      }
+  const current = useSessionScope();
+  return useMutation(
+    {
+      mutationFn: async (input: { memberId: string; field: string; value: string | null }) =>
+        unwrap(
+          await api.POST('/v1/members/{id}/custom-fields', {
+            params: { path: { id: input.memberId } },
+            body: { field: input.field, value: input.value },
+          }),
+        ),
+      onSuccess: (result, input) => {
+        if (!current()) return;
+        const value = result.value === undefined ? input.value : result.value;
+        const update = (member: Member | undefined) =>
+          member?.customFields
+            ? {
+                ...member,
+                customFields: member.customFields.map((field) =>
+                  field.key === input.field ? { ...field, value } : field,
+                ),
+              }
+            : member;
+        privateClient?.setQueriesData<Member>(
+          { queryKey: ['revealed-member', input.memberId] },
+          update,
+        );
+        // A write can echo an unmasked address. Only the masked read may publish it.
+        if (!value?.includes('@'))
+          client.setQueriesData<Member>({ queryKey: ['member', input.memberId] }, update);
+      },
+      onSettled: () => {
+        // A custom field is a segment condition too (`contact.custom.*`), and
+        // setting one re-evaluates this person's segments as it is written.
+        for (const key of [
+          ...SEGMENT_DERIVED_TOUCHES,
+          ['custom-fields'],
+          ['segment-fields'],
+          ['segments'],
+          ['segment'],
+          ['segment-history'],
+        ]) {
+          void client.invalidateQueries({ queryKey: key });
+        }
+      },
     },
-  });
+    privateClient,
+  );
 }
 
 /** Rename a tag or change its description — `update_tag`. */
 export function useUpdateTag() {
   const client = useQueryClient();
+  const current = useSessionScope();
   return useMutation({
     mutationFn: async (input: { tag: string; name?: string; description?: string }) =>
       unwrap(
@@ -217,6 +249,12 @@ export function useUpdateTag() {
           },
         }),
       ),
+    onSuccess: (updated, { tag }) => {
+      if (!current()) return;
+      client.setQueriesData<TagPage['tags']>({ queryKey: ['tags', 'every'] }, (rows) =>
+        rows?.map((row) => (row.id === tag ? { ...row, ...updated } : row)),
+      );
+    },
     onSettled: () => {
       invalidate(client, TAG_TOUCHES);
     },

@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -1394,4 +1394,48 @@ it('names activity types and clears the filters once a webhook is created', asyn
   await screen.findByText('sample-secret');
   expect(bodies[0]?.filters).toEqual({ activity: 'event_registered' });
   expect(screen.getByLabelText('Activity events')).toHaveValue('');
+});
+
+it('ignores Enter during composition in the outcome name', async () => {
+  const { user } = mountAt(`/outcomes?plan=${id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  await user.click(await screen.findByRole('button', { name: 'Rename outcome' }));
+  const input = screen.getByLabelText('Name');
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+  expect(input).toBeVisible();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input).not.toBeInTheDocument();
+});
+
+it('adopts the displayed revision only after resetting conflicting tracking edits', async () => {
+  const writes: unknown[] = [];
+  server.use(
+    http.post('/v1/outcomes', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json({ id });
+    }),
+    http.post('/v1/outcomes/preview', () =>
+      HttpResponse.json({ candidates: 0, eligible: 0, note: '' }),
+    ),
+  );
+  const { user, queryClient } = mountAt(`/outcomes?plan=${id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  await user.click(await screen.findByRole('button', { name: 'Rename outcome' }));
+  const name = screen.getByLabelText('Name');
+  fireEvent.change(name, { target: { value: 'Mine' } });
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        plans: [{ ...options.plans[0], revision: 2, name: 'Theirs' }],
+      }),
+    ),
+  );
+  await act(() => queryClient.invalidateQueries({ queryKey: ['outcomes'] }));
+  await user.click(await screen.findByRole('button', { name: 'Reset conflicting edits' }));
+  expect(name).toHaveValue('Theirs');
+  fireEvent.change(name, { target: { value: 'Agreed' } });
+  await user.click(screen.getByRole('button', { name: 'Save and track' }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ revision: 2, name: 'Agreed' });
 });

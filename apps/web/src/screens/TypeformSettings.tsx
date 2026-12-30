@@ -1,8 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useSaveAndVerify, verifyConnection } from '../api/verification.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -32,21 +35,18 @@ function SingleFormSettings({
   config: Record<string, unknown>;
 }) {
   const client = useQueryClient();
-  const [saved, setSaved] = useState(() => ({
+  const record = useRecordConnectionSettings();
+  const editor = useEditForm(connectionId, {
     form: String(config.form_id ?? ''),
     email: String(config.email_field_ref ?? ''),
     identity: String(config.identity_field ?? ''),
-  }));
-  const [selection, setSelection] = useState(saved);
+  });
+  const { values: selection, dirty } = editor;
   const [stored, setStored] = useState(false);
-  const dirty =
-    saved.form !== selection.form ||
-    saved.email !== selection.email ||
-    saved.identity !== selection.identity;
   const save = useMutation({
     mutationFn: async () => {
       setStored(false);
-      await unwrap(
+      const updated = await unwrap(
         await api.PATCH('/v1/connections/{id}', {
           params: { path: { id: connectionId } },
           body: {
@@ -58,9 +58,9 @@ function SingleFormSettings({
           },
         }),
       );
-      setSaved(selection);
+      record(updated, connectionId);
+      editor.clearSubmitted();
       setStored(true);
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
       return verifyConnection(connectionId, 'piece:typeform');
     },
     onSettled: () => {
@@ -84,8 +84,12 @@ function SingleFormSettings({
           form={selection.form}
           email={selection.email}
           disabled={save.isPending}
-          onForm={(form) => setSelection({ form, email: '', identity: '' })}
-          onEmail={(email) => setSelection((previous) => ({ ...previous, email }))}
+          onForm={(form) => {
+            editor.change('form', form);
+            editor.change('email', '');
+            editor.change('identity', '');
+          }}
+          onEmail={(email) => editor.change('email', email)}
         />
         <Disclosure title="Advanced identity settings">
           <Field
@@ -97,12 +101,17 @@ function SingleFormSettings({
               disabled={save.isPending}
               pattern="[A-Za-z0-9_]{1,64}"
               maxLength={64}
-              onChange={(event) =>
-                setSelection((previous) => ({ ...previous, identity: event.target.value }))
-              }
+              onChange={(event) => editor.change('identity', event.target.value)}
             />
           </Field>
         </Disclosure>
+        <EditConflicts
+          conflicts={editor.conflicts}
+          labels={{ form: 'Form', email: 'Email question', identity: 'Hidden member ID field' }}
+          disabled={save.isPending}
+          reset={editor.resetConflicts}
+          overwrite
+        />
         <Control type="submit" disabled={!selection.form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}
         </Control>
@@ -125,7 +134,7 @@ function SingleFormSettings({
 }
 
 type IdentityKey = 'email_field_ref' | 'identity_field';
-type IdentityEdit = { form: string; key: IdentityKey; before: string; value: string };
+const identityKeys: IdentityKey[] = ['email_field_ref', 'identity_field'];
 function AllFormSettings({
   connectionId,
   config,
@@ -137,39 +146,34 @@ function AllFormSettings({
     string,
     Partial<Record<IdentityKey, string>>
   >;
-  const [edits, setEdits] = useState<IdentityEdit[]>([]);
   const [form, setForm] = useState('');
-  const read = (id: string, key: IdentityKey) => saved[id]?.[key] ?? '';
-  const selected = (key: IdentityKey) =>
-    edits.find((edit) => edit.form === form && edit.key === key)?.value ?? read(form, key);
-  // Keep only the properties that were edited. An empty value explicitly clears a saved field.
-  const changes = edits.filter((edit) => edit.value !== read(edit.form, edit.key));
-  const dirty = changes.length > 0;
-  const conflict = changes.some((edit) => edit.before !== read(edit.form, edit.key));
-  // Once the server catches up to an edit it must not reappear after a later refresh.
-  useEffect(() => {
-    if (changes.length !== edits.length) setEdits(changes);
-  }, [changes, edits.length]);
+  // Selection only changes which fields are visible. An absent override stays
+  // undefined both before its first edit and after clearing it.
+  const values: Record<string, string | undefined> = {};
+  for (const [id, overrides] of Object.entries(saved)) {
+    for (const key of identityKeys) values[`${id}:${key}`] = overrides[key] || undefined;
+  }
+  const editor = useEditForm(connectionId, values);
+  const selected = (key: IdentityKey) => editor.values[`${form}:${key}`] ?? '';
+  const { dirty } = editor;
   const { save, stored } = useSaveAndVerify({
     connectionId,
     kind: 'piece:typeform',
     config,
-    onStored: () => setEdits([]),
+    onStored: editor.clearSubmitted,
   });
   const submit = () => {
     const patch: Record<string, Partial<Record<IdentityKey, string | null>>> = {};
-    for (const edit of changes) {
-      patch[edit.form] = { ...patch[edit.form], [edit.key]: edit.value || null };
+    for (const [path, value] of Object.entries(editor.patch)) {
+      const split = path.lastIndexOf(':');
+      const id = path.slice(0, split);
+      patch[id] = { ...patch[id], [path.slice(split + 1)]: value || null };
     }
     save.mutate(dirty ? { form_overrides: patch } : {});
   };
   const update = (key: IdentityKey, value: string) => {
     save.reset();
-    const prior = edits.find((edit) => edit.form === form && edit.key === key);
-    const next = edits.filter((edit) => edit !== prior);
-    if (value !== read(form, key))
-      next.push({ form, key, value, before: prior?.before ?? read(form, key) });
-    setEdits(next);
+    editor.change(`${form}:${key}`, value || undefined);
   };
   return (
     <section aria-label="Typeform selection" className="flex flex-col gap-3">
@@ -205,12 +209,21 @@ function AllFormSettings({
             />
           </Field>
         )}
-        {conflict && (
-          <ErrorLine>
-            A saved identity field changed while you were editing. Saving will replace the newer
-            value.
-          </ErrorLine>
-        )}
+        <EditConflicts
+          conflicts={editor.conflicts}
+          labels={{
+            ...Object.fromEntries(
+              editor.conflicts.map((path) => [
+                path,
+                `${path.slice(0, path.lastIndexOf(':'))} ${path.endsWith(':identity_field') ? 'Hidden member ID field' : 'Email question'}`,
+              ]),
+            ),
+          }}
+          disabled={save.isPending}
+          reset={editor.resetConflicts}
+          subject="A saved identity field"
+          overwrite
+        />
         <Control type="submit" disabled={!form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}
         </Control>

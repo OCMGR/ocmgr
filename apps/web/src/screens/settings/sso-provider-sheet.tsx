@@ -8,11 +8,14 @@ import {
 } from '../../api/sso.js';
 import { providerHref } from '../../lib/redirect.js';
 import { type SsoPreset, ssoPreset, ssoPresets, ssoProviderInfo } from '../../lib/sso.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { CopyField } from '../../ui/Copy.js';
 import { Disclosure } from '../../ui/Disclosure.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, FieldSet, Select, TextInput } from '../../ui/Field.js';
 import { DoneLine, ErrorLine } from '../../ui/FormMessage.js';
+import { HeldOption } from '../../ui/HeldOption.js';
 import { Overlay, SheetFooter } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { RadioCard } from '../../ui/RadioCard.js';
@@ -32,16 +35,19 @@ export function SsoProviderSheet({
   onClose: () => void;
 }) {
   const [protocol, setProtocol] = useState<'oidc' | 'saml'>(provider?.protocol ?? 'oidc');
-  const [saved, setSaved] = useState(provider);
+  const [created, setCreated] = useState<SsoProvider>();
+  const saved = provider ?? created;
   const [step, setStep] = useState(provider ? 1 : 0);
-  const [preset, setPreset] = useState<SsoPreset>(ssoPreset(provider?.preset ?? 'okta'));
-  const [domain, setDomain] = useState(provider?.domain ?? domains[0]?.domain ?? '');
-  const [issuer, setIssuer] = useState(provider?.issuer ?? '');
-  const [clientId, setClientId] = useState(provider?.clientId ?? '');
-  const [displayName, setDisplayName] = useState(provider?.displayName ?? '');
-  const [tokenAuth, setTokenAuth] = useState<'auto' | 'basic' | 'post'>(
-    provider?.tokenAuthOverride ?? 'auto',
-  );
+  const [domainChoice, setDomain] = useState(domains[0]?.domain ?? '');
+  const domain = saved?.domain ?? domainChoice;
+  const form = useEditForm(saved?.redirectUri ?? 'new', {
+    preset: ssoPreset(saved?.preset ?? 'okta'),
+    issuer: saved?.issuer ?? '',
+    clientId: saved?.clientId ?? '',
+    displayName: saved?.displayName ?? '',
+    tokenAuth: (saved?.tokenAuthOverride ?? 'auto') as 'auto' | 'basic' | 'post',
+  });
+  const { preset, issuer, clientId, displayName, tokenAuth } = form.values;
   const [secret, setSecret] = useState('');
   const [replaceSecret, setReplaceSecret] = useState(!provider);
   const [result, setResult] = useState<string | null>(null);
@@ -65,7 +71,8 @@ export function SsoProviderSheet({
       ...(enabled === undefined ? {} : { enabled }),
     });
     if (!response.provider) throw new Error('The provider was not saved. Try again.');
-    setSaved(response.provider);
+    if (!provider) setCreated(response.provider);
+    form.clearSubmitted();
     setSecret('');
     setReplaceSecret(false);
     return response.provider;
@@ -121,7 +128,7 @@ export function SsoProviderSheet({
                 checked={protocol === 'oidc' && preset === key}
                 onChange={() => {
                   setProtocol('oidc');
-                  setPreset(key);
+                  form.change('preset', key);
                 }}
               />
             ))}
@@ -133,9 +140,10 @@ export function SsoProviderSheet({
               onChange={() => setProtocol('saml')}
             />
           </FieldSet>
-          {domains.length > 1 && (
+          {(domains.length > 1 || !domains.some((d) => d.domain === domain)) && (
             <Field label="Verified domain">
               <Select value={domain} onChange={(e) => setDomain(e.target.value)}>
+                <HeldOption value={domain} choices={domains.map((d) => d.domain)} />
                 {domains.map((d) => (
                   <option key={d.domain}>{d.domain}</option>
                 ))}
@@ -169,9 +177,10 @@ export function SsoProviderSheet({
             {preset === 'oidc' && (
               <Field label="Display name" hint="Shown on the sign-in button.">
                 <TextInput
+                  disabled={busy}
                   value={displayName}
                   maxLength={40}
-                  onChange={(e) => setDisplayName(e.target.value)}
+                  onChange={(e) => form.change('displayName', e.target.value)}
                   placeholder="Your identity provider"
                 />
               </Field>
@@ -187,10 +196,11 @@ export function SsoProviderSheet({
               }
             >
               <TextInput
+                disabled={busy}
                 type="url"
                 value={issuer}
                 readOnly={!!saved}
-                onChange={(e) => setIssuer(e.target.value)}
+                onChange={(e) => form.change('issuer', e.target.value)}
                 placeholder={
                   preset === 'auth0'
                     ? 'https://acme.eu.auth0.com/'
@@ -202,14 +212,16 @@ export function SsoProviderSheet({
             </Field>
             <Field label="Client ID">
               <TextInput
+                disabled={busy}
                 value={clientId}
                 readOnly={!!saved}
-                onChange={(e) => setClientId(e.target.value)}
+                onChange={(e) => form.change('clientId', e.target.value)}
               />
             </Field>
             {replaceSecret ? (
               <Field label="Client secret">
                 <TextInput
+                  disabled={busy}
                   type="password"
                   autoComplete="new-password"
                   value={secret}
@@ -220,6 +232,7 @@ export function SsoProviderSheet({
               <Field label="Client secret" as="div">
                 <div className="flex gap-2">
                   <TextInput
+                    disabled={busy}
                     aria-label="Client secret"
                     type="password"
                     readOnly
@@ -237,8 +250,11 @@ export function SsoProviderSheet({
               hint="Automatic uses the method advertised by your provider."
             >
               <Select
+                disabled={busy}
                 value={tokenAuth}
-                onChange={(e) => setTokenAuth(e.target.value as 'auto' | 'basic' | 'post')}
+                onChange={(e) =>
+                  form.change('tokenAuth', e.target.value as 'auto' | 'basic' | 'post')
+                }
                 className="w-[240px] max-w-full"
               >
                 <option value="auto">Automatic (discovery)</option>
@@ -319,6 +335,19 @@ export function SsoProviderSheet({
           )}
         </>
       )}
+      <EditConflicts
+        conflicts={form.conflicts}
+        labels={{
+          preset: 'Provider preset',
+          issuer: 'Issuer URL',
+          displayName: 'Display name',
+          tokenAuth: 'Token endpoint authentication',
+          clientId: 'Client ID',
+        }}
+        disabled={busy}
+        reset={form.resetConflicts}
+        overwrite
+      />
       <ErrorLine>{error}</ErrorLine>
       <SheetFooter
         note={

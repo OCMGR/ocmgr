@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { Field, Select } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Control } from '../ui/primitives.js';
 
 interface Discovery {
@@ -71,9 +72,12 @@ export function TypeformFields({
           onChange={(event) => onForm(event.target.value)}
         >
           <option value="">{discovery.isPending ? 'Loading forms…' : 'Choose a form'}</option>
-          {form && !data?.forms.some((item) => item.id === form) && (
-            <option value={form}>{selected?.name ?? form}</option>
-          )}
+          <HeldOption
+            value={form}
+            choices={data?.forms.map((item) => item.id) ?? []}
+            label={selected?.name ?? form}
+            loaded={discovery.isSuccess && detail.isSuccess && !selected}
+          />
           {data?.forms.map((item) => (
             <option key={item.id} value={item.id}>
               {item.name}
@@ -117,9 +121,12 @@ export function TypeformFields({
             onChange={(event) => onEmail(event.target.value)}
           >
             <option value="">Do not use an email question</option>
-            {email && !selected.emailQuestions.some((item) => item.ref === email) && (
-              <option value={email}>Unavailable question ({email})</option>
-            )}
+            <HeldOption
+              value={email}
+              choices={selected.emailQuestions.map((item) => item.ref)}
+              loaded={detail.isSuccess}
+              unavailable={`Unavailable question (${email})`}
+            />
             {selected.emailQuestions.map((item) => (
               <option key={item.ref} value={item.ref}>
                 {item.name}

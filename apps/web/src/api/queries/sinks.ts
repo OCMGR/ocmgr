@@ -9,6 +9,7 @@ import {
   unwrap,
 } from '../client.js';
 import type { operations } from '../schema.js';
+import { useSessionScope } from '../screen-request.js';
 import { SINKS_KEY } from './keys.js';
 
 export type CreateSinkBody =
@@ -232,6 +233,7 @@ export function useCreateSink() {
 }
 
 export function useUpdateSink() {
+  const current = useSessionScope();
   const client = useQueryClient();
   return useMutation<CreatedSink, Error, { id: string } & Partial<SinkDraft>>({
     mutationFn: async ({ id, ...rest }) =>
@@ -241,6 +243,17 @@ export function useUpdateSink() {
           body: sinkBody(rest),
         }),
       ),
+    onSuccess: (updated, { id }) => {
+      if (!current()) return;
+      client.setQueriesData<SinkList>(
+        { queryKey: SINKS_KEY },
+        (data) =>
+          data && {
+            ...data,
+            sinks: data.sinks.map((item) => (item.id === id ? { ...item, ...updated } : item)),
+          },
+      );
+    },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: SINKS_KEY });
     },

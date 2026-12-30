@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { api, unwrap, type WorkspaceSettings } from '../../api/client.js';
 import { useWorkspaceSettings } from '../../api/queries.js';
+import { useSessionScope } from '../../api/screen-request.js';
+import { useSession } from '../../api/session.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { Checkbox } from '../../ui/Checkbox.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
 import { LoadError } from '../../ui/LoadError.js';
@@ -81,16 +83,23 @@ export function Matching({ isOwner }: { isOwner: boolean }) {
 }
 
 function JudgmentControl({ settings, isOwner }: { settings: WorkspaceSettings; isOwner: boolean }) {
-  const [enabled, setEnabled] = useState<boolean>();
-  const selected = enabled ?? settings.judgmentEnabled;
-  const dirty = selected !== settings.judgmentEnabled;
+  const form = useEditForm(useSession().data?.activeWorkspaceId ?? '', {
+    enabled: settings.judgmentEnabled,
+  });
+  const { value: selected, setValue: setEnabled, dirty } = form.field('enabled');
   const client = useQueryClient();
   const toast = useToast();
+  const current = useSessionScope();
   const save = useMutation({
     mutationFn: async () =>
       unwrap(await api.PATCH('/v1/settings', { body: { judgment: { enabled: selected } } })),
-    onSuccess: async () => {
-      setEnabled(undefined);
+    onSuccess: async (updated) => {
+      if (!current()) return;
+      client.setQueryData<WorkspaceSettings>(
+        ['workspace-settings'],
+        (data) => data && { ...data, judgmentEnabled: updated.judgmentEnabled ?? selected },
+      );
+      form.clearSubmitted();
       // Confirmed like General's Save, not only by the "· off" suffix.
       toast({
         message: selected

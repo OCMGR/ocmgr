@@ -1,6 +1,9 @@
 import { counted, people } from '../lib/counted.js';
-import { compareFieldEdit } from '../lib/field-edit.js';
+import { isEnter } from '../lib/enter.js';
 import { isMessagingConnection, messagingLabel, provider } from '../lib/messaging.js';
+import { useEditForm } from '../lib/use-edit-form.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
+import { HeldOption } from '../ui/HeldOption.js';
 /**
  * Segment screens: saved audiences, movement and a live filter editor.
  * Headlines describe the community. Previews and the Members tab follow the selected audience.
@@ -720,13 +723,6 @@ function Detail({
     (total: number) => setMovement({ total, evaluatedAt }),
     [evaluatedAt],
   );
-  const [baseline, setBaseline] = useState<{
-    name: string;
-    description: string;
-    statuses: string;
-    definition: string;
-    filter: string;
-  }>();
   const [showStatuses, setShowStatuses] = useState(false);
   const referenceLabels = { ...status.data?.referenceLabels, ...fetchedReferenceLabels };
   const fieldsQuery = useSegmentFields();
@@ -744,12 +740,41 @@ function Detail({
   }, [nameError]);
   const saveStatus = useAppendSegmentStatus();
 
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [statuses, setStatuses] = useState<SegmentStatusDef[]>([]);
-  const [root, setRoot] = useState<BuilderNode>(() => toBuilderRoot(null));
-  /** The definition as loaded, so the legacy keys survive a save untouched. */
-  const [definition, setDefinition] = useState<SegmentDefinition>({});
+  const editing = creating || tab === 'filter';
+  const latest = creating ? undefined : status.data;
+  const savedDefinition = useMemo<SegmentDefinition>(
+    () => latest?.definition ?? (seedFilter ? { filter: seedFilter } : {}),
+    [latest?.definition, seedFilter],
+  );
+  const savedRoot = useMemo(() => toBuilderRoot(savedDefinition.filter), [savedDefinition.filter]);
+  const form = useEditForm(
+    creating ? `new:${seed ?? ''}` : editing ? id : '',
+    {
+      name:
+        latest?.name ??
+        TEMPLATES.find((t) => JSON.stringify(t.filter) === JSON.stringify(seedFilter))?.name ??
+        '',
+      description: latest?.description ?? '',
+      statuses: (latest?.statuses ?? []) as SegmentStatusDef[],
+      definition: { source: savedDefinition, root: savedRoot },
+    },
+    {
+      pending: save.isPending,
+      equal: {
+        name: (a, b) => a.trim() === b.trim(),
+        // Builder ids and the group wrapped around a bare condition aren't on the wire.
+        definition: (a, b) =>
+          hashKey([{ ...a.source, filter: toFilter(a.root) }]) ===
+          hashKey([{ ...b.source, filter: toFilter(b.root) }]),
+      },
+    },
+  );
+  const {
+    name,
+    description,
+    statuses,
+    definition: { source: definition, root },
+  } = form.values;
   const [viewState, setView] = useState<SegmentMembersView>(DEFAULT_MEMBERS_VIEW);
   const view = useMemo(
     () => ({
@@ -760,59 +785,11 @@ function Detail({
     [viewState, scope],
   );
 
-  /**
-   * Which segment the controls above are holding.
-   *
-   * Seed once per segment, guarded by its id: a refetch of counts or
-   * `evaluatedAt` must not replace an unsaved filter. Opening a different
-   * segment or navigating from `new` to its saved id seeds again. Saving an
-   * existing segment keeps the form, including anything typed while the
-   * `PATCH` is in flight. Cancel clears the guard to restore the saved filter.
-   */
-  const [seeded, setSeeded] = useState<string | null>(null);
-  /** Set by a save, whose own navigation must not ask about unsaved changes. */
+  const loaded = creating || latest !== undefined;
   const leaving = useRef(false);
   useEffect(() => {
-    if (seeded === id) return;
-    const data = creating ? undefined : status.data;
-    if (!creating && data === undefined) return;
-    // "Save as segment" and template links supply the initial filter for a
-    // draft. Existing segments also carry saved settings outside the builder.
-    const initialDefinition: SegmentDefinition =
-      data?.definition ?? (seedFilter ? { filter: seedFilter } : {});
-    const initialName =
-      data?.name ??
-      TEMPLATES.find((t) => JSON.stringify(t.filter) === JSON.stringify(seedFilter))?.name ??
-      '';
-    const initialDescription = data?.description ?? '';
-    const initialStatuses = (data?.statuses ?? []) as SegmentStatusDef[];
-    const initialRoot = toBuilderRoot(initialDefinition.filter);
-    setName(initialName);
-    setDescription(initialDescription);
-    setStatuses(initialStatuses);
-    setDefinition(initialDefinition);
-    setRoot(initialRoot);
-    // The editor wraps a lone condition in an all-group. Compare against
-    // the same representation so that opening a link isn't itself an edit.
-    setBaseline({
-      name: initialName,
-      description: initialDescription,
-      statuses: hashKey(initialStatuses),
-      definition: hashKey([initialDefinition]),
-      filter: hashKey([toFilter(initialRoot)]),
-    });
-    // A new round of edits: warn again, even after an earlier save here.
-    leaving.current = false;
-    setSeeded(id);
-  }, [creating, id, seeded, status.data, seedFilter]);
-
-  const previousTab = useRef(tab);
-  useEffect(() => {
-    if (previousTab.current !== tab && tab === 'filter' && !creating) setSeeded(null);
-    previousTab.current = tab;
-  }, [tab, creating]);
-  const loaded = creating || seeded === id;
-  const editing = creating || tab === 'filter';
+    if (!editing) leaving.current = false;
+  }, [editing]);
   const filter = useMemo(() => toFilter(root), [root]);
   const debounced = useDebounced(filter, 300);
   /*
@@ -843,33 +820,12 @@ function Detail({
     segmentMembersFilter(id, { ...view, query: '', onlyStatus: undefined }),
     !editing && scope !== 'community',
   );
-  const latest = status.data;
-  const nameEdit = compareFieldEdit(baseline?.name, name.trim(), latest?.name);
-  const descriptionEdit = compareFieldEdit(
-    baseline?.description,
-    description,
-    latest?.description ?? '',
-  );
-  const statusesEdit = compareFieldEdit(
-    baseline?.statuses,
-    hashKey(statuses),
-    hashKey(latest?.statuses ?? []),
-  );
-  // Preserve a bare condition when the builder only wrapped it for display.
-  const nextDefinition = useMemo(() => {
-    if (hashKey([filter]) === baseline?.filter) return definition;
-    const next = { ...definition };
-    if (filter === null) delete next.filter;
-    else next.filter = filter;
-    return next;
-  }, [definition, filter, baseline]);
-  const definitionEdit = compareFieldEdit(
-    baseline?.definition,
-    hashKey([nextDefinition]),
-    hashKey([latest?.definition]),
-  );
-  const edits = [nameEdit, descriptionEdit, statusesEdit, definitionEdit];
-  const dirty = editing && loaded && !!baseline && edits.some((edit) => edit.changed);
+  const nextDefinition = { ...definition };
+  if (root !== savedRoot && hashKey([filter]) !== hashKey([toFilter(savedRoot)])) {
+    if (filter === null) delete nextDefinition.filter;
+    else nextDefinition.filter = filter;
+  }
+  const dirty = editing && loaded && form.dirty;
   const blocker = useBlocker({
     disabled: !dirty,
     enableBeforeUnload: dirty,
@@ -914,28 +870,42 @@ function Detail({
   const toMembers = () =>
     void navigate({ to: '/segments', search: { open: id, ...teamParam(search.team) } });
 
+  const saveDisabled =
+    !loaded ||
+    save.isPending ||
+    !name.trim() ||
+    !ready ||
+    filterRefused ||
+    form.conflicts.length > 0;
+  const conflictNotice = (
+    <EditConflicts
+      conflicts={form.conflicts}
+      labels={{
+        definition: 'Conditions',
+        statuses: 'Statuses',
+        name: 'Name',
+        description: 'Description',
+      }}
+      disabled={save.isPending}
+      reset={form.resetConflicts}
+      subject="This segment"
+    />
+  );
   const submit = () => {
-    if (!loaded || !baseline) return;
-    if (!creating && latest && edits.some((edit) => edit.conflict)) {
-      toast({
-        message:
-          'This segment changed while you were editing. Copy your edits, then reopen it to review the latest changes.',
-      });
-      return;
-    }
+    if (saveDisabled) return;
     save.mutate(
       creating
         ? { name: name.trim(), description, definition: nextDefinition, statuses }
         : {
             id,
-            ...(nameEdit.changed ? { name: name.trim() } : {}),
-            ...(descriptionEdit.changed ? { description } : {}),
-            ...(definitionEdit.changed ? { definition: nextDefinition } : {}),
-            ...(statusesEdit.changed ? { statuses } : {}),
+            ...(form.patch.name !== undefined ? { name: name.trim() } : {}),
+            ...(form.patch.description !== undefined ? { description } : {}),
+            ...(form.patch.definition !== undefined ? { definition: nextDefinition } : {}),
+            ...(form.patch.statuses !== undefined ? { statuses } : {}),
           },
       {
         onSuccess: (segment) => {
-          setBaseline(undefined);
+          form.clearSubmitted();
           toast({ message: creating ? 'Segment created' : 'Saved' });
           // New and edited segments return to Members, as Cancel does.
           leaving.current = true;
@@ -957,12 +927,6 @@ function Detail({
     toMembers();
   };
 
-  /**
-   * "+ Status" on the Members tab: one more entry in the vocabulary, saved at
-   * once. Built from the segment as the server has it — not from the editor's
-   * unsaved state — and copied into the editor too, so a later Save there does
-   * not drop it.
-   */
   const addStatus = async (label: string) => {
     const data = status.data;
     if (data === undefined) return;
@@ -973,7 +937,6 @@ function Detail({
     if (current.length >= 8) throw new Error('A segment has at most eight statuses.');
     const def: SegmentStatusDef = { key, label: label.trim(), tone: 'accent' };
     await saveStatus.mutateAsync({ id, status: def });
-    setStatuses((s) => (s.some((x) => x.key === key) ? s : [...s, def]));
     toast({ message: `Added “${def.label}”.` });
   };
 
@@ -1009,14 +972,11 @@ function Detail({
           editing ? (
             <>
               {!creating && status.data && <MoreActions id={id} pinned={status.data.pinned} />}
+              {conflictNotice}
               <Control onClick={cancel} disabled={save.isPending}>
                 Cancel
               </Control>
-              <Control
-                variant="accent"
-                disabled={!loaded || save.isPending || !name.trim() || !ready || filterRefused}
-                onClick={submit}
-              >
+              <Control variant="accent" disabled={saveDisabled} onClick={submit}>
                 {save.isPending ? 'Saving…' : 'Save'}
               </Control>
             </>
@@ -1056,11 +1016,12 @@ function Detail({
                 </span>
               )}
             </div>
+            {conflictNotice}
             <Control
               variant="accent"
               className="h-12 w-full justify-center rounded-sheet"
               onClick={submit}
-              disabled={!loaded || save.isPending || !name.trim() || !ready || filterRefused}
+              disabled={saveDisabled}
             >
               {save.isPending ? 'Saving…' : creating ? 'Create segment' : 'Save rules'}
             </Control>
@@ -1074,7 +1035,7 @@ function Detail({
             <Control
               variant="accent"
               onClick={() => {
-                setSeeded(null);
+                form.reset();
                 blocker.proceed();
               }}
             >
@@ -1126,7 +1087,7 @@ function Detail({
                         <TextInput
                           value={name}
                           onChange={(e) => {
-                            setName(e.target.value);
+                            form.change('name', e.target.value);
                             save.reset();
                           }}
                           placeholder="Champions"
@@ -1142,7 +1103,7 @@ function Detail({
                     <Field label="What it is for" className="grow">
                       <TextInput
                         value={description}
-                        onChange={(e) => setDescription(e.target.value)}
+                        onChange={(e) => form.change('description', e.target.value)}
                         placeholder="People we would ask to speak at the meetup"
                       />
                     </Field>
@@ -1153,16 +1114,17 @@ function Detail({
                     rows={legacy}
                     onConvert={() => {
                       const converted = legacyToFilter(definition);
-                      setRoot(
-                        toBuilderRoot(
-                          definition.filter === undefined
-                            ? converted
-                            : converted === null
-                              ? definition.filter
-                              : { all: [definition.filter, converted] },
-                        ),
+                      const nextRoot = toBuilderRoot(
+                        definition.filter === undefined
+                          ? converted
+                          : converted === null
+                            ? definition.filter
+                            : { all: [definition.filter, converted] },
                       );
-                      setDefinition((d) => ({ ...(d.filter ? { filter: d.filter } : {}) }));
+                      form.change('definition', ({ source }) => ({
+                        source: source.filter ? { filter: source.filter } : {},
+                        root: nextRoot,
+                      }));
                     }}
                   />
                 )}
@@ -1179,7 +1141,7 @@ function Detail({
                     root={root}
                     fields={fields}
                     onChange={(next) => {
-                      setRoot(next);
+                      form.change('definition', ({ source }) => ({ source, root: next }));
                       save.reset();
                     }}
                     error={preview.error?.message ?? save.error?.message}
@@ -1219,7 +1181,7 @@ function Detail({
                     <div className="pt-3">
                       <StatusesEditor
                         value={statuses}
-                        onChange={setStatuses}
+                        onChange={form.field('statuses').setValue}
                         referenceLabels={referenceLabels}
                       />
                     </div>
@@ -1865,7 +1827,7 @@ function StatusesEditor({
   referenceLabels,
 }: {
   value: SegmentStatusDef[];
-  onChange: (next: SegmentStatusDef[]) => void;
+  onChange: (update: (current: SegmentStatusDef[]) => SegmentStatusDef[]) => void;
   referenceLabels: Record<string, string>;
 }) {
   const [draft, setDraft] = useState('');
@@ -1873,8 +1835,12 @@ function StatusesEditor({
   const add = () => {
     const label = draft.trim();
     const key = keyOf(label);
-    if (key === '' || value.some((s) => s.key === key) || value.length >= 8) return;
-    onChange([...value, { key, label, tone: 'accent' }]);
+    const canAdd = (items: SegmentStatusDef[]) =>
+      items.length < 8 && !items.some((s) => s.key === key);
+    if (key === '' || !canAdd(value)) return;
+    onChange((current) =>
+      canAdd(current) ? [...current, { key, label, tone: 'accent' }] : current,
+    );
     setDraft('');
   };
   return (
@@ -1886,16 +1852,16 @@ function StatusesEditor({
         <h3 className="text-base font-semibold text-ink">Statuses</h3>
       </div>
       {value.length === 0 && <p className="text-fine text-muted">No statuses yet.</p>}
-      {value.map((s, n) => (
+      {value.map((s) => (
         <div key={s.key} className="flex flex-wrap items-center gap-2">
           <StatusChip status={s.key} vocabulary={value} />
           <AutomaticStatusEditor
             status={s}
             referenceLabels={referenceLabels}
             onChange={(filter) =>
-              onChange(
-                value.map((v, i) => {
-                  if (i !== n) return v;
+              onChange((current) =>
+                current.map((v) => {
+                  if (v.key !== s.key) return v;
                   const { filter: _old, ...rest } = v;
                   return filter === undefined ? rest : { ...rest, filter };
                 }),
@@ -1911,13 +1877,10 @@ function StatusesEditor({
             <Select
               id={`status-tone-${s.key}`}
               value={s.tone}
-              onChange={(e) =>
-                onChange(
-                  value.map((v, i) =>
-                    i === n ? { ...v, tone: e.target.value as SegmentStatusDef['tone'] } : v,
-                  ),
-                )
-              }
+              onChange={(e) => {
+                const tone = e.target.value as SegmentStatusDef['tone'];
+                onChange((current) => current.map((v) => (v.key === s.key ? { ...v, tone } : v)));
+              }}
             >
               {STATUS_TONES.map((tone) => (
                 <option key={tone} value={tone}>
@@ -1929,7 +1892,7 @@ function StatusesEditor({
           <Control
             variant="ghost"
             aria-label={`Remove status ${s.label}`}
-            onClick={() => onChange(value.filter((_, i) => i !== n))}
+            onClick={() => onChange((current) => current.filter((v) => v.key !== s.key))}
           >
             Remove
           </Control>
@@ -1944,7 +1907,7 @@ function StatusesEditor({
             maxLength={40}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              if (isEnter(e)) {
                 e.preventDefault();
                 add();
               }
@@ -2092,6 +2055,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
         <SegmentDeliveryDialog
           status={status}
           kind={dialog}
+          connectionsLoaded={connections.isSuccess}
           connections={dialog === 'crm' ? crm : slack}
           email={session.data?.user?.email}
           displayName={session.data?.user?.name}
@@ -2102,6 +2066,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
   );
 }
 function SegmentDeliveryDialog({
+  connectionsLoaded,
   status,
   kind,
   connections,
@@ -2111,6 +2076,7 @@ function SegmentDeliveryDialog({
 }: {
   status: SegmentStatus;
   kind: 'slack' | 'crm' | 'notify';
+  connectionsLoaded: boolean;
   connections: NonNullable<ReturnType<typeof useConnections>['data']>['connections'];
   email: string | undefined;
   displayName: string | undefined;
@@ -2208,6 +2174,11 @@ function SegmentDeliveryDialog({
               setChannel('');
             }}
           >
+            <HeldOption
+              value={connectionId}
+              choices={connections.map((c) => c.id)}
+              loaded={connectionsLoaded}
+            />
             {connections.map((c) => (
               <option key={c.id} value={c.id}>
                 {provider(c) === 'Teams' ? 'Teams · ' : ''}
@@ -2228,6 +2199,11 @@ function SegmentDeliveryDialog({
             <option value="">
               {discover.isPending ? 'Loading channels…' : 'Choose a channel'}
             </option>
+            <HeldOption
+              value={channel}
+              choices={targets.map((t) => t.id)}
+              loaded={discover.isSuccess}
+            />
             {targets.map((t) => (
               <option key={t.id} value={t.id} disabled={!t.selectable}>
                 #{t.name}

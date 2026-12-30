@@ -13,6 +13,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { isEnter } from '../lib/enter.js';
 
 export type Placement =
   | 'top'
@@ -363,7 +364,7 @@ export function Tooltip({
           if (docsHref && open && event.key === 'Tab' && !event.shiftKey) {
             event.preventDefault();
             link.current?.focus();
-          } else if (docsHref && !isInteractive && (event.key === 'Enter' || event.key === ' ')) {
+          } else if (docsHref && !isInteractive && (isEnter(event) || event.key === ' ')) {
             event.preventDefault();
             toggle();
           }

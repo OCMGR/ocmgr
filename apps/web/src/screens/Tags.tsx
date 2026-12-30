@@ -33,8 +33,11 @@ import { useUpdateTag } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
 import { type TagRow, useAllTags, useCreateTag, useDeleteTag } from '../api/tags.js';
 import { counted } from '../lib/counted.js';
+import { isEnter } from '../lib/enter.js';
 import { shortAgo } from '../lib/since.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Confirm } from '../ui/Confirm.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, SearchInput, Textarea, TextInput } from '../ui/Field.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -147,7 +150,7 @@ export function Tags() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (phone && canWrite && e.key === 'Enter' && query.trim()) openNew();
+                if (phone && canWrite && isEnter(e) && query.trim()) openNew();
               }}
               className="order-first w-full md:order-none md:ml-auto md:w-[220px]"
             />
@@ -365,8 +368,12 @@ function Row({
   const update = useUpdateTag();
   const toast = useToast();
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(tag.name);
-  const [description, setDescription] = useState(tag.description ?? '');
+  const form = useEditForm(
+    editing ? tag.id : '',
+    { name: tag.name, description: tag.description ?? '' },
+    { pending: update.isPending, equal: { name: (a, b) => a.trim() === b.trim() } },
+  );
+  const { name, description } = form.values;
   /*
    * Inline, because a rename is a word (ADR 0036): `update_tag`, which keeps
    * the id — everybody who carries it keeps it, every audit row that names it
@@ -385,8 +392,8 @@ function Row({
               update.mutate(
                 {
                   tag: tag.id,
-                  ...(name.trim() !== tag.name ? { name: name.trim() } : {}),
-                  ...(description !== (tag.description ?? '') ? { description } : {}),
+                  ...(form.field('name').dirty ? { name: name.trim() } : {}),
+                  ...(form.field('description').dirty ? { description } : {}),
                 },
                 {
                   onSuccess: () => {
@@ -402,14 +409,14 @@ function Row({
               disabled={update.isPending}
               aria-label="Tag name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => form.change('name', e.target.value)}
               className="w-[200px]"
             />
             <TextInput
               disabled={update.isPending}
               aria-label="What it is for"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => form.change('description', e.target.value)}
               className="w-full md:min-w-[240px] grow"
             />
             <Control
@@ -419,6 +426,13 @@ function Row({
             >
               Save
             </Control>
+            <EditConflicts
+              conflicts={form.conflicts}
+              labels={{ name: 'Tag name', description: 'What it is for' }}
+              disabled={update.isPending}
+              reset={form.resetConflicts}
+              overwrite
+            />
             <Control variant="ghost" disabled={update.isPending} onClick={() => setEditing(false)}>
               Cancel
             </Control>
@@ -466,8 +480,6 @@ function Row({
             className="text-faint hover:text-muted"
             aria-label={`Say what ${tag.name} is for`}
             onClick={() => {
-              setName(tag.name);
-              setDescription('');
               setEditing(true);
             }}
           >
@@ -552,8 +564,6 @@ function Row({
               <>
                 <MenuItem
                   onClick={() => {
-                    setName(tag.name);
-                    setDescription(tag.description ?? '');
                     setEditing(true);
                     close();
                   }}
@@ -576,8 +586,6 @@ function Row({
             <Control
               variant="ghost"
               onClick={() => {
-                setName(tag.name);
-                setDescription(tag.description ?? '');
                 setEditing(true);
               }}
               aria-label={`Edit tag ${tag.name}`}

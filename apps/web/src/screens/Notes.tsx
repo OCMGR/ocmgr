@@ -1,11 +1,14 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { useUpdateNote } from '../api/notes.js';
 import { useCanWrite } from '../api/permissions.js';
 import { activeWorkspace, useSession, useWorkspaceMembers } from '../api/session.js';
 import { mentionLabel, selectedMentionIds } from '../lib/mention-label.js';
 import { ago } from '../lib/since.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Confirm } from '../ui/Confirm.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Select, Textarea } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -262,19 +265,11 @@ function NoteCard({
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [body, setBody] = useState(note.body ?? '');
-  const save = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.PATCH('/v1/notes/{note_id}', {
-          params: { path: { note_id: note.id } },
-          body: { body },
-        }),
-      ),
-    onSuccess: async () => {
-      setEditing(false);
-      await onChanged();
-    },
+  const form = useEditForm(editing ? note.id : '', { body: note.body ?? '' });
+  const { value: body, setValue: setBody } = form.field('body');
+  const save = useUpdateNote(note.id, body, () => {
+    setEditing(false);
+    void onChanged();
   });
   const remove = useMutation({
     mutationFn: async () =>
@@ -302,6 +297,13 @@ function NoteCard({
             maxLength={8192}
           />
           <div className="flex justify-end gap-2">
+            <EditConflicts
+              conflicts={form.conflicts}
+              labels={{ body: 'Note' }}
+              disabled={save.isPending}
+              reset={form.resetConflicts}
+              overwrite
+            />
             <Control disabled={save.isPending} onClick={() => setEditing(false)}>
               Cancel
             </Control>
@@ -333,7 +335,6 @@ function NoteCard({
             <Control
               variant="ghost"
               onClick={() => {
-                setBody(note.body ?? '');
                 setEditing(true);
               }}
             >

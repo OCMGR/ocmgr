@@ -22,6 +22,7 @@ import { isMessagingConnection, provider } from '../../lib/messaging.js';
 import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Select, TextInput } from '../../ui/Field.js';
+import { HeldOption } from '../../ui/HeldOption.js';
 import { EXPORT_SELECTED_LIMIT, type MemberSelection } from '../../ui/MemberBulk.js';
 import {
   Menu,
@@ -337,7 +338,8 @@ export function MembersBulk({
             details={discovery.data?.details}
             target="Your direct messages"
           />
-          {!slack &&
+          {connections.isSuccess &&
+            !slack &&
             (choices.length
               ? 'The selected connection is no longer available. Choose another to send these cards.'
               : 'Connect Slack or Teams to send cards.')}
@@ -351,11 +353,13 @@ export function MembersBulk({
                 setConfirm({ ...confirm, connectionId: e.target.value });
               }}
             >
-              {!slack && (
-                <option disabled value="">
-                  Choose a connection
-                </option>
-              )}
+              <HeldOption
+                requireReselection
+                unavailable="Choose a connection"
+                value={confirm.connectionId}
+                choices={choices.map((c) => c.id)}
+                loaded={connections.isSuccess}
+              />
               {choices.map((c) => (
                 <option key={c.id} value={c.id}>
                   {provider(c)} · {c.name}

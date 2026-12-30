@@ -14,6 +14,7 @@ import { useSession } from '../../api/session.js';
 import { isMessagingConnection } from '../../lib/messaging.js';
 import type { routingDraftSearch } from '../../lib/routing-draft.js';
 import { defaultRoutingSource } from '../../lib/routing-sources.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { useToast } from '../../ui/Toast.js';
 
 export const isSegmentEvent = (type: string) =>
@@ -153,43 +154,15 @@ function draftFilter(draft: Draft): RoutingRule['filter'] {
   };
 }
 
-// The API replaces an entire filter. Apply only edited clauses to the latest
-// snapshot, including clauses the sheet cannot display. A conflicting edit
-// must be resolved by reopening the rule.
-export function ruleChanges(
-  original: RoutingRule,
-  latest: RoutingRule,
-  draft: Draft,
-  name: string,
-) {
-  const base = draftFilter(fromRule(original));
-  const current = draftFilter(fromRule(latest));
-  const next = draftFilter(draft);
-  const filter = { ...latest.filter, ...(latest.segment ? { segment: latest.segment.id } : {}) };
-  let filterChanged = false;
-  // Each clause is a scalar, an ordered array, or a single-key delay.
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  const keys = Object.keys({ ...base, ...next }) as (keyof typeof base)[];
-  for (const key of keys) {
-    if (same(base[key], next[key])) continue;
-    if (!same(base[key], current[key]) && !same(next[key], current[key])) return undefined;
-    if (next[key] === undefined) delete filter[key];
-    else Object.assign(filter, { [key]: next[key] });
-    filterChanged = true;
-  }
-  const renamed = name !== original.name;
-  const typesChanged = !same(draft.eventTypes, original.eventTypes);
-  if (renamed && latest.name !== original.name && latest.name !== name) return undefined;
-  if (
-    typesChanged &&
-    !same(latest.eventTypes, original.eventTypes) &&
-    !same(latest.eventTypes, draft.eventTypes)
-  )
-    return undefined;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const types = (value: string | string[]) => (typeof value === 'string' ? list(value) : value);
+
+// Connection, target kind and target id must move together.
+function fields({ connectionId, destinationKind, channel, eventTypes, ...rest }: Draft) {
   return {
-    ...(renamed ? { name } : {}),
-    ...(typesChanged ? { eventTypes: draft.eventTypes } : {}),
-    ...(filterChanged ? { filter } : {}),
+    ...rest,
+    eventTypes: eventTypes as string[] | string,
+    destination: { connectionId, destinationKind, channel },
   };
 }
 
@@ -211,7 +184,23 @@ export function useRoutingSettings({
   const toast = useToast();
   // `?rule=new` is the hand-off: the sheet arrives open, already filled in.
   const [sheet, setSheet] = useState<Sheet>(search.rule === 'new' ? { mode: 'create' } : null);
-  const [draft, setDraft] = useState<Draft>(() => fromSearch(search));
+  const [creating, setCreating] = useState<Draft>(() => fromSearch(search));
+  const original = sheet?.mode === 'edit' ? sheet.rule : undefined;
+  const latest = original && rules.data?.rules.find((rule) => rule.id === original.id);
+  const saved = original ? fromRule(latest ?? original) : blank();
+  const form = useEditForm(original?.id ?? '', fields(saved), {
+    pending: update.isPending,
+    equal: {
+      eventTypes: (a, b) => same(types(a), types(b)),
+      name: (a, b) => a.trim() === b.trim(),
+      replyHours: (a, b) => a === b || (!!a && !!b && Number(a) === Number(b)),
+    },
+  });
+  const { destination, ...values } = form.values;
+  const draft: Draft = original
+    ? { ...values, eventTypes: types(values.eventTypes), ...destination }
+    : creating;
+
   // A clause added from "+ Add condition" shows before it holds a value.
   const [added, setAdded] = useState<ConditionKey[]>(() => conditionsIn(fromSearch(search)));
   // Only the first sheet carries the hand-off; a later "New rule" starts blank.
@@ -239,16 +228,30 @@ export function useRoutingSettings({
     if (!sourceDefaulted || connections.length === 0) return;
     // Resolve the placeholder once. Later changes in volume must not retarget a draft.
     setSourceDefaulted(false);
-    setDraft((d) =>
+    setCreating((d) =>
       d.trigger === 'activity' && d.source !== defaultSource ? { ...d, source: defaultSource } : d,
     );
   }, [sourceDefaulted, connections.length, defaultSource]);
 
   const set = (patch: Partial<Draft>) => {
     if (patch.source !== undefined || patch.eventTypes !== undefined) setSourceDefaulted(false);
-    setDraft((d) => ({
+    if (original) {
+      const { channel, connectionId, destinationKind, ...clauses } = patch;
+      for (const key of Object.keys(clauses) as (keyof typeof clauses)[]) {
+        const value = clauses[key];
+        if (value !== undefined) form.change(key, value);
+      }
+      if (channel !== undefined || connectionId !== undefined || destinationKind !== undefined)
+        form.change('destination', (current) => ({
+          channel: channel ?? current.channel,
+          connectionId: connectionId ?? current.connectionId,
+          destinationKind: destinationKind ?? current.destinationKind,
+        }));
+      return;
+    }
+    setCreating((d) => ({
       ...d,
-      ...(patch.channel !== undefined ? { dmMe: false } : {}),
+      ...(patch.channel !== undefined ? { dmMe: false, connectionId: chosen ?? '' } : {}),
       ...patch,
       ...(patch.trigger === 'segment' ? { organisationTags: [], replyHours: '' } : {}),
     }));
@@ -257,17 +260,15 @@ export function useRoutingSettings({
   const openCreate = (preset: Partial<Draft> = {}) => {
     const next = { ...blank(), source: defaultSource, ...preset };
     setSourceDefaulted(preset.source === undefined && connections.length === 0);
-    setDraft(next);
+    setCreating(next);
     setAdded([]);
     setFailure(null);
     setHandedOff(false);
     setSheet({ mode: 'create' });
   };
   const openEdit = (rule: RoutingRule) => {
-    const next = fromRule(rule);
     setSourceDefaulted(false);
-    setDraft(next);
-    setAdded(conditionsIn(next));
+    setAdded(conditionsIn(fromRule(rule)));
     setFailure(null);
     setHandedOff(false);
     setSheet({ mode: 'edit', rule });
@@ -276,7 +277,7 @@ export function useRoutingSettings({
     setSheet(null);
     setFailure(null);
     setHandedOff(false);
-    setDraft(blank());
+    setCreating(blank());
     setAdded([]);
     if (isOwner && handedOff && search.rule === 'new') setSpent(true);
   };
@@ -359,7 +360,34 @@ export function useRoutingSettings({
       ? ['segment.entered', 'segment.left']
       : draft.eventTypes;
 
+  // PATCH replaces the filter. Keep undisplayed clauses and the wire
+  // representation of any untouched defaults.
+  function changes(name: string) {
+    const current = draftFilter(saved);
+    const next = draftFilter(draft);
+    const filter = {
+      ...latest?.filter,
+      ...(latest?.segment ? { segment: latest.segment.id } : {}),
+    };
+    let changed = false;
+    for (const key of Object.keys({ ...current, ...next }) as (keyof typeof next)[]) {
+      if (same(current[key], next[key])) continue;
+      if (next[key] === undefined) delete filter[key];
+      else Object.assign(filter, { [key]: next[key] });
+      changed = true;
+    }
+    return {
+      ...(form.patch.name !== undefined && name !== saved.name ? { name } : {}),
+      ...(form.patch.eventTypes ? { eventTypes: draft.eventTypes } : {}),
+      ...(changed ? { filter } : {}),
+    };
+  }
   return {
+    latest,
+    changes,
+    form,
+    eventText:
+      typeof values.eventTypes === 'string' ? values.eventTypes : values.eventTypes.join(','),
     search,
     session,
     connections,
@@ -394,6 +422,7 @@ export function useRoutingSettings({
     targets,
     options,
     chosenOption,
+    segmentsLoaded: segments.isSuccess,
     segmentList,
     segmentName,
     incompatible,

@@ -1,10 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useScreenRequest } from '../api/screen-request.js';
 import { verifyConnection } from '../api/verification.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -12,7 +14,7 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
 const readSettings = (value: Record<string, unknown>) => {
   const selected = value.chatAccessCheck as
-    | { spaceId?: string; roomUuid?: string; threadId?: string }
+    | { spaceId?: string; roomUuid?: string; threadId?: string | null }
     | undefined;
   return {
     enabled: Boolean(selected),
@@ -35,23 +37,17 @@ export function CircleChatCheck({
   onScopeChange?: () => void;
 }) {
   const client = useQueryClient();
-  const [saved, setSaved] = useState(() => readSettings(config));
-  const [enabled, setEnabled] = useState(saved.enabled);
-  const [collect, setCollect] = useState(saved.collect);
-  const [member, setMember] = useState(saved.member);
-  const [space, setSpace] = useState(saved.space);
-  const [room, setRoom] = useState(saved.room);
-  const [thread, setThread] = useState(saved.thread);
+  // A successful PATCH takes effect before verification and its follow-up read.
+  const [receipt, setReceipt] = useState<{
+    read: typeof config;
+    settings: ReturnType<typeof readSettings>;
+  }>();
+  if (receipt && receipt.read !== config) setReceipt(undefined);
+  const saved = receipt?.read === config ? receipt.settings : readSettings(config);
+  const form = useEditForm(connectionId, saved);
+  const { enabled, collect, member, space, room, thread } = form.values;
   const [token, setToken] = useState('');
-  const seenConfig = useRef(config);
-  const dirty =
-    enabled !== saved.enabled ||
-    collect !== saved.collect ||
-    member !== saved.member ||
-    space !== saved.space ||
-    room !== saved.room ||
-    thread !== saved.thread ||
-    Boolean(token);
+  const dirty = form.dirty || Boolean(token);
   const save = useScreenRequest(
     async () => {
       if (
@@ -96,14 +92,11 @@ export function CircleChatCheck({
         )
           onScopeChange?.();
         setToken('');
-        setSaved({
-          enabled,
-          collect: enabled && collect,
-          member: saved.member || member,
-          space,
-          room,
-          thread,
+        setReceipt({
+          read: config,
+          settings: enabled ? form.values : readSettings({ headlessMemberId: saved.member }),
         });
+        form.clearSubmitted();
       }
       if (!enabled)
         return {
@@ -126,22 +119,6 @@ export function CircleChatCheck({
       void client.invalidateQueries({ queryKey: ['connections'] });
     },
   );
-  // Keep the result visible across the saved-config refresh. Other settings
-  // edits may change the shared actor; preserve any unsaved local form edits.
-  useEffect(() => {
-    if (seenConfig.current === config || save.isPending) return;
-    seenConfig.current = config;
-    const next = readSettings(config);
-    setSaved(next);
-    if (!dirty) {
-      setEnabled(next.enabled);
-      setCollect(next.collect);
-      setMember(next.member);
-      setSpace(next.space);
-      setRoom(next.room);
-      setThread(next.thread);
-    }
-  }, [config, dirty, save.isPending]);
   return (
     <Disclosure
       title="Selected chat space"
@@ -166,10 +143,10 @@ export function CircleChatCheck({
           checked={enabled}
           disabled={save.isPending}
           onChange={(event) => {
-            setEnabled(event.target.checked);
+            form.change('enabled', event.target.checked);
             if (!event.target.checked) {
               setToken('');
-              setCollect(false);
+              form.change('collect', false);
             }
           }}
         />
@@ -190,7 +167,7 @@ export function CircleChatCheck({
                 value={member}
                 inputMode="numeric"
                 disabled={save.isPending || Boolean(saved.member)}
-                onChange={(event) => setMember(event.target.value)}
+                onChange={(event) => form.change('member', event.target.value)}
               />
             </Field>
             <Field label="Chat space ID" className="w-full">
@@ -198,14 +175,14 @@ export function CircleChatCheck({
                 value={space}
                 inputMode="numeric"
                 disabled={save.isPending}
-                onChange={(event) => setSpace(event.target.value)}
+                onChange={(event) => form.change('space', event.target.value)}
               />
             </Field>
             <Field label="Chat room UUID" className="w-full">
               <TextInput
                 value={room}
                 disabled={save.isPending}
-                onChange={(event) => setRoom(event.target.value)}
+                onChange={(event) => form.change('room', event.target.value)}
               />
             </Field>
             <Field label="Chat thread ID (optional)" className="w-full">
@@ -213,14 +190,14 @@ export function CircleChatCheck({
                 value={thread}
                 inputMode="numeric"
                 disabled={save.isPending}
-                onChange={(event) => setThread(event.target.value)}
+                onChange={(event) => form.change('thread', event.target.value)}
               />
             </Field>
             <Checkbox
               label="Import message metadata from this space"
               checked={collect}
               disabled={save.isPending}
-              onChange={(event) => setCollect(event.target.checked)}
+              onChange={(event) => form.change('collect', event.target.checked)}
             />
             <p className="text-fine text-muted">
               Collection runs during imports and enabled daily reconciliation. Thread reply coverage
@@ -232,6 +209,20 @@ export function CircleChatCheck({
             </p>
           </>
         )}
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{
+            enabled: 'Select a community chat space',
+            collect: 'Import message metadata from this space',
+            member: 'Admin member ID',
+            space: 'Chat space ID',
+            room: 'Chat room UUID',
+            thread: 'Chat thread ID',
+          }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+          overwrite
+        />
         <Control type="submit" disabled={save.isPending || (!enabled && !dirty)}>
           {save.isPending
             ? 'Checking…'

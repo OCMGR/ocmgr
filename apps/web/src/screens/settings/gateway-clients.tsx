@@ -158,7 +158,7 @@ export function GatewayClients() {
       </p>
       {sheet && (
         <GatewayClientSheet
-          initial={sheet.client}
+          initial={rows.find((row) => row.id === sheet.client?.id) ?? sheet.client}
           rotate={sheet.rotate ?? false}
           onClose={() => setSheet(null)}
         />

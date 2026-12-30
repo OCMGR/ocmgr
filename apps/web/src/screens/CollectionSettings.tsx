@@ -1,5 +1,5 @@
 import { useSaveAndVerify } from '../api/verification.js';
-import { useDraftField } from '../lib/use-draft-field.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -16,17 +16,17 @@ export function CollectionSettings({
 }) {
   const discord = kind === 'discord';
   const key = discord ? 'messages' : 'comments';
-  const activity = useDraftField(config[key] !== false);
-  const sync = useDraftField(config.enabled === true);
-  const dirty = activity.dirty || sync.dirty;
+  const form = useEditForm(connectionId, {
+    activity: config[key] !== false,
+    sync: config.enabled === true,
+  });
+  const activity = form.field('activity');
+  const sync = form.field('sync');
   const { save, stored } = useSaveAndVerify({
     connectionId,
     kind,
     config,
-    onStored: () => {
-      activity.reset();
-      sync.reset();
-    },
+    onStored: form.clearSubmitted,
   });
   return (
     <section
@@ -34,7 +34,7 @@ export function CollectionSettings({
       className="flex flex-col gap-3"
     >
       <h3 className="text-title font-semibold text-ink">Collection</h3>
-      <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
+      <SettingsLeaveGuard dirty={form.dirty} pending={save.isPending} />
       <form
         className="flex flex-col items-start gap-4"
         onSubmit={(event) => {
