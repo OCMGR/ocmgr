@@ -746,8 +746,7 @@ export async function sweepSinkEventsPage(
   // No event is written while gathering pages. One workspace head covers all
   // acquired sinks. Later commits remain eligible on the next sweep.
   let frontier: { head: string | null; own: boolean } | undefined;
-  for (const subscriber of subscribers) {
-    let sink = subscriber;
+  for (const sink of subscribers) {
     // Serialize only competing scans, not settings edits or delivery claims.
     // Each event uses this already-read subscriber instead of fetching every sink.
     // The two-integer form, with a classid of its own: the one-argument namespace
@@ -785,13 +784,12 @@ export async function sweepSinkEventsPage(
     const caughtUp = () =>
       head !== null && !frontier?.own && sink.sweptThroughSeq === head && sweptFor(sink, topics);
     let due = lock.rows[0].due ?? [];
-    // A filter that names a deleted tag selects nobody we can tell. Read that
-    // sink as if it were switched off: its erasures still go out, the other
-    // sinks carry on, and what it missed is read once the filter works again,
-    // because the watermark then speaks for other topics.
+    // Nobody can say whom a filter that names a deleted tag selects. Read that
+    // sink's cleanup alone, as if it were switched off: its erasures still go
+    // out, the other sinks carry on, and what it missed is read once the filter
+    // works again, because the watermark then speaks for other topics.
     if (active && (due.length > 0 || !caughtUp()) && (await sinkFilterBroken(tx, sink))) {
       brokenSinkIds.push(sink.id);
-      sink = { ...sink, enabled: false };
       ({ topics, predicate, activity } = sinkEventScan(sink, false));
       due = [];
     }

@@ -413,6 +413,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     });
     await tick();
     const bea = await person(ws, 5);
+    await new Promise((r) => setTimeout(r, 500));
     // The audit row is dated when the merge began, the event when it is written.
     await movedOn(ws, holder, bea.memberId, 300);
     const left = await t.db.tenant(ws, (tx) =>

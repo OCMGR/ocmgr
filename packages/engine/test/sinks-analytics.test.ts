@@ -973,29 +973,36 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       expect(cleanups).toEqual([{ action }]);
     });
 
-  it('sends what somebody did when the clearing came before their first profile', async () => {
-    const { f, theirs } = await bystander();
-    // The only identify was tried and is waiting to be tried again.
-    await t.db.tenant(f.ws, (tx) =>
-      tx
-        .update(schema.sinkDeliveries)
-        .set({ status: 'pending', attempts: 1, sentAt: null, lastError: 'down' })
-        .where(eq(schema.sinkDeliveries.memberId, theirs.memberId)),
-    );
-    const id = await activity(theirs, '2020-01-03T00:00:00Z');
-    const waiting = (await enqueue(theirs, 'activity.created', { activity_id: id })).filter(
-      (row) => row.activityId === id,
-    );
-    expect(waiting).toHaveLength(1);
-    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'erasure request' });
-    const rows = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
-    expect(rows).toHaveLength(2);
-    for (const row of [...rows.slice(0, 1), ...waiting, ...rows.slice(1)])
-      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
-        status: 'sent',
-      });
-    expect(JSON.stringify(f.calls)).toContain(id);
-  });
+  // `pending`: the clearing replaced that profile and has to be tried again.
+  for (const status of ['sent', 'pending'] as const)
+    it(`sends what somebody did when a ${status} clearing came before their first profile`, async () => {
+      const { f, theirs } = await bystander();
+      // The only identify was tried and is waiting to be tried again.
+      await t.db.tenant(f.ws, (tx) =>
+        tx
+          .update(schema.sinkDeliveries)
+          .set({ status: 'pending', attempts: 1, sentAt: null, lastError: 'down' })
+          .where(eq(schema.sinkDeliveries.memberId, theirs.memberId)),
+      );
+      const id = await activity(theirs, '2020-01-03T00:00:00Z');
+      const [waiting] = (await enqueue(theirs, 'activity.created', { activity_id: id })).filter(
+        (row) => row.activityId === id,
+      );
+      await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'erasure request' });
+      const [clear] = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+      if (!waiting || !clear) throw new Error('Missing deliveries');
+      const send = (row: { deliveryId: string }) =>
+        deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+      expect(await send(clear)).toMatchObject({ status: 'sent' });
+      await t.db.tenant(f.ws, (tx) =>
+        tx
+          .update(schema.sinkDeliveries)
+          .set({ status })
+          .where(eq(schema.sinkDeliveries.id, clear.deliveryId)),
+      );
+      expect(await send(waiting)).toMatchObject({ status: 'sent' });
+      expect(JSON.stringify(f.calls)).toContain(id);
+    });
 
   it('keeps a waiting merge when somebody’s name is cleared', async () => {
     const { f, theirs } = await bystander();
@@ -1020,9 +1027,9 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
             .where(eq(schema.sinkDeliveries.id, merge)),
         )
       )[0]?.status;
-    // It goes first, in the order things happened.
+    // A merge can be held for a person, and the name does not wait for that.
     expect(await deliverSink(t.db, f.ws, clear?.deliveryId as string, f.runtime)).toMatchObject({
-      status: 'retry_after',
+      status: 'sent',
     });
     expect(await state()).toBe('pending');
   });

@@ -427,6 +427,24 @@ describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active 
     ).toEqual(first);
   });
 
+  it('queues B’s own record behind the redact though the filter names a deleted tag', async () => {
+    const f = await scenario({ pre: true, window: true, post: true });
+    await t.db.tenant(f.ws, async (tx) => {
+      await createTag(tx, { name: 'gone' });
+      await updateSink(tx, f.sink.id, {
+        filter: { filter: { field: 'contact.tags', op: 'none_of', value: ['gone'] } },
+      });
+      await deleteTag(tx, { tag: 'gone', actor: by });
+    });
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow, f.bea].sort());
+    const event = await erasureEvent(f.ws);
+    expect(
+      (await deliveries(f.ws, f.sink.id, f.bea)).filter(
+        (r) => r.eventId === rewriteEventId(event, f.bea),
+      ),
+    ).toHaveLength(1);
+  });
+
   it('a filter naming a deleted tag holds up neither its own erasures nor another sink', async () => {
     const f = await scenario({ pre: true, post: true });
     const other = await t.db.tenant(f.ws, async (tx) => {

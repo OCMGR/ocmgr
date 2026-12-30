@@ -28,7 +28,7 @@ import {
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
-import { and, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { HELD_UNTIL_ACTIVE, lockedConnectionStatus } from '../connection-activation.js';
 import { readCredentials, readCredentialsForReceipt } from '../credentials.js';
 import { erasedGuard } from '../erasedGuard.js';
@@ -596,9 +596,11 @@ export async function deliverSink(
                 ? isNull(sinkDeliveries.memberId)
                 : eq(sinkDeliveries.memberId, row.memberId),
           eq(sinkDeliveries.status, 'pending'),
+          // Nor does it wait for a merge, which a sink that has to be verified
+          // again holds back: the name would stay until somebody did that.
           profileOnly
             ? or(
-                profileOnly,
+                and(profileOnly, ne(sinkDeliveries.action, 'merge')),
                 sql`${sinkDeliveries.leasedUntil} > ${now().toISOString()}::timestamptz`,
               )
             : undefined,
