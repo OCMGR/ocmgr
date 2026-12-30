@@ -226,6 +226,17 @@ export interface RedactMemberInput {
   now?: Date;
   /** Public erasure requests must match the previewed identity and history scope. */
   expectedScopeVersion?: string;
+  /**
+   * Only finish an erasure of exactly this member that stopped before this
+   * moment. Checked under the graph lock: `ErasureNotInterruptedError`, and
+   * nothing changed, when it finished, or somebody ran it again, meanwhile.
+   */
+  interruptedBefore?: Date;
+}
+
+/** `RedactMemberInput.interruptedBefore` found nothing to finish. */
+export class ErasureNotInterruptedError extends Error {
+  override name = 'ErasureNotInterruptedError';
 }
 
 /** Derived-data counts are observed in the destructive phase, before concurrent cleanup. */
@@ -395,6 +406,8 @@ interface UnfinishedErasure {
   auditIds: string[];
   /** Where the interrupted run stopped deciding; the windows it opened end here. */
   closedAt: Date;
+  /** When the last run that did not finish decided. */
+  lastRunAt: Date;
   twins: SourceTwin[];
   tombstoned: Awaited<ReturnType<typeof twinOnlyHolders>>;
   /** Provenance identities it emptied, whose keys and holders still say so. */
@@ -444,10 +457,14 @@ async function unfinishedErasure(
     for (const id of after.provenance ?? []) provenance.add(id);
     factWindows.push(...readFactWindows(after.factWindows ?? []));
   }
-  const decidedAt = (first.after as { decidedAt?: unknown } | null)?.decidedAt;
+  const decidedAt = (row: (typeof rows)[number]) => {
+    const at = (row.after as { decidedAt?: unknown } | null)?.decidedAt;
+    return typeof at === 'string' ? new Date(at) : row.createdAt;
+  };
   return {
     auditIds: rows.map((row) => row.id),
-    closedAt: typeof decidedAt === 'string' ? new Date(decidedAt) : first.createdAt,
+    closedAt: decidedAt(first),
+    lastRunAt: new Date(Math.max(...rows.map((row) => decidedAt(row).getTime()))),
     twins: [...twins.values()],
     tombstoned: [...tombstoned.values()],
     provenance: [...provenance],
@@ -552,6 +569,7 @@ async function erasurePlan(tx: TenantTx, memberId: string) {
     holderIds,
     scope,
     alreadyErased,
+    lastUnfinishedRun: unfinished?.lastRunAt,
     emptiedProvenance: unfinished?.provenance ?? [],
     earlierFactWindows: unfinished?.factWindows ?? [],
     alreadyMarked: new Set(unfinished?.tombstoned.map((h) => h.memberId)),
@@ -615,6 +633,11 @@ export async function redactMember(
     const memberId = await resolveMemberId(tx, input.memberId);
     const { ownIds, twins, twinIds, tombstoned, erasedIds, holderIds, scope, ...plan } =
       await erasurePlan(tx, memberId);
+    if (input.interruptedBefore !== undefined) {
+      const last = plan.lastUnfinishedRun;
+      if (memberId !== input.memberId || last === undefined || last >= input.interruptedBefore)
+        throw new ErasureNotInterruptedError(`No interrupted erasure of ${input.memberId}`);
+    }
     const identityIds = [...ownIds, ...twinIds, ...holderIds];
     const tombstonedIds = tombstoned.map((h) => h.memberId);
     if (input.expectedScopeVersion !== undefined) {

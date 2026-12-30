@@ -1670,14 +1670,50 @@ export async function eraseInbound(
     const rows = await tx.select({ id: e.id }).from(e).where(inArray(e.ingestRunId, batch));
     for (const row of rows) deliveryIds.add(row.id);
   }
-  /*
-   * The replay family. A replay carries its original's bytes, so a delivery
-   * the person is attributed to
-   * reaches every replay of it and the delivery it was replayed from, and so
-   * on along the chain: a failed original (a mapping error, then a replay that
-   * succeeded) has no run and no effects of its own, and a replay that failed
-   * has neither either. Migration 0163 lets the redactor read `replayed_from`.
-   */
+  await addReplayFamily(tx, deliveryIds);
+  let cleared = 0;
+  for (const batch of chunk([...deliveryIds])) {
+    const rows = (
+      await tx.execute<{
+        id: string;
+        connection_id: string;
+        payload: unknown;
+        redacted_at: Date | null;
+        standard: boolean;
+      }>(sql`
+      select e.id, e.connection_id, e.payload, e.redacted_at,
+        (c.kind = 'generic' and coalesce(c.config->>'mapping', 'generic-users-activities') = 'generic-users-activities'
+          and coalesce(c.config->>'manual', 'false') = 'false'
+          and e.adapter in ('connector', 'push', 'usage-deferred')) as standard
+      from inbound_events e join connections c on c.id = e.connection_id
+      where e.id = any(${sql.param(batch)}::uuid[])
+    `)
+    ).rows;
+    for (const row of rows) {
+      const externalIds = new Set(
+        accounts.filter((a) => a.connection_id === row.connection_id).map((a) => a.external_id),
+      );
+      const payload =
+        row.standard && externalIds.size > 0 ? redactStandardPush(row.payload, externalIds) : null;
+      await tx
+        .update(e)
+        .set({ payload, rawPayload: null, redactedAt: sql`coalesce(${e.redactedAt}, ${now})` })
+        .where(eq(e.id, row.id));
+      if (row.redacted_at === null) cleared += 1;
+    }
+  }
+  return cleared;
+}
+
+/**
+ * The replay family. A replay carries its original's bytes, so a delivery
+ * the person is attributed to
+ * reaches every replay of it and the delivery it was replayed from, and so
+ * on along the chain: a failed original (a mapping error, then a replay that
+ * succeeded) has no run and no effects of its own, and a replay that failed
+ * has neither either. Migration 0163 lets the redactor read `replayed_from`.
+ */
+async function addReplayFamily(tx: TenantTx, deliveryIds: Set<string>): Promise<void> {
   let frontier = [...deliveryIds];
   while (frontier.length > 0) {
     const next: string[] = [];
@@ -1721,38 +1757,53 @@ export async function eraseInbound(
     }
     frontier = next;
   }
-  let cleared = 0;
-  for (const batch of chunk([...deliveryIds])) {
-    const rows = (
-      await tx.execute<{
-        id: string;
-        connection_id: string;
-        payload: unknown;
-        redacted_at: Date | null;
-        standard: boolean;
-      }>(sql`
-      select e.id, e.connection_id, e.payload, e.redacted_at,
-        (c.kind = 'generic' and coalesce(c.config->>'mapping', 'generic-users-activities') = 'generic-users-activities'
-          and coalesce(c.config->>'manual', 'false') = 'false'
-          and e.adapter in ('connector', 'push', 'usage-deferred')) as standard
-      from inbound_events e join connections c on c.id = e.connection_id
-      where e.id = any(${sql.param(batch)}::uuid[])
-    `)
-    ).rows;
-    for (const row of rows) {
-      const externalIds = new Set(
-        accounts.filter((a) => a.connection_id === row.connection_id).map((a) => a.external_id),
-      );
-      const payload =
-        row.standard && externalIds.size > 0 ? redactStandardPush(row.payload, externalIds) : null;
-      await tx
-        .update(e)
-        .set({ payload, rawPayload: null, redactedAt: sql`coalesce(${e.redactedAt}, ${now})` })
-        .where(eq(e.id, row.id));
-      if (row.redacted_at === null) cleared += 1;
+}
+
+async function eraseDroppedPayload(tx: TenantTx, id: string, now: Date): Promise<void> {
+  const [row] = await tx
+    .select({
+      payload: e.payload,
+      redactedAt: e.redactedAt,
+      connectionId: e.connectionId,
+      adapter: e.adapter,
+    })
+    .from(e)
+    .where(eq(e.id, id))
+    .for('update');
+  if (!row) return;
+  const [connection] = await tx
+    .select({ kind: schema.connections.kind, config: schema.connections.config })
+    .from(schema.connections)
+    .where(eq(schema.connections.id, row.connectionId));
+  const standard =
+    connection?.kind === 'generic' &&
+    (connection.config.mapping ?? 'generic-users-activities') === 'generic-users-activities' &&
+    connection.config.manual !== true &&
+    ['connector', 'push', 'usage-deferred'].includes(row.adapter);
+  let payload: unknown = null;
+  if (standard) {
+    const externalIds = new Set<string>();
+    for (const keys of chunk(standardPushAccountKeys(row.payload))) {
+      const accounts = await tx
+        .select({ externalId: schema.identities.externalId })
+        .from(schema.identities)
+        .where(
+          and(
+            eq(schema.identities.connectionId, row.connectionId),
+            inArray(schema.identities.externalId, keys),
+            sql`not ${notErasedIdentitySql(sql`${schema.identities.id}`)}`,
+          ),
+        );
+      for (const account of accounts) externalIds.add(account.externalId);
     }
+    // Recovery may find a batch already cleaned by erasure or an earlier attempt.
+    if (externalIds.size || row.redactedAt !== null)
+      payload = redactStandardPush(row.payload, externalIds);
   }
-  return cleared;
+  await tx
+    .update(e)
+    .set({ payload, rawPayload: null, redactedAt: sql`coalesce(${e.redactedAt}, ${now})` })
+    .where(eq(e.id, id));
 }
 
 /** Complete durable erasure cleanup before returning effects for dispatch. */
@@ -1760,50 +1811,11 @@ async function eraseDroppedInbound(db: TenantDb, workspaceId: string, id: string
   await db.redactor(workspaceId, async (tx) => {
     // Match erasure's graph-before-receipt order and re-read the current payload.
     await lockGraph(tx, 'shared', 'inbound.commit');
-    const [row] = await tx
-      .select({
-        payload: e.payload,
-        redactedAt: e.redactedAt,
-        connectionId: e.connectionId,
-        adapter: e.adapter,
-      })
-      .from(e)
-      .where(eq(e.id, id))
-      .for('update');
-    if (!row) return;
-    const [connection] = await tx
-      .select({ kind: schema.connections.kind, config: schema.connections.config })
-      .from(schema.connections)
-      .where(eq(schema.connections.id, row.connectionId));
-    const standard =
-      connection?.kind === 'generic' &&
-      (connection.config.mapping ?? 'generic-users-activities') === 'generic-users-activities' &&
-      connection.config.manual !== true &&
-      ['connector', 'push', 'usage-deferred'].includes(row.adapter);
-    let payload: unknown = null;
-    if (standard) {
-      const externalIds = new Set<string>();
-      for (const keys of chunk(standardPushAccountKeys(row.payload))) {
-        const accounts = await tx
-          .select({ externalId: schema.identities.externalId })
-          .from(schema.identities)
-          .where(
-            and(
-              eq(schema.identities.connectionId, row.connectionId),
-              inArray(schema.identities.externalId, keys),
-              sql`not ${notErasedIdentitySql(sql`${schema.identities.id}`)}`,
-            ),
-          );
-        for (const account of accounts) externalIds.add(account.externalId);
-      }
-      // Recovery may find a batch already cleaned by erasure or an earlier attempt.
-      if (externalIds.size || row.redactedAt !== null)
-        payload = redactStandardPush(row.payload, externalIds);
-    }
-    await tx
-      .update(e)
-      .set({ payload, rawPayload: null, redactedAt: sql`coalesce(${e.redactedAt}, ${now})` })
-      .where(eq(e.id, id));
+    // The whole replay family holds the same bytes. The delivery a person
+    // replayed from is usually a failed one, which names nobody.
+    const family = new Set([id]);
+    await addReplayFamily(tx, family);
+    for (const member of [...family].sort()) await eraseDroppedPayload(tx, member, now);
   });
   // A crash between these commits leaves the obligation visible. Inspection
   // and replay stay closed until recovery repeats the idempotent cleanup.

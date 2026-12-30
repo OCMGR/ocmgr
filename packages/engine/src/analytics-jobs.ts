@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ANALYTICS_REFRESH_TIMEOUT, refreshAnalytics } from './analytics.js';
 import { upgradeDefaultReports } from './default-reports.js';
 import { prepareEmployerCounts } from './employer-counts.js';
+import { finishInterruptedErasures } from './erasure-recovery.js';
 import { failureIdentity } from './errors.js';
 import { sweepGatewayRotations } from './hookdeck.js';
 import { refreshMemberActivityRanks, refreshMemberViewSizes } from './members-list.js';
@@ -66,14 +67,19 @@ export function analyticsRefreshJob(
         tx.execute<{ id: string }>(sql`select id from public.workspaces order by id`),
       );
       const ids = rows.rows.map((r) => r.id);
+      // First, before the long refreshes: an erasure that a restart interrupted
+      // is still owed to the person, and to whoever holds a copy of them.
+      const erasures = await finishInterruptedErasures(db, ids, { log: ctx.log });
+      if (erasures.finished > 0)
+        ctx.log('Interrupted erasures finished', { finished: erasures.finished });
+      let failure = erasures.failure;
       // The rollups are shared by every workspace: one refresh, under any one.
-      let failure: unknown;
       const workspace = ids[0];
       if (workspace) {
         try {
           await db.tenant(workspace, (tx) => refreshAnalytics(tx, { memberViews: false }));
         } catch (error) {
-          failure = error;
+          failure ??= error;
         }
       }
       // Counts use the list's definitions under each workspace's own RLS.

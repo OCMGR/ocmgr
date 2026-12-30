@@ -1,4 +1,4 @@
-import { SKEW_MS, schema, type TenantDb } from '@ocmgr/db';
+import { SKEW_MS, schema, splitIdentity, type TenantDb } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -9,6 +9,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { finishInterruptedErasures } from '../src/erasure-recovery.js';
 import {
   ingest,
   mergeMembers,
@@ -331,100 +332,205 @@ describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => 
       expect(await remaining(f.ws, f.bystander.id)).toBe('1');
     });
 
-    it('reaches the twins and tombstones the interrupted run decided on, and no further', async () => {
-      const ws = await seedWorkspace(t.system);
-      const f = await t.db.tenant(ws, async (tx) => {
-        const account = async (externalId: string, name: string) => {
-          const connectionId = await seedConnection(tx, 'github');
-          const ingestRunId = await seedIngestRun(tx, connectionId);
-          await ingest(tx, {
-            connectionId,
-            ingestRunId,
-            activities: [],
-            fragments: [
-              {
-                source: 'github',
-                connectionId,
-                ingestRunId,
-                externalId,
-                field: 'name',
-                value: name,
-                verified: false,
-                observedAt: at,
-              },
-            ],
-          });
-          const [row] = await tx
-            .select()
-            .from(schema.identities)
-            .where(eq(schema.identities.connectionId, connectionId));
-          if (!row) throw new Error('Missing account');
-          return row;
-        };
-        const target = await account('X', 'Ada private');
-        // A twin that is its holder's only account, and one beside somebody else's.
-        const onlyTwin = await account('X', 'Ada private');
-        const liveTwin = await account('X', 'Ada private');
-        const cy = await account('cy', 'Cy Bystander');
-        const merged = await mergeMembers(tx, {
-          memberId: liveTwin.memberId,
-          otherMemberId: cy.memberId,
-          reason: 'synthetic merge',
-        });
+    const minutesLater = (n: number) => ({ now: () => new Date(Date.now() + n * 60_000) });
+    const erasureRows = (ws: string, id: string) =>
+      count(
+        ws,
+        sql`select count(*)::int n from audit_events
+          where action = 'member.redacted' and subjects->>'memberId' = ${id}`,
+      );
+
+    it('is finished by the hourly job, once, when nobody runs it again', async () => {
+      const f = await fixture();
+      await t.db.tenant(f.ws, async (tx) => {
         await rebuildKeys(tx, 'all');
-        return { target, onlyTwin, liveTwin, cy, live: merged.memberId };
+        await tagMember(tx, { memberId: f.target.memberId, tag: 'champion' });
       });
-      await sleep(SKEW_MS + 50);
-      await t.db.tenant(ws, async (tx) => {
-        await tagMember(tx, { memberId: f.onlyTwin.memberId, tag: 'only-twin' });
-        await tagMember(tx, { memberId: f.live, tag: 'while-held' });
-      });
-      await sleep(SKEW_MS + 50);
-      const first = await preview(ws, f.target.memberId);
-      expect(first).toMatchObject({ twinIdentities: 2, tombstonedMembers: 1 });
       await expect(
-        redactMember(interrupted(), ws, {
+        redactMember(interrupted(), f.ws, { memberId: f.target.memberId, reason: 'request-3' }),
+      ).rejects.toThrow(/injected/);
+
+      // It may still be running.
+      expect(await finishInterruptedErasures(t.db, [f.ws])).toMatchObject({ finished: 0 });
+      expect(await noticesOf(f.ws, f.target.memberId)).toEqual([]);
+
+      expect(await finishInterruptedErasures(t.db, [f.ws], minutesLater(20))).toEqual({
+        finished: 1,
+        failure: undefined,
+      });
+      expect(await noticesOf(f.ws, f.target.memberId)).toEqual([[f.target.id]]);
+      expect(await keysOf(f.ws, f.target.id)).toBe(0);
+      expect(await tagsOf(f.ws, f.target.memberId)).toEqual([]);
+      expect(await remaining(f.ws, f.bystander.id)).toBe('1');
+
+      expect(await finishInterruptedErasures(t.db, [f.ws], minutesLater(20))).toEqual({
+        finished: 0,
+        failure: undefined,
+      });
+      expect(await erasureRows(f.ws, f.target.memberId)).toBe(2);
+    });
+
+    it('is left alone by the hourly job when somebody ran it again meanwhile', async () => {
+      const f = await fixture();
+      const erase = (db: TenantDb) =>
+        redactMember(db, f.ws, { memberId: f.target.memberId, reason: 'request-4' });
+      await expect(erase(interrupted())).rejects.toThrow(/injected/);
+      // The job has found it, and a person finishes it before the job has the lock.
+      let raced = false;
+      const racing: TenantDb = {
+        ...t.db,
+        redactor: async (ws, run) => {
+          if (!raced) {
+            raced = true;
+            await erase(t.db);
+          }
+          return t.db.redactor(ws, run);
+        },
+      };
+      expect(await finishInterruptedErasures(racing, [f.ws], minutesLater(20))).toEqual({
+        finished: 0,
+        failure: undefined,
+      });
+      expect(raced).toBe(true);
+      expect(await noticesOf(f.ws, f.target.memberId)).toHaveLength(1);
+      expect(await erasureRows(f.ws, f.target.memberId)).toBe(2);
+      // Never somebody else, and never a first erasure.
+      await expect(
+        redactMember(t.db, f.ws, {
+          memberId: f.bystander.memberId,
+          reason: 'none',
+          interruptedBefore: new Date(Date.now() + 60_000),
+        }),
+      ).rejects.toThrow(/No interrupted erasure/);
+      expect(await remaining(f.ws, f.bystander.id)).toBe('1');
+    });
+
+    it('waits longer after each time that the hourly job could not finish it', async () => {
+      const f = await fixture();
+      const run = (at: number) => ({
+        ...f,
+        memberId: f.target.memberId,
+        reason: 'request-5',
+        now: new Date(Date.now() - at * 60_000),
+      });
+      const start = Date.now();
+      for (const minutes of [180, 60])
+        await expect(redactMember(interrupted(), f.ws, run(minutes))).rejects.toThrow(/injected/);
+      // Two hours between the first and the last: an hour later is too early.
+      const job = (minutes: number) =>
+        finishInterruptedErasures(t.db, [f.ws], { now: () => new Date(start + minutes * 60_000) });
+      expect(await job(30)).toMatchObject({ finished: 0 });
+      expect(await job(65)).toMatchObject({ finished: 1 });
+    });
+
+    it.each([
+      ['', false],
+      [', though a twin has left its holder since', true],
+    ])(
+      'reaches the twins and tombstones the interrupted run decided on, and no further%s',
+      async (_, split) => {
+        const ws = await seedWorkspace(t.system);
+        const f = await t.db.tenant(ws, async (tx) => {
+          const account = async (externalId: string, name: string) => {
+            const connectionId = await seedConnection(tx, 'github');
+            const ingestRunId = await seedIngestRun(tx, connectionId);
+            await ingest(tx, {
+              connectionId,
+              ingestRunId,
+              activities: [],
+              fragments: [
+                {
+                  source: 'github',
+                  connectionId,
+                  ingestRunId,
+                  externalId,
+                  field: 'name',
+                  value: name,
+                  verified: false,
+                  observedAt: at,
+                },
+              ],
+            });
+            const [row] = await tx
+              .select()
+              .from(schema.identities)
+              .where(eq(schema.identities.connectionId, connectionId));
+            if (!row) throw new Error('Missing account');
+            return row;
+          };
+          const target = await account('X', 'Ada private');
+          // A twin that is its holder's only account, and one beside somebody else's.
+          const onlyTwin = await account('X', 'Ada private');
+          const liveTwin = await account('X', 'Ada private');
+          const cy = await account('cy', 'Cy Bystander');
+          const merged = await mergeMembers(tx, {
+            memberId: liveTwin.memberId,
+            otherMemberId: cy.memberId,
+            reason: 'synthetic merge',
+          });
+          await rebuildKeys(tx, 'all');
+          return { target, onlyTwin, liveTwin, cy, live: merged.memberId };
+        });
+        await sleep(SKEW_MS + 50);
+        await t.db.tenant(ws, async (tx) => {
+          await tagMember(tx, { memberId: f.onlyTwin.memberId, tag: 'only-twin' });
+          await tagMember(tx, { memberId: f.live, tag: 'while-held' });
+        });
+        await sleep(SKEW_MS + 50);
+        const first = await preview(ws, f.target.memberId);
+        expect(first).toMatchObject({ twinIdentities: 2, tombstonedMembers: 1 });
+        await expect(
+          redactMember(interrupted(), ws, {
+            memberId: f.target.memberId,
+            reason: 'request-2',
+            expectedScopeVersion: first.scopeVersion,
+          }),
+        ).rejects.toThrow(/injected/);
+        expect(await keysOf(ws, f.onlyTwin.id)).toBeGreaterThan(0);
+        expect(await noticesOf(ws, f.onlyTwin.memberId)).toEqual([]);
+        await sleep(SKEW_MS + 50);
+        // Written after the erasure decided, about the live member: it stays.
+        await t.db.tenant(ws, (tx) => tagMember(tx, { memberId: f.live, tag: 'since' }));
+        if (split) {
+          await sleep(SKEW_MS + 50);
+          await t.db.tenant(ws, (tx) =>
+            splitIdentity(tx, f.liveTwin.id, { by: { type: 'user' }, reason: 'synthetic split' }),
+          );
+        }
+
+        const resumed = await preview(ws, f.target.memberId);
+        expect(resumed).toMatchObject({
+          alreadyErased: true,
+          twinIdentities: 2,
+          // Split off, the twin is alone on a member of its own.
+          tombstonedMembers: split ? 2 : 1,
+        });
+        const done = await redactMember(t.db, ws, {
           memberId: f.target.memberId,
           reason: 'request-2',
-          expectedScopeVersion: first.scopeVersion,
-        }),
-      ).rejects.toThrow(/injected/);
-      expect(await keysOf(ws, f.onlyTwin.id)).toBeGreaterThan(0);
-      expect(await noticesOf(ws, f.onlyTwin.memberId)).toEqual([]);
-      await sleep(SKEW_MS + 50);
-      // Written after the erasure decided, about the live member: it stays.
-      await t.db.tenant(ws, (tx) => tagMember(tx, { memberId: f.live, tag: 'since' }));
-
-      const resumed = await preview(ws, f.target.memberId);
-      expect(resumed).toMatchObject({
-        alreadyErased: true,
-        twinIdentities: 2,
-        tombstonedMembers: 1,
-      });
-      const done = await redactMember(t.db, ws, {
-        memberId: f.target.memberId,
-        reason: 'request-2',
-        expectedScopeVersion: resumed.scopeVersion,
-      });
-      expect(done.tombstoned).toEqual([f.onlyTwin.memberId]);
-      for (const id of [f.target.id, f.onlyTwin.id, f.liveTwin.id])
-        expect(await keysOf(ws, id)).toBe(0);
-      expect(await keysOf(ws, f.cy.id)).toBeGreaterThan(0);
-      expect(await tagsOf(ws, f.onlyTwin.memberId)).toEqual([]);
-      expect(await tagsOf(ws, f.live)).toEqual(['since']);
-      const notices = await noticesOf(ws, f.target.memberId);
-      expect(notices).toHaveLength(1);
-      expect([...(notices[0] ?? [])].sort()).toEqual(
-        [f.target.id, f.onlyTwin.id, f.liveTwin.id].sort(),
-      );
-      expect(await noticesOf(ws, f.onlyTwin.memberId)).toEqual([[f.onlyTwin.id]]);
-      expect(
-        await count(
-          ws,
-          sql`select count(*)::int n from audit_events where action = 'member.redacted' and subjects ? 'tombstoneOf'`,
-        ),
-      ).toBe(1);
-    });
+          expectedScopeVersion: resumed.scopeVersion,
+        });
+        expect(done.tombstoned).toContain(f.onlyTwin.memberId);
+        expect(done.tombstoned).not.toContain(f.live);
+        for (const id of [f.target.id, f.onlyTwin.id, f.liveTwin.id])
+          expect(await keysOf(ws, id)).toBe(0);
+        expect(await keysOf(ws, f.cy.id)).toBeGreaterThan(0);
+        expect(await tagsOf(ws, f.onlyTwin.memberId)).toEqual([]);
+        expect(await tagsOf(ws, f.live)).toEqual(['since']);
+        const notices = await noticesOf(ws, f.target.memberId);
+        expect(notices).toHaveLength(1);
+        expect([...(notices[0] ?? [])].sort()).toEqual(
+          [f.target.id, f.onlyTwin.id, f.liveTwin.id].sort(),
+        );
+        expect(await noticesOf(ws, f.onlyTwin.memberId)).toEqual([[f.onlyTwin.id]]);
+        expect(
+          await count(
+            ws,
+            sql`select count(*)::int n from audit_events where action = 'member.redacted' and subjects ? 'tombstoneOf'`,
+          ),
+        ).toBe(split ? 2 : 1);
+      },
+    );
   });
 
   it('refuses a member from another workspace', async () => {
