@@ -20,7 +20,7 @@ import {
   schema,
   type Tx,
 } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
 import { commitEnterpriseGrant } from '../src/enterprise-grants.js';
@@ -66,7 +66,8 @@ interface Person {
   cookies: string[];
 }
 interface Entry {
-  n: number;
+  /** A bigserial, which arrives as text. */
+  n: string;
   tx: string;
   what: string;
   was: Record<string, unknown> | null;
@@ -107,6 +108,10 @@ class AccessWorld {
   /** Whom the last operation depends on: the next one often ends their access. */
   private aim: Person | undefined;
   private directory = { token: '', id: '' };
+  /** Changes before this one are the start of the story, not part of it. */
+  private begin = 0;
+  /** What the terminal's test operation did: the command itself writes the history. */
+  private readonly terminal = new Set<string>();
 
   private constructor(
     private readonly h: AuthHarness,
@@ -205,6 +210,8 @@ class AccessWorld {
       await world.key(world.elsewhere, person, 'admin');
       await world.consent(person, world.clients[0] as string, [world.at(world.elsewhere)]);
     }
+    const [last] = await world.rows<{ n: number }>('select max(n)::int as n from access_log');
+    world.begin = last?.n ?? 0;
     return world;
   }
 
@@ -537,6 +544,10 @@ class AccessWorld {
                 .from(schema.authMember)
                 .where(eq(schema.authMember.id, id));
               if (!now || now.role === 'owner') return;
+              const { rows } = await tx.execute<{ id: string }>(
+                sql`select txid_current()::text as id`,
+              );
+              this.terminal.add(rows[0]?.id ?? '');
               await endWorkspaceMembership(tx as unknown as Tx, {
                 memberId: id,
                 workspaceId,
@@ -589,8 +600,10 @@ class AccessWorld {
       const ours = !crashed[n] && !op.name.startsWith('enter ');
       if (ours && result?.status === 'fulfilled' && /^5/.test(result.value))
         this.problems.push(`AC-7 ${op.name} answered ${result.value}`);
-      if (!crashed[n] && result?.status === 'rejected' && /deadlock/i.test(String(result.reason)))
-        this.problems.push(`AC-7 ${op.name}: ${result.reason}`);
+      // A refusal is one of ours; an error of the database's own is not.
+      const cause = result?.status === 'rejected' && (result.reason.cause ?? result.reason);
+      if (!crashed[n] && cause && /^[0-9A-Z]{5}$/.test(cause.code ?? ''))
+        this.problems.push(`AC-7 ${op.name}: ${cause.code} ${cause.message}`);
     });
   }
 
@@ -658,7 +671,8 @@ class AccessWorld {
     const owe = (key: string, by: number) => owed.set(key, (owed.get(key) ?? 0) + by);
     /** The roles as each transaction found them. */
     const found = new Map<string, Map<unknown, unknown>>();
-    const accepted = new Map<unknown, unknown>();
+    /** Per guest: everybody whose invitation they accepted. */
+    const accepted = new Map<unknown, unknown[]>();
     for (const entry of entries) {
       const before = found.get(entry.tx) ?? new Map(roles);
       found.set(entry.tx, before);
@@ -667,10 +681,11 @@ class AccessWorld {
         const [was, now] = [entry.was?.role, entry.now?.role];
         if (entry.now) roles.set(row.user_id, now);
         else roles.delete(row.user_id);
-        if (was !== now)
+        if (was !== now && !this.terminal.has(entry.tx) && Number(entry.n) > this.begin)
           owe(`${name(row.user_id)} from ${was ?? 'outside'} to ${now ?? 'outside'}`, 1);
       } else if (entry.what === 'auth_invitation') {
-        if (row.status === 'accepted') accepted.set(row.email, row.inviter_id);
+        if (row.status === 'accepted')
+          accepted.set(row.email, [...(accepted.get(row.email) ?? []), row.inviter_id]);
       } else if (entry.what === 'auth_oauth_consent') {
         if (!before.has(row.user_id))
           bad(`AC-5 ${name(row.user_id)} allowed an agent from outside`);
@@ -681,36 +696,45 @@ class AccessWorld {
         const after = row.after as { role?: string; source?: string; scopes?: ApiScope[] } | null;
         const was = row.before as { role?: string } | null;
         const step = `${name(subject)} from ${was?.role ?? 'outside'} to ${after?.role ?? 'outside'}`;
-        if (/^workspace_user\.(added|removed|role_changed)$/.test(action)) owe(step, -1);
+        if (
+          /^workspace_user\.(added|removed|role_changed)$/.test(action) &&
+          Number(entry.n) > this.begin
+        )
+          owe(step, -1);
         // Whoever acts in the app has to be allowed to at that moment.
         if (row.actor_type !== 'user') continue;
         if (action === 'workspace_user.added') {
           const email = this.people.find((p) => p.userId === subject)?.email;
-          if (after?.source === 'invitation' && before.get(accepted.get(email)) !== 'owner')
+          const inviters = accepted.get(email) ?? [];
+          if (after?.source === 'invitation' && !inviters.some((id) => before.get(id) === 'owner'))
             bad(`AC-5 ${step} on the invitation of somebody who is no owner`);
         } else if (action.startsWith('workspace_user.')) {
           if (actor !== 'owner' && !(subject === row.actor_id && action.endsWith('.removed')))
             bad(`AC-5 ${name(row.actor_id)} (${actor ?? 'outside'}) did ${action} ${step}`);
         } else if (action === 'api_key.created') {
-          if (!after?.scopes?.every((s) => actor && ALLOWS[actor as Role].includes(s)))
+          if (actor !== 'owner')
             bad(`AC-5 ${name(row.actor_id)} (${actor ?? 'outside'}) made a key: ${after?.scopes}`);
         }
       }
     }
     if (JSON.stringify([...roles].sort()) !== JSON.stringify([...final].sort()))
       bad('AC-6 the log of changes is not the membership: the test is wrong');
-    // The directory and the terminal write their history elsewhere; people's is complete.
-    for (const [step, n] of owed) if (n < 0) bad(`AC-6 on record and never happened: ${step}`);
+    for (const [step, n] of owed) {
+      if (n < 0) bad(`AC-6 on record and never happened: ${step}`);
+      // The directory writes who it turned on or off in its own log, not in this history.
+      const directory = step.startsWith(`${this.people[2]?.name} `) && step.includes('outside');
+      if (n > 0 && !directory) bad(`AC-6 happened and is not on record: ${step}`);
+    }
   }
 }
 
 const range = process.env.CONCURRENCY_SEEDS?.split('-').map(Number);
 const kinds = Object.keys(KINDS) as Kind[];
 const SEEDS = Array.from(
-  { length: range ? (range[1] ?? (range[0] as number)) - (range[0] as number) + 1 : kinds.length },
+  { length: range ? (range[1] ?? (range[0] as number)) - (range[0] as number) + 1 : 100 },
   (_, n) => (range?.[0] ?? 1) + n,
 );
-const LIMIT_MS = Number(process.env.CONCURRENCY_SECONDS ?? 600) * 1000;
+const LIMIT_MS = Number(process.env.CONCURRENCY_SECONDS ?? 120) * 1000;
 
 describe.skipIf(!databaseUrl())('access in every order', () => {
   let h: AuthHarness;

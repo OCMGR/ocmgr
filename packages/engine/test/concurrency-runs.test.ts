@@ -520,8 +520,11 @@ class RunsWorld {
       kind: string;
       reason: string;
       closed: boolean;
+      reopened: boolean;
     }>(
-      `select o.operation, o.state, i.kind, i.reason, i.closed_at is not null as closed
+      `select o.operation, o.state, i.kind, i.reason, i.closed_at is not null as closed,
+         exists (select from attention_activity a where a.item_id = i.id
+           and a.action = 'reopen') as reopened
        from issue_occurrences o join attention_items i on i.id = o.item_id
        where o.workspace_id = $1 and i.source = 'workflow'`,
     );
@@ -553,6 +556,10 @@ class RunsWorld {
       const seen = known.get(operation);
       if (!seen || seen.state === 'recovered') bad(`RN-3 a failure that nobody sees: ${operation}`);
     }
+    const failures = new Set([...failed].map((entry) => entry.split(' ')[0]));
+    for (const o of occurrences)
+      if (o.kind === 'issue' && o.state === 'open' && !o.reopened && !failures.has(o.operation))
+        bad(`RN-3 a failure is still shown after the step succeeded: ${o.operation}`);
     for (const item of await this.rows<{ id: string; impact: number; n: number; closed: boolean }>(
       `select i.id, i.impact, i.closed_at is not null as closed,
          (select count(*)::int from issue_occurrences o where o.item_id = i.id and o.state = 'open') as n
@@ -580,14 +587,19 @@ class RunsWorld {
     );
     const roles = new Map<string, unknown>();
     let tools: string[] = [];
+    let approved = -1;
     for (const { what, was, now } of entries) {
       if (what === 'auth_member') roles.set(`user:${now.user_id}`, now.role);
       else if (was?.state !== now.state && /^(approved|declined)$/.test(String(now.state))) {
         if (was?.state !== 'pending') bad(`RN-6 a request was ${was?.state}, then ${now.state}`);
         if (roles.get(String(now.decided_by)) !== 'owner')
           bad(`RN-6 a request was ${now.state} by somebody who is no owner`);
-        if (now.state === 'approved')
+        if (now.state === 'approved') {
           tools = (now.proposal as { rules: { tool: string }[] }).rules.map((r) => r.tool);
+          // Written for a connection that an earlier approval has changed since.
+          if (Number(now.revision) <= approved) bad('RN-6 an outdated request was approved');
+          approved = Number(now.revision);
+        }
       }
     }
     const [server] = await this.rows<{ tools: string[] | null }>(
@@ -600,10 +612,10 @@ class RunsWorld {
 
 const range = process.env.CONCURRENCY_SEEDS?.split('-').map(Number);
 const SEEDS = Array.from(
-  { length: range ? (range[1] ?? (range[0] as number)) - (range[0] as number) + 1 : kinds.length },
+  { length: range ? (range[1] ?? (range[0] as number)) - (range[0] as number) + 1 : 100 },
   (_, n) => (range?.[0] ?? 1) + n,
 );
-const LIMIT_MS = Number(process.env.CONCURRENCY_SECONDS ?? 600) * 1000;
+const LIMIT_MS = Number(process.env.CONCURRENCY_SECONDS ?? 120) * 1000;
 
 describe.skipIf(databaseUrl() === null)('runs and approvals in every order', () => {
   let t: TestDatabase;
