@@ -376,6 +376,28 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
           },
         ]);
       });
+      // However long a busy machine took between the two.
+      const c = await t.superuser.connect();
+      try {
+        await c.query('begin; set local session_replication_role = replica');
+        const at = `(select max(created_at) + interval '1 millisecond' from audit_events
+          where workspace_id = $1 and action in ('member.split', 'identity.split'))`;
+        const { rowCount } = await c.query(
+          `update observations set observed_at = ${at}, created_at = ${at}
+           where workspace_id = $1 and value = 'typed at once'`,
+          [ws],
+        );
+        expect(rowCount).toBe(1);
+        await c.query(
+          `update audit_events set created_at = ${at}
+           where workspace_id = $1 and action = 'profile.corrected'
+             and after::text like '%typed at once%'`,
+          [ws],
+        );
+        await c.query('commit');
+      } finally {
+        c.release();
+      }
       await tick();
       const holder = await memberOf(ws, carrier.id);
       await erase(ws, ada.memberId);

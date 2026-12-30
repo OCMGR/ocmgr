@@ -61,7 +61,9 @@ import {
   hubspotConflictReason,
   verifiedHubspotSurvivorId,
 } from './hubspot-conflict.js';
+import { rewriteOtherCopy } from './member-copies.js';
 import { lastSentOrganisationWasPersonal } from './organisation-history.js';
+import { insertSinkDeliveries } from './queue.js';
 import {
   actionFor,
   deliverySubject,
@@ -106,7 +108,16 @@ import {
   sinks,
 } from './shared.js';
 import { sharedTableStillRefused } from './shared-table.js';
-import { contactRead, stillOurs, undoneMergeFields } from './undone-merge.js';
+import {
+  CONTACT_NOT_PUT_RIGHT,
+  contactRead,
+  forgetSent,
+  HUBSPOT_UPDATE_ONLY,
+  sentMarks,
+  stillOurs,
+  undoneMerge,
+  undoneMergeOwed,
+} from './undone-merge.js';
 import {
   scrubWarehouseActivityTypes,
   UNRELATED_WAREHOUSE_ACTIVITY,
@@ -921,6 +932,8 @@ export async function deliverSink(
       }
     }
     let departedAudience = false;
+    // Out of the audience, with somebody else's details still on their contact.
+    let leaving = false;
     if (row.action === 'upsert' && subject.kind === 'member' && row.memberId !== null) {
       if (!workflow) {
         const [member] = await tx
@@ -954,7 +967,10 @@ export async function deliverSink(
                     and lower(payload->>'member_id') = ${row.memberId}`)
                 ).rows.length > 0) && (await sinkHasCopy(tx, row.sinkId, 'member', row.memberId));
         }
-        if (!departedAudience) {
+        leaving =
+          !row.activityRefresh &&
+          (await undoneMergeOwed(tx, loaded.sink, [row.memberId], loaded.mapping)).size > 0;
+        if (!departedAudience && !leaving) {
           await skipSinkDelivery(
             tx,
             deliveryId,
@@ -1406,8 +1422,9 @@ export async function deliverSink(
         !refresh &&
         'empty' in rendered &&
         rendered.empty
-          ? await undoneMergeFields(tx, loaded, subject.id, rendered.empty, previous)
-          : [],
+          ? await undoneMerge(tx, loaded, subject.id, rendered.empty, previous)
+          : { fields: [], departed: [] },
+      leaving,
       subject,
       personalDissolve: personalDissolve === true,
     };
@@ -1428,6 +1445,7 @@ export async function deliverSink(
   const { row, loaded, action, subject, personalDissolve } = claim;
   let { properties, previous } = claim;
   let preservedHubspotEmail = false;
+  let looked = false;
   const snowflake = loaded.mapping.sink.piece === '@activepieces/piece-snowflake';
 
   let outcome: SinkOutcome;
@@ -1522,26 +1540,43 @@ export async function deliverSink(
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         }),
       );
-    const read = claim.undone.length > 0 ? contactRead(loaded, claim.undone) : undefined;
+    const { fields: suspect } = claim.undone;
+    const read = suspect.length > 0 || claim.leaving ? contactRead(loaded, suspect) : undefined;
     const contact = read ? await send({ ...invocation, action: read }) : undefined;
+    const ours =
+      contact?.status === 'ok'
+        ? await db.tenant(workspaceId, (tx) => stillOurs(tx, loaded, subject.id, suspect, contact))
+        : undefined;
     // A refused read (no read scope, no such record) sends the upsert without
     // clearing anything. A passing failure is this attempt's failure: the
     // upsert would settle the delivery and nobody would look again.
-    if (contact?.status === 'ok') {
-      const ours = stillOurs(loaded, subject.id, claim.undone, contact);
+    if (ours !== undefined) {
       // Looked at once: what is not ours any more is not ours next time.
-      previous = { ...previous };
-      for (const field of claim.undone) delete previous[field.to];
-      if (ours.length > 0) {
-        properties = {
-          ...properties,
-          ...Object.fromEntries(ours.map((field) => [field.to, field.clear])),
-        };
-        invocation.tokens = { ...invocation.tokens, fields: properties };
-        options.onProperties?.(properties);
-      }
+      previous = forgetSent(previous, suspect);
+      looked = true;
     }
-    outcome = contact?.status === 'retry' ? contact : await send(invocation);
+    if (ours !== undefined && ours.length > 0)
+      properties = {
+        ...properties,
+        ...Object.fromEntries(ours.map((field) => [field.to, field.clear])),
+      };
+    if (properties !== claim.properties) {
+      invocation.tokens = { ...invocation.tokens, fields: properties };
+      options.onProperties?.(properties);
+    }
+    if (contact?.status === 'retry') outcome = contact;
+    else if (!claim.leaving) outcome = await send(invocation);
+    else if (contact?.status === 'skipped' && contact.code !== 403 && contact.code !== 404)
+      outcome = contact;
+    // Never create a contact for somebody the filter leaves out.
+    else if (ours === undefined)
+      outcome = { status: 'skipped', code: 404, reason: CONTACT_NOT_PUT_RIGHT };
+    else
+      outcome = await send(
+        loaded.mapping.id === 'hubspot'
+          ? { ...invocation, action: { ...action, ...HUBSPOT_UPDATE_ONLY } }
+          : invocation,
+      );
     if (
       loaded.mapping.sink.piece === '@activepieces/piece-amazon-s3' &&
       (row.action === 'redact' || row.action === 'dissolve')
@@ -1592,11 +1627,7 @@ export async function deliverSink(
         // turn this partial write into creation of a second contact.
         outcome = await send({
           ...invocation,
-          action: {
-            ...action,
-            path: '/crm/v3/objects/contacts/batch/update',
-            ok_status: [200, 207],
-          },
+          action: { ...action, ...HUBSPOT_UPDATE_ONLY },
           tokens: { ...invocation.tokens, fields: properties },
         });
         if (outcome.status === 'ok') {
@@ -1801,6 +1832,23 @@ export async function deliverSink(
         row.action === 'redact' || row.action === 'dissolve' ? 'exclusive' : 'shared',
         'sink.deliver',
       );
+      // HubSpot allows an address on one contact. While it was still on this
+      // one, an update for the person it belongs to was refused for good, so
+      // theirs is sent again. Whoever settles this delivery, once is enough.
+      if (
+        looked &&
+        loaded.mapping.id === 'hubspot' &&
+        claim.undone.fields.some((field) => field.kind === 'email')
+      )
+        for (const memberId of claim.undone.departed)
+          await rewriteOtherCopy(
+            tx,
+            loaded.sink,
+            row.id,
+            memberId,
+            { erased: [], whole: [] },
+            insertSinkDeliveries,
+          );
       const [owned] = await tx
         .select({ id: sinkDeliveries.id })
         .from(sinkDeliveries)
@@ -1861,6 +1909,10 @@ export async function deliverSink(
         permanentlyErased ||
         staleFields ||
         laterDissolve;
+      const marks =
+        !erased && row.action === 'upsert' && row.memberId !== null && !row.analyticsEvent?.workflow
+          ? await sentMarks(tx, loaded, row.memberId, previous, properties)
+          : {};
       if ((row.action === 'redact' || permanentlyErased) && row.memberId !== null)
         await tx
           .update(sinkDeliveries)
@@ -1927,7 +1979,10 @@ export async function deliverSink(
           sentFields:
             erased || row.analyticsEvent?.workflow
               ? {}
-              : publicSinkFields(loaded.mapping, { ...previous, ...properties }),
+              : {
+                  ...publicSinkFields(loaded.mapping, { ...previous, ...properties }),
+                  ...marks,
+                },
           lastError: null,
           leasedUntil: null,
           sentAt: now(),

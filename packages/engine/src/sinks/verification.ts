@@ -60,6 +60,7 @@ import {
   sinkDeliveries,
   sinks,
 } from './shared.js';
+import { SENT_MARKS } from './undone-merge.js';
 
 // ---------------------------------------------------------------------------
 // Verify
@@ -877,7 +878,10 @@ async function sendSinkTestOnce(
   );
   if (delivery?.status === 'sent') {
     outcome = { status: 'sent', ...(delivery.farId === null ? {} : { farId: delivery.farId }) };
-    if (Object.keys(properties).length === 0) properties = delivery.fields ?? {};
+    if (Object.keys(properties).length === 0) {
+      const { [SENT_MARKS]: _marks, ...sent } = delivery.fields ?? {};
+      properties = sent;
+    }
   } else if (delivery?.status === 'skipped' || delivery?.status === 'failed') {
     outcome = { status: delivery.status, reason: delivery.reason ?? 'delivery is final' };
   }

@@ -24,6 +24,9 @@ import {
 import { createConnection } from '../src/connections.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { recomputeProfiles } from '../src/profiles.js';
+import { redactMember } from '../src/redact.js';
+import { loadSink } from '../src/sinks/runtime.js';
+import { stillOurs } from '../src/sinks/undone-merge.js';
 import {
   createSink,
   deliverSink,
@@ -38,6 +41,7 @@ type ObservationField = (typeof schema.observations.$inferInsert)['field'];
 
 const NAMES = {
   hubspot: {
+    name: 'ocmgr_name',
     title: 'jobtitle',
     email: 'email',
     city: 'city',
@@ -45,6 +49,7 @@ const NAMES = {
     key: 'ocmgr_member_id',
   },
   salesforce: {
+    name: 'LastName',
     title: 'Title',
     email: 'Email',
     city: 'MailingCity',
@@ -58,6 +63,7 @@ type Crm = keyof typeof NAMES;
 function fakeCrm(crm: Crm) {
   const records = new Map<string, Values>();
   const reads: string[] = [];
+  let oneContactPerAddress = false;
   let refuseReads: { code: number; times: number } | undefined;
   const answer = (code: number, body: unknown = {}) => ({
     ok: true as const,
@@ -93,6 +99,12 @@ function fakeCrm(crm: Crm) {
         id: string;
         properties: Values;
       };
+      if (path.endsWith('/update') && !records.has(input.id))
+        return answer(404, { category: 'OBJECT_NOT_FOUND' });
+      // An address belongs to one contact.
+      const email = oneContactPerAddress && input.properties.email;
+      if (email && [...records].some(([id, r]) => id !== input.id && r.email === email))
+        return answer(409, { category: 'CONFLICT' });
       write(input.id, input.properties);
       return answer(200, { results: [{ id: '4207' }] });
     }
@@ -104,13 +116,16 @@ function fakeCrm(crm: Crm) {
     records,
     reads,
     invoke: invoke as unknown as NonNullable<SinkRuntime['invoke']>,
+    keepAddressesUnique: () => {
+      oneContactPerAddress = true;
+    },
     refuse: (code: number, times: number) => {
       refuseReads = { code, times };
     },
   };
 }
 
-describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge', () => {
+describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', () => {
   let t: TestDatabase;
   beforeAll(async () => {
     vi.stubEnv('OCMGR_MASTER_KEYS', `sinks:${randomBytes(32).toString('base64')}`);
@@ -122,7 +137,7 @@ describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge
   });
 
   /** Two people, wrongly one member, whose joint record the CRM already holds. */
-  async function merged(crm: Crm, options: { personalData?: boolean } = {}) {
+  async function merged(crm: Crm, options: { personalData?: boolean; filter?: unknown } = {}) {
     const ws = await seedWorkspace(t.system);
     const kind = `piece:${crm}`;
     const connectorFor = () => createPieceConnector(pieceMapping(kind), {}) as unknown as Connector;
@@ -139,7 +154,12 @@ describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge
         },
         connectorFor(),
       );
-      const sink = await createSink(tx, { name: crm, mapping: crm, connectionId: connection.id });
+      const sink = await createSink(tx, {
+        name: crm,
+        mapping: crm,
+        connectionId: connection.id,
+        ...(options.filter ? { filter: { filter: options.filter } as never } : {}),
+      });
       await tx
         .update(schema.sinks)
         .set({ verifiedAt: new Date() })
@@ -167,11 +187,11 @@ describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge
       return { sink, source, kept, other, linkId: merge.linkId as string };
     });
     const names = NAMES[crm];
-    const deliver = async () => {
+    const deliver = async (options: { last?: string } = {}) => {
       await t.db.tenant(ws, (tx) => sweepSinkEvents(tx));
       const pending = await t.db.tenant(ws, (tx) =>
         tx
-          .select({ id: schema.sinkDeliveries.id })
+          .select({ id: schema.sinkDeliveries.id, memberId: schema.sinkDeliveries.memberId })
           .from(schema.sinkDeliveries)
           .where(
             and(
@@ -181,6 +201,7 @@ describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge
           )
           .orderBy(asc(schema.sinkDeliveries.sequence)),
       );
+      pending.sort((a, b) => +(a.memberId === options.last) - +(b.memberId === options.last));
       const results = [];
       for (const { id } of pending) results.push(await deliverSink(t.db, ws, id, runtime));
       return results;
@@ -197,7 +218,32 @@ describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge
           reason: 'different people',
         }),
       );
-    return { ws, far, names, deliver, record, undo, runtime, ...f };
+    /** Any later change to somebody, as the graph announces it. */
+    const touch = (memberId: string) =>
+      t.db.tenant(ws, (tx) =>
+        recordEvent(tx, {
+          topic: 'member.updated',
+          data: { member_id: memberId, changed: ['profile'] },
+        }),
+      );
+    const memberOf = async (identityId: string) => {
+      const [row] = await t.db.tenant(ws, (tx) =>
+        tx
+          .select({ memberId: schema.identities.memberId })
+          .from(schema.identities)
+          .where(eq(schema.identities.id, identityId)),
+      );
+      return row?.memberId as string;
+    };
+    const receipts = () =>
+      t.db.tenant(ws, (tx) =>
+        tx
+          .select()
+          .from(schema.sinkDeliveries)
+          .where(eq(schema.sinkDeliveries.sinkId, f.sink.id))
+          .orderBy(asc(schema.sinkDeliveries.sequence)),
+      );
+    return { ws, far, names, deliver, record, undo, runtime, touch, memberOf, receipts, ...f };
   }
 
   async function observe(
@@ -236,24 +282,19 @@ describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge
       // The other person's own record has their details.
       expect([...f.far.records.values()].map((r) => r[f.names.title])).toContain('Rear Admiral');
 
-      // Looked at once: the next change reads nothing and clears nothing.
+      // Looked at once: whatever somebody types there now is theirs, also when
+      // it is what Datum once sent, and the next change reads nothing.
       const reads = f.far.reads.length;
-      f.record()[f.names.title] = 'Rear Admiral';
-      await t.db.tenant(f.ws, (tx) =>
-        tx
-          .update(schema.sinkDeliveries)
-          .set({ createdAt: new Date(Date.now() + 2 * 3_600_000) })
-          .where(eq(schema.sinkDeliveries.memberId, f.kept.memberId)),
-      );
-      await t.db.tenant(f.ws, (tx) =>
-        recordEvent(tx, {
-          topic: 'member.updated',
-          data: { member_id: f.kept.memberId, changed: ['profile'] },
-        }),
-      );
-      expect(await f.deliver()).toMatchObject([{ status: 'sent' }]);
+      const typed = {
+        [f.names.title]: 'Rear Admiral',
+        [f.names.email]: 'grace@navy.example',
+        [f.names.city]: 'Arlington',
+      };
+      Object.assign(f.record(), typed);
+      await f.touch(f.kept.memberId);
+      expect((await f.deliver()).every((r) => r.status === 'sent')).toBe(true);
       expect(f.far.reads).toHaveLength(reads);
-      expect(f.record()[f.names.title]).toBe('Rear Admiral');
+      expect(f.record()).toMatchObject(typed);
     },
   );
 
@@ -358,5 +399,127 @@ describe.skipIf(databaseUrl() === undefined)('a CRM record after an undone merge
     });
     await f.deliver();
     expect(f.record().jobtitle).toBe('Rear Admiral');
+  });
+
+  it('leaves a value that Datum knew and never sent', async () => {
+    const f = await merged('hubspot', { personalData: false });
+    Object.assign(f.record(), { email: 'grace@navy.example', city: 'Arlington' });
+    await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, true));
+    await f.undo();
+    await f.deliver();
+    expect(f.record()).toMatchObject({
+      jobtitle: '',
+      email: 'grace@navy.example',
+      city: 'Arlington',
+    });
+  });
+
+  it('empties what was sent when the other person has changed since', async () => {
+    const f = await merged('hubspot');
+    await f.undo();
+    await t.db.tenant(f.ws, (tx) => observe(tx, f.source, f.other.id, { location_city: 'Boston' }));
+    const grace = await f.memberOf(f.other.id);
+    await t.db.tenant(f.ws, (tx) => recomputeProfiles(tx, [grace]));
+    await f.deliver();
+    expect(f.far.records.get(grace)).toMatchObject({ city: 'Boston' });
+    expect(f.record().city).toBe('');
+  });
+
+  it.each(['hubspot', 'salesforce'] as const)(
+    'cleans up after somebody the undo takes out of the audience (%s)',
+    async (crm) => {
+      const f = await merged(crm, {
+        filter: { field: 'contact.title', op: 'contains', value: 'Admiral' },
+      });
+      f.record()[f.names.city] = 'Typed City';
+      await f.undo();
+      console.log(
+        await f.deliver(),
+        (await f.receipts()).map((r) => r.lastError),
+      );
+      for (const name of [f.names.title, f.names.email, f.names.url])
+        expect(blank(f.record()[name]), name).toBe(true);
+      expect(f.record()).toMatchObject({ [f.names.city]: 'Typed City', [f.names.name]: 'Ada' });
+
+      // Once: a later change of theirs sends and reads nothing.
+      const [reads, rows] = [f.far.reads.length, (await f.receipts()).length];
+      await f.touch(f.kept.memberId);
+      await f.deliver();
+      expect(f.far.reads).toHaveLength(reads);
+      expect(await f.receipts()).toHaveLength(rows);
+    },
+  );
+
+  it('leaves out of the audience a contact that is gone', async () => {
+    const f = await merged('hubspot', {
+      filter: { field: 'contact.title', op: 'contains', value: 'Admiral' },
+    });
+    f.far.records.delete(f.kept.memberId);
+    await f.undo();
+    expect((await f.deliver()).map((r) => r.status).sort()).toEqual(['sent', 'skipped']);
+    expect(f.far.records.has(f.kept.memberId)).toBe(false);
+    const reads = f.far.reads.length;
+    await f.touch(f.kept.memberId);
+    expect(await f.deliver()).toEqual([]);
+    expect(f.far.reads).toHaveLength(reads);
+  });
+
+  it('looks when the only whole delivery was an activity refresh', async () => {
+    const f = await merged('hubspot');
+    await t.db.tenant(f.ws, (tx) =>
+      tx.update(schema.sinkDeliveries).set({ activityRefresh: true }),
+    );
+    await f.undo();
+    await f.deliver();
+    expect(f.record()).toMatchObject({ jobtitle: '', email: '', city: '', website: '' });
+  });
+
+  it('sends the other person again once their address is free', async () => {
+    const f = await merged('hubspot');
+    f.far.keepAddressesUnique();
+    await f.undo();
+    const grace = await f.memberOf(f.other.id);
+    const statuses = (await f.deliver({ last: f.kept.memberId })).map((r) => r.status);
+    expect(statuses, 'their own update is refused first').toContain('skipped');
+    expect(f.far.records.has(grace)).toBe(false);
+    await f.deliver();
+    expect(String(f.far.records.get(grace)?.email).toLowerCase()).toBe('grace@navy.example');
+  });
+
+  it('keeps no personal value in the log, and no digest after an erasure', async () => {
+    const f = await merged('hubspot');
+    const held = async () =>
+      (await f.receipts())
+        .filter((row) => row.memberId === f.kept.memberId)
+        .map((row) => JSON.stringify(row.sentFields))
+        .join();
+    expect(await held()).toContain('~sent');
+    expect(await held()).not.toMatch(/navy|Arlington|people\.example/i);
+    await f.undo();
+    await redactMember(t.db, f.ws, { memberId: await f.memberOf(f.other.id), reason: 'asked' });
+    await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    expect(await held()).not.toMatch(/~sent|Rear Admiral/);
+    await f.deliver();
+    expect(f.record()).toMatchObject({ ocmgr_name: 'Ada', jobtitle: '', email: '', city: '' });
+  });
+
+  it('knows a date that Salesforce stored without its milliseconds', async () => {
+    const f = await merged('salesforce');
+    const field = {
+      to: 'OCMGR_First_Seen__c',
+      clear: null,
+      kind: 'time' as const,
+      sent: '2026-03-04T05:06:07.891Z',
+    };
+    const held = async (value: string) =>
+      t.db.tenant(f.ws, async (tx) =>
+        stillOurs(tx, await loadSink(tx, f.sink.id, f.runtime), f.kept.memberId, [field], {
+          status: 'ok',
+          code: 200,
+          response: { body: { OCMGR_Member_Id__c: f.kept.memberId, OCMGR_First_Seen__c: value } },
+        } as never),
+      );
+    expect(await held('2026-03-04T05:06:07.000+0000')).toEqual([field]);
+    expect(await held('2026-03-04T05:06:08.000+0000')).toEqual([]);
   });
 });
