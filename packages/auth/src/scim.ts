@@ -581,14 +581,17 @@ export function createScimRuntime(
         if (path === '/organization/accept-invitation') {
           // The hook checked the inviter before the lock. A refusal here makes
           // the organization plugin put the invitation back to pending.
-          const invitation = await base.findOne<{ inviterId: string }>({
+          const invitation = await base.findOne<{ inviterId: string; status: string }>({
             model: 'invitation',
             where: [
               { field: 'id', value: String(context?.body?.invitationId) },
               { field: 'organizationId', value: workspaceId },
             ],
           });
-          await requireInviterOwner(transaction().tx, workspaceId, invitation?.inviterId);
+          // Whoever was removed since they pressed Accept stays out.
+          if (invitation?.status !== 'accepted')
+            throw new APIError('CONFLICT', { message: 'This invitation is no longer pending.' });
+          await requireInviterOwner(transaction().tx, workspaceId, invitation.inviterId);
         }
         const created = await base.create(args);
         await record({

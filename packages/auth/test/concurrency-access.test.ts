@@ -210,6 +210,20 @@ class AccessWorld {
       await world.key(world.elsewhere, person, 'admin');
       await world.consent(person, world.clients[0] as string, [world.at(world.elsewhere)]);
     }
+    // Some were invited, and joined another way before they used the invitation.
+    for (const [name, role] of start)
+      if (role && name !== 'ada' && random() < 0.25)
+        await h.t.superuser.query(
+          `insert into auth_invitation (id, organization_id, email, role, status, expires_at, inviter_id)
+           values ($1, $2, $3, $4, 'pending', now() + interval '2 days', $5)`,
+          [
+            randomUUID(),
+            world.workspaceId,
+            `${name}@${world.domain}`,
+            world.pick(ROLES),
+            ada.userId,
+          ],
+        );
     const [last] = await world.rows<{ n: number }>('select max(n)::int as n from access_log');
     world.begin = last?.n ?? 0;
     return world;
@@ -673,6 +687,11 @@ class AccessWorld {
     const found = new Map<string, Map<unknown, unknown>>();
     /** Per guest: everybody whose invitation they accepted. */
     const accepted = new Map<unknown, unknown[]>();
+    /** When each invitation was sent, and when each person last went out. */
+    const invited = new Map<unknown, { email: unknown; at: number; open: boolean }>();
+    const left = new Map<unknown, number>();
+    /** Per guest: the invitation they accepted last. */
+    const used = new Map<unknown, unknown>();
     for (const entry of entries) {
       const before = found.get(entry.tx) ?? new Map(roles);
       found.set(entry.tx, before);
@@ -680,10 +699,16 @@ class AccessWorld {
       if (entry.what === 'auth_member') {
         const [was, now] = [entry.was?.role, entry.now?.role];
         if (entry.now) roles.set(row.user_id, now);
-        else roles.delete(row.user_id);
+        else {
+          roles.delete(row.user_id);
+          left.set(this.people.find((p) => p.userId === row.user_id)?.email, Number(entry.n));
+        }
         if (was !== now && !this.terminal.has(entry.tx) && Number(entry.n) > this.begin)
           owe(`${name(row.user_id)} from ${was ?? 'outside'} to ${now ?? 'outside'}`, 1);
       } else if (entry.what === 'auth_invitation') {
+        const at = invited.get(row.id)?.at ?? Number(entry.n);
+        invited.set(row.id, { email: row.email, at, open: row.status === 'pending' });
+        if (row.status === 'accepted') used.set(row.email, row.id);
         if (row.status === 'accepted')
           accepted.set(row.email, [...(accepted.get(row.email) ?? []), row.inviter_id]);
       } else if (entry.what === 'auth_oauth_consent') {
@@ -693,7 +718,12 @@ class AccessWorld {
         const action = String(row.action);
         const actor = before.get(row.actor_id);
         const subject = (row.subjects as { userId?: string })?.userId;
-        const after = row.after as { role?: string; source?: string; scopes?: ApiScope[] } | null;
+        const after = row.after as {
+          role?: string;
+          source?: string;
+          scopes?: ApiScope[];
+          reason?: string;
+        } | null;
         const was = row.before as { role?: string } | null;
         const step = `${name(subject)} from ${was?.role ?? 'outside'} to ${after?.role ?? 'outside'}`;
         if (
@@ -706,8 +736,13 @@ class AccessWorld {
         if (action === 'workspace_user.added') {
           const email = this.people.find((p) => p.userId === subject)?.email;
           const inviters = accepted.get(email) ?? [];
+          const sent = invited.get(used.get(email))?.at ?? 0;
+          if (after?.source === 'invitation' && sent < (left.get(email) ?? 0))
+            bad(`AC-8 ${step} on an invitation from before they went out`);
           if (after?.source === 'invitation' && !inviters.some((id) => before.get(id) === 'owner'))
             bad(`AC-5 ${step} on the invitation of somebody who is no owner`);
+        } else if (after?.reason === 'invitee_left_workspace') {
+          // Whoever goes takes their open invitations with them, also by leaving.
         } else if (action.startsWith('workspace_user.')) {
           if (actor !== 'owner' && !(subject === row.actor_id && action.endsWith('.removed')))
             bad(`AC-5 ${name(row.actor_id)} (${actor ?? 'outside'}) did ${action} ${step}`);
@@ -717,6 +752,8 @@ class AccessWorld {
         }
       }
     }
+    for (const { email, at, open } of invited.values())
+      if (open && at < (left.get(email) ?? 0)) bad(`AC-8 ${email} went out and is still invited`);
     if (JSON.stringify([...roles].sort()) !== JSON.stringify([...final].sort()))
       bad('AC-6 the log of changes is not the membership: the test is wrong');
     for (const [step, n] of owed) {
