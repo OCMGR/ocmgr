@@ -308,7 +308,9 @@ export class MigrationDesk {
           `select status from migration_runs where workspace_id = $1 and id = $2`,
           this.runs.at(-1)?.id,
         );
-        if (done && last[0]?.status === 'ready') return;
+        // Now and then it is all imported once more, for what has changed since.
+        const again = this.runs.length < 3 && this.random() < 0.4;
+        if (done && last[0]?.status === 'ready' && !again) return;
         await this.start();
         continue;
       }
