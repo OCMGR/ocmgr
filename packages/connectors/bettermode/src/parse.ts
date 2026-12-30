@@ -40,7 +40,7 @@ export const Post = z.object({
   repliesCount: z.number().int().nonnegative().default(0),
   reactions: z.array(z.object({ reaction: id, count: z.number().int().nonnegative() })).nullish(),
   // The snapshot is optional evidence. Validate it separately in profile().
-  createdBy: z.object({ member: z.unknown() }).nullish(),
+  createdBy: z.object({ member: z.unknown().optional() }).nullish(),
   repliedTo: z
     .object({ id, spaceId: id.nullish(), createdById: id.nullish(), isAnonymous: z.boolean() })
     .nullish(),
@@ -128,9 +128,10 @@ export function post(ctx: Ctx, input: unknown, replyPageParent?: string) {
   // A replies page can omit the scalar parent ID. The nested post and
   // the page itself still identify the parent.
   row.repliedToId = row.repliedToId || row.repliedTo?.id || replyPageParent;
-  if (replyPageParent && row.repliedToId !== replyPageParent)
-    throw new Error('Bettermode returned a reply for a different post.');
   const published = row.status === 'PUBLISHED' && !!row.publishedAt;
+  // An unpublished reply is not imported, so it must not stop the walk.
+  if (published && replyPageParent && row.repliedToId !== replyPageParent)
+    throw new Error('Bettermode returned a reply for a different post.');
   const author =
     !published || row.isAnonymous || !row.createdBy?.member
       ? []

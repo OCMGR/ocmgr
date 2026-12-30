@@ -142,6 +142,14 @@ describe('Bettermode native connector', () => {
       payload: { parentPostId: 'p', thread_ref: 'bettermode:post:p' },
     });
     expect(() => post(ctx, { ...reply, repliedToId: 'other' }, 'p')).toThrow('different post');
+    // A draft is never imported, so its parent cannot stop the walk.
+    const draft = { ...reply, status: 'DRAFT', publishedAt: null, repliedToId: 'other' };
+    expect(post(ctx, draft, 'p')?.activities).toEqual([]);
+  });
+  it('keeps the post when its author object has no member', () => {
+    const parsed = post(ctx, { ...parent, createdBy: {} });
+    expect(parsed?.skippedAuthor).toBe(false);
+    expect(parsed?.activities).toHaveLength(1);
   });
 
   it('uses the same reply key for an embedded parent, a reply page and an explicit ID', async () => {
