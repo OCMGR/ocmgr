@@ -93,6 +93,15 @@ describe('describeActions', () => {
     expect(d.skip).toContain('skipped_at_score = 0.71');
     expect(d.skip).toContain('≥ 0.81');
   });
+  it('explains a skip at the real threshold, even when no score can reach it', () => {
+    expect(describeActions(a, b, 0.828).skip).toContain('≥ 0.928');
+    expect(describeActions(a, b, 0.9).skip).toContain('≥ 1');
+    const long = describeActions(a, b, 0.7268462341987643).skip;
+    expect(long).toContain('skipped_at_score = 0.7268.');
+    expect(long).toContain('≥ 0.8269,');
+    expect(describeActions(a, b, 0.901).skip).toContain('No possible re-score');
+    expect(describeActions(a, b, 1).skip).not.toContain('≥ 1');
+  });
   it('says so when both sides are already co-membered', () => {
     const d = describeActions(a, { ...b, memberId: a.memberId }, 0.7);
     expect(d.merge).toMatch(/Nothing to merge/);
@@ -179,6 +188,12 @@ describe('renderReviewHtml', () => {
       ],
     };
     const full = renderReviewHtml(populated);
+    const perfect = renderReviewHtml({
+      ...populated,
+      items: populated.items.map((item) => ({ ...item, score: 1 })),
+    });
+    expect(perfect).toContain('0.9–1.0: 1');
+    expect(perfect).not.toContain('1.0–1.1');
     expect(full).toContain('Alice &lt;Example&gt;');
     expect(full).toContain('data-rank="1"');
     expect(full).toContain('raw 4.00, n=12');
@@ -298,6 +313,12 @@ describe.skipIf(databaseUrl() === null)('loadReviewQueue', () => {
     expect(slCard?.externalId).toBe('primary_email:c***@x.io');
     expect(slCard?.label).toBe('slack:primary_email:c***@x.io');
     expect(slCard?.activity90d).toBe(1);
+    const before = await t.db.tenant(ws, (tx) =>
+      loadReviewQueue(tx, { now: new Date(Date.now() - 86400000) }),
+    );
+    const card = [before.items[0]?.a, before.items[0]?.b].find((side) => side?.source === 'slack');
+    expect(card?.activity90d).toBe(0);
+    expect(card?.memberActivity).toBe(1);
     expect(slCard?.memberActivity).toBe(1);
     const signalNames = item.signals.map((s) => `${s.signal}:${s.outcome}`);
     expect(signalNames).toContain('name:agree');

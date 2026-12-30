@@ -15,7 +15,9 @@ import {
   ConnectorRateLimitError,
   ConnectorRequestError,
   type IdentityFragment,
+  preciseIsoTimestamp,
   stripTrailingCharacters,
+  textPrefix,
   verificationFailure,
 } from '@ocmgr/core';
 import { policyFetch } from '@ocmgr/egress';
@@ -86,7 +88,7 @@ const externalId = (v: unknown): string | undefined => {
   return parsed.success ? parsed.data : undefined;
 };
 const text = (v: unknown, max = 500) =>
-  typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
+  typeof v === 'string' && v.trim() ? textPrefix(v.trim(), max) : undefined;
 /**
  * A URL the source supplied, or `undefined`. HTTPS only, to match the rule
  * `baseUrl` is held to. These URLs are stored rather than fetched.
@@ -124,7 +126,7 @@ function date(ctx: Ctx, value: unknown, report?: (warning: string) => void): str
     input += ctx.config.unqualifiedDateOffset;
   }
   return z.iso.datetime({ offset: true }).safeParse(input).success
-    ? new Date(input).toISOString()
+    ? preciseIsoTimestamp(input)
     : undefined;
 }
 function profile(ctx: Ctx, row: Row): IdentityFragment[] {

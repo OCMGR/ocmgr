@@ -249,6 +249,13 @@ async function populate(tx: TenantTx, rnd: () => number): Promise<{ identityIds:
         archived: false,
       },
     });
+    await tx.insert(schema.crmConfirmations).values({
+      connectionId,
+      objectType: 'contact',
+      externalId: String(i),
+      digest: `isolation-${i}`,
+      confirmedAt: new Date().toISOString(),
+    });
     await tx.insert(schema.presenceDays).values({
       connectionId,
       identityId: seeded.id,

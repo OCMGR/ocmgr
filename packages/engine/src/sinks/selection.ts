@@ -13,10 +13,10 @@ import { staffOnlyOrganisationIds } from '../organisation-community.js';
 import { getWorkspaceSettings, type WorkspaceSettingsView } from '../team-state.js';
 import {
   activityRefreshes,
-  type Expiry,
-  expiredActivities,
-  expiryPage,
+  advanceWindow,
   memberActivityMapping,
+  type WindowCrossing,
+  windowPage,
 } from './activity-refresh.js';
 import { enqueueAnalyticsEvent } from './analytics-selection.js';
 import {
@@ -47,6 +47,7 @@ import {
   sinkDeliveries,
   sinks,
 } from './shared.js';
+import { undoneMergeOwed } from './undone-merge.js';
 import { enqueueWarehouseActivity } from './warehouse-activity.js';
 
 export type { EnqueuedSinkDelivery } from './queue.js';
@@ -209,7 +210,17 @@ async function selectedUpserts(
   );
   const selectedIds = new Set(selected.rows.map((row) => row.id));
   // PostgreSQL returns canonical UUIDs even when an event payload used capitals.
-  return pending.filter((row) => selectedIds.has(row.subjectId.toLowerCase()));
+  const left = pending.filter(
+    (row) => !selectedIds.has(row.subjectId.toLowerCase()) && !row.activityRefresh,
+  );
+  const owed = organisation
+    ? new Set<string>()
+    : await undoneMergeOwed(tx, sink, [...new Set(left.map((row) => row.subjectId.toLowerCase()))]);
+  return pending.filter(
+    (row) =>
+      selectedIds.has(row.subjectId.toLowerCase()) ||
+      (!row.activityRefresh && owed.has(row.subjectId.toLowerCase())),
+  );
 }
 
 /**
@@ -397,7 +408,8 @@ async function enqueueEventDeliveries(
         const selected =
           subject === 'organisation'
             ? await organisationSinkSelects(tx, filter, subjectId)
-            : await sinkSelects(tx, filter, subjectId);
+            : (await sinkSelects(tx, filter, subjectId)) ||
+              (await undoneMergeOwed(tx, row, [subjectId])).size > 0;
         if (!selected) continue;
       }
       // A merge's loser is a member id per row, so the event id alone would
@@ -729,13 +741,13 @@ export async function sweepSinkEventsPage(
     .where(options.sinkIds ? inArray(sinks.id, options.sinkIds) : undefined)
     .orderBy(sinks.id);
   const out: EnqueuedSinkDelivery[] = [];
-  const fullSinkIds: string[] = [];
+  const fullSinkIds = new Set<string>();
   const brokenSinkIds: string[] = [];
   const cursors = new Map<string, SweepCursor>();
   const pages: {
     sink: SinkRow;
     events: SweepEvent[];
-    expired: Awaited<ReturnType<typeof expiredActivities>>;
+    crossings: WindowCrossing[];
     topics: string[];
     /** The watermark this page earns once its receipts are written, if any. */
     advanceTo: string | null;
@@ -757,12 +769,12 @@ export async function sweepSinkEventsPage(
       sink.deletedAt === null &&
       !(sink.subject === 'activity' && sink.backfillStartedAt && !sink.backfillCompletedAt);
     let { topics, predicate, activity } = sinkEventScan(sink, active);
-    // Include the indexed expiry page in the lock read so idle sinks need no extra round trip.
-    const expiry = activity.some((f) => f.source === 'activity_90d')
-      ? expiryPage(sink, limit)
+    // Include the indexed window page in the lock read so idle sinks need no extra round trip.
+    const window = activity.some((f) => f.source === 'activity_90d')
+      ? windowPage(sink, limit)
       : sql`null`;
-    const lock = await tx.execute<{ acquired: boolean; due: Expiry[] | null }>(sql`
-      select pg_catalog.pg_try_advisory_xact_lock(${SINK_SWEEP_LOCK_CLASS}, pg_catalog.hashtext(${sink.id})) as acquired, ${expiry} as due
+    const lock = await tx.execute<{ acquired: boolean; due: WindowCrossing[] | null }>(sql`
+      select pg_catalog.pg_try_advisory_xact_lock(${SINK_SWEEP_LOCK_CLASS}, pg_catalog.hashtext(${sink.id})) as acquired, ${window} as due
     `);
     if (!lock.rows[0]?.acquired) continue;
     // Before the page, in this transaction: every commit numbered at or below
@@ -793,13 +805,14 @@ export async function sweepSinkEventsPage(
       ({ topics, predicate, activity } = sinkEventScan(sink, false));
       due = [];
     }
-    const expired = due.length ? await expiredActivities(tx, sink, due) : [];
-    if (expired.length === limit) fullSinkIds.push(sink.id);
+    const advanced = due.length ? await advanceWindow(tx, sink, due) : [];
+    if (advanced.length === limit) fullSinkIds.add(sink.id);
+    const crossings = advanced.filter((row) => row.kind !== 'skip');
     if (caughtUp()) {
-      if (expired.length)
+      if (crossings.length)
         pages.push({
           sink,
-          expired,
+          crossings,
           events: [],
           topics,
           advanceTo: null,
@@ -811,7 +824,7 @@ export async function sweepSinkEventsPage(
     const read = await readSweepPage(tx, sink, topics, predicate, frontier, limit);
     pages.push({
       sink,
-      expired,
+      crossings,
       events: read.events,
       topics,
       advanceTo: read.advanceTo,
@@ -823,7 +836,7 @@ export async function sweepSinkEventsPage(
     tx,
     pages.flatMap((page) => [
       ...page.events,
-      ...page.expired.map((e) => ({ payload: { activity_id: e.id } })),
+      ...page.crossings.map((e) => ({ payload: { activity_id: e.id } })),
     ]),
   );
   // Activity ownership can change while the initial lock query waits, and
@@ -843,7 +856,7 @@ export async function sweepSinkEventsPage(
     }
     return insertSinkDeliveries(tx, pending);
   };
-  for (const { sink, events, expired, topics, advanceTo, position, more } of pages) {
+  for (const { sink, events, crossings, topics, advanceTo, position, more } of pages) {
     const pending: PendingSinkDelivery[] = [];
     const flush = async () => {
       out.push(...(await insert(tx, await selectedUpserts(tx, sink, pending))));
@@ -901,8 +914,8 @@ export async function sweepSinkEventsPage(
     }
     await flush();
     const activity = events.filter((e) => e.topic === 'activity.created');
-    if (activity.length || expired.length) {
-      const refreshes = await activityRefreshes(tx, sink, activity, expired);
+    if (activity.length || crossings.length) {
+      const refreshes = await activityRefreshes(tx, sink, activity, crossings);
       out.push(...(await insert(tx, await selectedUpserts(tx, sink, refreshes))));
     }
     // Receipts share the transaction and advisory lock with every delivery in
@@ -919,13 +932,12 @@ export async function sweepSinkEventsPage(
     if (advanced && position) cursors.set(sink.id, position);
     // A locked sink can still make progress by writing receipts. With no
     // receipts and no cursor movement the next page would repeat this window.
-    if (expired.length < limit && more && (advanced || events.length > 0))
-      fullSinkIds.push(sink.id);
+    if (more && (advanced || events.length > 0)) fullSinkIds.add(sink.id);
   }
   return {
     created: out,
-    more: fullSinkIds.length > 0,
-    fullSinkIds,
+    more: fullSinkIds.size > 0,
+    fullSinkIds: [...fullSinkIds],
     cursors,
     ...(brokenSinkIds.length > 0 ? { brokenSinkIds } : {}),
   };

@@ -14,8 +14,13 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { judgmentsForPairs } from '../src/index.js';
-import { currentJudgmentModel, newestJudgment, newestJudgmentSql } from '../src/judgment.js';
+import { judgmentsForPairs, loadReviewQueue, setWorkspaceSettings } from '../src/index.js';
+import {
+  activitySummaries,
+  currentJudgmentModel,
+  newestJudgment,
+  newestJudgmentSql,
+} from '../src/judgment.js';
 
 const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 
@@ -52,6 +57,61 @@ describe.skipIf(databaseUrl() === null)('judgment lookups', () => {
   let y: string;
   let z: string;
 
+  it('keeps priority ranks across offsets and provider sorts, and hides disabled answers', async () => {
+    await t.db.tenant(ws, async (tx) => {
+      await tx.insert(schema.reviewItems).values(
+        (
+          [
+            [y, z],
+            [x, y],
+            [x, z],
+          ] as const
+        ).map(([a, b], index) => ({
+          aIdentityId: a,
+          bIdentityId: b,
+          score: 0.8 - index / 10,
+          logit: 1,
+          breakdown: { signals: [] },
+        })),
+      );
+      const queue = await loadReviewQueue(tx);
+      const page = await loadReviewQueue(tx, { offset: 1, limit: 2, sort: 'jev' });
+      expect(page.items.map((item) => item.rank)).toEqual([3, 2]);
+      for (const item of page.items) {
+        const lookup = await loadReviewQueue(tx, { offset: item.rank - 1, limit: 1 });
+        expect(lookup.items[0]?.id).toBe(item.id);
+      }
+      await setWorkspaceSettings(tx, { judgmentEnabled: false });
+      const disabled = await loadReviewQueue(tx, { sort: 'jev' });
+      expect(disabled.items.map((i) => i.id)).toEqual(queue.items.map((i) => i.id));
+      expect(disabled.items.some((i) => i.judgment)).toBe(false);
+      await setWorkspaceSettings(tx, { judgmentEnabled: true });
+    });
+  });
+  it('aggregates colliding activity labels without cutting surrogate pairs', async () => {
+    const space = await seedWorkspace(t.system);
+    await t.db.tenant(space, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const { id } = await seedIdentity(tx, connectionId);
+      const key = 'x'.repeat(64),
+        prefix = 'y'.repeat(63);
+      const types = [key, `${key}1`, `${key}2`, `${prefix}🌱`, `${prefix}a`];
+      await tx.insert(schema.activityEvents).values(
+        types.map((type, i) => ({
+          type,
+          connectionId,
+          identityId: id,
+          externalId: String(i),
+          occurredAt: new Date(),
+        })),
+      );
+      expect((await activitySummaries(tx, [id])).get(id)).toEqual({
+        [key]: 3,
+        [prefix]: 1,
+        [`${prefix}a`]: 1,
+      });
+    });
+  });
   beforeAll(async () => {
     t = await freshDatabase();
     ws = await seedWorkspace(t.system);

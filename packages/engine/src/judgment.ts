@@ -19,7 +19,7 @@
  * weight and no decision reads one in this release. Phase C is specified in the
  * ADR and built nowhere.
  */
-import type { Identity } from '@ocmgr/core';
+import { type Identity, textPrefix } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import {
   type AskBatchedResult,
@@ -479,11 +479,12 @@ export async function activitySummaries(
       // Types are source data too. Check before truncation, which could cut
       // an address in half and hide it from the outbound state's guard.
       if (carriesContactDetails(r.type)) continue;
-      const summary = out.get(r.identityId) ?? {};
+      const summary: Record<string, number> = out.get(r.identityId) ?? Object.create(null);
       // A generic push or a CSV mapping names its own activity types, and the
       // contract caps a key at 64 characters. Truncating here loses a suffix;
       // not truncating fails `PairSubject.parse` and loses the whole pair.
-      summary[r.type.slice(0, 64)] = r.n;
+      const key = textPrefix(r.type, 64);
+      summary[key] = (summary[key] ?? 0) + r.n;
       out.set(r.identityId, summary);
     }
   }
@@ -493,6 +494,41 @@ export async function activitySummaries(
 // ---------------------------------------------------------------------------
 // Phase B: shadow rows
 // ---------------------------------------------------------------------------
+
+/** Display only answers the workspace has enabled. Rebuild the same evidence
+ * as the shadow pass, in bulk, only for pairs with a stored answer. */
+export async function displayedJudgments(
+  tx: TenantTx,
+  pairs: readonly ShadowPair[],
+  accounts?: readonly Identity[],
+) {
+  const out = new Map<string, PairJudgment & { current: boolean }>();
+  if (!pairs.length) return out;
+  const stored = await judgmentsForPairs(tx, pairs);
+  if (!stored.size || !(await getWorkspaceSettings(tx)).judgmentEnabled) return out;
+  const ids = [...new Set([...stored.keys()].flatMap((key) => key.split('|')))];
+  const byId = new Map((accounts ?? (await loadIdentities(tx, ids))).map((i) => [i.id, i]));
+  const activity = await activitySummaries(tx, ids);
+  for (const { a, b, breakdown } of pairs) {
+    const [left, right] = a <= b ? [a, b] : [b, a];
+    const key = `${left}|${right}`;
+    const answer = stored.get(key);
+    if (!answer) continue;
+    const x = byId.get(left);
+    const y = byId.get(right);
+    let current = false;
+    // Older or incomplete evidence must never prevent the card from rendering.
+    if (x && y && answer.stateHash && Array.isArray(breakdown?.signals)) {
+      try {
+        current = pairStateHash(pairSubject(x, y, breakdown, activity)) === answer.stateHash;
+      } catch {
+        // Evidence that cannot be projected today cannot confirm an old answer.
+      }
+    }
+    out.set(key, { ...answer, current });
+  }
+  return out;
+}
 
 export interface ShadowPair {
   a: string;

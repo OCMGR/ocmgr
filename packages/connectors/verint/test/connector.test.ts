@@ -455,6 +455,27 @@ describe('Verint terminal pagination contradictions', () => {
   });
 });
 
+it('keeps a complete name prefix and the exact join instant with a configured offset', async () => {
+  const prefix = 'a'.repeat(499);
+  const { connector } = mock(
+    doc('Users', [
+      {
+        ...user(1),
+        DisplayName: `${prefix}🎉 Ada`,
+        JoinDate: '2024-03-01T02:00:00.123456',
+      },
+    ]),
+  );
+  const page = await connector.backfill(
+    { ...ctx, config: { ...config, unqualifiedDateOffset: '+05:30' } },
+    null,
+  );
+  const at = '2024-02-29T20:30:00.123456Z';
+  expect(page.activities[0]?.occurredAt).toBe(at);
+  expect(page.fragments.find((f) => f.field === 'joined_at')?.value).toBe(at);
+  expect(page.fragments.find((f) => f.field === 'name')?.value).toBe(prefix);
+});
+
 it('does not normalize impossible calendar dates into fabricated join events', async () => {
   const { connector } = mock(doc('Users', [{ ...user(1), JoinDate: '2026-02-30T12:00:00Z' }]));
   expect((await connector.backfill(ctx, null)).activities).toEqual([]);

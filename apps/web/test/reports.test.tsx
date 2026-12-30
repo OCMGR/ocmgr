@@ -35,7 +35,7 @@ it('runs bound parameters, pins, edits metadata and confirms deletion', async ()
         format: 'json',
         rows: [{ n: input.params[1] }],
         columns: [{ name: 'n', type: 'integer' }],
-        truncated: false,
+        truncated: input.params[1] === 12,
         duration_ms: 42,
         sql: report.sql,
       });
@@ -55,6 +55,9 @@ it('runs bound parameters, pins, edits metadata and confirms deletion', async ()
   );
   const { user } = mountAt('/reports?open=a1000000-0000-4000-8000-000000000001');
   await screen.findByText('ran in 42 ms · 1 row');
+  expect(screen.getByText(/Result truncated/)).toHaveTextContent(
+    'The CSV contains only the rows in this result.',
+  );
   const input = screen.getByRole('spinbutton', { name: 'Parameter 1' });
   // An empty number box is unfinished input, not zero, and cannot be run.
   await user.clear(input);
@@ -65,6 +68,7 @@ it('runs bound parameters, pins, edits metadata and confirms deletion', async ()
   expect(input).toBeValid();
   await user.keyboard('{Enter}');
   await waitFor(() => expect(calls.at(-1)).toMatchObject({ params: { 1: 2.5 } }));
+  await waitFor(() => expect(screen.queryByText(/Result truncated/)).not.toBeInTheDocument());
   await user.clear(input);
   await user.type(input, '-3');
   expect(input).toHaveValue(-3);

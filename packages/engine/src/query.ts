@@ -66,7 +66,8 @@ import {
 import { InvalidCursorError } from './errors.js';
 import { readGamification } from './gamification.js';
 import { parseInstantBound } from './instant.js';
-import { judgmentsForPairs } from './judgment.js';
+import { displayedJudgments } from './judgment.js';
+import type { JudgmentEvidence } from './judgment-state.js';
 import { memberLabels, NO_LABELS } from './labels.js';
 import { activityLinkVia, activityReportedSources, memberFirstCameVia } from './link-reads.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
@@ -1751,15 +1752,21 @@ export async function explainMember(tx: TenantTx, memberId: string): Promise<Exp
    * way. One query for the whole member, because `explain_link` is read by a
    * person looking at one person.
    */
-  const judgments = await judgmentsForPairs(
-    tx,
-    linkRows.map((l) => ({ a: l.aIdentityId, b: l.bIdentityId })),
-  );
   const breakdowns = new Map(
     reviewRows.map((r) => [
       `${r.aIdentityId}|${r.bIdentityId}`,
-      r.breakdown as unknown as { gate?: unknown; guards?: unknown },
+      r.breakdown as unknown as JudgmentEvidence & { gate?: unknown; guards?: unknown },
     ]),
+  );
+  const judgments = await displayedJudgments(
+    tx,
+    linkRows.map((l) => ({
+      a: l.aIdentityId,
+      b: l.bIdentityId,
+      breakdown:
+        breakdowns.get(`${l.aIdentityId}|${l.bIdentityId}`) ??
+        (l.evidence as unknown as JudgmentEvidence),
+    })),
   );
   // Labels for the far side of a link that reaches outside this member (a
   // removed link, or one to an identity that has since moved).
@@ -1841,7 +1848,7 @@ export async function explainMember(tx: TenantTx, memberId: string): Promise<Exp
           probability: judgment.probability,
           confidence: judgment.confidence,
           at: judgment.createdAt,
-          current: judgment.stateHash !== null,
+          current: judgment.current,
         };
       }
       if (l.removedAt !== null) {

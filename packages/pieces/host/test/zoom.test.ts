@@ -8,7 +8,12 @@ import { readFileSync } from 'node:fs';
 import { parseMapping } from '@ocmgr/connector-catalogue';
 import { describe, expect, it } from 'vitest';
 import { pieceMapping, pieceMappings } from '../src/catalogue.js';
-import { createPieceConnector, pieceConfigSchema, reviewedPattern } from '../src/connector.js';
+import {
+  createPieceConnector,
+  mapPieceResult,
+  pieceConfigSchema,
+  reviewedPattern,
+} from '../src/connector.js';
 import { context, fakeRuntime, stored } from './breadth-fakes.js';
 
 const WEBINARS = {
@@ -119,6 +124,73 @@ async function walk(runtime = zoomRuntime()) {
 }
 
 describe('piece:zoom', () => {
+  it('selects the first valid join and its profile per resolved webinar attendee', () => {
+    const ctx = context({ enabled: true });
+    const mapping = pieceMapping('zoom');
+    const row = {
+      ocmgr_parent: { id: '85746065432' },
+      registrant_id: 'ada',
+      id: 'u1',
+      name: 'Rejoin',
+      join_time: '2026-09-10T17:01:00.123456Z',
+    };
+    const first = { ...row, id: '', name: 'First', join_time: '2026-09-10T18:01:00.123+01:00' };
+    for (const joins of [
+      [row, first],
+      [first, row],
+    ]) {
+      const page = mapPieceResult(
+        mapping,
+        'attendance',
+        [
+          { ...row, join_time: 'invalid' },
+          ...joins,
+          { ...row, registrant_id: 'bob' },
+          { ...row, registrant_id: '' },
+          { ...first, ocmgr_parent: { id: '85746065433' } },
+        ],
+        ctx,
+      );
+      expect(page.activities).toMatchObject([
+        {
+          externalId: '85746065432:registrant:ada:event_attended',
+          occurredAt: '2026-09-10T17:01:00.123Z',
+        },
+        { identityExternalId: 'registrant:bob' },
+        { identityExternalId: 'zoom_user:u1' },
+        { externalId: '85746065433:registrant:ada:event_attended' },
+      ]);
+      expect(page.fragments.map((f) => f.value)).toEqual(['First', 'Rejoin', 'Rejoin', 'First']);
+    }
+  });
+
+  it('preserves fractional calendar times and clips a title before a split character', () => {
+    const prefix = 'a'.repeat(511);
+    const start = '2026-09-10T17:01:00.123456Z';
+    const page = mapPieceResult(
+      pieceMapping('zoom'),
+      'webinars',
+      [{ id: 85746065432, topic: `${prefix}🎉`, start_time: start }],
+      context({ enabled: true }),
+    );
+    expect(page.events).toMatchObject([{ title: prefix, startsAt: start }]);
+  });
+
+  it('rejects competing rules for choosing an attendance row', () => {
+    const text = readFileSync(
+      new URL('../../../connectors/catalogue/pieces/zoom.yaml', import.meta.url),
+      'utf8',
+    );
+    expect(() =>
+      parseMapping(
+        text.replace(
+          'earliest_per_activity: true',
+          'earliest_per_activity: true\n    dedupe_key: [event]',
+        ),
+        'zoom.yaml',
+      ),
+    ).toThrow(/earliest_per_activity/);
+  });
   it('writes one online community event per webinar, with no join link', async () => {
     const { events } = await walk();
     expect(events.map((e) => e.externalId).sort()).toEqual(['85746065432', '91234567890']);

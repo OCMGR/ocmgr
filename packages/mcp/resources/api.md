@@ -2391,6 +2391,13 @@ Verified email keys and activity titles require `events_include_personal_data`.
 Datum returns `CONFIG` with a hint if permission is missing.
 Audience filters apply to the member. Datum excludes staff and classified bots.
 
+Mixpanel stores the group key alongside event properties. With groups enabled,
+choose a distinct `group_type` such as `ocmgr_organisation`. Names like `time`,
+`Community Source` in descriptive events and `source` in classic events conflict.
+Datum skips a queued event if its group key would overwrite or lose a property.
+If the sink has already attempted group delivery, turn off groups or create a new
+sink to use another group type.
+
 ### Choosing events and filters
 
 New analytics sinks use `event_format: descriptive`. Existing sinks without this setting keep `classic`.

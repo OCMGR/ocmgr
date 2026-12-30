@@ -66,7 +66,11 @@ export const ReviewSignal = z.object({
 export const ReviewItemView = z.object({
   createdAt: z.iso.datetime().describe('When this pair entered the review queue.'),
   id: z.string().describe('The review item id; pass it to resolve_review_item.'),
-  rank: z.int().describe('Position in the queue as returned, 1 = decide this first.'),
+  rank: z
+    .int()
+    .describe(
+      "One-based priority position in the filtered queue, including the page offset. Sorting a page by judgment keeps each item's priority rank.",
+    ),
   status: z.string().describe('open, skipped, accepted, rejected, linked or stale.'),
   score: z.number().describe('Probability the two sides are the same person, 0–1.'),
   priority: z.number().describe('score × recent activity: the queue order.'),

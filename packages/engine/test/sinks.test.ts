@@ -2949,8 +2949,8 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
     it('attributes to a person by default, and writes nothing when nothing was called', async () => {
       const { ws, sink } = await fixture();
       await t.db.tenant(ws, (tx) => backfillSink(tx, sink.id));
-      const [event] = await trail(ws);
-      expect(event?.action).toBe('sink.backfill_started');
+      // By name: another event can carry the same time.
+      const event = (await trail(ws)).find((e) => e.action === 'sink.backfill_started');
       // As routing's `{type: 'user'}` default: a terminal is a person.
       expect(event?.actor).toEqual({ type: 'user' });
 

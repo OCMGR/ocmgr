@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { currentCalendlyEvent } from '../src/calendly-events.js';
 import { pieceMapping } from '../src/catalogue.js';
-import { createPieceConnector, pieceEvents } from '../src/connector.js';
+import { createPieceConnector, mapPieceResult, pieceEvents } from '../src/connector.js';
 import { context, fakeRuntime, stored } from './breadth-fakes.js';
 
 const EVENT = {
@@ -125,6 +125,65 @@ describe('piece:calendly', () => {
         url: '/scheduled_events/EV-1',
       }),
     ]);
+  });
+
+  it('uses the same action times, titles and campaign fields live and in history', async () => {
+    const created = '2026-09-20T23:59:58.012345Z';
+    const cancelled = '2026-09-20T23:59:59.678901Z';
+    const tracking = {
+      utm_source: 'NA',
+      utm_medium: 'mail',
+      utm_campaign: 'Na',
+      utm_content: 'issue-12',
+      utm_term: null,
+    };
+    const mapping = pieceMapping('calendly');
+    for (const [event, stream, time] of [
+      ['invitee.created', 'booked', created],
+      ['invitee.canceled', 'cancelled', cancelled],
+    ] as const) {
+      const body = delivery(event);
+      const payload = {
+        ...body.payload,
+        tracking,
+        created_at: created,
+        scheduled_event: { ...EVENT, name: 'NA' },
+        cancellation: stream === 'cancelled' ? { created_at: cancelled } : null,
+      };
+      const live = await deliver({ ...body, payload, created_at: '2026-09-21T00:00:01Z' });
+      const history = mapPieceResult(
+        mapping,
+        stream,
+        {
+          ...payload,
+          ocmgr_parent: { id: 'EV-1', title: 'NA' },
+        },
+        context({ enabled: true }),
+      );
+      expect(live.result.activities).toEqual(history.activities);
+      expect(history.activities).toMatchObject([
+        {
+          occurredAt: time,
+          payload: { title: 'NA' },
+          attribution: {
+            utmSource: 'NA',
+            utmMedium: 'mail',
+            utmCampaign: 'Na',
+            utmContent: 'issue-12',
+          },
+        },
+      ]);
+      expect(history.activities[0]?.attribution).not.toHaveProperty('utmTerm');
+    }
+  });
+
+  it('falls back to the envelope for a missing cancellation time, never the booking time', async () => {
+    const body = delivery('invitee.canceled');
+    const { result } = await deliver({
+      ...body,
+      payload: { ...body.payload, created_at: '2026-09-18T10:00:00Z' },
+    });
+    expect(result.activities[0]?.occurredAt).toBe('2026-09-21T09:00:00.000Z');
   });
 
   it('upserts the scheduled event, with Calendly’s own word on cancellation', async () => {

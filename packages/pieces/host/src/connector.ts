@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   applyJson,
   configureMapping,
+  isEmptyValue,
   jsonPointer,
   lastSegment,
   type Mapping,
@@ -18,19 +19,26 @@ import {
   ConnectorRateLimitError,
   CRM_CLEAR_MODE_KEY,
   CrmClearMode,
+  compareInstants,
   DATABASE_REFUSED_MESSAGE,
   filterInstant,
   IngestValidationError,
   PIECE_GATEWAY_SECRET_MIN_LENGTH,
   PieceCredentialError,
+  preciseIsoTimestamp,
   SHORT_URL_SECRET_MESSAGE,
+  textPrefix,
   urlSecretTooShort,
   type VerifyResult,
   verificationFailure,
   verificationGuidance,
 } from '@ocmgr/core';
 import { z } from 'zod';
-import { currentCalendlyEvent, listedCalendlyEventId } from './calendly-events.js';
+import {
+  calendlyInviteeRecord,
+  currentCalendlyEvent,
+  listedCalendlyEventId,
+} from './calendly-events.js';
 import { requireCalendlyAccount, resolveCalendlySetup } from './calendly-setup.js';
 import { PIECE_READ_DEADLINE_MS, PIECE_WEBHOOK_ADMISSION_MS } from './capacity.js';
 import type { PieceMapping } from './catalogue.js';
@@ -308,19 +316,19 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
     const start = jsonPointer(record, spec.starts_at);
     if (id === null || !/^[A-Za-z0-9._~-]{1,128}$/.test(id) || typeof title !== 'string') continue;
     // A time with no zone is UTC, whatever zone this process runs in.
-    const startsAt = filterInstant(start)?.at;
+    const startsAt = filterInstant(start);
     if (startsAt === undefined) continue;
     const end = spec.ends_at === undefined ? undefined : jsonPointer(record, spec.ends_at);
-    const endsAt = filterInstant(end)?.at;
+    const endsAt = filterInstant(end);
     const zone = spec.timezone === undefined ? undefined : jsonPointer(record, spec.timezone);
     const venue = eventValue(spec.venue, record);
     const status = spec.status === undefined ? 'scheduled' : eventValue(spec.status, record);
     out.set(id, {
       externalId: id,
       threadRef: `${spec.thread_prefix}${id}`,
-      title: title.slice(0, 512),
-      startsAt: startsAt.toISOString(),
-      endsAt: endsAt?.toISOString() ?? null,
+      title: textPrefix(title, 512),
+      startsAt: preciseIsoTimestamp(startsAt.text),
+      endsAt: endsAt ? preciseIsoTimestamp(endsAt.text) : null,
       timezone: typeof zone === 'string' && zone.length <= 64 ? zone : null,
       venue: venue === 'in_person' || venue === 'online' ? venue : 'unknown',
       platform:
@@ -357,6 +365,10 @@ export function mapPieceResult(
   };
   const presence: NonNullable<BackfillPage['presence']> = [];
   let records = result;
+  if (m.id === 'calendly' && stream === 'invitees')
+    records = Array.isArray(result)
+      ? result.map(calendlyInviteeRecord)
+      : calendlyInviteeRecord(result);
   if (m.id === 'posthog' && stream === 'events' && Array.isArray(result)) {
     records = result.filter((raw) => {
       const event = record(raw),
@@ -381,18 +393,20 @@ export function mapPieceResult(
       ) {
         try {
           const url = new URL(String(props.$current_url)),
-            at = filterInstant(event.timestamp)?.at;
+            at = filterInstant(event.timestamp),
+            id = event.distinct_id.trim();
           if (
             ['http:', 'https:'].includes(url.protocol) &&
             url.hostname === ctx.config.presenceHost &&
+            !isEmptyValue(id) &&
             at !== undefined &&
-            +at <= Date.parse(ctx.now())
+            compareInstants(at.text, ctx.now()) <= 0
           )
             presence.push({
-              externalId: `id:${event.distinct_id}`,
-              day: at.toISOString().slice(0, 10),
-              firstAt: at.toISOString(),
-              lastAt: at.toISOString(),
+              externalId: `id:${id}`,
+              day: at.text.slice(0, 10),
+              firstAt: at.text,
+              lastAt: at.text,
               basis: 'event',
             });
         } catch {
@@ -579,7 +593,7 @@ function carried(
     const raw = jsonPointer(parent, pointer);
     if (typeof raw === 'string' || typeof raw === 'number') {
       if (name === 'id' && String(raw).length > 512) return null;
-      out[name] = String(raw).slice(0, 512);
+      out[name] = textPrefix(String(raw), 512);
     }
   }
   let id = out.id ?? null;

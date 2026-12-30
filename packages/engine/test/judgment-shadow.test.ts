@@ -278,11 +278,15 @@ describe.skipIf(databaseUrl() === null)('shadow judgments', () => {
 
   it('is append-only: changed evidence leaves a new row and keeps the old answer', async () => {
     await changeEvidence('2026-08-01T00:00:00.000Z');
+    const stale = await t.db.tenant(ws, (tx) => loadReviewQueue(tx));
+    expect(stale.items[0]?.judgment?.current).toBe(false);
     const server = await fakeJudgmentServer(answering(0.5));
     try {
       await matchAndJudge({ fetch: server.fetch, timeoutMs: 30_000 });
       const rows = await t.db.tenant(ws, (tx) => listJudgments(tx, { limit: 200 }));
       expect(rows.judgments).toHaveLength(40);
+      const refreshed = await t.db.tenant(ws, (tx) => loadReviewQueue(tx));
+      expect(refreshed.items[0]?.judgment).toMatchObject({ current: true, probability: 0.5 });
       // Newest first, and the older answer is still there, unchanged.
       expect(rows.judgments[0]?.probability).toBe(0.5);
       expect(rows.judgments.filter((r) => r.probability === 0.91)).toHaveLength(20);

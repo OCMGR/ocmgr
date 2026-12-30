@@ -317,6 +317,89 @@ describe.skipIf(databaseUrl() === null)('explicit CRM clears', () => {
     expect((await profile(ws, member)).attrs.title).toBe('Engineer');
   });
 
+  it.each(['retract', 'retain'] as const)(
+    'keeps a confirmed title when an intermediate change arrives late (%s)',
+    async (mode) => {
+      const { ws, connectionId } = await setup(mode);
+      const member = await read(ws, connectionId, contact('1', 1, { jobtitle: 'Analyst' }), 11);
+      await read(ws, connectionId, contact('1', 3, { jobtitle: 'Analyst' }), 12);
+      await read(ws, connectionId, contact('1', 2, { jobtitle: 'Editor' }), 13);
+      expect((await profile(ws, member)).attrs.title).toBe('Analyst');
+      expect((await counts(ws)).snapshots).toBe(2);
+    },
+  );
+
+  it.each(['retract', 'retain'] as const)(
+    'distinguishes a return to a title from a replay in the same millisecond (%s)',
+    async (mode) => {
+      const { ws, connectionId } = await setup(mode);
+      const member = await read(ws, connectionId, titleChange('Analyst', '000081'), 11);
+      await read(ws, connectionId, titleChange('Editor', '000082'), 12);
+      const restored = titleChange('Analyst', '000083');
+      await read(ws, connectionId, restored, 13);
+      expect((await profile(ws, member)).attrs.title).toBe('Analyst');
+      const before = await counts(ws);
+      await read(ws, connectionId, restored, 14);
+      expect(await counts(ws)).toEqual(before);
+    },
+  );
+
+  it('orders delayed title reads by collection time when the source time ties', async () => {
+    const { ws, connectionId } = await setup();
+    const original = contact('1', 1, { jobtitle: 'Analyst' });
+    const member = await read(ws, connectionId, original, 11);
+    await read(ws, connectionId, original, 13);
+    await read(ws, connectionId, contact('1', 1, { jobtitle: 'Editor' }), 12);
+    expect((await profile(ws, member)).attrs.title).toBe('Analyst');
+    expect((await counts(ws)).observations).toBe(1);
+    expect((await counts(ws)).snapshots).toBe(1);
+  });
+
+  it('records a confirmed clear even when the earlier unavailable property was also null', async () => {
+    const { ws, connectionId } = await setup();
+    const member = await read(ws, connectionId, contact('1', 1, { jobtitle: 'Analyst' }), 11);
+    const blank = { id: '1', updatedAt: iso(2), properties: { jobtitle: null } };
+    await read(ws, connectionId, { ...blank, propertiesWithHistory: {} }, 12);
+    expect((await profile(ws, member)).attrs.title).toBe('Analyst');
+    await read(ws, connectionId, blank, 13);
+    await read(ws, connectionId, blank, 14);
+    expect((await profile(ws, member)).attrs.title).toBeUndefined();
+    const latest = await t.db.tenant(ws, (tx) => listCrmAssertions(tx, { includeData: true }));
+    expect(latest.records[0]?.data?.fieldStates?.title?.state).toBe('CLEARED');
+    expect((await counts(ws)).snapshots).toBe(3);
+  });
+
+  it('uses collection time for both profiles and snapshots when the provider omits the clock', async () => {
+    const { ws, connectionId } = await setup();
+    const member = await read(ws, connectionId, contact('1', 1, { jobtitle: 'Analyst' }), 11);
+    await read(ws, connectionId, { id: '1', properties: { jobtitle: 'Editor' } }, 12);
+    await read(ws, connectionId, contact('1', 5, { jobtitle: 'Older' }), 13);
+    expect((await profile(ws, member)).attrs.title).toBe('Editor');
+    const latest = await t.db.tenant(ws, (tx) => listCrmAssertions(tx, { includeData: true }));
+    expect(latest.records[0]?.data?.properties.title).toBe('Editor');
+  });
+
+  it('keeps a confirmed clear when a value with the same source time arrives late', async () => {
+    const { ws, connectionId } = await setup();
+    const member = await read(ws, connectionId, contact('1', 1, { jobtitle: 'Analyst' }), 11);
+    const clear = contact('1', 2, { jobtitle: '' });
+    await read(ws, connectionId, clear, 12);
+    await read(ws, connectionId, clear, 14);
+    await read(ws, connectionId, contact('1', 2, { jobtitle: 'Editor' }), 13);
+    expect((await profile(ws, member)).attrs.title).toBeUndefined();
+  });
+
+  it.each(['retract', 'retain'] as const)(
+    'accepts a delayed title when the newer read held only a placeholder (%s)',
+    async (mode) => {
+      const { ws, connectionId } = await setup(mode);
+      const member = await read(ws, connectionId, contact('1', 1, { jobtitle: 'Analyst' }), 11);
+      await read(ws, connectionId, contact('1', 3, { jobtitle: 'N/A' }), 12);
+      await read(ws, connectionId, contact('1', 2, { jobtitle: 'Editor' }), 13);
+      expect((await profile(ws, member)).attrs.title).toBe('Editor');
+    },
+  );
+
   it('a single-valued field set back to the value it had is current again', async () => {
     const { ws, connectionId } = await setup();
     const member = await read(ws, connectionId, contact('1', 1, ADA));
