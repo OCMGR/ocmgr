@@ -17,6 +17,7 @@ import {
   AnalyticsQueryError,
   validateQuery,
 } from '../src/analytics-guard.js';
+import { resultCsv } from '../src/analytics-reports.js';
 import { classifyError } from '../src/errors.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { setWorkspaceSettings } from '../src/team.js';
@@ -43,6 +44,16 @@ describe.skipIf(databaseUrl() === null)('analytics execution', () => {
       { display_name: 'g***@navy.mil', bio: 'Contact 用***@例子.公司' },
     ]);
   });
+  it('preserves exact signed numeric CSV cells while keeping numeric-looking text as text', async () => {
+    const result = await runQuery(t.db, ws, {
+      sql: `select (-42)::integer as signed, '-9007199254740993'::bigint as wide,
+            '-42.2500'::numeric as fraction, 42::bigint as positive, '-42'::text as label`,
+    });
+    expect(resultCsv(result)).toBe(`signed,wide,fraction,positive,label
+-42,-9007199254740993,-42.2500,42,"'-42"
+`);
+  });
+
   it('binds parameters, never executes their content', async () => {
     const value = "'; select pg_sleep(6); --";
     const r = await runQuery(t.db, ws, { sql: 'select $1::text as value', params: { 1: value } });

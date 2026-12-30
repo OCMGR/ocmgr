@@ -1,4 +1,4 @@
-import { csvCell, describeAnalytics, getMetric, MetricInput, runQuery } from '@ocmgr/engine';
+import { describeAnalytics, getMetric, MetricInput, resultCsv, runQuery } from '@ocmgr/engine';
 import type { Command } from 'commander';
 import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
@@ -20,15 +20,6 @@ export function analyticsParams(
     params[value.slice(0, at)] = parsed as string | number | boolean | null;
   }
   return params;
-}
-export function queryCsv(result: {
-  columns: { name: string }[];
-  rows: Record<string, unknown>[];
-}): string {
-  return `${[
-    result.columns.map((c) => csvCell(c.name)).join(','),
-    ...result.rows.map((r) => result.columns.map((c) => csvCell(r[c.name])).join(',')),
-  ].join('\n')}\n`;
 }
 export function registerAnalytics(program: Command) {
   const analytics = program.command('analytics').description('Read-only community analytics');
@@ -114,7 +105,7 @@ export function registerAnalytics(program: Command) {
               params: analyticsParams(opts.param),
               limit: Number(opts.limit),
             });
-            if (opts.format === 'csv' && !opts.json) out.raw(queryCsv(r));
+            if (opts.format === 'csv' && !opts.json) out.raw(resultCsv(r));
             else if (opts.format === 'json' || opts.json)
               out.raw(`${JSON.stringify(r, null, 2)}\n`);
             else

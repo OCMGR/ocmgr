@@ -94,7 +94,7 @@ const OPERATOR_LABELS: Record<string, string> = {
   lte: 'is at most',
   between: 'is between',
   before: 'is before',
-  after: 'is after',
+  after: 'is on or after',
   within_last: 'in the last',
   within_next: 'in the next',
   not_within_last: 'not in the last',

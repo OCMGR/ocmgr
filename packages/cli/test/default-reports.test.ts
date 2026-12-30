@@ -13,19 +13,28 @@ import {
 
 describe.skipIf(databaseUrl() === null)('reports and analytics CLI', () => {
   let t: TestDatabase;
-  const cli = (args: string[], workspace?: string) => {
-    const r = spawnSync(process.execPath, ['packages/cli/dist/bin.js', ...args, '--json'], {
+  const stdout = (args: string[], workspace?: string) => {
+    const r = spawnSync(process.execPath, ['packages/cli/dist/bin.js', ...args], {
       cwd: new URL('../../..', import.meta.url),
       encoding: 'utf8',
       env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: workspace },
     });
     expect(r.status, r.stderr).toBe(0);
-    return JSON.parse(r.stdout);
+    return r.stdout;
   };
+  const cli = (args: string[], workspace?: string) =>
+    JSON.parse(stdout([...args, '--json'], workspace));
   beforeAll(async () => {
     t = await freshDatabase();
   });
   afterAll(async () => t?.close());
+  it('exports signed totals without converting them to text', async () => {
+    const ws = await seedWorkspace(t.system);
+    const sql = 'select (-42)::bigint as change, (-42.25)::numeric as amount';
+    expect(stdout(['analytics', 'query', sql, '--format', 'csv'], ws)).toBe(
+      'change,amount\n-42,-42.25\n',
+    );
+  });
   it('runs both SQL guide queries and binds the inclusive start and exclusive end', async () => {
     const guide = readFileSync(
       new URL('../../../test/fixtures/site/analytics-sql.md', import.meta.url),
