@@ -2,6 +2,7 @@ import { OUTCOME_MILESTONES, type OutcomeMilestone } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { resolveMemberIds } from './member-resolution.js';
 import { difference, interval, wilson } from './outcome-trend.js';
 
 // "Compare groups": each person who qualifies is put in one group at random and
@@ -20,6 +21,34 @@ export const outcomeGroups = z
   )
   .min(1)
   .max(4);
+
+/**
+ * Who an entry `c` is about. An activity follows its account through a split.
+ * For member-only entries resolveMemberIds follows merge chains and recovers
+ * stale anchors from history.
+ */
+export const entryMember = sql`case when c.activity_id is null then c.member_id else
+  (select i.member_id from activity_events a join identities i on i.id = a.identity_id
+    where a.id = c.activity_id) end`;
+
+/** Entry id to who holds its account now, after merges and splits. */
+export async function entryHolders(tx: TenantTx, ids: string[]): Promise<Map<string, string>> {
+  const { rows } = await tx.execute<{ id: string; member: string | null }>(
+    sql`select c.id,${entryMember} member from outcome_cases c
+      where c.member_id is not null and c.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`,
+  );
+  const members = await resolveMemberIds(
+    tx,
+    rows.flatMap((r) => r.member ?? []),
+    'omit',
+  );
+  return new Map(
+    rows.flatMap((r) => {
+      const member = r.member && members.get(r.member);
+      return member ? [[r.id, member] as const] : [];
+    }),
+  );
+}
 type Plan = { groups?: z.infer<typeof outcomeGroups> | undefined; people?: number | undefined };
 export const isTest = (d: Plan) => (d.groups?.length ?? 0) > 1;
 

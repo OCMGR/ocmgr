@@ -4,6 +4,7 @@ import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { AnalyticsSinkConfig } from '@ocmgr/pieces-host';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { resolveMemberIds } from '../member-resolution.js';
+import { entryMember } from '../outcome-groups.js';
 import { sinkPredicate } from './configuration.js';
 import {
   type EnqueuedSinkDelivery,
@@ -21,12 +22,6 @@ type TestEntry = {
   finished: number;
 };
 type TestEvent = NonNullable<PendingSinkDelivery['analyticsEvent']>;
-
-// An activity follows its account through a split. For member-only entries
-// resolveMemberIds follows merge chains and recovers stale anchors from history.
-export const testMember = sql`case when c.activity_id is null then c.member_id else
-  (select i.member_id from activity_events a join identities i on i.id = a.identity_id
-    where a.id = c.activity_id) end`;
 
 type StoredEntry = Omit<TestEntry, 'member_id'> & { member_id: string | null };
 
@@ -49,7 +44,7 @@ async function selectedEntries(tx: TenantTx, page: TestEntry[], predicate: SQL |
   return page.filter((e) => selected.has(e.member_id));
 }
 
-const entries = (where: SQL) => sql`select c.id, ${testMember} as member_id, c.state,
+const entries = (where: SQL) => sql`select c.id, ${entryMember} as member_id, c.state,
     floor(extract(epoch from c.started_at) * 1000)::float8 as joined,
     floor(extract(epoch from case when c.state = 'met' then c.observed_at else c.deadline end) * 1000)::float8 as finished
   from outcome_cases c
