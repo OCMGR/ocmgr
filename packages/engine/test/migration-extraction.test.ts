@@ -161,25 +161,35 @@ describe('Common Room migration extraction', () => {
     expect(read('2026-09-01T00:15:00.06405700000+01:00')).toBe('2026-08-31T23:15:00.064057Z');
   });
   it.each([
-    ['contact_id', 'c_1', 'Activity Timestamp', 'Activity Type'],
-    ['Contact Token', 'token:c_1', 'occurred_at', 'Type'],
-    ['contactToken', 'token:c_1', 'activityTimestamp', 'activity_type'],
-  ])('joins product exports by %s and preserves activity IDs', (key, expected, date, kind) => {
-    const context = { dialect: 'product', extractedAt, fallbackId: 'row' } as const;
-    const actor = normalizeMigrationRecord({ [key]: 'c_1' }, { ...context, dataset: 'contacts' });
-    const event = normalizeMigrationRecord(
-      { 'Activity ID': 'a_1', [key]: 'c_1', [date]: extractedAt, [kind]: 'message' },
-      { ...context, dataset: 'activities' },
-    );
-    expect(actor.id).toBe(expected);
-    expect(event).toMatchObject({
-      id: 'a_1',
-      contactId: actor.id,
-      occurredAt: extractedAt,
-      activityType: 'message',
-      warnings: [],
-    });
-  });
+    ['contact_id', 'c_1', 'Activity Timestamp', 'Activity Type', 'Service Name'],
+    ['Contact Token', 'token:c_1', 'occurred_at', 'Type', 'Source'],
+    ['contactToken', 'token:c_1', 'activityTimestamp', 'activity_type', 'serviceName'],
+  ])(
+    'joins product exports by %s and keeps activity details',
+    (key, expected, date, kind, from) => {
+      const context = { dialect: 'product', extractedAt, fallbackId: 'row' } as const;
+      const actor = normalizeMigrationRecord({ [key]: 'c_1' }, { ...context, dataset: 'contacts' });
+      const event = normalizeMigrationRecord(
+        {
+          'Activity ID': 'a_1',
+          [key]: 'c_1',
+          [date]: extractedAt,
+          [kind]: 'message',
+          [from]: 'Slack',
+        },
+        { ...context, dataset: 'activities' },
+      );
+      expect(actor.id).toBe(expected);
+      expect(event).toMatchObject({
+        id: 'a_1',
+        contactId: actor.id,
+        occurredAt: extractedAt,
+        activityType: 'message',
+        provider: 'Slack',
+        warnings: [],
+      });
+    },
+  );
   it('uses the membership row ID or fallback independently of the organization', () => {
     const row = {
       organizationId: 'o_1',
