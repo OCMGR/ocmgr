@@ -438,6 +438,51 @@ describe.skipIf(databaseUrl() === null)('operator workspace access', () => {
     expect(await Promise.all(resets)).toMatchObject([{ reset: true }, { reset: true }]);
   });
 
+  it.each([
+    ['a role change', 'a sign-in of the same person'],
+    ['an invitation', 'a two-factor reset of its sender'],
+  ])('%s at a terminal does not block %s', async (change) => {
+    const inviting = change === 'an invitation';
+    const suffix = randomUUID();
+    const email = `person-${suffix}@example.com`;
+    const alone = await seedWorkspaceWithOrganisation(t.system, `Alone ${suffix}`);
+    await createAdminUser(t.pool, auth, { workspaceId: alone, email });
+    const userId = (await t.superuser.query('select id from auth_user where email=$1', [email]))
+      .rows[0].id;
+    const browser = await t.superuser.connect();
+    let changed: Promise<unknown> | undefined;
+    try {
+      await browser.query('begin');
+      await browser.query("set local lock_timeout='2s'");
+      await browser.query(
+        `select 1 from auth_user where id=$1 for ${inviting ? 'update' : 'key share'}`,
+        [userId],
+      );
+      changed = changeWorkspaceUser(
+        t.pool,
+        alone,
+        inviting
+          ? { action: 'invite', email: `new-${suffix}@example.com`, role: 'member' }
+          : { action: 'role', email, role: 'owner' },
+      );
+      await vi.waitFor(async () => {
+        const { rowCount } = await t.superuser.query(
+          "select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock'",
+        );
+        expect(rowCount).toBe(1);
+      });
+      if (inviting)
+        await browser.query('select 1 from auth_member where user_id=$1 for share', [userId]);
+      else
+        await browser.query('select 1 from auth_organization where id=$1 for key share', [alone]);
+    } finally {
+      await browser.query('rollback');
+      browser.release();
+      await Promise.allSettled([changed]);
+    }
+    await expect(changed).resolves.toBeDefined();
+  });
+
   it('runs restored operator invite, role, cancel-invite and remove commands with viewer roles', async () => {
     const call = (...args: string[]) => {
       const result = spawnSync(

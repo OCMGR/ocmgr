@@ -403,7 +403,7 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
         async () => {
           const waiting = await h.t.superuser.query(
             `select 1 from pg_stat_activity where datname = current_database()
-             and wait_event_type = 'Lock' and query like '%auth_organization%for update%'`,
+             and wait_event_type = 'Lock' and query like '%auth_organization%for%update%'`,
           );
           expect(waiting.rowCount).toBe(2);
         },

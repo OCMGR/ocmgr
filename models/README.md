@@ -260,7 +260,8 @@ What the model leaves out:
 
 - Failures. They use the same code as questions, but a person can close them.
 - The locks on single rows. The job skips the questions that a report holds, and takes the others 500 at a time. The tests run the job next to a report.
-- The attempts of a step, and the reason of a question. A result closes the questions of its own attempt and earlier ones, and a question replaces those of earlier attempts. The tests cover both.
+- The attempts of a step, and the reason of a question. A question replaces those of earlier attempts, and a late report of an earlier attempt decides nothing. The tests cover both.
+- A run that ends as `skipped`. The code treats it like `completed`.
 - A question whose event is older than 14 days. The run cannot answer it any more. The question stays visible on purpose.
 - An agent whose key or subscription ends while it waits. Its questions stay open for the owners.
 - The delivery to the agent, and the claim that n8n, Zapier and Discourse make before they start. `packages/engine/test/workflow-providers.performance.test.ts` tests the claim.

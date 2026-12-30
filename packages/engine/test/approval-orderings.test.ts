@@ -247,11 +247,52 @@ describe.skipIf(databaseUrl() === null)('decisions that agents wait for', () => 
         steps: [{ ...question, state: 'failed', reason: 'unknown' }],
       });
       expect(await f.asked()).toEqual(['needs_input']);
+      // Nor does the first attempt ask again.
+      await f.report(ask);
+      expect(await f.asked()).toEqual(['needs_input']);
       await f.report({
         state: 'running',
         steps: [{ key: 'invite', attempt: 2, state: 'running' }],
       });
       expect(await f.asked()).toEqual([]);
+      await f.report(ask);
+      expect(await f.asked()).toEqual([]);
+    });
+
+    it('a late result of an earlier attempt of a handed step does the same', async () => {
+      const f = await fixture();
+      const handed = await f.report({ state: 'waiting', steps: [], request_handoff: true });
+      const executor = (attempt: number, step: 'ask' | 'running') =>
+        f.report(
+          {
+            state: 'waiting',
+            handoff_id: 'handoff_id' in handed ? handed.handoff_id : undefined,
+            steps: [
+              step === 'ask'
+                ? { ...question, key: 'post', attempt }
+                : { key: 'post', attempt, state: 'running' },
+            ],
+          },
+          f.second,
+        );
+      await executor(1, 'ask');
+      await executor(2, 'ask');
+      expect(await f.asked()).toEqual(['needs_input']);
+      await executor(1, 'running');
+      expect(await f.asked()).toEqual(['needs_input']);
+      await executor(2, 'running');
+      expect(await f.asked()).toEqual([]);
+    });
+
+    it('the job closes a question that an ended run left behind', async () => {
+      const f = await fixture();
+      await f.report(ask);
+      await t.superuser.query("update workflow_runs set state='failed' where workspace_id=$1", [
+        f.ws,
+      ]);
+      await t.db.tenant(f.ws, projectAttention);
+      expect(await f.asked()).toEqual([]);
+      expect(await f.closed()).toEqual(['superseded']);
     });
 
     it('R3: a changed plan leaves no question that its runs cannot take back', async () => {

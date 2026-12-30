@@ -457,6 +457,23 @@ describe.skipIf(databaseUrl() === null)('enterprise grants at the real token end
     expect((await ownGrant(f.issuerId)).issuerId).toBe(f.issuerId);
   });
 
+  it('an admin API key disconnects a grant over MCP', async () => {
+    const f = await fixture();
+    const minted = await f.request(await f.assertion());
+    const row = await ownGrant(f.issuerId);
+    const key = await h.mint('disconnect', ['admin']);
+    const ended = await callMcp(h.resource, key, {
+      method: 'tools/call',
+      params: {
+        name: 'disconnect_agent',
+        arguments: { client_id: f.clientId, user_id: userId, only: { grantId: row.id } },
+      },
+    });
+    expect(ended.body).toMatchObject({ result: { structuredContent: { revoked: 1 } } });
+    expect((await ownGrant(f.issuerId)).disconnectedAt).not.toBeNull();
+    expect((await read(minted.body.access_token)).status).toBe(401);
+  });
+
   it('Disconnect blocks mint and old tokens; only the person may reconnect, and refused policy preserves jti', async () => {
     const f = await fixture();
     const minted = await f.request(await f.assertion());

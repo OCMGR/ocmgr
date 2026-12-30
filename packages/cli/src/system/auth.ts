@@ -69,7 +69,7 @@ export async function changeWorkspaceUser(
       .select({ id: schema.authOrganization.id })
       .from(schema.authOrganization)
       .where(eq(schema.authOrganization.id, workspaceId))
-      .for('update');
+      .for('no key update');
     // A two-factor reset in the browser locks the person and then the memberships.
     if (input.action !== 'cancel-invite' && input.action !== 'invite')
       await tx
@@ -88,7 +88,8 @@ export async function changeWorkspaceUser(
       .innerJoin(schema.authUser, eq(schema.authUser.id, schema.authMember.userId))
       .where(eq(schema.authMember.organizationId, workspaceId))
       .orderBy(asc(schema.authMember.id))
-      .for('update', { of: schema.authMember });
+      // An invitation only reads them, and then refers to its sender.
+      .for(input.action === 'invite' ? 'share' : 'update', { of: schema.authMember });
     const audit = async (
       action: string,
       subjects: Record<string, string>,

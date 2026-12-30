@@ -581,4 +581,51 @@ describe.skipIf(!databaseUrl())('access that ends while a request is in the air'
     );
     expect([status(removed), status(created)]).toEqual([200, 403]);
   });
+
+  it('a removal that waits for a person does not block their sign-in', async () => {
+    const f = await fixture();
+    // A sign-in stores a session, which refers to the person and then the workspace.
+    const signIn = await h.t.pool.connect();
+    let removed: ReturnType<typeof remove> | undefined;
+    try {
+      await signIn.query('begin');
+      await signIn.query("set local lock_timeout='2s'");
+      await signIn.query('select 1 from auth_user where id = $1 for key share', [f.bo.userId]);
+      removed = remove(f, f.ada, f.bo);
+      await vi.waitFor(async () => {
+        const { rowCount } = await h.t.pool.query(`
+          select 1 from pg_stat_activity where datname = current_database()
+          and wait_event_type = 'Lock' and query ilike '%auth_user%for update%'`);
+        expect(rowCount).toBe(1);
+      });
+      await signIn.query('select 1 from auth_organization where id = $1 for key share', [
+        f.workspaceId,
+      ]);
+    } finally {
+      await signIn.query('rollback');
+      signIn.release();
+      await Promise.allSettled([removed]);
+    }
+    expect((await removed)?.status).toBe(200);
+  });
+
+  it('an invitation that was cancelled a moment before is not sent again', async () => {
+    const f = await fixture();
+    const email = `cancelled-${randomUUID()}@example.com`;
+    const { id } = (await invite(f, f.ada, email)).body as { id: string };
+    const [cancelled, again] = await inOrder(
+      f.workspaceId,
+      () =>
+        h.call('/auth/organization/cancel-invitation', {
+          cookies: f.ada.cookies,
+          body: { invitationId: id },
+        }),
+      () =>
+        h.call('/auth/organization/invite-member', {
+          cookies: f.bo.cookies,
+          body: { organizationId: f.workspaceId, email, role: 'member', resend: true },
+        }),
+    );
+    expect([status(cancelled), status(again)]).toEqual([200, 409]);
+  });
 });

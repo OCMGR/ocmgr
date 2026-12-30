@@ -223,7 +223,9 @@ describe.skipIf(databaseUrl() === null)('legacy OAuth consent and revocation', (
           await Promise.allSettled([removed, allowed]);
         }
         expect((await removed)?.status).toBe(200);
-        expect((await allowed)?.url.searchParams.get('code')).toBeNull();
+        const answer = await allowed;
+        expect(answer?.url.searchParams.get('code')).toBeNull();
+        expect(answer?.status).toBeLessThan(500);
         await h.signIn(email, { workspaceId, role: 'member' });
         expect(
           await consentScopes(h.auth, { clientId: client.clientId, userId: user.id, resource }),

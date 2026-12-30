@@ -179,7 +179,7 @@ export function createScimRuntime(
       const request = requests.getStore();
       if (request)
         await tx.execute(
-          sql`select id from auth_organization where id = ${request.workspaceId}::uuid for update`,
+          sql`select id from auth_organization where id = ${request.workspaceId}::uuid for no key update`,
         );
       // Recheck after acquiring the workspace lock: revoke/decommission may have
       // committed after bearer middleware authenticated the request.
@@ -404,12 +404,14 @@ export function createScimRuntime(
     /**
      * Take the workspace lock, then check again that the person who asked still
      * owns the workspace. `guardOrganization` checked before the lock, so a
-     * removal or demotion of that person may have committed since.
+     * removal or demotion of that person may have committed since. `no key
+     * update` lets a sign-in refer to the workspace while a removal waits for
+     * the person who signs in.
      */
     async function lockOrganization(workspaceId: string) {
       const { tx } = transaction();
       await tx.execute(
-        sql`select id from auth_organization where id = ${workspaceId}::uuid for update`,
+        sql`select id from auth_organization where id = ${workspaceId}::uuid for no key update`,
       );
       const context = tryGetCurrentAuthEndpointContext();
       if (requests.getStore() || !OWNER_PATHS.has(context?.path ?? '')) return;
@@ -667,6 +669,14 @@ export function createScimRuntime(
           where: args.where,
         });
         if (target) await lockOrganization(target.organizationId ?? target.id);
+        if (tryGetCurrentAuthEndpointContext()?.path === '/organization/invite-member') {
+          const invitation = await base.findOne<{ status: string }>({
+            model: 'invitation',
+            where: args.where,
+          });
+          if (invitation?.status !== 'pending')
+            throw new APIError('CONFLICT', { message: 'This invitation is no longer pending.' });
+        }
       }
       if (args.model === 'oauthConsent') {
         if (!transactions.getStore() && 'transaction' in base)

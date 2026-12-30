@@ -133,8 +133,8 @@ the new role allows keep working.
 
 Key creation checks again
 that the issuer is still an owner, and locks the membership until commit, so an
-in-flight creation cannot leave a working key behind a completed removal or
-demotion.
+in-flight creation cannot leave a working key behind a completed removal, or a
+key above the new role behind a demotion.
 
 **Agents that a person connected are disconnected when that person leaves the
 workspace**, in the same transaction as their keys. If the person joins again,

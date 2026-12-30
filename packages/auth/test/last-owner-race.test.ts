@@ -88,7 +88,7 @@ describe.skipIf(!databaseUrl())('two owners changing at once', () => {
           const { rows } = await h.t.pool.query<{ n: number }>(`
             select count(*)::int as n from pg_stat_activity
             where datname = current_database() and wait_event_type = 'Lock'
-              and query like '%auth_organization%for update%'`);
+              and query like '%auth_organization%for%update%'`);
           expect(rows[0]?.n).toBe(2);
         },
         { timeout: 10_000, interval: 25 },
