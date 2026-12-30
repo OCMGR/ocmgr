@@ -16,6 +16,7 @@ import { titleWithFactSql } from '../thread-facts.js';
 import {
   announceIfTerminal,
   claimDeliveryAttempt,
+  deliveryDestination,
   notLeased,
   routingSubjectErased,
   skipDelivery,
@@ -493,7 +494,7 @@ export async function deliver(
               options,
             ),
           )
-          .catch(() => memberId);
+          .catch(async () => (await deliveryDestination(tx, deliveryId)).memberId);
       return updated !== undefined;
     });
   };

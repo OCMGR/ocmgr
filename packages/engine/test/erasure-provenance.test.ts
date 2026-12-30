@@ -335,53 +335,60 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expect(await profileText(ws, holder)).toContain('their next title');
   });
 
-  it('clears the correction itself when it was typed just after the split', async () => {
-    const ws = await seedWorkspace(t.system);
-    const ada = await person(ws, 1);
-    await typed(ws, ada.memberId, 'typed by hand');
-    await tick();
-    const [carrier] = await t.db.tenant(
-      ws,
-      async (tx) =>
-        (
-          await tx.execute<{ id: string; link: string }>(sql`
+  for (const around of ['', '\t', '\u00a0', '\r\n '])
+    it(`clears the correction itself when it was typed just after the split (inside ${JSON.stringify(around)})`, async () => {
+      const ws = await seedWorkspace(t.system);
+      const ada = await person(ws, 1);
+      await typed(ws, ada.memberId, 'typed by hand');
+      await tick();
+      const [carrier] = await t.db.tenant(
+        ws,
+        async (tx) =>
+          (
+            await tx.execute<{ id: string; link: string }>(sql`
             select i.id, l.id as link from identities i
             join connections c on c.id = i.connection_id
             join links l on l.removed_at is null and i.id in (l.a_identity_id, l.b_identity_id)
             where i.member_id = ${ada.memberId}::uuid and c.name = 'manual'`)
-        ).rows,
-    );
-    if (!carrier) throw new Error('Missing carrier');
-    await t.db.tenant(ws, async (tx) => {
-      await unmergeLink(tx, carrier.link, {
-        by,
-        reason: 'typed on the wrong one',
-        allowPinned: true,
+          ).rows,
+      );
+      if (!carrier) throw new Error('Missing carrier');
+      await t.db.tenant(ws, async (tx) => {
+        await unmergeLink(tx, carrier.link, {
+          by,
+          reason: 'typed on the wrong one',
+          allowPinned: true,
+        });
+        // At the same moment, as far as anybody can tell afterwards.
+        const [now] = await tx
+          .select({ memberId: schema.identities.memberId })
+          .from(schema.identities)
+          .where(eq(schema.identities.id, carrier.id));
+        const memberId = now?.memberId as string;
+        expect(memberId).not.toBe(ada.memberId);
+        await addIdentityFragments(tx, [
+          {
+            memberId,
+            source: 'manual',
+            field: 'title',
+            value: `${around}typed at once${around}`,
+            actor: by,
+          },
+        ]);
       });
-      // At the same moment, as far as anybody can tell afterwards.
-      const [now] = await tx
-        .select({ memberId: schema.identities.memberId })
-        .from(schema.identities)
-        .where(eq(schema.identities.id, carrier.id));
-      const memberId = now?.memberId as string;
-      expect(memberId).not.toBe(ada.memberId);
-      await addIdentityFragments(tx, [
-        { memberId, source: 'manual', field: 'title', value: 'typed at once', actor: by },
-      ]);
-    });
-    await tick();
-    const holder = await memberOf(ws, carrier.id);
-    await erase(ws, ada.memberId);
-    const { rows } = await t.db.tenant(ws, (tx) =>
-      tx.execute<{ held: boolean; quoted: boolean }>(sql`select
+      await tick();
+      const holder = await memberOf(ws, carrier.id);
+      await erase(ws, ada.memberId);
+      const { rows } = await t.db.tenant(ws, (tx) =>
+        tx.execute<{ held: boolean; quoted: boolean }>(sql`select
         exists (select 1 from observations o where o.identity_id = ${carrier.id}::uuid
           and o.value = 'typed at once') as held,
         exists (select 1 from audit_events a where a.after::text like '%typed at once%') as quoted`),
-    );
-    // Emptied as the erased person's, and then nowhere else either.
-    expect(rows).toEqual([{ held: false, quoted: false }]);
-    expect(await profileText(ws, holder)).not.toContain('typed at once');
-  });
+      );
+      // Emptied as the erased person's, and then nowhere else either.
+      expect(rows).toEqual([{ held: false, quoted: false }]);
+      expect(await profileText(ws, holder)).not.toContain('typed at once');
+    });
 
   it('clears a correction typed with white space, and leaves the same words typed later', async () => {
     const { ws, ada, holder } = await splitCorrection('title', '\u00a0\tDirector\n');

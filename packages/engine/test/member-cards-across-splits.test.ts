@@ -464,6 +464,44 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
       };
     }
 
+    /** An activity's card follows its account; a segment's stays where it is. */
+    const followsAccount = (f: Awaited<ReturnType<typeof card>>) =>
+      t.db.tenant(f.ws, async (tx) => {
+        const [activity] = await tx
+          .insert(schema.activityEvents)
+          .values({
+            identityId: f.a.id,
+            connectionId: f.source,
+            type: 'issue.opened',
+            occurredAt: new Date(),
+            externalId: 'issue-1',
+          })
+          .returning();
+        const [rule] = await tx
+          .insert(schema.routingRules)
+          .values({
+            name: 'Activity',
+            sourceKind: 'github',
+            eventTypes: ['issue.opened'],
+            destinationConnectionId: f.connection,
+            destinationChannelId: 'C0ACT',
+            enabled: true,
+          })
+          .returning();
+        if (!activity || !rule) throw new Error('Missing activity or rule');
+        await tx
+          .update(schema.deliveries)
+          .set({
+            ruleId: rule.id,
+            activityId: activity.id,
+            eventId: null,
+            memberId: null,
+            segmentId: null,
+            transition: null,
+          })
+          .where(eq(schema.deliveries.id, f.deliveryId));
+      });
+
     it('edits a card that was being posted when the merge looked for cards', async () => {
       const f = await card('pending');
       const post = f.slack.post.bind(f.slack);
@@ -505,6 +543,26 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
       expect(f.slack.posts).toHaveLength(1);
     });
 
+    it('asks for the edit of whoever an activity card is about by then', async () => {
+      const f = await card('pending');
+      await followsAccount(f);
+      const post = f.slack.post.bind(f.slack);
+      f.slack.post = async (message) => {
+        const result = await post(message);
+        await f.merge();
+        await t.superuser.query('revoke select on member_profiles from ocmgr_app');
+        return result;
+      };
+      try {
+        await f.jobs.deliver.run({ workspaceId: f.ws, deliveryId: f.deliveryId }, f.ctx);
+      } finally {
+        await t.superuser.query('grant select on member_profiles to ocmgr_app');
+      }
+      expect(f.enqueue.mock.calls).toEqual([
+        [f.jobs.relabel, { workspaceId: f.ws, memberId: f.b.memberId }],
+      ]);
+    });
+
     it('asks for no edit when nothing changed meanwhile', async () => {
       const f = await card('pending');
       await f.jobs.deliver.run({ workspaceId: f.ws, deliveryId: f.deliveryId }, f.ctx);
@@ -541,42 +599,7 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
 
     it('hands a card to its new member when their edit fails', async () => {
       const f = await card('sent');
-      // An activity's card follows its account; a segment's stays where it is.
-      await t.db.tenant(f.ws, async (tx) => {
-        const [activity] = await tx
-          .insert(schema.activityEvents)
-          .values({
-            identityId: f.a.id,
-            connectionId: f.source,
-            type: 'issue.opened',
-            occurredAt: new Date(),
-            externalId: 'issue-1',
-          })
-          .returning();
-        const [rule] = await tx
-          .insert(schema.routingRules)
-          .values({
-            name: 'Activity',
-            sourceKind: 'github',
-            eventTypes: ['issue.opened'],
-            destinationConnectionId: f.connection,
-            destinationChannelId: 'C0ACT',
-            enabled: true,
-          })
-          .returning();
-        if (!activity || !rule) throw new Error('Missing activity or rule');
-        await tx
-          .update(schema.deliveries)
-          .set({
-            ruleId: rule.id,
-            activityId: activity.id,
-            eventId: null,
-            memberId: null,
-            segmentId: null,
-            transition: null,
-          })
-          .where(eq(schema.deliveries.id, f.deliveryId));
-      });
+      await followsAccount(f);
       let edits = 0;
       const update = f.slack.update.bind(f.slack);
       f.slack.update = async (ref, message) => {

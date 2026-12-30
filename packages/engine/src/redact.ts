@@ -1717,7 +1717,7 @@ async function eraseCorrectedFrom(
   // `\s` alone leaves a no-break space.
   const blank = '[\\s\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+';
   const same = (value: SQL) =>
-    sql`lower(f.value) = lower(regexp_replace(${value}, ${`^${blank}|${blank}$`}, 'g'))`;
+    sql`lower(f.value) = lower(regexp_replace(${value}, ${`^${blank}|${blank}$`}, '', 'g'))`;
   const quotes = (value: SQL) => sql`exists (
     select 1 from jsonb_to_recordset(${JSON.stringify(said)}::jsonb) as f(field text, value text)
     where f.field = a.subjects ->> 'field' and ${same(value)})`;

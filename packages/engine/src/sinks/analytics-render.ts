@@ -11,6 +11,7 @@ import {
   applySinkFields,
 } from '@ocmgr/pieces-host';
 import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { chunk } from '../chunk.js';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { resolveMemberIds } from '../member-resolution.js';
 import {
@@ -251,15 +252,17 @@ export async function analyticsGroupSelected(
   return false;
 }
 
-/** The other members of the community who were sent as this user too. */
-async function sharedAnalyticsUser(
+/** What the other members of the community who were sent as this user have. */
+async function sharedAnalyticsFields(
   tx: TenantTx,
+  loaded: Pick<LoadedSink, 'sink' | 'mapping'>,
   sinkId: string,
   userId: string,
   memberId: string,
-): Promise<string[]> {
+  personal: boolean,
+): Promise<Set<string>> {
   const others = await tx
-    .selectDistinct({ id: sinkDeliveries.memberId })
+    .selectDistinct({ id: schema.members.id })
     .from(sinkDeliveries)
     .innerJoin(schema.members, eq(schema.members.id, sinkDeliveries.memberId))
     .where(
@@ -269,9 +272,20 @@ async function sharedAnalyticsUser(
         ne(sinkDeliveries.memberId, memberId),
         eq(schema.members.status, 'active'),
       ),
-    )
-    .limit(100);
-  return others.flatMap((other) => (other.id ? [other.id] : []));
+    );
+  const fields = new Set<string>();
+  for (const slice of chunk(others.map((other) => other.id)))
+    for (const other of (
+      await renderSinkSubjects(tx, slice, { includePersonalData: personal })
+    ).values())
+      for (const [field, value] of Object.entries(
+        applySinkFields(loaded.mapping, other, {
+          includePersonalData: personal,
+          allow: loaded.sink.fields,
+        }),
+      ))
+        if (value != null) fields.add(field);
+  return fields;
 }
 
 /** A deletion was requested for this user ID, or is owed: it can never be sent again. */
@@ -648,22 +662,10 @@ export async function analyticsProperties(
   for (const key of gone) delete properties[key];
   // Two members with one product ID are one user there. What this one lacks
   // stays while the other one has it: it may be what they sent.
-  const others =
+  const kept =
     gone.length > 0 && userId !== memberId
-      ? await sharedAnalyticsUser(tx, row.sinkId, userId, memberId)
-      : [];
-  const kept = new Set<string>();
-  if (others.length > 0)
-    for (const other of (
-      await renderSinkSubjects(tx, others, { includePersonalData: personal })
-    ).values())
-      for (const key of Object.keys(
-        applySinkFields(loaded.mapping, other, {
-          includePersonalData: personal,
-          allow: loaded.sink.fields,
-        }),
-      ))
-        kept.add(key);
+      ? await sharedAnalyticsFields(tx, loaded, row.sinkId, userId, memberId, personal)
+      : new Set<string>();
   const unset = gone.filter((key) => !kept.has(key));
   // Names and labels have the same bounded strings as track properties.
   for (const [key, value] of Object.entries(properties))
