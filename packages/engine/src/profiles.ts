@@ -71,6 +71,8 @@ export async function recomputeProfiles(
     groupId?: string;
     /** Accounts moved between members in this transaction, so attribution may have moved too. */
     membershipChanged?: boolean;
+    /** Members who just gained an account: their sources changed even when nothing else did. */
+    gainedAccount?: ReadonlySet<string>;
   } = {},
 ): Promise<{ members: number }> {
   const deferred =
@@ -156,7 +158,7 @@ export async function recomputeProfiles(
       if (fields.length) {
         changed.push(memberId);
         deltas.set(memberId, { profile_fields: fields });
-      }
+      } else if (options.gainedAccount?.has(memberId)) changed.push(memberId);
       profileRows.push({
         memberId,
         attrs: profile.attrs,

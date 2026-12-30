@@ -349,7 +349,9 @@ export async function addIdentityFragments(
   for (const input of inputs) results.push(await appendIdentityFragment(tx, input));
   if (!results.length) return results;
   await rebuildKeys(tx, [...new Set(results.map((r) => r.identityId))]);
-  const rebuilt = await recomputeProfiles(tx, [...new Set(results.map((r) => r.memberId))]);
+  const rebuilt = await recomputeProfiles(tx, [...new Set(results.map((r) => r.memberId))], {
+    gainedAccount: new Set(results.flatMap((r) => (r.linked ? [r.memberId] : []))),
+  });
   for (const result of results) result.profilesRebuilt = rebuilt.members;
   return results;
 }
