@@ -250,8 +250,10 @@ function event(
   post?: Resource,
 ): ActivityEvent {
   const plain = transientBody(post?.attributes.content);
+  // When rendering fails, contentHtml holds Flarum's own error message.
+  const html = post?.attributes.renderFailed === true ? undefined : post?.attributes.contentHtml;
   return {
-    ...(plain.body ? plain : transientHtmlBody(post?.attributes.contentHtml)),
+    ...(plain.body ? plain : transientHtmlBody(html)),
     source: 'flarum',
     connectionId: ctx.connectionId,
     ingestRunId: ctx.ingestRunId,

@@ -758,6 +758,41 @@ describe('Flarum native connector', () => {
     },
   );
 
+  it("does not read Flarum's render error message as what somebody wrote", async () => {
+    const failed = (id: string, number: number) =>
+      resource(
+        'posts',
+        id,
+        {
+          number,
+          createdAt: at,
+          contentType: 'comment',
+          contentHtml: 'Sorry, we encountered an error while displaying this content.',
+          renderFailed: true,
+        },
+        { user: relation('users', '1'), discussion: relation('discussions', '10') },
+      );
+    const { connector } = client([
+      {
+        data: [
+          resource(
+            'discussions',
+            '10',
+            { createdAt: at },
+            { user: relation('users', '1'), firstPost: relation('posts', '11') },
+          ),
+        ],
+        included: [failed('11', 1)],
+      },
+      { data: [failed('11', 1), failed('12', 2)] },
+    ]);
+    const first = await connector.backfill(ctx(), cursor('discussions'));
+    const replies = await connector.backfill(ctx(), first.nextCursor);
+    const activities = [...first.activities, ...replies.activities];
+    expect(activities.map((a) => a.externalId)).toEqual(['discussion:10', 'post:12']);
+    expect(activities.map((a) => a.body)).toEqual([undefined, undefined]);
+  });
+
   it('keeps whole title characters and precise discussion and cursor times', async () => {
     const discussion = (id: string, length: number) =>
       resource(

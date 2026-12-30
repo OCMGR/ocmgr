@@ -98,6 +98,46 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])(
+  'prefers the fetched profile over an old listing of the same account with old name first = %s',
+  async (oldFirst) => {
+    const config = DevConfig.parse({ organization: 'org' });
+    const old = {
+      username: 'ada-old',
+      id: 7,
+      name: 'Old name',
+      website_url: 'https://ada.example/',
+    };
+    const current = { username: 'ada', id: 7 };
+    const connector = createDevConnector({
+      sleep: async () => {},
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        if (!url.pathname.endsWith('/by_username'))
+          return Response.json(oldFirst ? [old, current] : [current, old]);
+        return url.searchParams.get('url') === 'ada'
+          ? Response.json({ ...current, name: 'Ada' })
+          : Response.json({}, { status: 404 });
+      },
+    });
+    const page = await connector.backfill(
+      {
+        connectionId: 'dev',
+        ingestRunId: 'run',
+        now: () => now,
+        credentials: { apiKey: 'fixture' },
+        config,
+      },
+      null,
+    );
+    const values = (field: string) =>
+      page.fragments.filter((f) => f.field === field).map((f) => f.value);
+    expect(values('handle')).toEqual(['ada']);
+    expect(values('name')).toEqual(['Ada']);
+    expect(values('url')).toContain('https://ada.example/');
+  },
+);
+
 it('uses rendered article text only when usable Markdown is absent', async () => {
   const user = { username: 'ada', id: 7 };
   const page = await listedArticles(

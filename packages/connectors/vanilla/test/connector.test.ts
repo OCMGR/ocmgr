@@ -247,7 +247,7 @@ describe('Vanilla', () => {
       'pagination overlapped',
     );
   });
-  it.each(['discussion', 'event', 'escalation'])(
+  it.each(['discussion', 'Discussion', 'event', 'escalation'])(
     'preserves modern comment parentRecord links to a %s without discussionID',
     async (parentRecordType) => {
       const connector = createVanillaConnector({
@@ -264,7 +264,9 @@ describe('Vanilla', () => {
         context(),
         delivery('comment_add', { comment: { commentID: 20 } }),
       );
-      expect(result.activities[0]?.payload.parentExternalId).toBe(`${parentRecordType}:10`);
+      expect(result.activities[0]?.payload.parentExternalId).toBe(
+        `${parentRecordType.toLowerCase()}:10`,
+      );
     },
   );
   it('uses the nearest parent comment while preserving the source record ID', async () => {

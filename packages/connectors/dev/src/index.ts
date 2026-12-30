@@ -207,9 +207,14 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
       const fragmentsFor = (users: User[]): IdentityFragment[] => {
         // Repeated author listings can carry different subsets of a profile.
         // Only fill gaps between rows with the same immutable account ID.
+        // A fetched profile comes first: a listing beside it can carry an old handle.
+        const fetched = new Set(profiles.values());
+        const resolved = users.map(profileFor);
         const accounts = new Map<string, User>();
-        for (const user of users) {
-          const profile = profileFor(user);
+        for (const profile of [
+          ...resolved.filter((profile) => fetched.has(profile)),
+          ...resolved.filter((profile) => !fetched.has(profile)),
+        ]) {
           const id = userId(profile);
           if (id === null) continue;
           const account = accounts.get(id);

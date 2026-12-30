@@ -322,7 +322,7 @@ function postPage(ctx: Ctx, stream: 'discussions' | 'comments', rows: unknown[])
         ? { parentExternalId: `discussion:${post.discussionID}` }
         : {}),
       ...(stream === 'comments' && post.parentRecordID && post.parentRecordType
-        ? { parentExternalId: `${post.parentRecordType}:${post.parentRecordID}` }
+        ? { parentExternalId: `${post.parentRecordType.toLowerCase()}:${post.parentRecordID}` }
         : {}),
       ...(post.parentCommentID ? { parentExternalId: `comment:${post.parentCommentID}` } : {}),
       ...(post.type ? { contentType: post.type } : {}),
