@@ -675,6 +675,9 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
           else jsonb_set(sent_fields, '{~open,since}',
             to_jsonb((sent_fields #>> '{~open,since}')::timestamptz - interval '3 days')) end`,
     );
+    // Something for the refresh to say.
+    await byHand(`update sink_deliveries
+      set sent_fields = sent_fields || '{"ocmgr_activity_90d": 0}' where sent_fields <> '{}'`);
     f.record().ocmgr_name = 'Ada, as staff call them';
     await t.db.tenant(f.ws, (tx) =>
       insertSinkDeliveries(tx, [
@@ -689,18 +692,19 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
         },
       ]),
     );
-    await f.deliver();
+    expect(await f.deliver()).toMatchObject([{ status: 'sent' }]);
     expect(await f.deliver()).toEqual([]);
     expect(f.record().ocmgr_name).toBe('Ada, as staff call them');
   });
 
   it('leaves alone a field that was the person’s own since the undo', async () => {
     const f = await merged('hubspot');
-    const change = async (value: string) => {
-      await t.db.tenant(f.ws, async (tx) => {
-        await observe(tx, f.source, f.kept.id, { title: value });
-        await recomputeProfiles(tx, [f.kept.memberId]);
-      });
+    const title = async (value?: string) => {
+      const { rowCount } = await t.superuser.query(
+        `update member_profiles set attrs = attrs - 'title' || $2::jsonb where member_id = $1`,
+        [f.kept.memberId, JSON.stringify(value ? { title: value } : {})],
+      );
+      expect(rowCount).toBe(1);
       await f.touch(f.kept.memberId);
       await f.deliver();
     };
@@ -708,9 +712,9 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
     await f.undo();
     await f.deliver();
     expect(f.record().jobtitle).toBe('');
-    await change('Countess');
+    await title('Countess');
     expect(f.record().jobtitle).toBe('Countess');
-    await change('');
+    await title();
     expect(f.record().jobtitle).toBe('Countess');
     await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, true));
     await f.touch(f.kept.memberId);
