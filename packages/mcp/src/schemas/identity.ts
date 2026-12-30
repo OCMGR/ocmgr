@@ -1,7 +1,15 @@
 import { EmailUnmask } from '@ocmgr/engine';
 import { z } from 'zod';
 
-import { cursor, IdentityView, limit, linkActor, memberId, sourceKind } from './shared.js';
+import {
+  cursor,
+  IdentityView,
+  limit,
+  linkActor,
+  memberId,
+  PreviewScopeVersion,
+  sourceKind,
+} from './shared.js';
 
 // ---------------------------------------------------------------------------
 // get_review_queue
@@ -708,6 +716,9 @@ export const BulkUnmergeFilter = z
   .describe('Which merges to undo. At least one field; an empty filter is refused.');
 
 export const BulkUnmergeInput = z.strictObject({
+  scope_version: PreviewScopeVersion.optional().describe(
+    'On confirmation pass scopeVersion to require the same removable links.',
+  ),
   filter: BulkUnmergeFilter,
   reason: z
     .string()
@@ -719,7 +730,7 @@ export const BulkUnmergeInput = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      'Count and preview without writing anything. Do this first: the count it returns is the count the real call removes, because both go through the same filter.',
+      'Preview without writing. Pass until back in filter.until and scopeVersion in scope_version.',
     ),
   allow_relink: z
     .boolean()
@@ -742,6 +753,10 @@ export const BulkUnmergeInput = z.strictObject({
 });
 
 export const BulkUnmergeOutput = z.object({
+  until: z.iso.datetime().optional().describe('Inclusive upper bound used for this dry run.'),
+  scopeVersion: PreviewScopeVersion.optional().describe(
+    'Digest of the removable link IDs on a dry run.',
+  ),
   groupId: z
     .string()
     .optional()

@@ -20,9 +20,8 @@ import { reopenSeparatedReviews } from './unmerge.js';
  * safe to put in front of somebody:
  *
  * 1. **The dry run counts the rows the real run removes.** Both go through
- *    `linkFilter`, so "42 merges will be undone" cannot become 4,200 between
- *    the confirmation and the click. It is the same transaction shape too — a
- *    dry run simply stops after the selection.
+ *    `linkFilter`. Pass the dry run's inclusive until and scopeVersion
+ *    back to refuse a changed set of removable links.
  * 2. **Pinned merges are excluded, not refused.** A pin is somebody's explicit
  *    decision; a filter that happens to catch one should not fail the whole
  *    batch, and it must not quietly overrule the person either. They are left
@@ -36,7 +35,7 @@ import { reopenSeparatedReviews } from './unmerge.js';
  *    every removal has landed.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
 import {
   anyEstimateDisproved,
@@ -53,7 +52,12 @@ import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import { MAX_BULK_UNDO } from './constants.js';
 import { erasedIdentityGuard, erasedTwinIdentities } from './erasedGuard.js';
-import { AuditGroupNotFoundError, BulkUndoTooLargeError, RequestRefusedError } from './errors.js';
+import {
+  AuditGroupNotFoundError,
+  BulkUndoTooLargeError,
+  PreviewChangedError,
+  RequestRefusedError,
+} from './errors.js';
 import {
   recordMembersMerged,
   recordMergedSegmentChanges,
@@ -74,6 +78,7 @@ export type BulkUnmergeFilter = Omit<
 
 export interface BulkUnmergeOptions {
   filter: BulkUnmergeFilter;
+  scopeVersion?: string;
   by: Actor;
   /**
    * Required, unlike a single undo's.
@@ -96,6 +101,8 @@ export interface BulkUnmergeOptions {
 export interface BulkUnmergeResult {
   /** The id the whole action answers to, and what `undoGroup` takes. Absent on a dry run. */
   groupId?: string;
+  until?: string;
+  scopeVersion?: string;
   dryRun: boolean;
   /** Merges the filter selected, pinned ones included. */
   selected: number;
@@ -285,6 +292,8 @@ export async function bulkUnmerge(
   tx: TenantTx,
   options: BulkUnmergeOptions,
 ): Promise<BulkUnmergeResult> {
+  if (options.dryRun && options.scopeVersion !== undefined)
+    throw new RequestRefusedError('USAGE', 'Use scope_version only when confirming a bulk undo.');
   // The schema accepts "  "; an empty reason is a USAGE error, not INTERNAL.
   const reason = options.reason.trim();
   if (reason === '') {
@@ -298,7 +307,16 @@ export async function bulkUnmerge(
   await lockWorkspace(tx, 'exclusive', 'members.bulk.unmerge');
   const now = options.now ?? new Date();
 
-  const all = await selectedLinkIds(tx, options.filter);
+  const filter = { ...options.filter };
+  if (options.dryRun && filter.until === undefined) {
+    // now() predates the lock wait. Never pass the inclusive bound through JS Date.
+    const clock = await tx.execute<{ at: string }>(sql`
+      select to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at`);
+    const at = clock.rows[0]?.at;
+    if (!at) throw new Error('Missing database clock');
+    filter.until = at;
+  }
+  const all = await selectedLinkIds(tx, filter);
   const pinned = all.filter((l) => l.pinned);
   // Pinned merges are excluded rather than refused (see the file header), and
   // the count is reported so a caller can say "and four we left alone" instead
@@ -314,6 +332,21 @@ export async function bulkUnmerge(
   const eligible = options.allowPinned === true ? all : all.filter((l) => !l.pinned);
   const erased = eligible.filter(touchesErased).length;
   const targets = eligible.filter((l) => !touchesErased(l));
+  // A stale confirmation must not disclose even the new count. A fresh
+  // preview still reports the size limit. Pin policy acts via membership,
+  // while allowRelink only affects the assertions after removal.
+  const review: Pick<BulkUnmergeResult, 'scopeVersion' | 'until'> = {};
+  if (options.dryRun || options.scopeVersion !== undefined) {
+    // UUIDs have fixed width. Sort a copy to preserve weakest-first preview order.
+    const ids = targets.map((t) => t.id).sort();
+    const version = createHash('sha256').update(ids.join('')).digest('hex');
+    if (options.scopeVersion !== undefined && options.scopeVersion !== version)
+      throw new PreviewChangedError();
+    if (options.dryRun && filter.until !== undefined) {
+      review.until = filter.until;
+      review.scopeVersion = version;
+    }
+  }
   if (targets.length > MAX_BULK_UNDO) throw new BulkUndoTooLargeError(targets.length);
 
   const previewLimit = Math.max(1, Math.min(options.previewLimit ?? 25, 200));
@@ -331,7 +364,7 @@ export async function bulkUnmerge(
           await listLinks(
             tx,
             {
-              ...options.filter,
+              ...filter,
               includeRemoved: false,
               order: 'weakest',
               limit: previewLimit,
@@ -342,6 +375,7 @@ export async function bulkUnmerge(
 
   if (targets.length === 0) {
     return {
+      ...review,
       dryRun: options.dryRun === true,
       selected: all.length,
       removed: 0,
@@ -368,6 +402,7 @@ export async function bulkUnmerge(
   await assertGraphMembersNotErased(tx, before.values());
   if (options.dryRun === true) {
     return {
+      ...review,
       dryRun: true,
       selected: all.length,
       removed: 0,

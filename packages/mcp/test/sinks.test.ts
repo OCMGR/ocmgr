@@ -207,6 +207,7 @@ describe.skipIf(databaseUrl() === null)('sink writes name who made them', () => 
     expect(await tool('backfill_sink').handler(ctx, { sink: sink.id, preview: true })).toEqual({
       id: sink.id,
       queued: false,
+      scopeVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
       preview: { users: 1, events: 0, groups: 0 },
     });
     expect(await tool('get_sink').handler(ctx, { sink: sink.id })).toMatchObject({

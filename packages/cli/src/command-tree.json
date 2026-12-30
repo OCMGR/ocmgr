@@ -4975,6 +4975,10 @@
             "description": "Include merges somebody pinned. Off by default: a filter that happens to catch one leaves it alone and counts it"
           },
           {
+            "flags": "--scope-version <digest>",
+            "description": "Require the same removable links as the dry run. Also pass its --until"
+          },
+          {
             "flags": "--preview <n>",
             "description": "Rows of preview to print",
             "defaultValue": "25"
@@ -6230,6 +6234,10 @@
         ],
         "options": [
           {
+            "flags": "--scope-version <digest>",
+            "description": "Check the preview’s sink settings and full audience before the live walk"
+          },
+          {
             "flags": "--preview",
             "description": "Count users, events and groups without starting"
           },
@@ -6903,6 +6911,10 @@
           {
             "flags": "--since <iso>",
             "description": "Include unpublished history at or after this instant (admin recovery)"
+          },
+          {
+            "flags": "--through <position>",
+            "description": "Include commits through the dry run’s throughPosition"
           },
           {
             "flags": "--dry-run",

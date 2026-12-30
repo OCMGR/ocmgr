@@ -863,7 +863,7 @@ export const TOOL_PRIVACY = {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
   },
   publish_events: {
-    none: 'Configuration, operational metadata or aggregate counts; no community member values.',
+    none: 'Operational metadata including throughPosition and aggregate counts. No member values.',
   },
   start_event_delivery: {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
@@ -945,6 +945,7 @@ export const TOOL_PRIVACY = {
     withhold: ['preview'],
   },
   bulk_unmerge: {
+    preserve: ['until', 'scopeVersion'],
     members: ['preview[]'],
     freeText: ['preview[].evidence', 'preview[].reason', 'preview[].aLabel', 'preview[].bLabel'],
   },
@@ -978,7 +979,7 @@ export const TOOL_PRIVACY = {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
   },
   backfill_sink: {
-    none: 'Configuration, operational metadata or aggregate counts; no community member values.',
+    none: 'Operational metadata including the scopeVersion digest and aggregate counts. No member values.',
   },
   list_sink_deliveries: {
     members: ['deliveries[]'],

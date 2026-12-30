@@ -162,12 +162,18 @@ export function useBulkUnmerge() {
       >['content']['application/json']['filter'];
       reason: string;
       dryRun?: boolean;
+      scopeVersion?: string;
     }
   >({
-    mutationFn: async ({ filter, reason, dryRun }) =>
+    mutationFn: async ({ filter, reason, dryRun, scopeVersion }) =>
       unwrap(
         await api.POST('/v1/merges:bulk-undo', {
-          body: { filter, reason, ...(dryRun === true ? { dry_run: true } : {}) },
+          body: {
+            filter,
+            reason,
+            ...(dryRun ? { dry_run: true } : {}),
+            ...(scopeVersion ? { scope_version: scopeVersion } : {}),
+          },
         }),
       ),
     onSettled: (result) => {

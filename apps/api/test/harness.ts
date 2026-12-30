@@ -80,6 +80,8 @@ export interface HarnessOptions {
   oauthRelay?: ServerDeps['oauthRelay'];
   eventsClient?: ServerDeps['eventsClient'];
   enqueueInbound?: ServerDeps['enqueueInbound'];
+  enqueueSinkBackfill?: ServerDeps['enqueueSinkBackfill'];
+  relabel?: ServerDeps['relabel'];
   enqueueLinkIcons?: ServerDeps['enqueueLinkIcons'];
   enqueueSegmentRefresh?: ServerDeps['enqueueSegmentRefresh'];
   rateLimit?: RateLimitPolicy;
@@ -183,6 +185,8 @@ export async function apiHarness(options: HarnessOptions = {}): Promise<ApiHarne
       ? { hosted: true, hostingWriter: createHostingWriter(t.pool), hostingCacheMs: 0 }
       : {}),
     ...(options.controlSecret !== undefined ? { controlSecret: options.controlSecret } : {}),
+    ...(options.enqueueSinkBackfill ? { enqueueSinkBackfill: options.enqueueSinkBackfill } : {}),
+    ...(options.relabel ? { relabel: options.relabel } : {}),
     ...(options.enqueueInbound ? { enqueueInbound: options.enqueueInbound } : {}),
     ...(options.enqueueLinkIcons ? { enqueueLinkIcons: options.enqueueLinkIcons } : {}),
     ...(options.enqueueSegmentRefresh

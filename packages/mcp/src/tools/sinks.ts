@@ -214,7 +214,7 @@ export const backfill_sink = defineTool({
   privacy: TOOL_PRIVACY.backfill_sink,
   title: 'Backfill a sink',
   description:
-    'Set preview:true to count users, events and groups without writing. Analytics backfills identify users, optionally identify groups, then walk activities oldest-first; backfill is free. Otherwise walk every member the sink’s filter selects into the far side, five hundred at a time, through the same mapping a live delivery uses. This writes a record per member into somebody’s CRM, so it is admin and it is worth reading `filter` on the sink first — a sink meant for customers and champions, pointed at the whole community, is how a CRM gains forty thousand contacts on a Tuesday. It resumes from its stored cursor rather than starting again, and re-running a page writes nothing new, because a backfill’s delivery ids are deterministic. `queued: false` means the cursor moved and no worker took it: start one, or run `ocmgr sink backfill` at a terminal.',
+    'Use preview:true to count users, events and groups. Pass scopeVersion back as scope_version. The check covers settings and the full audience at start or resume. Each subsequent page reads the live audience. Analytics backfills identify users, optionally identify groups, then walk activities oldest-first; backfill is free. Otherwise walk every member the sink’s filter selects into the far side, five hundred at a time, through the same mapping a live delivery uses. This writes a record per member into somebody’s CRM, so it is admin and it is worth reading `filter` on the sink first — a sink meant for customers and champions, pointed at the whole community, is how a CRM gains forty thousand contacts on a Tuesday. It resumes from its stored cursor rather than starting again, and re-running a page writes nothing new, because a backfill’s delivery ids are deterministic. `queued: false` means the cursor moved and no worker took it: start one, or run `ocmgr sink backfill` at a terminal.',
   input: BackfillSinkInput,
   output: BackfillSinkOutput,
   annotations: { ...WRITE('Backfill a sink', true), openWorldHint: true },
@@ -224,14 +224,21 @@ export const backfill_sink = defineTool({
   route: 'POST /v1/sinks/{id}/backfill',
   handler: async (ctx, input) => {
     requireSinkAdmin(ctx, 'backfill_sink');
-    if (input.preview)
-      return ctx.run(async (tx) => ({
-        id: (await getSink(tx, input.sink)).id,
-        queued: false,
-        preview: await previewSinkBackfill(tx, input.sink),
-      }));
+    if (input.preview) {
+      if (input.scope_version !== undefined)
+        throw new RequestRefusedError(
+          'USAGE',
+          'Use scope_version only when confirming a backfill.',
+        );
+      return ctx.run(async (tx) => {
+        const { id } = await getSink(tx, input.sink);
+        const { scopeVersion, ...preview } = await previewSinkBackfill(tx, id);
+        return { id, queued: false, scopeVersion, preview };
+      });
+    }
     const started = await ctx.run((tx) =>
       backfillSink(tx, input.sink, {
+        ...(input.scope_version !== undefined ? { scopeVersion: input.scope_version } : {}),
         ...(input.restart !== undefined ? { restart: input.restart } : {}),
         // Who asked for a record per member, on the audit row.
         actor: ctx.actor,

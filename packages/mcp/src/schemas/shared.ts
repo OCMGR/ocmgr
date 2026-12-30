@@ -393,3 +393,5 @@ export const DeliveryView = z.object({
   createdAt: z.iso.datetime().describe('When the rule matched.'),
   updatedAt: z.iso.datetime().describe('When it last changed.'),
 });
+
+export const PreviewScopeVersion = z.string().regex(/^[a-f0-9]{64}$/);

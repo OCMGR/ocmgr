@@ -111,6 +111,42 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
     },
   );
 
+  it.each(['masked', 'pseudonymous'] as const)(
+    'keeps preview bounds usable in %s mode',
+    async (mode) => {
+      const { ws, ids } = await fixture(mode);
+      const { throughPosition } = (await call(ws, 'publish_events', { dry_run: true })) as {
+        throughPosition: string;
+      };
+      expect(throughPosition).toEqual(expect.any(String));
+      expect(
+        await call(ws, 'publish_events', { dry_run: true, through_position: throughPosition }),
+      ).toMatchObject({ throughPosition });
+      const filter = { connection_id: ids.connection };
+      const { until, scopeVersion } = (await call(ws, 'bulk_unmerge', {
+        filter,
+        reason: 'test',
+        dry_run: true,
+      })) as { until: string; scopeVersion: string };
+      expect(scopeVersion).toMatch(/^[a-f0-9]{64}$/);
+      expect(until).toMatch(/Z$/);
+      expect(
+        await call(ws, 'bulk_unmerge', {
+          filter: { ...filter, until },
+          reason: 'test',
+          scope_version: scopeVersion,
+        }),
+      ).toMatchObject({ removed: 0 });
+      const backfill = (await call(ws, 'backfill_sink', { sink: ids.sink, preview: true })) as {
+        scopeVersion: string;
+      };
+      expect(backfill.scopeVersion).toMatch(/^[a-f0-9]{64}$/);
+      await expect(
+        call(ws, 'backfill_sink', { sink: ids.sink, scope_version: 'a'.repeat(64) }),
+      ).rejects.toMatchObject({ code: 'CONFLICT' });
+    },
+  );
+
   it('has exactly one entry per tool', () => {
     const entries = sweep({} as Ids);
     expect(Object.keys(entries).sort()).toEqual(TOOLS.map((tool) => tool.name).sort());
@@ -128,6 +164,7 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
         'report',
         'activity',
         'event',
+        'sink',
         'gateway',
       ].map((k) => [k, Z]),
     ) as unknown as Ids;

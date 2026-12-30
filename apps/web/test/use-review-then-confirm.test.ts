@@ -105,3 +105,17 @@ it('can retry the same count after a refused undo', async () => {
   expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
   expect(result.current.reviewed).toBeUndefined();
 });
+
+it('drops a conflicted retry and keeps the refusal visible', async () => {
+  const { ApiError } = await import('../src/api/client.js');
+  const error = new ApiError(409, 'CONFLICT', 'Count again.');
+  const send = vi.fn().mockRejectedValueOnce(error);
+  const { result } = renderHook(() => useReviewThenConfirm('system', async () => 3, send, 'retry'));
+  await act(() => result.current.review(request()));
+  const confirm = result.current.confirm;
+  await act(confirm);
+  expect(result.current.error).toBe(error);
+  expect(result.current.reviewed).toBeUndefined();
+  await act(confirm);
+  expect(send).toHaveBeenCalledTimes(1);
+});

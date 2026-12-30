@@ -15,6 +15,7 @@
 
 import { Fragment, useState } from 'react';
 import type { BulkUnmerged, LinkRow as Link } from '../api/client.js';
+import { isConflict } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useBulkUnmerge, useLinks, useUndoBulkAction, useUnmerge } from '../api/queries.js';
 import { useScreenScope } from '../api/screen-request.js';
@@ -80,10 +81,23 @@ export function Merges() {
           onError: (err) => toast(failed('Could not count what would be undone.', err)),
         },
       ),
-    (request) =>
-      bulk.mutateAsync(request, {
-        onError: (err) => toast(failed('Nothing was undone.', err)),
-      }),
+    (request, { until, scopeVersion }) => {
+      if (!until || !scopeVersion) throw new Error('Count the merges again before undoing them.');
+      return bulk.mutateAsync(
+        { ...request, filter: { ...request.filter, until }, scopeVersion },
+        {
+          onError: (err) =>
+            toast(
+              isConflict(err)
+                ? {
+                    message: 'The merges have changed. Review the list and count again.',
+                    tone: 'error',
+                  }
+                : failed('Could not confirm the undo. Check the merges or try again.', err),
+            ),
+        },
+      );
+    },
     'retry',
   );
 
@@ -116,13 +130,11 @@ export function Merges() {
             <Control
               disabled={undo.pending || total === 0}
               onClick={() => {
-                const now = Date.now();
                 void undo.review({
                   filter: {
                     created_by: 'system',
-                    ...(days === 0 ? {} : { since: daysAgo(days, now) }),
+                    ...(days === 0 ? {} : { since: daysAgo(days) }),
                     ...(ceiling === undefined ? {} : { max_confidence: ceiling }),
-                    until: new Date(now).toISOString(),
                   },
                   reason: `Undone in bulk from the auto-merge audit${days === 0 ? '' : ` (last ${days} days)`}.`,
                   window: days === 0 ? 'all time' : `the last ${days} days`,

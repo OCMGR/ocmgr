@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { AddNoteInput } from '@ocmgr/engine';
+import { AddNoteInput, PreviewChangedError } from '@ocmgr/engine';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { toolHelp } from '../src/explore/discovery.js';
@@ -17,6 +17,39 @@ const tool = (name: string) => {
 };
 
 describe('agent input guidance', () => {
+  it('returns the same value-free conflict and preview hint over MCP', async () => {
+    const server = createMcpServer(
+      {
+        workspaceId: id,
+        actor: { type: 'api', id },
+        writeEnabled: true,
+        adminEnabled: true,
+        run: async () => {
+          throw new PreviewChangedError();
+        },
+      },
+      { errorDisclosure: 'public' },
+    );
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1' });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = await client.callTool({
+        name: 'backfill_sink',
+        arguments: { sink: id, scope_version: 'a'.repeat(64) },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([
+        {
+          type: 'text',
+          text: 'CONFLICT: The reviewed selection has changed.\n\nHint: Preview again before confirming.',
+        },
+      ]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
   it('initializes exploration before the catalogue without a guidance import cycle', () => {
     expect(exploreDispatch).toBeTypeOf('function');
     expect(tool('explore').handler).toBeTypeOf('function');

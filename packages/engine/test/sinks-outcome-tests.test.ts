@@ -537,7 +537,12 @@ describe.skipIf(databaseUrl() === null)('outcome tests in analytics sinks', () =
       updateSink(tx, f.sink.id, { config: { user_key: 'member_id', outcome_tests: true } }),
     );
     const preview = () => t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id));
-    expect(await preview()).toEqual({ users: 2, events: 3, groups: 0 });
+    expect(await preview()).toEqual({
+      scopeVersion: expect.stringMatching(/^[a-f0-9]{64}$/),
+      users: 2,
+      events: 3,
+      groups: 0,
+    });
     await backfill(f);
     const kinds = () => f.events.map((e) => [e.user_id, e.event_type]).sort();
     const all = [
