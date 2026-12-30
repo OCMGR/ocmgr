@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import {
   applyJson,
   configureMapping,
-  datetime,
   jsonPointer,
   lastSegment,
   type Mapping,
@@ -31,7 +30,11 @@ import {
   verificationGuidance,
 } from '@ocmgr/core';
 import { z } from 'zod';
-import { currentCalendlyEvent, listedCalendlyEventId } from './calendly-events.js';
+import {
+  calendlyInviteeRecord,
+  currentCalendlyEvent,
+  listedCalendlyEventId,
+} from './calendly-events.js';
 import { requireCalendlyAccount, resolveCalendlySetup } from './calendly-setup.js';
 import { PIECE_READ_DEADLINE_MS, PIECE_WEBHOOK_ADMISSION_MS } from './capacity.js';
 import type { PieceMapping } from './catalogue.js';
@@ -336,22 +339,6 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
     });
   }
   return [...out.values()];
-}
-
-// Calendly dates the envelope separately from the invitee action. Use
-// the same clock as backfill, falling back to the envelope for older
-// deliveries. Preserve the raw value for sub-millisecond precision.
-function calendlyInviteeRecord(input: unknown): unknown {
-  const envelope = record(input);
-  const event = typeof envelope.event === 'string' ? envelope.event.trim() : '';
-  if (event !== 'invitee.created' && event !== 'invitee.canceled') return input;
-  const time = jsonPointer(
-    input,
-    event === 'invitee.canceled' ? '/payload/cancellation/created_at' : '/payload/created_at',
-  );
-  return typeof time === 'string' && datetime(time) !== null
-    ? { ...envelope, created_at: time }
-    : input;
 }
 
 export function mapPieceResult(

@@ -252,7 +252,22 @@ function mixpanelResults(
   return items.map(() => analyticsFailure('Mixpanel', r, ctx));
 }
 // Mixpanel puts transport fields, event dimensions and group keys in one object.
-const mixpanelFields = new Set(['ip', 'time', 'distinct_id', '$insert_id']);
+// It also reads these names itself: an organisation ID in $user_id would join its
+// members into one user, and an event that carries $ignore is dropped silently.
+const mixpanelFields = new Set([
+  'ip',
+  'time',
+  '$time',
+  'distinct_id',
+  '$distinct_id',
+  '$user_id',
+  '$device_id',
+  '$insert_id',
+  'token',
+  '$ignore',
+  'bucket',
+  '$bucket',
+]);
 export function mixpanelReservedField(key: string): boolean {
   return mixpanelFields.has(key);
 }

@@ -142,7 +142,16 @@ describe('reviewed analytics adapters', () => {
   });
   it('skips only Mixpanel events whose group would overwrite or lose a property', async () => {
     const fetch = capture('mixpanel');
-    const conflict = ['source', 'Community Source', 'ip', 'time', 'distinct_id', '$insert_id'];
+    const conflict = [
+      'source',
+      'Community Source',
+      'ip',
+      'time',
+      'distinct_id',
+      '$insert_id',
+      '$user_id',
+      '$ignore',
+    ];
     const rows = conflict.map((key) =>
       event({
         properties: { source: 'generic', 'Community Source': 'YouTube' },
