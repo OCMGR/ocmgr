@@ -54,6 +54,7 @@ import { crmFieldKey, crmReassertions } from './crm-field-states.js';
 import { erasedGuard, erasedSourceIdentities } from './erasedGuard.js';
 import { recordEventRosters } from './event-rosters.js';
 import { recordGamification } from './gamification.js';
+import { gradualReplays } from './gradual-replays.js';
 import { lockIdentityMembers } from './ingest-member-locks.js';
 import { type IncomingObservation, observationDedupeState } from './ingest-observations.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
@@ -960,6 +961,10 @@ export async function ingest(
       );
     for (const row of rows) storedUnderPrevious.add(row.externalId);
   }
+  const gradual =
+    connection.kind === 'gradual'
+      ? await gradualReplays(tx, input.connectionId, activities, idOf)
+      : undefined;
   const changedAliases = new Set<string>();
   const activityRows: (Omit<typeof activityEvents.$inferInsert, 'occurredAt'> & {
     occurredAt: string;
@@ -973,7 +978,7 @@ export async function ingest(
   for (const a of activities) {
     if (seenActivity.has(a.externalId)) continue;
     seenActivity.add(a.externalId);
-    if (previousFor(a).some((id) => storedUnderPrevious.has(id))) {
+    if (gradual?.has(a.externalId) || previousFor(a).some((id) => storedUnderPrevious.has(id))) {
       if (a.source === 'slack') {
         const key = aliasKey(a.externalId.split(':')[1] as string);
         const names = aliases.get(key) ?? new Set<string>();

@@ -14,6 +14,7 @@ import { parseInstantBound } from './instant.js';
 import { JOURNEY_KIND, journeyState } from './journey-progress.js';
 import { resolveMemberIds } from './member-resolution.js';
 import { checkOperations, type OperationsAccess, pageInput } from './operations-access.js';
+import { trimmedTextSql } from './trim-sql.js';
 
 const type = z.enum(['run', 'pending_dispatch', 'provider_execution']);
 const status = z.enum([
@@ -148,7 +149,7 @@ export async function listAutomations(
       'provider_execution',
       sql`select a.id,a.occurred_at stamp,
  case a.state when 'succeeded' then 'completed' when 'failed' then 'failed' else 'unknown' end state,'slack'::text origin,encode(sha256(convert_to(a.workspace_id::text||':slack:'||a.client_id,'UTF8')),'hex') workflow_id,
- ${a.human ? sql`coalesce(left(c.name,128),'Slack workflow')` : sql`'Slack workflow'::text`} name,
+ ${a.human ? sql`coalesce(${trimmedTextSql(sql`left(c.name,128)`)},'Slack workflow')` : sql`'Slack workflow'::text`} name,
  'Slack'::text executor,null::uuid dispatch,null::text event_key,null::text destination_id,null::text tenant,null::uuid direct,null::text topic,null::text delivery,null::text received_at,null::int revision,null::text receipt,null::text session_url
  from community_actions a join community_action_subjects s on s.action_id=a.id and s.role='execution'
  ${a.human ? sql`left join connections c on c.id::text=a.client_id` : sql.empty()}
@@ -164,7 +165,7 @@ export async function listAutomations(
     add(
       'provider_execution',
       sql`select a.id,a.occurred_at stamp,${journeyState} state,'tightknit'::text origin,encode(sha256(convert_to(a.workspace_id::text||':tightknit:'||w.id::text,'UTF8')),'hex') workflow_id,
- left(w.name,128) name,'Tightknit'::text executor,null::uuid dispatch,null::text event_key,null::text destination_id,null::text tenant,s.member_id direct,null::text topic,null::text delivery,null::text received_at,null::int revision,null::text receipt,null::text session_url
+ ${trimmedTextSql(sql`left(w.name,128)`)} name,'Tightknit'::text executor,null::uuid dispatch,null::text event_key,null::text destination_id,null::text tenant,s.member_id direct,null::text topic,null::text delivery,null::text received_at,null::int revision,null::text receipt,null::text session_url
  from community_actions a join community_action_subjects s on s.action_id=a.id and s.member_id is not null
  join provider_workflows w on w.id=a.provider_workflow_id join connections c on c.id=w.connection_id
  where a.principal='workspace' and a.kind=${JOURNEY_KIND} and a.progressed_at is not null ${(q.state && journeys[q.state]) ?? sql.empty()}`,
