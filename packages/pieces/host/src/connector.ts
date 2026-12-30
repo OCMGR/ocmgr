@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   applyJson,
   configureMapping,
+  datetime,
   jsonPointer,
   lastSegment,
   type Mapping,
@@ -337,6 +338,22 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
   return [...out.values()];
 }
 
+// Calendly dates the envelope separately from the invitee action. Use
+// the same clock as backfill, falling back to the envelope for older
+// deliveries. Preserve the raw value for sub-millisecond precision.
+function calendlyInviteeRecord(input: unknown): unknown {
+  const envelope = record(input);
+  const event = typeof envelope.event === 'string' ? envelope.event.trim() : '';
+  if (event !== 'invitee.created' && event !== 'invitee.canceled') return input;
+  const time = jsonPointer(
+    input,
+    event === 'invitee.canceled' ? '/payload/cancellation/created_at' : '/payload/created_at',
+  );
+  return typeof time === 'string' && datetime(time) !== null
+    ? { ...envelope, created_at: time }
+    : input;
+}
+
 export function mapPieceResult(
   m: PieceMapping,
   stream: string,
@@ -357,6 +374,10 @@ export function mapPieceResult(
   };
   const presence: NonNullable<BackfillPage['presence']> = [];
   let records = result;
+  if (m.id === 'calendly' && stream === 'invitees')
+    records = Array.isArray(result)
+      ? result.map(calendlyInviteeRecord)
+      : calendlyInviteeRecord(result);
   if (m.id === 'posthog' && stream === 'events' && Array.isArray(result)) {
     records = result.filter((raw) => {
       const event = record(raw),

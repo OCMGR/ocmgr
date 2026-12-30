@@ -382,7 +382,7 @@ streams:
     activity_key: [ event ]
     activity_type: type
     occurred_at: time
-    activity_attribution:
+    activity_attribution: &tracking
       utm_source_from: utm_source
       utm_medium_from: utm_medium
       utm_campaign_from: utm_campaign
@@ -426,6 +426,7 @@ streams:
         aliases: [ event_name ]
         pointer: /payload/scheduled_event/name
         custom_key: title
+        keep_placeholder: true
       thread:
         aliases: [ thread ]
         pointer: /payload/scheduled_event/uri
@@ -440,22 +441,27 @@ streams:
       utm_source:
         aliases: [ utm_source ]
         pointer: /payload/tracking/utm_source
+        keep_placeholder: true
         skip: true
       utm_medium:
         aliases: [ utm_medium ]
         pointer: /payload/tracking/utm_medium
+        keep_placeholder: true
         skip: true
       utm_campaign:
         aliases: [ utm_campaign ]
         pointer: /payload/tracking/utm_campaign
+        keep_placeholder: true
         skip: true
       utm_content:
         aliases: [ utm_content ]
         pointer: /payload/tracking/utm_content
+        keep_placeholder: true
         skip: true
       utm_term:
         aliases: [ utm_term ]
         pointer: /payload/tracking/utm_term
+        keep_placeholder: true
         skip: true
     unknown_columns: ignore
   # A backfilled invitee, booked (whatever happened later).
@@ -469,12 +475,7 @@ streams:
     activity_key: [ event ]
     activity_type_default: event_registered
     occurred_at: time
-    activity_attribution:
-      utm_source_from: utm_source
-      utm_medium_from: utm_medium
-      utm_campaign_from: utm_campaign
-      utm_content_from: utm_content
-      utm_term_from: utm_term
+    activity_attribution: *tracking
     columns:
       invitee:
         aliases: [ uri ]
@@ -505,6 +506,7 @@ streams:
         aliases: [ event_name ]
         pointer: /ocmgr_parent/title
         custom_key: title
+        keep_placeholder: true
       thread:
         aliases: [ thread ]
         pointer: /ocmgr_parent/id
@@ -514,25 +516,30 @@ streams:
         aliases: [ event_id ]
         pointer: /ocmgr_parent/id
         custom_key: event_id
-      utm_source:
+      utm_source: &utm_source
         aliases: [ utm_source ]
         pointer: /tracking/utm_source
+        keep_placeholder: true
         skip: true
-      utm_medium:
+      utm_medium: &utm_medium
         aliases: [ utm_medium ]
         pointer: /tracking/utm_medium
+        keep_placeholder: true
         skip: true
-      utm_campaign:
+      utm_campaign: &utm_campaign
         aliases: [ utm_campaign ]
         pointer: /tracking/utm_campaign
+        keep_placeholder: true
         skip: true
-      utm_content:
+      utm_content: &utm_content
         aliases: [ utm_content ]
         pointer: /tracking/utm_content
+        keep_placeholder: true
         skip: true
-      utm_term:
+      utm_term: &utm_term
         aliases: [ utm_term ]
         pointer: /tracking/utm_term
+        keep_placeholder: true
         skip: true
     unknown_columns: ignore
   # A backfilled invitee who cancelled, at the cancellation.
@@ -549,6 +556,7 @@ streams:
     activity_key: [ event ]
     activity_type_default: event_registration_cancelled
     occurred_at: time
+    activity_attribution: *tracking
     columns:
       invitee:
         aliases: [ uri ]
@@ -578,6 +586,7 @@ streams:
         aliases: [ event_name ]
         pointer: /ocmgr_parent/title
         custom_key: title
+        keep_placeholder: true
       thread:
         aliases: [ thread ]
         pointer: /ocmgr_parent/id
@@ -587,6 +596,11 @@ streams:
         aliases: [ event_id ]
         pointer: /ocmgr_parent/id
         custom_key: event_id
+      utm_source: *utm_source
+      utm_medium: *utm_medium
+      utm_campaign: *utm_campaign
+      utm_content: *utm_content
+      utm_term: *utm_term
     unknown_columns: ignore
 samples:
   - name: a booking delivered by the webhook, its answers left behind

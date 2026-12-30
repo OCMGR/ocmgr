@@ -12,6 +12,7 @@ import {
   AnalyticsSinkConfig,
   analyticsAdapter,
   assertPieceEgress,
+  mixpanelReservedField,
   type PieceMapping,
   pieceMapping,
   type SinkMapping,
@@ -172,9 +173,7 @@ export async function createSink(
   }
   const mapping = (options.catalogue ?? sinkMappingById)(input.mapping);
   const subject = mapping.subject;
-  const config = await validateAnalyticsConfig(tx, mapping, input.config ?? {});
-  // Only default at creation. Stored sinks without a format predate descriptive events.
-  if (mapping.sink.kind === 'analytics') config.event_format ??= 'descriptive';
+  const config = await validateAnalyticsConfig(tx, mapping, input.config ?? {}, 'descriptive');
   const carried = await assertConnectionCarriesPiece(tx, input.connectionId, mapping);
   /*
    * A second subject on a warehouse connection whose one table both would
@@ -449,12 +448,15 @@ export async function updateSink(
   const patch: Partial<typeof sinks.$inferInsert> = { updatedAt: new Date(), filter: row.filter };
   if (input.name !== undefined) patch.name = input.name;
   const subject = mapping.subject;
-  if (input.enabled !== false)
-    await validateAnalyticsConfig(tx, mapping, input.config ?? row.config);
+  if (input.enabled !== false && input.config === undefined)
+    await validateAnalyticsConfig(tx, mapping, row.config);
   if (input.config !== undefined) {
-    patch.config = await validateAnalyticsConfig(tx, mapping, input.config);
-    if (mapping.sink.kind === 'analytics')
-      patch.config.event_format ??= row.config.event_format ?? 'classic';
+    patch.config = await validateAnalyticsConfig(
+      tx,
+      mapping,
+      input.config,
+      row.config.event_format === 'descriptive' ? 'descriptive' : 'classic',
+    );
     if (
       supportsWarehouseMergeMarker(mapping) &&
       (patch.config.mark_merges === true) !== (row.config.mark_merges === true)
@@ -870,10 +872,33 @@ export async function organisationSinkSelects(
   return rows.rows.length > 0;
 }
 
+// Only activity events carry organisation groups. Reserve even optional
+// dimensions: a group must remain usable when a later activity has a title.
+const mixpanelActivityFields = {
+  classic: new Set(['source', 'tags', 'ref', 'url', 'container', 'title']),
+  descriptive: new Set([
+    'Community Source',
+    'Community Activity Category',
+    'Community Is Contribution',
+    'Community Activity Tags',
+    'Community Repository',
+    'Community Channel',
+    'Community Channel ID',
+    'Community Container',
+    'Community Is Reply',
+    'Community Reference',
+    'Community URL',
+    'Community Title',
+  ]),
+};
+const activityIds = new Set(['connection_id', 'ocmgr_member_id', 'ocmgr_activity_id']);
+
 export async function validateAnalyticsConfig(
   tx: TenantTx,
   mapping: SinkMapping,
   value: Record<string, unknown>,
+  // New sinks default to descriptive. Stored sinks without a format predate it.
+  defaultFormat: 'classic' | 'descriptive' = 'classic',
 ): Promise<Record<string, unknown>> {
   if (mapping.subject === 'activity' && mapping.sink.kind === 'warehouse')
     return WarehouseActivityConfig.parse(value);
@@ -884,6 +909,20 @@ export async function validateAnalyticsConfig(
     return {};
   }
   const config = AnalyticsSinkConfig.parse(value);
+  config.event_format ??= defaultFormat;
+  if (
+    mapping.sink.adapter === 'mixpanel' &&
+    config.groups &&
+    (mixpanelReservedField(config.group_type) ||
+      activityIds.has(config.group_type) ||
+      mixpanelActivityFields[config.event_format].has(config.group_type))
+  )
+    throw new RequestRefusedError(
+      'USAGE',
+      'Mixpanel group_type conflicts with an event property.',
+      'Choose a distinct group type such as ocmgr_organisation, or turn off groups.',
+    );
+
   if (
     (config.user_key === 'verified_email' || config.include_titles) &&
     !(await eventsIncludePersonalData(tx))

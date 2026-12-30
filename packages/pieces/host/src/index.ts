@@ -3,6 +3,7 @@ export * from './amplitude.js';
 export * from './analytics.js';
 export {
   MixpanelConnectionConfig,
+  mixpanelReservedField,
   PostHogConnectionConfig,
   SEGMENT_NO_DELETION_TOKEN,
   SegmentConnectionConfig,
