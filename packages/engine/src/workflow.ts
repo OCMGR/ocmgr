@@ -4,7 +4,7 @@ import { type Actor, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, desc, eq, inArray, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction } from './action-access.js';
 import { openAttention, recoverAttention } from './attention.js';
@@ -732,15 +732,26 @@ async function recoverSteps(
     .filter((s) => s.state === 'completed' || s.state === 'skipped')
     .map((s) => s.key);
   const stepKey = sql`split_part(operation,':',2)`;
-  if (decided.length)
+  if (dispatch) {
+    // A result answers its own attempt and the earlier ones. A question
+    // replaces those of earlier attempts. The next attempt keeps its own.
+    const requests = (upTo: (typeof changes)[number][], offset: number) =>
+      sql`run_id=${run} and operation like '%:request' and exists(
+        select from jsonb_to_recordset(${JSON.stringify(upTo.map(({ key, attempt }) => ({ key, attempt })))}::jsonb)
+          s(key text,attempt int) where s.key=${stepKey}
+          and s.attempt-${offset}::int>=(case when split_part(operation,':',3)~'^[0-9]+$'
+            then split_part(operation,':',3)::int end))`;
+    const asking = changes.filter(needsInput);
+    const answered = changes.filter((s) => !needsInput(s));
+    if (answered.length) await recoverAttention(tx, requests(answered, 0), 'decided');
+    if (asking.length) await recoverAttention(tx, requests(asking, 1), 'superseded');
+  } else if (decided.length)
     await recoverAttention(
       tx,
-      dispatch
-        ? sql`run_id=${run} and ${inArray(stepKey, decided)} and operation like '%:request'`
-        : sql`run_id=${run} and ${inArray(
-            sql`operation`,
-            decided.map((k) => `${run}:${k}:executor:request`),
-          )}`,
+      sql`run_id=${run} and ${inArray(
+        sql`operation`,
+        decided.map((k) => `${run}:${k}:executor:request`),
+      )}`,
       'decided',
     );
   if (completed.length)
@@ -843,18 +854,13 @@ export async function reportProgress(
       .set({ state: q.state, updatedAt: new Date() })
       .where(eq(dispatches.id, d.id));
   await recoverSteps(tx, q.steps, r.id, d.id);
-  if (!['running', 'waiting'].includes(q.state)) {
-    // No later report can answer for this run, and nobody can close a request by
-    // hand. Keep only what this last report asks.
-    const asks = q.steps.filter(needsInput).map((s) => `${r.id}:${s.key}:${s.attempt}:request`);
-    await recoverAttention(
-      tx,
-      sql`run_id=${r.id} and operation like '%:request'${asks.length ? sql` and ${notInArray(sql`operation`, asks)}` : sql``}`,
-      'superseded',
-    );
-  }
+  const ended = !['running', 'waiting'].includes(q.state);
+  // No later report can answer for this run, and nobody can close a request by hand.
+  if (ended)
+    await recoverAttention(tx, sql`run_id=${r.id} and operation like '%:request'`, 'superseded');
   for (const step of q.steps) {
     const needs = needsInput(step);
+    if (needs && ended) continue;
     const prefix = `${r.id}:${step.key}:${step.attempt}:`;
     if (needs || step.state === 'failed')
       await openAttention(

@@ -19,7 +19,7 @@ CONSTANTS
   MayEdit,          \* the plan of the workflow can change
   \* Each switch is TRUE in the code. FALSE removes that protection.
   AskAgain,         \* a second question on the same step opens its request again
-  EndClosesAsks,    \* the end of a run closes the questions it no longer asks
+  EndClosesAsks,    \* the end of a run closes its questions, and its last report asks none
   JobClosesAsks,    \* a job closes the questions of runs under an old plan, every minute
   NewRunClosesAsks, \* a new run closes the questions of the one before
   CheckLive,        \* a run that ended takes no more reports
@@ -69,7 +69,7 @@ SendExecutor(r, a) ==
                          state |-> "running", step |-> "handed", says |-> a]}
   /\ UNCHANGED <<latest, state, seq, xseq, step, request, seen, current, busy>>
 
-Close(open, kept) == [s \in Steps |-> IF open[s] = "open" /\ s \notin kept THEN "closed" ELSE open[s]]
+Close(open) == [s \in Steps |-> IF open[s] = "open" THEN "closed" ELSE open[s]]
 
 \* The transaction of a report locks the event, so reports and new runs take
 \* turns. The plan is a row of its own.
@@ -83,14 +83,13 @@ Commit ==
   /\ busy # None
   /\ LET m == busy
          r == m.run
-         asked == IF m.says = "ask" THEN {m.step} ELSE {}
          ends == m.by = "agent" /\ m.state \in Ended
-         \* An ended run keeps only what its last report asks.
-         before == IF ends /\ EndClosesAsks THEN Close(request[r], asked) ELSE request[r]
+         \* No later report can answer for a run that ended.
+         before == IF ends /\ EndClosesAsks THEN Close(request[r]) ELSE request[r]
      IN /\ step' = IF m.says = "none" THEN step ELSE [step EXCEPT ![r][m.step] = m.says]
         /\ request' = [request EXCEPT ![r] = [before EXCEPT ![m.step] =
              CASE m.says = "done" /\ @ = "open" -> "closed"
-               [] m.says = "ask" /\ (@ = "none" \/ AskAgain) -> "open"
+               [] m.says = "ask" /\ ~(ends /\ EndClosesAsks) /\ (@ = "none" \/ AskAgain) -> "open"
                [] OTHER -> @]]
         /\ IF m.by = "agent"
            THEN state' = [state EXCEPT ![r] = m.state] /\ seq' = [seq EXCEPT ![r] = m.n] /\ UNCHANGED xseq
@@ -103,7 +102,7 @@ Start ==
   /\ latest' = latest + 1
   /\ state' = [state EXCEPT ![latest + 1] = "running"]
   /\ request' = IF latest = 0 \/ ~NewRunClosesAsks THEN request
-                ELSE [request EXCEPT ![latest] = Close(@, {})]
+                ELSE [request EXCEPT ![latest] = Close(@)]
   /\ UNCHANGED <<seq, xseq, step, sent, seen, current, busy>>
 
 Edit ==
@@ -113,7 +112,7 @@ Edit ==
 \* job sees what that report opened.
 Job ==
   /\ ~current /\ ~swept /\ swept' = TRUE
-  /\ request' = IF JobClosesAsks THEN [r \in Runs |-> Close(request[r], {})] ELSE request
+  /\ request' = IF JobClosesAsks THEN [r \in Runs |-> Close(request[r])] ELSE request
   /\ UNCHANGED <<latest, state, seq, xseq, step, sent, seen, current, busy>>
 
 Step ==
@@ -135,7 +134,7 @@ RequestIsAlive ==
   \A r \in Runs, s \in Steps :
     request[r][s] = "open" =>
       /\ step[r][s] = "ask" /\ r = latest /\ (current \/ ~swept)
-      /\ state[r] \in Live \/ (s = "own" /\ Last(r, "agent").says = "ask")
+      /\ state[r] \in Live
 \* When every report arrived, the run shows what the last one said.
 LastReportWins ==
   \A r \in Runs :

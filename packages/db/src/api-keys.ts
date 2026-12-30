@@ -198,7 +198,7 @@ export class ApiKeyIssuerMembershipError extends Error {
 
 export class ApiKeyIssuerRoleError extends Error {
   constructor() {
-    super('The API key issuer’s role in this workspace does not allow these scopes.');
+    super('Only a workspace owner can create an API key.');
     this.name = 'ApiKeyIssuerRoleError';
   }
 }
@@ -239,7 +239,8 @@ export async function createApiKey(
   if (input.createdByUserId != null) {
     const role = await lockedWorkspaceRole(tx, input.createdByUserId);
     if (role === null) throw new ApiKeyIssuerMembershipError();
-    if (exceedsRole(input.scopes, role)) throw new ApiKeyIssuerRoleError();
+    // Only an owner creates keys, whatever the key may do.
+    if (role !== 'owner') throw new ApiKeyIssuerRoleError();
     // The locks stay until this transaction commits. A removal or demotion must
     // either see this key when it revokes, or finish before these checks.
   }

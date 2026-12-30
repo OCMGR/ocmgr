@@ -17,8 +17,7 @@ import { APIError } from 'better-auth/api';
 import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { OcmgrAuth } from './config.js';
-import { requireInviterOwner, requireMembership, requireOwner } from './live-access.js';
-import { workspaceInResource } from './mcp.js';
+import { requireConsentAccess, requireInviterOwner, requireOwner } from './live-access.js';
 import { authSchema as t } from './schema.js';
 import { SsoError } from './sso.js';
 
@@ -37,12 +36,13 @@ export interface ScimAudit {
   credentialId?: string;
 }
 const LAST_USED_INTERVAL_SECONDS = 300;
-/** Requests that only an owner may make; `guardOrganization` refuses them first. */
+/** Requests that only an owner may make. Each is refused before it gets here, too. */
 const OWNER_PATHS = new Set([
   '/organization/invite-member',
   '/organization/cancel-invitation',
   '/organization/update-member-role',
   '/organization/remove-member',
+  '/organization/update',
 ]);
 
 export interface ScimOptions {
@@ -406,33 +406,28 @@ export function createScimRuntime(
      * owns the workspace. `guardOrganization` checked before the lock, so a
      * removal or demotion of that person may have committed since.
      */
-    async function lockWorkspace(workspaceId: string) {
+    async function lockOrganization(workspaceId: string) {
       const { tx } = transaction();
       await tx.execute(
         sql`select id from auth_organization where id = ${workspaceId}::uuid for update`,
       );
       const context = tryGetCurrentAuthEndpointContext();
       if (requests.getStore() || !OWNER_PATHS.has(context?.path ?? '')) return;
-      await requireOwner(tx, workspaceId, context?.context.session?.user.id);
-    }
-    /**
-     * Allow reaches a workspace only while the person is in it. The consent page
-     * checked before this write, and a removal ends only the grants it can see.
-     */
-    async function lockConsent(consent: { userId?: unknown; resources?: unknown } | null) {
-      const resources = Array.isArray(consent?.resources) ? consent.resources : [];
-      const workspaces = new Set(
-        resources.map((r) => workspaceInResource(options.publicUrl, String(r))),
+      await requireOwner(
+        tx,
+        workspaceId,
+        context?.context.session?.user.id,
+        context?.path === '/organization/update'
+          ? 'Only a workspace owner can change its details.'
+          : undefined,
       );
-      for (const workspaceId of [...workspaces].filter((id) => id !== null).sort())
-        await requireMembership(transaction().tx, workspaceId, String(consent?.userId));
     }
     async function lockMember(
       member: { organizationId: string; userId: string },
       losingOwner: boolean,
     ) {
       const { tx } = transaction();
-      await lockWorkspace(member.organizationId);
+      await lockOrganization(member.organizationId);
       await tx.execute(sql`select id from auth_user where id = ${member.userId} for update`);
       if (!losingOwner) return;
       const [current] = await tx
@@ -609,7 +604,7 @@ export function createScimRuntime(
       if (args.model === 'invitation') {
         if (!transactions.getStore() && 'transaction' in base)
           return base.transaction((tx) => wrapAdapter(tx).create(args));
-        await lockWorkspace(String(args.data.organizationId));
+        await lockOrganization(String(args.data.organizationId));
         const created = await base.create<Record<string, unknown>, { id: string }>(args);
         await record({
           workspaceId: String(args.data.organizationId),
@@ -627,7 +622,7 @@ export function createScimRuntime(
       if (args.model === 'oauthConsent') {
         if (!transactions.getStore() && 'transaction' in base)
           return base.transaction((tx) => wrapAdapter(tx).create(args));
-        await lockConsent(args.data);
+        await requireConsentAccess(transaction().tx, options.publicUrl, args.data);
       }
       return base.create(args);
     }) as A['create'];
@@ -663,6 +658,16 @@ export function createScimRuntime(
           return updated;
         }
       }
+      // Sending an invitation again extends it; the settings page renames the workspace.
+      if (args.model === 'invitation' || args.model === 'organization') {
+        if (!transactions.getStore() && 'transaction' in base)
+          return base.transaction((tx) => wrapAdapter(tx).update(args));
+        const target = await base.findOne<{ id: string; organizationId?: string }>({
+          model: args.model,
+          where: args.where,
+        });
+        if (target) await lockOrganization(target.organizationId ?? target.id);
+      }
       if (args.model === 'oauthConsent') {
         if (!transactions.getStore() && 'transaction' in base)
           return base.transaction((tx) => wrapAdapter(tx).update(args));
@@ -670,7 +675,11 @@ export function createScimRuntime(
           model: 'oauthConsent',
           where: args.where,
         });
-        if (stored) await lockConsent({ ...stored, ...args.update });
+        if (stored)
+          await requireConsentAccess(transaction().tx, options.publicUrl, {
+            ...stored,
+            ...args.update,
+          });
       }
       if (requests.getStore() && (args.model === 'user' || args.model === 'scimUser')) {
         const before = await base.findOne<Record<string, unknown>>({
@@ -703,7 +712,7 @@ export function createScimRuntime(
         model: 'invitation',
         where: args.where,
       });
-      if (target) await lockWorkspace(target.organizationId);
+      if (target) await lockOrganization(target.organizationId);
       const updated = await base.incrementOne<{ id: string; organizationId: string }>({
         ...args,
         where: [...args.where, { field: 'status', value: 'pending' }],

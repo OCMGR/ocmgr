@@ -192,7 +192,7 @@ What the model leaves out:
 
 One workspace while its owners remove, demote and invite people, and while people issue API keys and connect agents. Every request has two steps, as in the code: a first check, and then a transaction that locks the workspace. Anything can happen between the two.
 Code: `packages/auth/src/scim.ts` (`wrapAdapter`), `live-access.ts`, `connectors.ts` and `enterprise-grants.ts` in the same folder; `packages/db/src/workspace-access.ts` and `api-keys.ts`.
-Tests: `packages/auth/test/access-orderings.test.ts` runs each faulty order against the real code and a real database. `last-owner-race.test.ts` and `departed-member-keys.test.ts` in the same folder, and `packages/cli/test/admin-users.test.ts`, test the same rules in other ways.
+Tests: `packages/auth/test/access-orderings.test.ts` runs each faulty order against the real code and a real database, and `apps/api/test/oauth-consent-race.test.ts` does it for the real **Allow** page. `last-owner-race.test.ts` and `departed-member-keys.test.ts` in the same folder, and `packages/cli/test/admin-users.test.ts`, test the same rules in other ways.
 
 | Rule | Meaning |
 |---|---|
@@ -216,11 +216,17 @@ The model found six faulty orders:
 
 `fail-binding`, `fail-generation`, `fail-key-member`, `fail-key-removal` and `fail-last-owner` switch off protections that the code already had.
 
+`fail-key-member` and `fail-last-owner` each switch off two protections, because either one is enough for that rule.
+
+The model has one step for each change. The code takes several locks in it, always in this order: the workspace, the person, the membership, and then sessions, grants and keys. The tests hold one of those rows, to show that two changes do not block each other.
+
 What the model leaves out:
 
 - Requests that do not change who can use the workspace. An administrator's other requests are checked once, at the start.
 - The scopes of an agent. Each request compares them with the person's role at that moment.
 - MCP event subscriptions. They stop with the grant that made them.
+- An invitation that is sent again, and the name of the workspace. Both check the owner like the other changes, and the tests cover them.
+- Keys and agents from before this repair. A key above the role of its issuer keeps working until somebody revokes it or changes the role again.
 - An invitation whose sender is not an owner any more. Nobody can accept it, but it can be accepted again if the sender becomes an owner again before it expires.
 - Sessions, two-factor sign-in, and the rule that requires single sign-on.
 - Permission that an owner gives to a workflow or a gateway.
@@ -246,11 +252,15 @@ The model found three faulty orders:
 | R2 | A run ends while a question is open. | The question stayed open, and nobody could close it. |
 | R3 | The plan of a workflow changes while a run waits for an answer. | The run could not report any more, so its question stayed open. |
 
+The run that ends asks nothing: if its last report still says that a step waits, no question opens.
+
 `fail-new-run`, `fail-live` and `fail-order` switch off protections that the code already had.
 
 What the model leaves out:
 
 - Failures. They use the same code as questions, but a person can close them.
+- The locks on single rows. The job skips the questions that a report holds, and takes the others 500 at a time. The tests run the job next to a report.
+- The attempts of a step, and the reason of a question. A result closes the questions of its own attempt and earlier ones, and a question replaces those of earlier attempts. The tests cover both.
 - A question whose event is older than 14 days. The run cannot answer it any more. The question stays visible on purpose.
 - An agent whose key or subscription ends while it waits. Its questions stay open for the owners.
 - The delivery to the agent, and the claim that n8n, Zapier and Discourse make before they start. `packages/engine/test/workflow-providers.performance.test.ts` tests the claim.

@@ -35,18 +35,6 @@ export async function projectAttention(tx: TenantTx) {
       ),
       'expired',
     );
-  // A run reports only under the newest plan, so nothing else closes a question
-  // that a run asked under an older one.
-  await recoverAttention(
-    tx,
-    sql`item_id in (select id from attention_items where closed_at is null and kind='request' and source='workflow')
-      and exists(select from workflow_dispatches d
-        join workflow_definitions f on f.workspace_id=d.workspace_id and f.id=d.definition_id
-        join workflow_definitions newer on newer.workspace_id=f.workspace_id
-          and newer.subscription_id=f.subscription_id and newer.revision>f.revision
-        where d.workspace_id=issue_occurrences.workspace_id and d.id=issue_occurrences.dispatch_id)`,
-    'superseded',
-  );
   const changes = await tx
     .select()
     .from(signals)
@@ -178,7 +166,35 @@ export async function projectAttention(tx: TenantTx) {
           changes.map((s) => s.id),
         ),
       );
+  await closeOldQuestions(tx);
   return changes.length;
+}
+
+/**
+ * A run reports only under the newest plan, so nothing else closes a question
+ * that a run asked under an older one. A report that started before the change
+ * can hold some of these items and need others. This skips what it holds, and
+ * runs last, so that it waits for nothing while it holds the rest.
+ */
+async function closeOldQuestions(tx: TenantTx) {
+  const { rows } = await tx.execute<{ id: string }>(sql`select i.id from attention_items i
+    where i.closed_at is null and i.kind='request' and i.source='workflow' and exists(
+      select from issue_occurrences o
+      join workflow_dispatches d on d.workspace_id=o.workspace_id and d.id=o.dispatch_id
+      join workflow_definitions f on f.workspace_id=d.workspace_id and f.id=d.definition_id
+      join workflow_definitions newer on newer.workspace_id=f.workspace_id
+        and newer.subscription_id=f.subscription_id and newer.revision>f.revision
+      where o.item_id=i.id and o.state='open')
+    order by i.id limit 500 for update of i skip locked`);
+  if (rows.length)
+    await recoverAttention(
+      tx,
+      inArray(
+        sql`item_id`,
+        rows.map((row) => row.id),
+      ),
+      'superseded',
+    );
 }
 
 // Keep summary and individual notifications subject to live subscription access,
@@ -227,8 +243,14 @@ async function sendOne(
   const [n] = await run(
     async (tx) =>
       (
-        await tx.execute<{ id: string; recipient: string; kind: string; item_id: string | null }>(
-          sql`update attention_notifications set state='sending',due_at=now(),attempts=attempts+1 where id=(select id from attention_notifications where state='pending' and due_at<=now() order by due_at limit 1 for update skip locked) returning id,recipient,kind,item_id`,
+        await tx.execute<{
+          id: string;
+          recipient: string;
+          key: string;
+          kind: string;
+          item_id: string | null;
+        }>(
+          sql`update attention_notifications set state='sending',due_at=now(),attempts=attempts+1 where id=(select id from attention_notifications where state='pending' and due_at<=now() order by due_at limit 1 for update skip locked) returning id,recipient,key,kind,item_id`,
         )
       ).rows,
   );
@@ -263,8 +285,10 @@ async function sendOne(
       )
         return;
       if (n.item_id) {
+        // An alert is about the time that the item opened, not a later one.
         const valid =
-          await tx.execute(sql`select 1 from attention_items i where i.id=${n.item_id} and ${stillVisible()} and (i.principal in ('workspace',${n.recipient}) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)))) and (i.closed_at is not null)=${['resolve', 'resolved'].includes(n.kind)}
+          await tx.execute(sql`select 1 from attention_items i where i.id=${n.item_id} and ${stillVisible()}
+ and (${!['opened', 'reopened', 'resolved'].includes(n.kind)} or ${n.key} like i.id||':'||i.episode||':%') and (i.principal in ('workspace',${n.recipient}) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)))) and (i.closed_at is not null)=${['resolve', 'resolved'].includes(n.kind)}
  and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and muted_until>now())
  and (${n.recipient}='workspace' or (i.source='gateway' and attention_owner(substr(${n.recipient},6))) or (${n.kind}='mention' and i.principal='workspace') or i.assignee=${n.recipient} or exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and following))`);
         if (!valid.rows.length) return;

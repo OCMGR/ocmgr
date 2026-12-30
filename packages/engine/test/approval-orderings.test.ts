@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { schema } from '@ocmgr/db';
 import { mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
-import { eq, sql } from 'drizzle-orm';
+import { eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 import {
@@ -73,7 +73,7 @@ describe.skipIf(databaseUrl() === null)('decisions that agents wait for', () => 
       const step = (key: string) => ({ key, label: key, optional: false });
       const plan = {
         name: 'Welcome',
-        steps: [step('invite'), step('post')],
+        steps: [step('invite'), step('check'), step('post')],
         executor: { key_id: executorId, steps: ['post'] },
       };
       const configure = (name: string) =>
@@ -123,17 +123,13 @@ describe.skipIf(databaseUrl() === null)('decisions that agents wait for', () => 
         );
       return { ws, report, asked, closed, configure, start, run, second };
     }
-    const ask = {
+    const question = {
+      key: 'invite',
+      attempt: 1,
       state: 'waiting' as const,
-      steps: [
-        {
-          key: 'invite',
-          attempt: 1,
-          state: 'waiting' as const,
-          reason: 'approval_required' as const,
-        },
-      ],
+      reason: 'approval_required' as const,
     };
+    const ask = { state: 'waiting' as const, steps: [question] };
     const proceed = {
       state: 'running' as const,
       steps: [{ key: 'invite', attempt: 1, state: 'running' as const }],
@@ -156,6 +152,14 @@ describe.skipIf(databaseUrl() === null)('decisions that agents wait for', () => 
         tx.execute(sql`select impact, episode from attention_items`),
       );
       expect(rows).toEqual([{ impact: 0, episode: 2 }]);
+      // Each question is news to people who asked for alerts about new ones.
+      const history = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select({ action: schema.attentionActivity.action })
+          .from(schema.attentionActivity)
+          .orderBy(schema.attentionActivity.createdAt),
+      );
+      expect(history.map((h) => h.action)).toEqual(['opened', 'decided', 'opened', 'decided']);
     });
 
     it('R1: an answer that a teammate reviewed stays closed when a failure repeats', async () => {
@@ -198,12 +202,55 @@ describe.skipIf(databaseUrl() === null)('decisions that agents wait for', () => 
       },
     );
 
-    it('R2: the last report of a run can still ask, until a new run starts', async () => {
+    it.each(['completed', 'failed', 'skipped'] as const)(
+      'R2: a last report that ends a run as %s asks nothing',
+      async (state) => {
+        const f = await fixture();
+        await f.report(ask);
+        await f.report({ ...ask, state });
+        expect(await f.asked()).toEqual([]);
+        expect(await f.closed()).toEqual(['superseded']);
+      },
+    );
+
+    it('a question that is asked again shows its new reason', async () => {
       const f = await fixture();
+      const askFor = (reason: 'approval_required' | 'input_required') =>
+        f.report({ state: 'waiting', steps: [{ ...question, reason }] });
+      const reasons = () =>
+        t.db.tenant(f.ws, async (tx) =>
+          (
+            await tx
+              .select({ reason: schema.attentionItems.reason })
+              .from(schema.attentionItems)
+              .where(isNull(schema.attentionItems.closedAt))
+          ).map((item) => item.reason),
+        );
+      await askFor('approval_required');
+      await f.report(proceed);
+      await askFor('input_required');
+      expect(await reasons()).toEqual(['input_required']);
+      // The run can also need something else without continuing in between.
+      await askFor('approval_required');
+      expect(await reasons()).toEqual(['approval_required']);
+    });
+
+    it('a late result of an earlier attempt leaves the question of the next one', async () => {
+      const f = await fixture();
+      const again = { ...question, attempt: 2 };
       await f.report(ask);
-      await f.report({ ...ask, state: 'failed' });
+      await f.report({ state: 'waiting', steps: [again] });
+      // The next attempt replaces the first question.
       expect(await f.asked()).toEqual(['needs_input']);
-      await f.start('second', f.run.id);
+      await f.report({
+        state: 'waiting',
+        steps: [{ ...question, state: 'failed', reason: 'unknown' }],
+      });
+      expect(await f.asked()).toEqual(['needs_input']);
+      await f.report({
+        state: 'running',
+        steps: [{ key: 'invite', attempt: 2, state: 'running' }],
+      });
       expect(await f.asked()).toEqual([]);
     });
 
@@ -218,6 +265,70 @@ describe.skipIf(databaseUrl() === null)('decisions that agents wait for', () => 
       expect(await f.asked()).toEqual([]);
       expect(await f.closed()).toEqual(['superseded']);
       expect(await other.asked()).toEqual(['needs_input']);
+    });
+
+    it('R3: the job does not wait for a report that is closing the same questions', async () => {
+      const f = await fixture();
+      await f.report({
+        state: 'waiting',
+        steps: ['invite', 'check'].map((key) => ({ ...question, key })),
+      });
+      const [low, high] = (
+        await t.db.tenant(f.ws, (tx) =>
+          tx
+            .select({ id: schema.attentionItems.id })
+            .from(schema.attentionItems)
+            .orderBy(schema.attentionItems.id),
+        )
+      ).map((item) => item.id);
+      await f.configure('Welcome again');
+      // A report that began under the old plan holds the second question, and
+      // then needs the first.
+      const report = await t.superuser.connect();
+      const lock = (id: string | undefined) =>
+        report.query('select 1 from attention_items where id=$1 for update', [id]);
+      try {
+        await report.query('begin');
+        await lock(high);
+        await t.db.tenant(f.ws, async (tx) => {
+          await tx.execute(sql`set local lock_timeout='2s'`);
+          await projectAttention(tx);
+        });
+        await lock(low);
+      } finally {
+        await report.query('rollback');
+        report.release();
+      }
+      expect(await f.asked()).toEqual(['needs_input']);
+      await t.db.tenant(f.ws, projectAttention);
+      expect(await f.asked()).toEqual([]);
+    });
+
+    it('R3: a change with very many questions is closed in parts', async () => {
+      const f = await fixture();
+      await f.report(ask);
+      await t.superuser.query(
+        `with seeded as (
+           insert into attention_items(workspace_id,source,source_key,principal,client_id,kind,reason,service,state,impact)
+           select workspace_id,source,source_key||n,principal,client_id,kind,reason,service,state,1
+           from attention_items cross join generate_series(1,700) n where workspace_id=$1 returning id,source_key)
+         insert into issue_occurrences(workspace_id,item_id,operation,run_id,dispatch_id,episode)
+         select o.workspace_id,s.id,s.source_key,o.run_id,o.dispatch_id,1
+         from seeded s cross join issue_occurrences o where o.workspace_id=$1`,
+        [f.ws],
+      );
+      const open = async () =>
+        (
+          await t.superuser.query(
+            'select 1 from attention_items where workspace_id=$1 and closed_at is null',
+            [f.ws],
+          )
+        ).rowCount;
+      await f.configure('Welcome again');
+      await t.db.tenant(f.ws, projectAttention);
+      expect(await open()).toBe(201);
+      await t.db.tenant(f.ws, projectAttention);
+      expect(await open()).toBe(0);
     });
   });
 

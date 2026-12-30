@@ -70,6 +70,13 @@ export async function changeWorkspaceUser(
       .from(schema.authOrganization)
       .where(eq(schema.authOrganization.id, workspaceId))
       .for('update');
+    // A two-factor reset in the browser locks the person and then the memberships.
+    if (input.action !== 'cancel-invite' && input.action !== 'invite')
+      await tx
+        .select({ id: schema.authUser.id })
+        .from(schema.authUser)
+        .where(eq(schema.authUser.email, input.email))
+        .for('update');
     const members = await tx
       .select({
         id: schema.authMember.id,
@@ -196,11 +203,6 @@ export async function changeWorkspaceUser(
         'Run `ocmgr admin user list`.',
       );
     if (input.action === 'reset-two-factor') {
-      await tx
-        .select({ id: schema.authUser.id })
-        .from(schema.authUser)
-        .where(eq(schema.authUser.id, member.userId))
-        .for('update');
       const passkeys = await tx
         .select({ id: schema.authPasskey.id })
         .from(schema.authPasskey)

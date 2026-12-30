@@ -467,7 +467,9 @@ describe.skipIf(databaseUrl() === null)('enterprise grants at the real token end
       sessionUserId: ownerId,
       admin: true,
     });
-    expect(await owner.disconnect(f.clientId, userId, { grantId: row.id })).toEqual({ revoked: 1 });
+    const ended = await owner.disconnect(h.auth.db, f.clientId, userId, { grantId: row.id });
+    await ended.audit();
+    expect(ended.revoked).toBe(1);
     const fresh = await f.assertion();
     invalid(await f.request(fresh));
     expect((await read(minted.body.access_token)).status).toBe(401);

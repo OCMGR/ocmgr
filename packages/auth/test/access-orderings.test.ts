@@ -17,8 +17,12 @@ import {
 } from '@ocmgr/db';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { consentGrant } from '../src/connectors.js';
-import { commitEnterpriseGrant, enterpriseTokenGrant } from '../src/enterprise-grants.js';
+import { consentGrant, revokeConnector } from '../src/connectors.js';
+import {
+  commitEnterpriseGrant,
+  enterpriseGrantAccess,
+  enterpriseTokenGrant,
+} from '../src/enterprise-grants.js';
 import { mcpResource } from '../src/mcp.js';
 import { memberRole } from '../src/session.js';
 import { type AuthHarness, authHarness, databaseUrl, jar, PUBLIC_URL } from './harness.js';
@@ -154,6 +158,38 @@ describe.skipIf(!databaseUrl())('access that ends while a request is in the air'
   const status = (result: PromiseSettledResult<{ status: number }>) =>
     result.status === 'fulfilled' ? result.value.status : result.reason;
 
+  async function connect(who: Person, resource: string) {
+    const clientId = randomUUID();
+    await h.auth.db.insert(schema.oauthClient).values({ id: randomUUID(), clientId });
+    await h.auth.db.insert(schema.oauthConsent).values({
+      id: randomUUID(),
+      clientId,
+      userId: who.userId,
+      resources: [resource],
+      scopes: ['read'],
+    });
+    await h.auth.db.insert(schema.oauthRefreshToken).values({
+      id: randomUUID(),
+      clientId,
+      userId: who.userId,
+      token: randomUUID(),
+      scopes: ['read', 'offline_access'],
+      resources: [resource],
+      expiresAt: new Date(Date.now() + 86400000),
+    });
+    const live = async () => ({
+      consent: (await consentGrant(h.auth, { clientId, userId: who.userId, resource })) !== null,
+      refresh: (
+        await h.auth.db
+          .select({ revoked: schema.oauthRefreshToken.revoked })
+          .from(schema.oauthRefreshToken)
+          .where(eq(schema.oauthRefreshToken.clientId, clientId))
+      ).some((row) => row.revoked === null),
+    });
+    expect(await live()).toEqual({ consent: true, refresh: true });
+    return Object.assign(live, { clientId });
+  }
+
   describe('A1: an owner who was just removed or demoted', () => {
     it.each([
       ['removes somebody', (f: Fixture, cy: Person) => remove(f, f.bo, cy), 'member'],
@@ -204,11 +240,84 @@ describe.skipIf(!databaseUrl())('access that ends while a request is in the air'
           }),
       );
       expect(status(canceled)).toBe(403);
-      const rows = await h.auth.db
-        .select({ id: schema.authInvitation.id, status: schema.authInvitation.status })
-        .from(schema.authInvitation)
-        .where(eq(schema.authInvitation.organizationId, f.workspaceId));
-      expect(rows).toEqual([{ id: openId, status: 'pending' }]);
+      const rows = (workspaceId: string) =>
+        h.auth.db
+          .select({ id: schema.authInvitation.id, status: schema.authInvitation.status })
+          .from(schema.authInvitation)
+          .where(eq(schema.authInvitation.organizationId, workspaceId));
+      expect(await rows(f.workspaceId)).toEqual([{ id: openId, status: 'pending' }]);
+      expect(await rows(g.workspaceId)).toEqual([
+        { id: (own.body as { id: string }).id, status: 'pending' },
+      ]);
+    });
+
+    it('no longer extends an invitation', async () => {
+      const f = await fixture();
+      const email = `again-${randomUUID()}@example.com`;
+      expect((await invite(f, f.bo, email)).status).toBe(200);
+      const expiry = async () =>
+        (
+          await h.auth.db
+            .update(schema.authInvitation)
+            .set({ status: 'pending' })
+            .where(eq(schema.authInvitation.email, email))
+            .returning({ expiresAt: schema.authInvitation.expiresAt })
+        )[0]?.expiresAt;
+      const before = await expiry();
+      const [demoted, late] = await inOrder(
+        f.workspaceId,
+        () => setRole(f, f.ada, f.bo, 'member'),
+        () =>
+          h.call('/auth/organization/invite-member', {
+            cookies: f.bo.cookies,
+            body: { organizationId: f.workspaceId, email, role: 'member', resend: true },
+          }),
+      );
+      expect([status(demoted), status(late)]).toEqual([200, 403]);
+      expect(await expiry()).toEqual(before);
+    });
+
+    it('no longer changes the name of the workspace', async () => {
+      const f = await fixture();
+      const [demoted, late] = await inOrder(
+        f.workspaceId,
+        () => setRole(f, f.ada, f.bo, 'member'),
+        () =>
+          h.call('/auth/organization/update', {
+            cookies: f.bo.cookies,
+            body: { organizationId: f.workspaceId, data: { name: 'Late' } },
+          }),
+      );
+      expect([status(demoted), status(late)]).toEqual([200, 403]);
+      const [row] = await h.auth.db
+        .select({ name: schema.authOrganization.name })
+        .from(schema.authOrganization)
+        .where(eq(schema.authOrganization.id, f.workspaceId));
+      expect(row?.name).not.toBe('Late');
+    });
+
+    it('no longer disconnects the agent of somebody else', async () => {
+      const f = await fixture();
+      const agent = await connect(f.ada, mcpResource(PUBLIC_URL, f.workspaceId));
+      const [demoted, late] = await inOrder(
+        f.workspaceId,
+        () => setRole(f, f.ada, f.bo, 'member'),
+        () =>
+          revokeConnector(h.auth, {
+            publicUrl: PUBLIC_URL,
+            workspaceId: f.workspaceId,
+            clientId: agent.clientId,
+            userId: f.ada.userId,
+            enterpriseAccess: enterpriseGrantAccess(h.auth, h.t.db, {
+              workspaceId: f.workspaceId,
+              userId: f.bo.userId,
+              admin: true,
+            }),
+          }),
+      );
+      expect(status(demoted)).toBe(200);
+      expect(late).toMatchObject({ reason: { code: 'FORBIDDEN' } });
+      expect(await agent()).toEqual({ consent: true, refresh: true });
     });
 
     it('two owners who remove each other: one stays an owner', async () => {
@@ -250,16 +359,19 @@ describe.skipIf(!databaseUrl())('access that ends while a request is in the air'
     expect(await memberRole(h.auth, cy.userId, f.workspaceId)).toBe('owner');
   });
 
-  it('A3: an owner who was just demoted gets no API key', async () => {
-    const f = await fixture();
-    const [demoted, key] = await inOrder(
-      f.workspaceId,
-      () => setRole(f, f.ada, f.bo, 'member'),
-      () => issue(f, f.bo, 'admin'),
-    );
-    expect(status(demoted)).toBe(200);
-    expect(key.status).toBe('rejected');
-  });
+  it.each(['admin', 'write', 'read'] as const)(
+    'A3: an owner who was just demoted gets no %s key',
+    async (scope) => {
+      const f = await fixture();
+      const [demoted, key] = await inOrder(
+        f.workspaceId,
+        () => setRole(f, f.ada, f.bo, 'member'),
+        () => issue(f, f.bo, scope),
+      );
+      expect(status(demoted)).toBe(200);
+      expect(key).toMatchObject({ reason: { name: 'ApiKeyIssuerRoleError' } });
+    },
+  );
 
   it('A4: a demotion revokes the keys that can do more than the new role', async () => {
     const f = await fixture();
@@ -292,38 +404,6 @@ describe.skipIf(!databaseUrl())('access that ends while a request is in the air'
   });
 
   describe('A5: an agent of somebody who left', () => {
-    async function connect(who: Person, resource: string) {
-      const clientId = randomUUID();
-      await h.auth.db.insert(schema.oauthClient).values({ id: randomUUID(), clientId });
-      await h.auth.db.insert(schema.oauthConsent).values({
-        id: randomUUID(),
-        clientId,
-        userId: who.userId,
-        resources: [resource],
-        scopes: ['read'],
-      });
-      await h.auth.db.insert(schema.oauthRefreshToken).values({
-        id: randomUUID(),
-        clientId,
-        userId: who.userId,
-        token: randomUUID(),
-        scopes: ['read', 'offline_access'],
-        resources: [resource],
-        expiresAt: new Date(Date.now() + 86400000),
-      });
-      const live = async () => ({
-        consent: (await consentGrant(h.auth, { clientId, userId: who.userId, resource })) !== null,
-        refresh: (
-          await h.auth.db
-            .select({ revoked: schema.oauthRefreshToken.revoked })
-            .from(schema.oauthRefreshToken)
-            .where(eq(schema.oauthRefreshToken.clientId, clientId))
-        ).some((row) => row.revoked === null),
-      });
-      expect(await live()).toEqual({ consent: true, refresh: true });
-      return live;
-    }
-
     async function connectGateway(f: Fixture, who: Person) {
       const issuerId = randomUUID();
       const clientId = randomUUID();
@@ -444,5 +524,61 @@ describe.skipIf(!databaseUrl())('access that ends while a request is in the air'
     expect(await consentGrant(h.auth, { clientId, userId: f.bo.userId, resource })).toBeNull();
     await allow();
     expect(await consentGrant(h.auth, { clientId, userId: f.bo.userId, resource })).not.toBeNull();
+  });
+
+  /**
+   * Changes that need the same rows take them in the same order: the workspace,
+   * the person, the membership. The first waits for the person here, so the
+   * second takes whatever it takes before that row.
+   */
+  async function whilePersonIsHeld<A, B>(
+    who: Person,
+    first: () => Promise<A>,
+    second: () => Promise<B>,
+  ): Promise<[PromiseSettledResult<A>, PromiseSettledResult<B>]> {
+    const holder = await h.t.pool.connect();
+    const waiting = (n: number) =>
+      vi.waitFor(
+        async () => {
+          const { rows } = await h.t.pool.query<{ n: number }>(`
+            select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`);
+          expect(rows[0]?.n).toBe(n);
+        },
+        { timeout: 10_000, interval: 25 },
+      );
+    let a: Promise<A> | undefined;
+    let b: Promise<B> | undefined;
+    try {
+      await holder.query('begin');
+      await holder.query('select id from auth_user where id = $1 for update', [who.userId]);
+      a = first();
+      a.catch(() => {});
+      await waiting(1);
+      b = second();
+      b.catch(() => {});
+      await waiting(2);
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+      await Promise.allSettled([a, b]);
+    }
+    return Promise.allSettled([a, b]) as Promise<
+      [PromiseSettledResult<A>, PromiseSettledResult<B>]
+    >;
+  }
+
+  it('a removal and a new workspace of the same person do not block each other', async () => {
+    const f = await fixture();
+    const [removed, created] = await whilePersonIsHeld(
+      f.bo,
+      () => remove(f, f.ada, f.bo),
+      () =>
+        h.call('/auth/organization/create', {
+          cookies: f.bo.cookies,
+          body: { name: 'Second', slug: `second-${randomUUID()}` },
+        }),
+    );
+    expect([status(removed), status(created)]).toEqual([200, 403]);
   });
 });

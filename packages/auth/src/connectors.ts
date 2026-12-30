@@ -632,12 +632,17 @@ export async function revokeConnector(
   const only = input.only;
   const t = auth.tables;
   const now = new Date();
-  const enterprise = await input.enterpriseAccess?.disconnect(
-    input.clientId,
-    input.userId,
-    input.only,
-  );
-  const regular = await auth.db.transaction(async (tx) => {
+  const audits: (() => Promise<void>)[] = [];
+  const revoked = await auth.db.transaction(async (tx) => {
+    // Checks who asks, and holds the workspace until both parts commit.
+    const enterprise = await input.enterpriseAccess?.disconnect(
+      tx,
+      input.clientId,
+      input.userId,
+      only,
+    );
+    if (enterprise) audits.push(enterprise.audit);
+    const ended = enterprise?.revoked ?? 0;
     let match: ResourceMatch = (value) => workspaceResourceMatch(value, resource);
     if (only && 'grantId' in only) {
       // A gateway's slug survives credential changes and deletion/recreation.
@@ -653,7 +658,7 @@ export async function revokeConnector(
             containsWorkspaceResource(t.oauthConsent.resources, resource),
           ),
         );
-      if (!grant?.resources?.length) return { revoked: 0 };
+      if (!grant?.resources?.length) return ended;
       const audiences = JSON.stringify(grant.resources);
       match = (value) => sql`(${workspaceResourceMatch(value, resource)}
         and ${audiences}::jsonb @> jsonb_build_array(${value}))`;
@@ -716,9 +721,10 @@ export async function revokeConnector(
         ),
       )
       .returning({ id: t.oauthConsent.id });
-    return { revoked: consent.length + narrowed.length + refresh.length };
+    return ended + consent.length + narrowed.length + refresh.length;
   });
-  return { revoked: regular.revoked + (enterprise?.revoked ?? 0) };
+  for (const audit of audits) await audit();
+  return { revoked };
 }
 
 /**

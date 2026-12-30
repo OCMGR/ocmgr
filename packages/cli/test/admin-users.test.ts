@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { resetUserTwoFactor } from '@ocmgr/auth';
 import { createApiKey, resolveApiKey, schema } from '@ocmgr/db';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -326,11 +327,15 @@ describe.skipIf(databaseUrl() === null)('operator workspace access', () => {
           createdByUserId: userId,
         }),
       );
+    const role = (to: 'owner' | 'member') =>
+      changeWorkspaceUser(t.pool, ws, { action: 'role', email: 'member@example.com', role: to });
+    await role('owner');
     const keys = {
       member: await mint(ws, member.id),
       terminal: await mint(ws, null),
       elsewhere: await mint(other, member.id),
     };
+    await role('member');
     const resolves = async (token: string) => (await resolveApiKey(t.db, token)).ok;
     for (const key of Object.values(keys)) expect(await resolves(key.token)).toBe(true);
     await changeWorkspaceUser(t.pool, ws, { action: 'remove', email: 'member@example.com' });
@@ -399,6 +404,38 @@ describe.skipIf(databaseUrl() === null)('operator workspace access', () => {
     expect(rows).toEqual([
       { actor_type: 'operator', after: { reason: 'issuer_role_lowered', userId: user.id } },
     ]);
+  });
+
+  it('a reset at a terminal and one in the browser do not block each other', async () => {
+    const email = 'both-resets@example.com';
+    const owner = 'resetting-owner@example.com';
+    for (const each of [email, owner])
+      await createAdminUser(t.pool, auth, { workspaceId: ws, email: each });
+    const id = async (address: string) =>
+      (await t.superuser.query('select id from auth_user where email=$1', [address])).rows[0].id;
+    const [userId, ownerId] = [await id(email), await id(owner)];
+    const holder = await t.superuser.connect();
+    const waiting = (n: number) =>
+      vi.waitFor(async () => {
+        const { rowCount } = await t.superuser.query(
+          "select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock'",
+        );
+        expect(rowCount).toBe(n);
+      });
+    const resets: Promise<unknown>[] = [];
+    try {
+      await holder.query('begin');
+      await holder.query('select 1 from auth_user where id=$1 for update', [userId]);
+      resets.push(resetUserTwoFactor(t.db, { workspaceId: ws, ownerId, userId }));
+      await waiting(1);
+      resets.push(changeWorkspaceUser(t.pool, ws, { action: 'reset-two-factor', email }));
+      await waiting(2);
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+      await Promise.allSettled(resets);
+    }
+    expect(await Promise.all(resets)).toMatchObject([{ reset: true }, { reset: true }]);
   });
 
   it('runs restored operator invite, role, cancel-invite and remove commands with viewer roles', async () => {
