@@ -6,12 +6,11 @@
  * precedence:
  *
  * 1. `click_token` — the source reported an `oc_click` equal to a recorded click.
- * 2. `utm_link` — the reported `utm_content` carries exactly one tracked link's
- *    first random slug, which never changes, so renaming a link's campaign or
- *    item does not lose the answer; a link whose `utm_content` was overridden has
- *    no slug there and matches on its whole UTM tuple instead. Upgraded to the
- *    click when the converting member has a personal click on that link before
- *    the conversion.
+ * 2. `utm_link` — the reported UTM tuple names exactly one link. Only when
+ *    no tuple matches can a generated slug in `utm_content` identify the link.
+ *    A tie on the tuple remains ambiguous even if one link generated that slug
+ *    and another copied it. A personal click by the converting member on
+ *    the chosen link before conversion supplies the click ID.
  * 3. `member_time` — no reported key: the member the graph says converted has a
  *    personal click on a link to the same community event within seven days
  *    before an event registration, or on any link within 24 hours before any
@@ -73,6 +72,7 @@ import {
   conversionSource,
   cursorInstant,
   decodeLinkCursor,
+  displayLinkInstant,
   encodeLinkCursor,
   previousLinkClick,
   type ReportedColumns,
@@ -80,7 +80,7 @@ import {
   reportedKnown,
   reportedOf,
 } from './link-sql.js';
-import { finalUrl, linkBase } from './links.js';
+import { finalUrl, linkBase } from './link-url.js';
 import { resolveMemberId } from './member-resolution.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
 
@@ -115,6 +115,10 @@ const iso = (value: Date | string) => new Date(value).toISOString();
 /** The fixed windows as SQL intervals; constants, never input. */
 const EVENT_WINDOW = sql.raw(`interval '${MEMBER_TIME_WINDOW_MS.event} milliseconds'`);
 const OTHER_WINDOW = sql.raw(`interval '${MEMBER_TIME_WINDOW_MS.other} milliseconds'`);
+
+/** The click is eligible at the conversion instant and expires at the window boundary. */
+const personalClickInWindow = (at: SQL, window: SQL): SQL =>
+  sql`${personalClick(sql`c`)} and c.clicked_at <= ${at} and c.clicked_at > ${at} - ${window}`;
 
 interface Conversion {
   id: string;
@@ -445,9 +449,8 @@ async function resolve(
       );
   }
 
-  // 2. utm_link: the first slug, or for an overridden utm_content the whole tuple,
-  // names exactly one link. Links are read only when a conversion reported UTMs.
-  // Edits change the tuple a no-slug link sent. Compare the report with the
+  // 2. utm_link: read the link history only when a conversion reported UTMs.
+  // Edits can change the tuple a link sent. Compare the report with the
   // keys in effect at the conversion before consulting a previous answer.
   const reportedUtms = (c: Conversion) =>
     tupleKey(
@@ -478,14 +481,13 @@ async function resolve(
       continue;
     }
     const key = reportedUtms(c);
-    const slug = contentSlug(c.reported?.utmContent ?? null);
-    const bySlug = slug === null ? [] : keysHeldBy(keys.slugs.get(slug), c.occurredAt);
-    const matched =
-      bySlug.length > 0
-        ? bySlug
-        : key === null
-          ? []
-          : keysHeldBy(keys.tuples.get(key), c.occurredAt);
+    // A copied destination or explicit content override can carry another
+    // link's suffix. A suffix can fill missing evidence but cannot break a tie.
+    let matched = key === null ? [] : keysHeldBy(keys.tuples.get(key), c.occurredAt);
+    if (matched.length === 0) {
+      const slug = contentSlug(c.reported?.utmContent ?? null);
+      if (slug !== null) matched = keysHeldBy(keys.slugs.get(slug), c.occurredAt);
+    }
     const held = heldUtm.get(c.id);
     // Retain only evidence from an unresolved period, or from a URL sent by then.
     const retained =
@@ -562,9 +564,7 @@ async function resolve(
                   ${sql.param(slice.map((c) => c.threadRef as string))}::text[])
         as x(activity_id, member_id, occurred_at, connection_id, thread_ref)
       join identities ci on ci.member_id = x.member_id
-      join link_clicks c on c.identity_id = ci.id and ${personalClick(sql`c`)}
-        and c.clicked_at <= x.occurred_at
-        and c.clicked_at > x.occurred_at - ${EVENT_WINDOW}
+      join link_clicks c on c.identity_id = ci.id and ${personalClickInWindow(sql`x.occurred_at`, EVENT_WINDOW)}
       join tracked_links l on l.id = c.link_id
       join community_events ce on ce.id = l.community_event_id
         and ce.connection_id = x.connection_id and ce.thread_ref = x.thread_ref
@@ -580,9 +580,7 @@ async function resolve(
                   ${sql.param(slice.map((c) => c.occurredAt))}::timestamptz[])
         as x(activity_id, member_id, occurred_at)
       join identities ci on ci.member_id = x.member_id
-      join link_clicks c on c.identity_id = ci.id and ${personalClick(sql`c`)}
-        and c.clicked_at <= x.occurred_at
-        and c.clicked_at > x.occurred_at - ${OTHER_WINDOW}
+      join link_clicks c on c.identity_id = ci.id and ${personalClickInWindow(sql`x.occurred_at`, OTHER_WINDOW)}
       order by x.activity_id, c.clicked_at desc, c.id desc`);
     for (const row of rows.rows)
       nearest.set(row.activity_id, { clickId: row.click_id, linkId: row.link_id });
@@ -740,6 +738,37 @@ export async function reresolveActivities(
   if (activityIds.length > 0) await resolveAndWrite(tx, activityIds, emptyCounts());
 }
 
+/**
+ * After an event edit, a registration can lose this link or gain it in
+ * preference to another link. Revisit both sets under the edit's graph lock,
+ * including registrations older than the sweep window. Exact credits and
+ * non-event conversions do not depend on the event association.
+ */
+export async function reresolveLinkEvent(tx: TenantTx, linkId: string, eventId: string | null) {
+  const affected = await tx.execute<{ id: string }>(sql`
+    select a.id from conversion_attributions ca
+    join activity_events a on a.id = ca.activity_event_id
+    join identities i on i.id = a.identity_id
+    where ca.link_id = ${linkId}::uuid and ca.basis = 'member_time'
+      and ${conversionSql(EVENT_CONVERSION_TYPES)}
+    union
+    select a.id from community_events ce
+    join activity_events a on a.connection_id = ce.connection_id and a.thread_ref = ce.thread_ref
+    join identities i on i.id = a.identity_id
+    where ce.id = ${eventId}::uuid and ${conversionSql(EVENT_CONVERSION_TYPES)}
+      and not exists (select 1 from conversion_attributions ca
+        where ca.activity_event_id = a.id and ca.basis <> 'member_time')
+      and exists (
+        select 1 from link_clicks c join identities ci on ci.id = c.identity_id
+        where c.link_id = ${linkId}::uuid and ci.member_id = i.member_id
+          and ${personalClickInWindow(sql`a.occurred_at`, EVENT_WINDOW)}
+      )`);
+  await reresolveActivities(
+    tx,
+    affected.rows.map((row) => row.id),
+  );
+}
+
 async function hasTrackedLinks(tx: TenantTx): Promise<boolean> {
   const rows = await tx.execute(sql`select 1 from tracked_links limit 1`);
   return rows.rows.length > 0;
@@ -872,9 +901,8 @@ export async function sweepAttributionPage(
         and (exists (select 1 from activity_attributions aa
                      where aa.activity_event_id = a.id and aa.redacted_at is null)
           or exists (select 1 from identities pi
-                     join link_clicks c on c.identity_id = pi.id and ${personalClick(sql`c`)}
-                       and c.clicked_at <= a.occurred_at
-                       and c.clicked_at > a.occurred_at - ${EVENT_WINDOW}
+                     join link_clicks c on c.identity_id = pi.id
+                       and ${personalClickInWindow(sql`a.occurred_at`, EVENT_WINDOW)}
                      where pi.member_id = i.member_id))
       order by a.created_at, a.id
       limit ${ATTRIBUTION_PAGE})
@@ -1333,7 +1361,7 @@ function storedView(settings: LinkSettings, r: StoredRow): ConversionAttribution
   return {
     activityId: r.activity_id,
     type: r.type,
-    occurredAt: r.occurred_at.replace(/000Z$/, 'Z'),
+    occurredAt: displayLinkInstant(r.occurred_at),
     memberId: r.member_id,
     communityEventId: r.community_event_id,
     linkId: r.link_id,
@@ -1442,7 +1470,7 @@ export async function explainAttribution(
   return {
     activityId: activity.id,
     type: activity.type,
-    occurredAt: activity.occurred_at.replace(/000Z$/, 'Z'),
+    occurredAt: displayLinkInstant(activity.occurred_at),
     memberId: activity.member_id,
     conversion: conversion !== undefined,
     communityEventId: activity.community_event_id,
