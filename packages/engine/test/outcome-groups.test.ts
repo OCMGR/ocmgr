@@ -389,6 +389,24 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         leftOut: { already: 1 },
         expected: pending[1],
       });
+
+      // Every deadline has passed, but a miss still waits a day for its recheck.
+      const { rows } = await tx.execute<{ recheck: Date }>(
+        sql`with due as (select id,row_number() over(order by deadline) i from outcome_cases
+            where plan_id=${id} and state='pending'),
+          moved as (update outcome_cases c set started_at=now()-interval '26 hours'+i*interval '1 minute',
+            deadline=now()-interval '2 hours'+i*interval '1 minute',
+            state=case when i=1 then 'incomplete' else 'met' end,
+            next_check=case when i=1 then now()+interval '22 hours 1 minute' end
+            from due where due.id=c.id returning c.next_check)
+          select next_check recheck from moved where next_check is not null`,
+      );
+      expect((await report(tx, id)).test).toMatchObject({
+        status: 'collecting',
+        finished: 38,
+        waiting: 3,
+        expected: new Date(rows[0]?.recheck ?? 0).toISOString(),
+      });
     });
   });
 
@@ -608,9 +626,14 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       const placed = await entries(tx, plan.id);
       const [a, b] = [0, 1].map((g) => placed.find((e) => e.group_index === g)?.member_id);
       if (!a || !b) throw new Error('Both groups need someone.');
+      await tx.execute(sql`update outcome_cases set started_at=started_at-interval '1 hour'
+        where plan_id=${plan.id} and member_id=${a}`);
+      const started = (await report(tx, plan.id)).test?.started;
       const merged = await mergeMembers(tx, { memberId: a, otherMemberId: b });
       const { test, entries: rows } = await report(tx, plan.id);
       expect(test).toMatchObject({ joined: 22, leftOut: { merged: 2 } });
+      // Someone left out later still joined, so the test did not start any later.
+      expect(test?.started).toBe(started);
       expect(
         rows
           .filter((r) => r.merged)

@@ -261,8 +261,10 @@ export async function outcomeTests(
     count(*) filter(where not merged and state='incomplete' and bucket='left_out')::int unmeasured,
     count(*) filter(where not merged and workflow_state='success')::int reached,
     count(*) filter(where not merged and workflow_state in ('failed','skipped'))::int failed,
-    to_char(min(started_at) filter(where group_index is not null and not merged) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') started,
-    to_char(max(deadline) filter(where bucket='waiting' and pos=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as last,
+    to_char(min(started_at) filter(where group_index is not null) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') started,
+    -- A miss past its deadline still waits for its recheck, so the answer does too.
+    to_char(max(case when state='incomplete' then next_check else deadline end)
+      filter(where bucket='waiting' and pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as last,
     to_char(max(deadline) filter(where bucket='finished' and pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ended
   from asked q left join ranked r on q.id=r.plan_id group by 1,2,q.revision`);
   for (const t of tests) {
@@ -314,7 +316,11 @@ export async function outcomeTests(
             joined: sum('joined'),
             started,
             hours: t.definition.hours,
-            last: mine.find((r) => r.last)?.last ?? null,
+            last:
+              mine
+                .map((r) => r.last ?? '')
+                .sort()
+                .at(-1) || null,
           }),
       groups: groups.map((g, i) => {
         const r = mine.find((row) => row.group === i);
