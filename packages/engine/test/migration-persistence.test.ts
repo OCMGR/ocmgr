@@ -21,6 +21,7 @@ import { normalizeMigrationRecord } from '../src/migration/normalize.js';
 import { listMigrationRecords, migrationRuntime } from '../src/migration/operations.js';
 import {
   changeMigrationState,
+  migrationHash,
   migrationStatus,
   stageMigrationPage,
   startMigration,
@@ -123,6 +124,35 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
       expect(row?.externalId).toBe('c_1');
       expect(row?.data).toMatchObject({ name: 'Ada�', aliases: ['token:one'] });
     });
+  });
+  it('keeps discrepancies even after two pages of distinct column names', async () => {
+    const { ws, run } = await setup(['contacts']);
+    for (let i = 0; i < 3; i++) {
+      const columns = Array.from(
+        { length: 50 },
+        (_, j) =>
+          `Column not imported: field-${i}-${j}. Add it to customColumns in manifest.json to keep it.`,
+      );
+      const data = page([], i === 2 ? null : String(i + 1), 0);
+      if (i < 2) data.warnings = columns;
+      else data.warnings = ['Incomplete export.'];
+      await t.db.tenant(ws, (tx) =>
+        commitMigrationPage(tx, {
+          id: run.id,
+          dataset: 'contacts',
+          cursor: i ? String(i) : null,
+          page: data,
+        }),
+      );
+      if (i === 0) {
+        const [receipt] = await t.db.tenant(ws, (tx) => tx.select().from(schema.migrationPages));
+        expect(receipt?.digest).toBe(migrationHash(JSON.stringify(MigrationPage.parse(data))));
+      }
+    }
+    const status = await t.db.tenant(ws, (tx) => migrationStatus(tx, run.id));
+    expect(status.datasets[0]?.warnings).toHaveLength(100);
+    expect(status.datasets[0]?.warnings[0]).toBe('Incomplete export.');
+    expect(status.datasets[0]?.warnings.at(-1)).toMatch(/^More columns were not imported/);
   });
   it('skips reserved imported tags from normalized names, dictionary IDs and membership rows', async () => {
     const { ws, run } = await setup(['tags', 'contacts', 'memberships']);
@@ -265,6 +295,7 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
         ID: 'c_1',
         Name: 'Ada',
         'Primary Email': 'ada@example.test',
+        Email: 'other@example.test',
         'Organization Name': 'Engines',
         Bio: 'Mathematician',
         Website: 'ada.example',
@@ -280,13 +311,16 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
       }),
     );
     const observed = await t.db.tenant(ws, (tx) => tx.select().from(schema.observations));
-    expect(Object.fromEntries(observed.map((o) => [o.field, o.value]))).toMatchObject({
-      name: 'Ada',
-      email: 'ada@example.test',
-      company: 'Engines',
-      bio: 'Mathematician',
-      url: 'https://ada.example/',
-    });
+    expect(observed.map(({ field, value }) => [field, value])).toEqual(
+      expect.arrayContaining([
+        ['name', 'Ada'],
+        ['email', 'ada@example.test'],
+        ['email', 'other@example.test'],
+        ['company', 'Engines'],
+        ['bio', 'Mathematician'],
+        ['url', 'https://ada.example/'],
+      ]),
+    );
     expect(observed.every((o) => !o.verified)).toBe(true);
   });
   it('keeps precise coverage endpoints and imports one event per Activity ID', async () => {
@@ -1235,6 +1269,13 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
       page: page([contact()]),
     };
     await t.db.tenant(ws, (tx) => stageMigrationPage(tx, input));
+    const warning =
+      'Column not imported: NPS. Add it to customColumns in manifest.json to keep it.';
+    await expect(
+      t.db.tenant(ws, (tx) =>
+        stageMigrationPage(tx, { ...input, page: { ...input.page, warnings: [warning] } }),
+      ),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
     await expect(
       t.db.tenant(ws, (tx) => stageMigrationPage(tx, { ...input, page: page([]) })),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
@@ -1245,6 +1286,9 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
       code: 'NOT_FOUND',
     });
     expect((await runMigrationStep(t.db, ws, run.id)).status).toBe('processed');
+    const status = await t.db.tenant(ws, (tx) => migrationStatus(tx, run.id));
+    expect(status.datasets[0]?.imported).toBe(1);
+    expect(status.datasets[0]?.warnings).not.toContain(warning);
     expect((await runMigrationStep(t.db, ws, run.id)).status).toBe('ready');
   });
   it('retains organizations independently and counts unresolved activity references', async () => {

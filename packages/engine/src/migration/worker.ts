@@ -8,6 +8,7 @@ import { MigrationSourceError, MigrationStateError } from '../errors.js';
 import { withoutNul } from '../without-nul.js';
 import { applyMigrationRecords } from './apply.js';
 import { migrationLiveEvidence } from './cutover-evidence.js';
+import { streamWarnings } from './headers.js';
 import { migrationCursorKey, migrationHash, migrationRun, migrationStatus } from './state.js';
 import { MigrationDataset, MigrationPage, type MigrationSource } from './types.js';
 
@@ -144,7 +145,7 @@ export async function commitMigrationPage(
       unresolved: stream.unresolved + counts.unresolved,
       oldestAt: allDates[0] ?? null,
       newestAt: allDates.at(-1) ?? null,
-      warnings: [...warnings].slice(0, 100),
+      warnings: streamWarnings(warnings),
     })
     .where(eq(streams.id, stream.id));
   await tx

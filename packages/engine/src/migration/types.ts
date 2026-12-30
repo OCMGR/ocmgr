@@ -93,6 +93,11 @@ export const MigrationRecord = z
     warnings: z.array(text).max(100).default([]),
   })
   .superRefine((record, ctx) => {
+    const { bio, website } = record.attributes;
+    if (record.dataset !== 'contacts' && (bio !== undefined || website !== undefined))
+      ctx.addIssue({ code: 'custom', message: 'Only contacts can carry a bio or website.' });
+    if (website !== undefined && !z.httpUrl().safeParse(website).success)
+      ctx.addIssue({ code: 'custom', message: 'Website must be an HTTP or HTTPS URL.' });
     if (record.dataset === 'activities' && Object.keys(record.customFields).length)
       ctx.addIssue({ code: 'custom', message: 'Activities cannot carry custom content fields.' });
     if (
