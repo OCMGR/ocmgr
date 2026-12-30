@@ -479,9 +479,12 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
         ]);
         return event?.data;
       });
+    await t.db.tenant(ws, (tx) =>
+      setWorkspaceSettings(tx, { eventsIncludePersonalData: true, actor: by }),
+    );
+    // Its own transaction: saving the settings holds the workspace's fence.
+    await typed(ws, holder, 'holder@holder-company.test', 'email');
     const organisation = await t.db.tenant(ws, async (tx) => {
-      await setWorkspaceSettings(tx, { eventsIncludePersonalData: true, actor: by });
-      await typed(ws, holder, 'holder@holder-company.test', 'email');
       await refreshOrganisationsFor(tx, [holder]);
       return (await organisationsForMember(tx, holder))[0]?.id as string;
     });
