@@ -228,7 +228,14 @@ export class OutcomeDesk {
        where e.workspace_id = $1 and e.topic = 'activity.created' and e.redacted_at is null
          and a.type = 'message' and a.occurred_at >= p.since
          and not exists(select 1 from outcome_cases c where c.plan_id = p.id and c.anchor_id = e.id)
-         and not ${gone} a.identity_id::text)`,
+         and not ${gone} a.identity_id::text)
+         -- An erasure empties the entries of the person as they were then, also
+         -- one that somebody wrongly merged into them had started.
+         and not exists(select 1 from identity_moves v join audit_events x
+           on x.workspace_id = $1 and x.action = 'member.redacted'
+             and (x.subjects->>'memberId' = v.member_id::text
+               or x.subjects->'tombstonedMemberIds' ? v.member_id::text)
+           where v.identity_id = a.identity_id)`,
     ))
       bad('OC-3 a post started no entry', row);
 
