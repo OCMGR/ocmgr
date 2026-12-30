@@ -46,6 +46,7 @@ import { buildRoutingMessage } from '../src/routing-message.js';
 import { segmentJobs, singleWorkspaceSegmentRuntime } from '../src/segment-jobs.js';
 import { createSink, type SinkRuntime, updateSink, verifySink } from '../src/sinks.js';
 import { sinkJobs } from '../src/sinks-jobs.js';
+import { EnrichDesk } from './concurrency-enrich.js';
 import { LinkDesk, type Signup } from './concurrency-links.js';
 import { OutcomeDesk } from './concurrency-outcomes.js';
 import { FarAnalytics } from './far-analytics.js';
@@ -100,6 +101,8 @@ const WEIGHTS = {
   credit: 4,
   // And this one outcomes.
   outcome: 8,
+  // And this one an enrichment provider.
+  enrich: 10,
 };
 export type Kind = keyof typeof WEIGHTS;
 export const LINK_KINDS: readonly Kind[] = ['click', 'sign up', 'link', 'trust', 'credit'];
@@ -192,6 +195,7 @@ export class World {
   private warehouse: string | undefined;
   private links: LinkDesk | undefined;
   private outcomes: OutcomeDesk | undefined;
+  private enrichment: EnrichDesk | undefined;
   private sinks: ReturnType<typeof sinkJobs> | undefined;
   /** Every start a Claude routine accepted, by the event it was for. */
   private runs: Map<string, { answered: boolean }[]> | undefined;
@@ -376,6 +380,7 @@ export class World {
       routine?: boolean;
       links?: boolean;
       outcomes?: boolean;
+      enrichment?: boolean;
     } = {},
   ): Promise<World> {
     const ws = await seedWorkspaceWithPersonalData(t.system);
@@ -440,6 +445,13 @@ export class World {
     if (options.warehouse) await world.openWarehouse();
     if (options.analytics) await world.openProject('live');
     if (options.crm) await world.openCrm('live-crm');
+    if (options.enrichment) {
+      world.enrichment = new EnrichDesk(i.db as TenantDb, t.superuser, ws, random, async () => {
+        if (!world.calm) await world.tenant((tx) => tx.execute(sql`select 1`));
+        return !world.calm;
+      });
+      await world.enrichment.open();
+    }
     world.connections = await world.rows(
       `select id, coalesce(config->>'connector', kind::text) as name from connections
        where workspace_id = $1 order by created_at, id`,
@@ -1160,6 +1172,14 @@ export class World {
           await this.segments.sweep.run({}, this.context());
           this.clock = before;
         }
+        if (this.queue.length === 0 && this.enrichment) {
+          await this.sweepEnrichment();
+          const [next] = await this.enrichment.waiting(this.now());
+          if (next && this.queue.length === 0) {
+            this.clock = Math.max(this.clock, next.at.getTime() - Date.now() + 1);
+            continue;
+          }
+        }
         if (this.queue.length === 0 && this.slack) {
           await this.routing.segmentSweep.run({ workspaceId: this.ws }, this.context());
           const [owed] = await this.rows(
@@ -1211,6 +1231,14 @@ export class World {
       detail: this.queue.slice(0, 5).map((q) => [(q.job as { name: string }).name, q.payload]),
     });
     this.queue = [];
+  }
+
+  /** `enrichment.sweep`: queue the lookups that are due. */
+  private async sweepEnrichment(): Promise<void> {
+    const { enrichment } = this;
+    if (enrichment === undefined) return;
+    for (const { at, ...payload } of await enrichment.waiting(this.now()))
+      if (at <= this.now()) await this.context().enqueue(enrichment.jobs.process, payload);
   }
 
   // -- operations -----------------------------------------------------------
@@ -1428,6 +1456,14 @@ export class World {
         return this.random() < 0.7
           ? { name: 'credit sweep', run: () => links.sweep() }
           : { name: 'credit rebuild', run: () => links.rebuild() };
+      }
+      if (kind === 'enrich') {
+        const { enrichment } = this;
+        const { member_id } = this.pick(known);
+        if (enrichment === undefined) return undefined;
+        return this.random() < 0.7
+          ? enrichment.ask(member_id, label(member_id))
+          : { name: 'enrich sweep', run: () => this.sweepEnrichment() };
       }
       if (kind === 'configure') {
         const person = this.pick(this.people);
@@ -1860,6 +1896,14 @@ export class World {
       await this.outcomes.check(bad);
       for (const [what, n] of Object.entries(await this.outcomes.measured()))
         this.log.push(`outcome of ${what}: ${n}`);
+    }
+    if (this.enrichment) {
+      const addresses = gone.flatMap((p) =>
+        ['alpha', 'beta', 'gamma'].map((c) => `${p.token}@${c}${this.tag}.example`),
+      );
+      await this.enrichment.check(addresses, bad);
+      for (const [what, n] of Object.entries(await this.enrichment.answered()))
+        this.log.push(`enrichment ${what}: ${n}`);
     }
     if (gone.length) await this.scan(gone.map((p) => p.token));
     await this.checkFacts();

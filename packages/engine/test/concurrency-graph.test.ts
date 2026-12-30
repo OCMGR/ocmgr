@@ -80,6 +80,8 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
             ? true
             : seed % 4 >= 2,
         outcomes: process.env.CONCURRENCY_OUTCOMES || sure === 'outcome' ? true : seed % 4 < 2,
+        enrichment:
+          process.env.CONCURRENCY_ENRICH || sure === 'enrich' ? true : (seed % 4) % 2 === 1,
       });
       const bursts = 2 + Math.floor(random() * 2);
       const traces: string[][] = [];
@@ -116,7 +118,9 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
         if (kind) ended.set(`${kind}: ${how}`, (ended.get(`${kind}: ${how}`) ?? 0) + 1);
       }
       await world.check();
-      for (const line of world.log.filter((line) => /^(credited by|outcome of) /.test(line))) {
+      for (const line of world.log.filter((line) =>
+        /^(credited by|outcome of|enrichment) /.test(line),
+      )) {
         const [what, n] = line.split(': ') as [string, string];
         ended.set(what, (ended.get(what) ?? 0) + Number(n));
       }
