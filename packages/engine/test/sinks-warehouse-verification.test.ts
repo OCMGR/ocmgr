@@ -172,7 +172,9 @@ describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
       await t.pool.query(`alter table ${table} rename column missing to ${status}`);
       expect((await f.verify(execute)).ok).toBe(true);
       const nullable = nullableSinkColumns(sinkMappingById(mapping));
-      if (key === 'activity_id') expect(nullable).toEqual(expect.arrayContaining(emptied()));
+      // A workflow event has no connection.
+      if (key === 'activity_id')
+        expect(nullable).toEqual(expect.arrayContaining(['connection_id', ...emptied()]));
       for (const needed of nullable) {
         await t.pool.query(`alter table ${table} alter column "${needed}" set not null`);
         expect(await f.verify(execute)).toMatchObject({

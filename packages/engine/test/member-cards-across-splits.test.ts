@@ -30,6 +30,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { ConnectionConfigChangedError } from '../src/errors.js';
 import {
   destinationsForMember,
   membersWithRecentCards,
@@ -254,13 +255,13 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
   ) {
     const [segment] = await tx
       .insert(schema.segments)
-      .values({ name: `Champions ${memberId}` })
+      .values({ name: `Champions ${memberId} ${connection}` })
       .returning();
     if (!segment) throw new Error('Missing segment');
     const [rule] = await tx
       .insert(schema.routingRules)
       .values({
-        name: `Segment ${memberId}`,
+        name: `Segment ${memberId} ${connection}`,
         segmentId: segment.id,
         eventTypes: ['segment.entered'],
         destinationConnectionId: connection,
@@ -414,7 +415,7 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
     /** Ada's segment card, and the merge that makes her Bea. */
     async function card(status: 'pending' | 'sent') {
       const ws = await seedWorkspace(t.system);
-      const { a, b, connection } = await t.db.tenant(ws, async (tx) => {
+      const { a, b, source, connection } = await t.db.tenant(ws, async (tx) => {
         const source = await seedConnection(tx);
         const connection = await seedConnection(tx, 'slack');
         const a = await seedIdentity(tx, source);
@@ -426,7 +427,7 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
           await tx
             .update(schema.deliveries)
             .set({ status, slackTs: null, postedAt: null, postedConnectionId: null });
-        return { a, b, connection };
+        return { a, b, source, connection };
       });
       const slack = new RecordedSlack();
       const jobs = routingJobs({
@@ -448,7 +449,19 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
         });
       const [delivery] = await t.db.tenant(ws, (tx) => tx.select().from(schema.deliveries));
       if (!delivery) throw new Error('Missing delivery');
-      return { ws, a, b, connection, slack, jobs, ctx, enqueue, merge, deliveryId: delivery.id };
+      return {
+        ws,
+        a,
+        b,
+        source,
+        connection,
+        slack,
+        jobs,
+        ctx,
+        enqueue,
+        merge,
+        deliveryId: delivery.id,
+      };
     }
 
     it('edits a card that was being posted when the merge looked for cards', async () => {
@@ -492,6 +505,96 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
       expect(JSON.stringify(f.slack.updates[1])).toContain(`/members/${f.b.memberId}`);
     });
 
+    it('tries again later when the member changed during every edit', async () => {
+      const f = await card('sent');
+      let times = 0;
+      const update = f.slack.update.bind(f.slack);
+      f.slack.update = async (ref, message) => {
+        await update(ref, message);
+        await t.db.tenant(f.ws, (tx) => name(tx, f.a.memberId, `Ada ${++times}`));
+      };
+      await expect(
+        f.jobs.relabel.run({ workspaceId: f.ws, memberId: f.a.memberId }, f.ctx),
+      ).rejects.toThrow('some posted cards could not be edited');
+      expect(times).toBe(3);
+    });
+
+    it('hands a card to its new member when their edit fails', async () => {
+      const f = await card('sent');
+      // An activity's card follows its account; a segment's stays where it is.
+      await t.db.tenant(f.ws, async (tx) => {
+        const [activity] = await tx
+          .insert(schema.activityEvents)
+          .values({
+            identityId: f.a.id,
+            connectionId: f.source,
+            type: 'issue.opened',
+            occurredAt: new Date(),
+            externalId: 'issue-1',
+          })
+          .returning();
+        const [rule] = await tx
+          .insert(schema.routingRules)
+          .values({
+            name: 'Activity',
+            sourceKind: 'github',
+            eventTypes: ['issue.opened'],
+            destinationConnectionId: f.connection,
+            destinationChannelId: 'C0ACT',
+            enabled: true,
+          })
+          .returning();
+        if (!activity || !rule) throw new Error('Missing activity or rule');
+        await tx
+          .update(schema.deliveries)
+          .set({
+            ruleId: rule.id,
+            activityId: activity.id,
+            eventId: null,
+            memberId: null,
+            segmentId: null,
+            transition: null,
+          })
+          .where(eq(schema.deliveries.id, f.deliveryId));
+      });
+      let edits = 0;
+      const update = f.slack.update.bind(f.slack);
+      f.slack.update = async (ref, message) => {
+        edits += 1;
+        if (edits > 1) throw new MessageDeliveryError('service_unavailable', 'later', true);
+        await update(ref, message);
+        await f.merge();
+      };
+      await f.jobs.relabel.run({ workspaceId: f.ws, memberId: f.a.memberId }, f.ctx);
+      expect(edits).toBe(2);
+      expect(f.enqueue.mock.calls).toEqual([
+        [f.jobs.relabel, { workspaceId: f.ws, memberId: f.b.memberId }, { startAfter: 30 }],
+      ]);
+    });
+
+    it('leaves the queue’s retry out when it sends itself again anyway', async () => {
+      const f = await card('sent');
+      const other = await t.db.tenant(f.ws, async (tx) => {
+        const connection = await seedConnection(tx, 'slack');
+        await segmentCards(tx, connection, f.a.memberId, ['1.0002']);
+        return connection;
+      });
+      const jobs = routingJobs({
+        publicUrl: 'https://datum.example',
+        pacer: new ChannelPacer(0),
+        posterFor: async (_ws, connectionId) => {
+          if (connectionId === other) throw new ConnectionConfigChangedError();
+          return { poster: f.slack };
+        },
+      });
+      f.slack.update = async () => {
+        throw new MessageDeliveryError('service_unavailable', 'later', true);
+      };
+      const payload = { workspaceId: f.ws, memberId: f.a.memberId };
+      await jobs.relabel.run(payload, f.ctx);
+      expect(f.enqueue.mock.calls).toEqual([[jobs.relabel, payload, { startAfter: 60 }]]);
+    });
+
     it.each([
       [true, 'tries'],
       [false, 'does not try'],
@@ -502,7 +605,7 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
       };
       const run = f.jobs.relabel.run({ workspaceId: f.ws, memberId: f.a.memberId }, f.ctx);
       // The queue retries a job that throws.
-      if (retryable) await expect(run).rejects.toThrow('1 posted cards could not be edited');
+      if (retryable) await expect(run).rejects.toThrow('some posted cards could not be edited');
       else await expect(run).resolves.toBeUndefined();
       expect(f.jobs.relabel.queue?.retryLimit).toBeGreaterThan(2);
     });

@@ -14,6 +14,7 @@ import {
   seedWorkspaceWithPersonalData,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { ConnectionConfigChangedError } from '../src/errors.js';
 import {
   getInbound,
   INBOUND_RETENTION_DAYS,
@@ -1256,6 +1257,19 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
     // Prepared again under the settings that were saved.
     expect(prepared).toEqual([undefined, 'renamed']);
     expect(await run((tx) => getInbound(tx, id))).toMatchObject({ status: 'processed' });
+  });
+  it('keeps a delivery whose credentials changed while they were being looked up', async () => {
+    const native = await run((tx) => seedConnection(tx, 'github'));
+    const { inbound_event_id: id } = await run((tx) =>
+      recordInbound(tx, { connectionId: native, raw: Buffer.from('{}'), verified: true }),
+    );
+    await processInbound(t.db, ws, id, async () => {
+      throw new ConnectionConfigChangedError();
+    });
+    expect(await run((tx) => getInbound(tx, id))).toMatchObject({
+      status: 'received',
+      error: expect.stringContaining('attempt 1 of 6'),
+    });
   });
   it('keeps one retry budget when database pressure and piece revision conflicts alternate', async () => {
     const native = await run((tx) => seedConnection(tx, 'github'));

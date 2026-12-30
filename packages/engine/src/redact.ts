@@ -1438,7 +1438,6 @@ export async function redactMember(
     const rebuild = [...new Set([...result.activeOthers, ...result.twinMembers])].filter(
       (id) => !erasedIds.includes(id),
     );
-    if (rebuild.length > 0) await recomputeProfiles(tx, rebuild, { membershipChanged: true });
     /*
      * The organisations aggregate is derived from the addresses that have just
      * been erased, so it is recomputed rather than left: an `organisation_members`
@@ -1446,8 +1445,15 @@ export async function redactMember(
      * that fact totalled. The refresh drops memberships derived from erased
      * addresses and retained GitHub memberships. A company survives while other
      * qualifying members remain.
+     *
+     * All of them at once and before the profiles: while one of these rows is
+     * still held, its organisation is hidden, and whoever is looked at then
+     * would leave the segments that name it only to enter them again.
      */
-    await refreshOrganisationsFor(tx, [memberId, ...result.twinMembers]);
+    await refreshOrganisationsFor(tx, [
+      ...new Set([memberId, ...result.twinMembers, ...result.activeOthers]),
+    ]);
+    if (rebuild.length > 0) await recomputeProfiles(tx, rebuild, { membershipChanged: true });
     // A protected organisation can outlive its sole member. Its logo cannot;
     // the same eligibility check also fences a fetch that started before erasure.
     if (logoKeys.rows.length > 0) {
@@ -1680,9 +1686,10 @@ async function eraseOperatorReasons(
  * emptied fact can quote the erased person, on a member that never held an
  * account of theirs. Only a value one of those facts `said` goes: what that
  * member's own corrections replaced since, and the new value, are theirs. A
- * field with many values keeps its others. The row that wrote an emptied fact
- * loses the value too, whoever held the account: one typed just after a split
- * is dated within the slack of the erased person's window.
+ * field with many values keeps its others. The row that wrote an emptied fact,
+ * the first on that account and field after it, loses the value too, whoever
+ * held the account: one typed just after a split is dated within the slack of
+ * the erased person's window.
  */
 async function eraseCorrectedFrom(
   tx: TenantTx,
@@ -1691,7 +1698,8 @@ async function eraseCorrectedFrom(
 ): Promise<void> {
   const quotes = (value: SQL) => sql`exists (
     select 1 from jsonb_to_recordset(${JSON.stringify(said)}::jsonb) as f(field text, value text)
-    where f.field = a.subjects ->> 'field' and lower(f.value) = lower(${value}))`;
+    where f.field = a.subjects ->> 'field'
+      and lower(f.value) = lower(regexp_replace(${value}, '^\\s+|\\s+$', 'g')))`;
   const before = sql`a.before -> 'value'`;
   await tx.execute(sql`update ${auditEvents} a set before = case jsonb_typeof(${before})
         when 'array' then jsonb_build_object('value', coalesce((
@@ -1705,11 +1713,13 @@ async function eraseCorrectedFrom(
           case jsonb_typeof(${before}) when 'array' then ${before}
             else jsonb_build_array(${before}) end) v
         where ${quotes(sql`v.value #>> '{}'`)})`);
-  await tx.execute(sql`update ${auditEvents} a set after = null
-    from jsonb_to_recordset(${JSON.stringify(said)}::jsonb) as f("identityId" text, field text, value text)
-    where a.action = 'profile.corrected' and a.after is not null
-      and a.subjects ->> 'identityId' = f."identityId" and a.subjects ->> 'field' = f.field
-      and lower(trim(a.after ->> 'value')) = lower(f.value)`);
+  await tx.execute(sql`update ${auditEvents} set after = null where id in (
+    select (select a.id from ${auditEvents} a
+      where a.action = 'profile.corrected' and a.created_at >= f.at
+        and a.subjects ->> 'identityId' = f."identityId" and a.subjects ->> 'field' = f.field
+      order by a.created_at, a.id limit 1)
+    from jsonb_to_recordset(${JSON.stringify(said)}::jsonb)
+      as f("identityId" text, field text, at timestamptz))`);
 }
 
 /**

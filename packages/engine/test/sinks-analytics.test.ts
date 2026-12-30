@@ -895,6 +895,31 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     expect(JSON.stringify(f.calls.at(-1)?.body)).toContain('"$unset":{"ocmgr_name":"-"}');
   });
 
+  it('leaves the name of another member who is the same user there', async () => {
+    const f = await fixture({ user_key: 'custom_field:product_id' });
+    const nameless = await member(f.ws, f.connection.id);
+    await t.db.tenant(f.ws, async (tx) => {
+      const fieldId = randomUUID();
+      await tx
+        .insert(schema.customFields)
+        .values({ id: fieldId, key: 'product_id', name: 'Product ID' });
+      for (const memberId of [f.memberId, nameless.memberId])
+        await tx
+          .insert(schema.memberCustomValues)
+          .values({ memberId, fieldId, value: 'shared-user' });
+      await tx
+        .update(schema.memberProfiles)
+        .set({ attrs: {} })
+        .where(eq(schema.memberProfiles.memberId, nameless.memberId));
+    });
+    await identify({ ...f, ...nameless });
+    await identify(f);
+    expect(JSON.stringify(f.calls.at(-1)?.body)).toContain('"ocmgr_name":"Ada"');
+    await identify({ ...f, ...nameless });
+    expect(f.calls.at(-1)?.body.identification).toMatchObject([{ user_id: 'shared-user' }]);
+    expect(JSON.stringify(f.calls.at(-1)?.body)).not.toContain('$unset');
+  });
+
   it('clears an erased person’s name from somebody else without deleting them', async () => {
     const { f, theirs } = await bystander();
     expect(JSON.stringify(f.calls)).toContain('Ada Typed');

@@ -382,6 +382,64 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expect(await profileText(ws, holder)).not.toContain('typed at once');
   });
 
+  it('clears a correction typed with white space, and leaves the same words typed later', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', '\tDirector\n');
+    // Hers, by hand, on the same account and with the same words.
+    await typed(ws, holder, 'Engineer');
+    await tick();
+    await typed(ws, holder, 'Director');
+    await tick();
+    await erase(ws, ada.memberId);
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute<{ before: string | null; after: string | null }>(sql`
+        select a.before ->> 'value' as before, a.after ->> 'value' as after from audit_events a
+        where a.action = 'profile.corrected' order by a.created_at`),
+    );
+    expect(rows).toEqual([
+      { before: null, after: null },
+      { before: null, after: 'Engineer' },
+      { before: 'Engineer', after: 'Director' },
+    ]);
+    expect(await profileText(ws, holder)).toContain('Director');
+  });
+
+  it('keeps colleagues in their company’s segments throughout', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    const cat = await person(ws, 1);
+    for (const [memberId, address] of [
+      [ada.memberId, 'ada@colleagues.example'],
+      [holder, 'hal@colleagues.example'],
+      [cat.memberId, 'cat@colleagues.example'],
+    ] as const)
+      await typed(ws, memberId, address, 'email');
+    await tick();
+    const colleagues = [holder, cat.memberId].sort();
+    await t.db.tenant(ws, async (tx) => {
+      for (const [name, filter] of [
+        ['By name', { field: 'organisation.domain', op: 'is', value: 'colleagues.example' }],
+        ['By size', { field: 'organisation.member_count', op: 'gte', value: 1 }],
+      ] as const)
+        await createSegment(tx, { name, definition: { filter } });
+    });
+    const spans = () =>
+      t.db.tenant(
+        ws,
+        async (tx) =>
+          (
+            await tx.execute<{ member: string; left: boolean }>(sql`
+            select s.name, m.member_id as member, m.left_at is not null as left
+            from segment_memberships m join segments s on s.id = m.segment_id
+            where m.member_id = any(${sql.param(colleagues)}::uuid[])
+            order by s.name, m.member_id, m.entered_at`)
+          ).rows,
+      );
+    const before = await spans();
+    expect(before).toHaveLength(4);
+    await erase(ws, ada.memberId);
+    // Nobody left and came back: the same four stays, all still open.
+    expect(await spans()).toEqual(before);
+  });
+
   it('leaves what the split-off member was given after an earlier erasure', async () => {
     const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
     await erase(ws, ada.memberId);

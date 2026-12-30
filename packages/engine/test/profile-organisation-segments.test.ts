@@ -133,6 +133,49 @@ describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers seg
     });
   });
 
+  it('leaves coworkers alone while somebody else’s erasure still hides the organisation', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const run = await seedIngestRun(tx, connection);
+      const seed = async (email: string) => {
+        const { id: identityId, memberId } = await seedIdentity(tx, connection);
+        await tx.insert(schema.observations).values({
+          identityId,
+          ingestRunId: run,
+          field: 'email',
+          value: email,
+          valueNorm: email,
+          verified: true,
+          observedAt: new Date(),
+        });
+        await recomputeProfiles(tx, [memberId]);
+        return memberId;
+      };
+      const first = await seed('first@twice.example');
+      const second = await seed('second@twice.example');
+      const coworker = await seed('coworker@twice.example');
+      const segment = await createSegment(tx, {
+        name: 'Twice held employer',
+        definition: { filter: { field: 'organisation.member_count', op: 'gte', value: 1 } },
+      });
+      const stays = async () =>
+        (
+          await tx.execute<{ left: boolean }>(sql`
+            select left_at is not null as left from segment_memberships
+            where segment_id = ${segment.id}::uuid and member_id = ${coworker}::uuid
+          `)
+        ).rows;
+      await tx.execute(sql`
+        update organisation_members set erasure_pending = true
+        where member_id in (${first}::uuid, ${second}::uuid)
+      `);
+      await recomputeProfiles(tx, [first]);
+      await recomputeProfiles(tx, [second]);
+      expect(await stays()).toEqual([{ left: false }]);
+    });
+  });
+
   it('defers a large coworker scope instead of evaluating only the profiled member', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

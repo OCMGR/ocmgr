@@ -84,6 +84,7 @@ import { STOPPED_DELIVERY } from './constants.js';
 import { readCredentials } from './credentials.js';
 import { idScopeWhere, notErasedIdentitySql, scopeConnectionIds } from './erasedGuard.js';
 import {
+  ConnectionConfigChangedError,
   ConnectionNotFoundError,
   failureIdentity,
   InboundNotFoundError,
@@ -2976,6 +2977,9 @@ async function processInboundOnce(
       await discardDelivery(db, workspaceId, id, error.message, now());
       return null;
     }
+    // Settings saved while its credentials were being looked up, rather than
+    // after: as good a delivery as before, under what is stored now.
+    if (error instanceof ConnectionConfigChangedError) throw new PieceStateConflictError();
     // The outer handler records contention after the transaction has ended.
     if (error instanceof PieceStateConflictError || transientDatabaseError(error)) throw error;
     const retry = inboundRetryAfter(error);

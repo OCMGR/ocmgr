@@ -140,11 +140,13 @@ export async function windowedProvenanceObservations(
   return gone;
 }
 
-/** What an emptied fact said, and on which account. */
+/** What an emptied fact said, on which account, and when it was written. */
 export interface SaidFact {
   identityId: string;
   field: string;
   value: string;
+  /** As Postgres prints it, to the microsecond. */
+  at: string;
 }
 
 /** Empties the facts, and says from when each identity held one of them, and what they said. */
@@ -161,6 +163,7 @@ export async function eraseWindowedProvenance(tx: TenantTx, gone: string[], now:
         value: observations.value,
         valueNorm: observations.valueNorm,
         createdAt: observations.createdAt,
+        at: sql<string>`${observations.createdAt}::text`,
       })
       .from(observations)
       .where(and(inArray(observations.id, slice), isNull(observations.redactedAt)));
@@ -172,7 +175,7 @@ export async function eraseWindowedProvenance(tx: TenantTx, gone: string[], now:
     count += emptied.length;
     for (const r of rows) {
       for (const value of new Set([r.value?.trim(), r.valueNorm?.trim()]))
-        if (value) said.push({ identityId: r.identityId, field: r.field, value });
+        if (value) said.push({ identityId: r.identityId, field: r.field, value, at: r.at });
       const first = since.get(r.identityId);
       if (first === undefined || r.createdAt < first) since.set(r.identityId, r.createdAt);
     }

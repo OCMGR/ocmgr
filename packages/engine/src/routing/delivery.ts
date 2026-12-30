@@ -400,8 +400,9 @@ export async function deliver(
   /** Whether `channelId` came out of the DM cache, and so may be stale. */
   let fromCache = false;
   let memberId = claim.memberId;
-  /** The card as it was sent. */
+  /** The card as it was sent, and whose it is if it already says something else. */
   let said = '';
+  let outdated: string | undefined;
   const run: TenantRunner = options.run ?? ((fn) => db.tenant(workspaceId, fn));
 
   /*
@@ -479,6 +480,20 @@ export async function deliver(
       // Only a terminal write is announced (`announceIfTerminal`): `record`
       // is called for every outcome, including the ones tried again.
       await announceIfTerminal(tx, deliveryId, memberId, updated, at);
+      // Under the same fence as the row: any later merge finds this card, and
+      // only an earlier one did not. A look that fails must not undo the row,
+      // or the card would be posted again.
+      if (updated !== undefined && patch.status === 'sent')
+        outdated = await tx
+          .transaction((savepoint) =>
+            outdatedCard(
+              Object.assign(savepoint, { workspaceId }) as TenantTx,
+              deliveryId,
+              said,
+              options,
+            ),
+          )
+          .catch(() => undefined);
       return updated !== undefined;
     });
   };
@@ -631,8 +646,6 @@ export async function deliver(
       slackTs: result.ts,
       attempts: claim.attempts,
     };
-    // On record now, so any later merge finds it; only an earlier one did not.
-    const outdated = await outdatedCard(db, workspaceId, deliveryId, said, options);
     return outdated === undefined ? sent : { ...sent, outdated };
   } catch (err) {
     /*
@@ -746,18 +759,15 @@ export async function deliver(
 
 /** The member a card is about, when it would no longer say what was just sent. */
 async function outdatedCard(
-  db: TenantDb,
-  workspaceId: string,
+  tx: TenantTx,
   deliveryId: string,
   said: string,
   options: { publicUrl?: string },
 ): Promise<string | undefined> {
-  const { subject, row } = await db.tenant(workspaceId, (tx) =>
-    loadDeliverySubject(
-      tx,
-      deliveryId,
-      options.publicUrl === undefined ? {} : { publicUrl: options.publicUrl },
-    ),
+  const { subject, row } = await loadDeliverySubject(
+    tx,
+    deliveryId,
+    options.publicUrl === undefined ? {} : { publicUrl: options.publicUrl },
   );
   return JSON.stringify(buildRoutingMessage(subject)) === said ? undefined : row.member_id;
 }
@@ -774,15 +784,16 @@ const RELABEL_TRIES = 3;
  *
  * Only messages that were actually sent are touched, and a failure to edit is
  * logged and counted rather than thrown, so one card cannot stop the rest.
- * `retryable` counts the failures another try could put right: until one does,
- * the card names whoever it named before.
+ * `stale` names the members whose cards another pass could put right: until one
+ * does, a card names whoever it named before. That is this member, or whoever
+ * the card's activity moved to meanwhile.
  */
 export async function refreshDeliveriesForMember(
   db: TenantDb,
   workspaceId: string,
   memberId: string,
   options: DeliverOptions & { limit?: number; since?: Date },
-): Promise<{ edited: number; failed: number; retryable?: number }> {
+): Promise<{ edited: number; failed: number; stale?: string[] }> {
   const since =
     options.since ??
     new Date((options.now ?? (() => new Date()))().getTime() - RELABEL_WINDOW_DAYS * 86_400_000);
@@ -810,8 +821,10 @@ export async function refreshDeliveriesForMember(
   );
   let edited = 0;
   let failed = 0;
-  let retryable = 0;
+  const stale = new Set<string>();
   for (const row of rows) {
+    /** Whose card this is, as last read. */
+    let owner = memberId;
     try {
       const ref = { channelId: row.channel_id, ts: row.slack_ts };
       let said = '';
@@ -856,6 +869,7 @@ export async function refreshDeliveriesForMember(
               'This delivery can no longer be relabelled.',
               false,
             );
+          owner = loaded.row.member_id ?? owner;
           const message = buildRoutingMessage(loaded.subject);
           said = JSON.stringify(message);
           return message;
@@ -865,11 +879,15 @@ export async function refreshDeliveriesForMember(
       for (let tries = 1; ; tries += 1) {
         await options.pacer?.pace(row.channel_id);
         await updatePrepared(options.poster, ref, prepare);
-        if (
-          tries === RELABEL_TRIES ||
-          (await outdatedCard(db, workspaceId, row.id, said, options)) === undefined
-        )
+        const outdated = await db.tenant(workspaceId, (tx) =>
+          outdatedCard(tx, row.id, said, options),
+        );
+        if (outdated === undefined) break;
+        owner = outdated;
+        if (tries === RELABEL_TRIES) {
+          stale.add(owner);
           break;
+        }
       }
       edited += 1;
     } catch (err) {
@@ -879,12 +897,12 @@ export async function refreshDeliveriesForMember(
       )
         continue;
       failed += 1;
-      if (!(err instanceof MessageDeliveryError) || err.retryable) retryable += 1;
+      if (!(err instanceof MessageDeliveryError) || err.retryable) stale.add(owner);
       options.log?.('routing: could not edit a posted message', {
         delivery_id: row.id,
         failure: failureSummary(err),
       });
     }
   }
-  return { edited, failed, ...(retryable > 0 ? { retryable } : {}) };
+  return { edited, failed, ...(stale.size > 0 ? { stale: [...stale] } : {}) };
 }

@@ -10,7 +10,7 @@ import {
   analyticsAdapter,
   applySinkFields,
 } from '@ocmgr/pieces-host';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { resolveMemberIds } from '../member-resolution.js';
 import {
@@ -249,6 +249,29 @@ export async function analyticsGroupSelected(
     )
       return true;
   return false;
+}
+
+/** Whether another member in the community is this user as well. */
+async function sharedAnalyticsUser(
+  tx: TenantTx,
+  sinkId: string,
+  userId: string,
+  memberId: string,
+): Promise<boolean> {
+  const [other] = await tx
+    .select({ id: sinkDeliveries.id })
+    .from(sinkDeliveries)
+    .innerJoin(schema.members, eq(schema.members.id, sinkDeliveries.memberId))
+    .where(
+      and(
+        eq(sinkDeliveries.sinkId, sinkId),
+        eq(sinkDeliveries.farId, userId),
+        ne(sinkDeliveries.memberId, memberId),
+        eq(schema.members.status, 'active'),
+      ),
+    )
+    .limit(1);
+  return other !== undefined;
 }
 
 /** A deletion was requested for this user ID, or is owed: it can never be sent again. */
@@ -621,8 +644,15 @@ export async function analyticsProperties(
         // An undone merge can leave them without the name they were sent with.
         clearEmpty: sticky !== undefined,
       });
-  const unset = Object.keys(properties).filter((key) => properties[key] === null);
-  for (const key of unset) delete properties[key];
+  const gone = Object.keys(properties).filter((key) => properties[key] === null);
+  for (const key of gone) delete properties[key];
+  // Two members with one product ID are one user there. What this one lacks may
+  // be what the other one sent.
+  const unset =
+    gone.length > 0 &&
+    (userId === memberId || !(await sharedAnalyticsUser(tx, row.sinkId, userId, memberId)))
+      ? gone
+      : [];
   // Names and labels have the same bounded strings as track properties.
   for (const [key, value] of Object.entries(properties))
     properties[key] =
