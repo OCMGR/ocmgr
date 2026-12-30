@@ -490,6 +490,38 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       oldest: { activity_id: id, at: at.toISOString(), title: 'Ask r***@example.org' },
     });
   });
+  it('only counts replies that have occurred by the digest clock', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const author = await seedIdentity(tx, connectionId);
+      const responder = await seedIdentity(tx, connectionId);
+      const common = { connectionId, threadRef: 'github:Org/App#1', ref: 'support' };
+      await tx.insert(schema.activityEvents).values([
+        {
+          ...common,
+          identityId: author.id,
+          type: 'issue',
+          externalId: 'issue:Org/App#1',
+          occurredAt: new Date('2026-10-01'),
+        },
+        {
+          ...common,
+          identityId: responder.id,
+          type: 'comment',
+          externalId: 'comment:Org/App:5',
+          occurredAt: now,
+        },
+      ]);
+    });
+    const unanswered = async (at: Date) =>
+      (await getDigest(runtime(ws), { sections: ['needs_you'] }, at)).needs_you?.items.find(
+        (i) => i.kind === 'unanswered',
+      );
+    expect(await unanswered(new Date(now.getTime() - 1))).toMatchObject({ count: 1 });
+    expect(await unanswered(now)).toMatchObject({ count: 0 });
+  });
+
   it.each([99, 100, 101])(
     'caps %i unanswered questions, with oldest outside the capped set',
     async (total) => {

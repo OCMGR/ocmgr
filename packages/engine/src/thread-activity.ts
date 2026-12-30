@@ -38,20 +38,43 @@ export function conversationTypeSql(type: SQL): SQL {
   return sql`${type} <> all(${sql.param(NON_CONVERSATION_TYPES)}::text[])`;
 }
 
-/** Discord exposes a thread twice: its metadata and its opening message.
- * Neither is a response, regardless of their timestamps or import order. */
+/** Discord metadata and starter messages can describe the same opening.
+ * A GitHub issue or discussion can also arrive under two repo spellings,
+ * with different external IDs. None of these copies is a reply. */
 export function threadReplyContributionSql(
   source: SQL,
   type: SQL,
   externalId: SQL,
   threadRef: SQL,
 ): SQL {
-  return sql`${initiatedByMemberSql(type)} and ${conversationTypeSql(type)} and not (${source} = 'discord' and (
+  return sql`${initiatedByMemberSql(type)} and ${conversationTypeSql(type)}
+  and not (${source} = 'github' and ${threadRef} like 'github:%/%#%' and ${type} in ('issue','discussion'))
+  and not (${source} = 'discord' and (
     ${type} = 'thread_created' or (${type} = 'message'
       and ${threadRef} like 'discord:thread:%'
       and ${externalId} = 'message:' || substr(${threadRef}, 16))
   ))`;
 }
+
+// Keep stored references and public links intact. Only GitHub's owner/repo
+// keys fold case. The second lookup matches activity_events_github_thread_idx.
+export function threadKeySql(ref: SQL): SQL {
+  return sql`case when ${ref} like 'github:%/%#%' then lower(${ref} collate "C") collate "default" else ${ref} end`;
+}
+
+export function threadMatchesSql(candidate: SQL, ref: SQL): SQL {
+  // PostgreSQL folds the constant comparison away on ICU builds. Keep
+  // equality directly on the indexed column so tenant reads can use it.
+  return sql`(${candidate} = ${ref} or (
+    ${ref} like 'github:%/%#%' and ${candidate} like 'github:%/%#%'
+    and (${candidate} collate public.ocmgr_github_thread = ${ref}
+      or ('A' collate public.ocmgr_github_thread <> 'a'
+          and lower(${candidate} collate "C") = lower(${ref} collate "C")))))`;
+}
+
+// Digest and routing clocks bound event time. Busy Threads also pins import
+// time, including backfilled replies with an old occurred_at.
+export type ReplyClock = Date | { asOf: string };
 
 /** One canonical non-passive opening, with no later reply, over activity alias a.
  * Source aliases differ between feed (i) and saved-filter (ai) queries. */
@@ -60,9 +83,11 @@ export async function unansweredThreadSql(
   replySlaHours: number,
   source: SQL,
   bounded = false,
-  now?: Date,
+  now?: ReplyClock,
 ): Promise<SQL> {
-  const clock = now === undefined ? sql`now()` : sql`${now.toISOString()}::timestamptz`;
+  const snapshot = now && !(now instanceof Date) ? sql`${now.asOf}::timestamptz` : undefined;
+  const clock =
+    now instanceof Date ? sql`${now.toISOString()}::timestamptz` : (snapshot ?? sql`now()`);
   const sameScope = await threadScope(tx);
   const questions = sql.join(
     [...QUESTION_EVENT_TYPES].sort().map((t) => sql`${t}`),
@@ -73,13 +98,26 @@ export async function unansweredThreadSql(
     and a.ref is not null
     and not ${activityTaggedWithSql(sql`select id from tags where lower(name) = 'handled' and deleted_at is null`)}
     and a.type in (${questions})
+    -- A reply can be the first message imported when history is incomplete.
+    and not (a.type = 'message' and (
+      (${source} = 'slack' and a.thread_ref like 'slack:%:%' and a.external_id like 'msg:%'
+        and a.external_id <> 'msg:' || substr(a.thread_ref, 7))
+      or (${source} = 'discord' and a.payload->>'message_type' is not distinct from '19')
+    ))
     and a.occurred_at < ${clock} - make_interval(hours => ${replySlaHours}::int)
     and not exists (select 1 from ${activityEvents} nra
-                     where nra.thread_ref = a.thread_ref and ${sameScope(sql`nra.connection_id`, sql`a.connection_id`)} and (nra.occurred_at, nra.id) > (a.occurred_at, a.id)
+                     where ${threadMatchesSql(sql`nra.thread_ref`, sql`a.thread_ref`)}
+                       ${snapshot ? sql`and nra.created_at <= ${snapshot}` : sql``}
+                       and ${sameScope(sql`nra.connection_id`, sql`a.connection_id`)} and (nra.occurred_at, nra.id) > (a.occurred_at, a.id)
+                       and nra.occurred_at <= ${clock}
+                       -- A second connection may have imported the opening itself.
+                       and (nra.type, nra.external_id) <> (a.type, a.external_id)
                        and ${threadReplyContributionSql(source, sql`nra.type`, sql`nra.external_id`, sql`nra.thread_ref`)}
                        ${bounded ? sql`and nra.workspace_id = a.workspace_id offset 0` : sql``})
     and not exists (select 1 from ${activityEvents} nrq
-                     where nrq.thread_ref = a.thread_ref and ${sameScope(sql`nrq.connection_id`, sql`a.connection_id`)} and (nrq.occurred_at, nrq.id) < (a.occurred_at, a.id)
+                     where ${threadMatchesSql(sql`nrq.thread_ref`, sql`a.thread_ref`)}
+                       ${snapshot ? sql`and nrq.created_at <= ${snapshot}` : sql``}
+                       and ${sameScope(sql`nrq.connection_id`, sql`a.connection_id`)} and (nrq.occurred_at, nrq.id) < (a.occurred_at, a.id)
                        and ${initiatedByMemberSql(sql`nrq.type`)} and ${conversationTypeSql(sql`nrq.type`)}
                        ${bounded ? sql`and nrq.workspace_id = a.workspace_id offset 0` : sql``})
   )`;
