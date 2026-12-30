@@ -28,7 +28,10 @@ it('keeps existing sources manual until daily sync is explicitly enabled, withou
   await user.click(toggle);
   await user.click(screen.getByRole('button', { name: /^Save$/ }));
   await waitFor(() =>
-    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({ config: { enabled: true } }),
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      expected: { config: { enabled: null } },
+      config: { enabled: true },
+    }),
   );
   expect(recorded.some((r) => r.path.endsWith('/verify'))).toBe(false);
   expect(await screen.findByText('Daily sync on.')).toBeVisible();
@@ -60,7 +63,10 @@ it('can turn daily sync off and sanitizes failed-save errors', async () => {
   await user.click(toggle);
   await user.click(screen.getByRole('button', { name: /^Save$/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not save daily sync');
-  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({ config: { enabled: false } });
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { enabled: true } },
+    config: { enabled: false },
+  });
   expect(screen.queryByText('private-provider-detail')).toBeNull();
 });
 it('protects unsaved changes and exposes collection controls only to owners', async () => {

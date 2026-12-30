@@ -465,6 +465,7 @@ export const update_connection = defineTool({
       {
         agentChannel: ctx.agentChannel === true,
         connectionId: input.id,
+        expected: input.expected,
         ...(input.status === undefined ? {} : { status: input.status }),
         config: input.config,
         ...(input.credentials === undefined ? {} : { credentials: input.credentials }),

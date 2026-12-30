@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { workspaceFetch } from './browser-session.js';
 import { api, BASE_URL, type Json200, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import type { operations } from './schema.js';
 import { useSessionScope } from './screen-request.js';
 import { CONNECTORS_KEY } from './session.js';
@@ -72,7 +73,11 @@ export function useUpdateGatewayClient() {
   const invalidate = useInvalidateGatewayClients();
   return useMutation({
     mutationFn: async ({ id, ...body }: GatewayClientUpdate & { id: string }) =>
-      unwrap(await api.PATCH('/v1/idp/clients/{id}', { params: { path: { id } }, body })),
+      await unwrapEdit(
+        client,
+        GATEWAY_CLIENTS_KEY,
+        await api.PATCH('/v1/idp/clients/{id}', { params: { path: { id } }, body }),
+      ),
     onSuccess: (result, { id }) => {
       if (!current()) return;
       client.setQueryData<Json200<'list_enterprise_clients'>>(

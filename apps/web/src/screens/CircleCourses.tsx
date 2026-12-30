@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useScreenRequest } from '../api/screen-request.js';
 import { useEditForm } from '../lib/use-edit-form.js';
@@ -65,24 +65,19 @@ export function CircleCourses({
       )
         throw new Error('Enter the admin member ID and at least one numeric course ID.');
       // Secret stays in this form closure and request, never mutation variables/cache.
-      try {
-        return await unwrap(
-          await api.PATCH('/v1/connections/{id}', {
-            params: { path: { id: connectionId } },
-            body: {
-              config: {
-                headlessMemberId: nextMember || null,
-                courseIds,
-              },
-              ...(enabled && token ? { credentials: { headlessAuthToken: token } } : {}),
-            },
-          }),
-        );
-      } catch {
-        throw new Error(
-          'Could not save course settings. Check the IDs and connection access, then retry.',
-        );
-      }
+
+      return saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        { headlessMemberId: nextMember || null, courseIds },
+        {
+          failure:
+            'Could not save course settings. Check the IDs and connection access, then retry.',
+          dependencies: enabled ? [] : ['chatAccessCheck', 'attendanceEvents'],
+          ...(enabled && token ? { credentials: { headlessAuthToken: token } } : {}),
+        },
+      );
     },
     (updated) => {
       setToken('');

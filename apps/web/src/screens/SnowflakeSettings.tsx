@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { docsUrl } from '../lib/docs.js';
 import { useEditForm } from '../lib/use-edit-form.js';
@@ -47,12 +47,7 @@ export function SnowflakeSettings({
       // organisation fallback too. Keep the displayed organisation target.
       if (patch.table !== undefined && typeof config.organisations_table !== 'string')
         patch.organisations_table = selection.organisations_table;
-      const updated = await unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: patch },
-        }),
-      );
+      const updated = await saveConnectionSettings(client, connectionId, config, patch);
       record(updated, connectionId);
       form.clearSubmitted();
     },

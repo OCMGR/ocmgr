@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, unwrap, type WorkspaceSettings } from '../../api/client.js';
+import { isConflict, unwrapEdit } from '../../api/edit.js';
 import { useWorkspaceSettings } from '../../api/queries.js';
 import { useSessionScope } from '../../api/screen-request.js';
 import { useSession } from '../../api/session.js';
@@ -92,7 +93,16 @@ function JudgmentControl({ settings, isOwner }: { settings: WorkspaceSettings; i
   const current = useSessionScope();
   const save = useMutation({
     mutationFn: async () =>
-      unwrap(await api.PATCH('/v1/settings', { body: { judgment: { enabled: selected } } })),
+      await unwrapEdit(
+        client,
+        ['workspace-settings'],
+        await api.PATCH('/v1/settings', {
+          body: {
+            judgment: { enabled: selected },
+            expected: { judgment: { enabled: settings.judgmentEnabled } },
+          },
+        }),
+      ),
     onSuccess: async (updated) => {
       if (!current()) return;
       client.setQueryData<WorkspaceSettings>(
@@ -134,7 +144,11 @@ function JudgmentControl({ settings, isOwner }: { settings: WorkspaceSettings; i
         )}
       </div>
       {!isOwner && <p className="text-fine text-muted">Only an owner can change this setting.</p>}
-      <ErrorLine>{save.isError && 'Could not save judgment settings.'}</ErrorLine>
+      <ErrorLine>
+        {isConflict(save.error)
+          ? save.error.message
+          : save.isError && 'Could not save judgment settings.'}
+      </ErrorLine>
     </form>
   );
 }

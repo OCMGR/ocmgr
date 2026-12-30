@@ -273,6 +273,7 @@ export function registerSinks(program: Command): void {
 
   sink
     .command('update <sink>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Rename a sink, change who it is about, or switch it on and off')
     .option(
       '--config <json>',
@@ -313,6 +314,7 @@ export function registerSinks(program: Command): void {
           out.result(
             await write(ws, opts.dryRun === true, (tx) =>
               updateSink(tx, id, {
+                expected: opts.expectedFields,
                 ...(opts.name !== undefined ? { name: opts.name } : {}),
                 ...(topics !== undefined ? { topics } : {}),
                 ...(filter !== undefined ? { filter } : {}),

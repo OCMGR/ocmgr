@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { connectionStartHref } from '../api/browser-session.js';
-import { api, type Json200, unwrap } from '../api/client.js';
+import type { Json200 } from '../api/client.js';
+import { isConflict, saveConnectionSettings } from '../api/edit.js';
 import { useSessionScope } from '../api/screen-request.js';
 import { useEditForm } from '../lib/use-edit-form.js';
 import { Disclosure } from '../ui/Disclosure.js';
@@ -21,12 +22,7 @@ export function ZoomAttendanceSettings({
   const saved = config.webinar_attendance === 'all-occurrences' ? 'all-occurrences' : 'latest';
   const save = useMutation({
     mutationFn: async (attendance: string) =>
-      unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: { webinar_attendance: attendance } },
-        }),
-      ),
+      saveConnectionSettings(client, connectionId, config, { webinar_attendance: attendance }),
     onSuccess: async (updated, attendance) => {
       const queryKey = ['connection', connectionId];
       if (!currentSession()) return;
@@ -93,7 +89,13 @@ export function ZoomAttendanceSettings({
         <Control type="submit" disabled={!dirty || save.isPending}>
           Save attendance settings
         </Control>
-        {save.error && <ErrorLine>Could not save attendance settings. Please try again.</ErrorLine>}
+        {save.error && (
+          <ErrorLine>
+            {isConflict(save.error)
+              ? save.error.message
+              : 'Could not save attendance settings. Please try again.'}
+          </ErrorLine>
+        )}
         {save.isSuccess && save.variables === saved && (
           <p role="status">Attendance settings saved. Existing history is preserved.</p>
         )}

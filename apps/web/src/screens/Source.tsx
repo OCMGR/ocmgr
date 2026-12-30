@@ -24,6 +24,7 @@ import {
 } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type Connection, type Json200, unwrap } from '../api/client.js';
+import { connectionEdit, unwrapEdit } from '../api/edit.js';
 import { useSavePresence } from '../api/presence.js';
 import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { useConnections } from '../api/queries.js';
@@ -1262,7 +1263,7 @@ function ConnectionScreen({
                   <DevCollection
                     key={`dev:${c.id}`}
                     connectionId={c.id}
-                    enabled={config.data.config.enabled === true}
+                    config={config.data.config}
                   />
                 )}
                 {isOwner && kind === 'github' && (
@@ -2593,10 +2594,12 @@ function AccessSettings({
         const body = tokenSource
           ? { credentials: { [tokenSource.name]: token } }
           : file
-            ? { config: { path } }
+            ? connectionEdit(config ?? {}, { path })
             : undefined;
         if (!body) throw new Error('No editable credential.');
-        const updated = await unwrap(
+        const updated = await unwrapEdit(
+          client,
+          ['connection', c.id],
           await api.PATCH('/v1/connections/{id}', {
             params: { path: { id: c.id } },
             body,

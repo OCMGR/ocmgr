@@ -2,6 +2,7 @@ import { setupVerificationMessage } from '@ocmgr/core';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ApiError, api, type Json200, unwrap } from './client.js';
+import { isConflict, saveConnectionSettings } from './edit.js';
 import { useSessionScope } from './screen-request.js';
 import type { Verification } from './sources.js';
 
@@ -69,29 +70,27 @@ export function useSaveAndVerify({
     mutationFn: async (patch: Record<string, unknown>) => {
       setStored(false);
       const queryKey = ['connection', connectionId];
-      try {
-        const result = unwrap(
-          await api.PATCH('/v1/connections/{id}', {
-            params: { path: { id: connectionId } },
-            body: { config: patch, expectedConfig: config },
-          }),
-        );
-        if (!currentSession()) return;
-        client.setQueryData<Json200<'get_connection'>>(queryKey, (current) =>
-          current?.config === config ? { ...current, config: result.config } : current,
-        );
-        onStored();
-        setStored(true);
-      } finally {
-        // A rejected precondition needs a new baseline before the next attempt.
-        if (currentSession()) await client.invalidateQueries({ queryKey });
-      }
+      const result = await saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        patch,
+        kind === 'piece:typeform' && Object.keys(patch).length
+          ? { dependencies: ['form_mode'] }
+          : {},
+      );
+      if (!currentSession()) return;
+      client.setQueryData<Json200<'get_connection'>>(queryKey, (current) =>
+        current?.config === config ? { ...current, config: result.config } : current,
+      );
+      onStored();
+      setStored(true);
+      await client.invalidateQueries({ queryKey });
       if (currentSession()) return verifyConnection(connectionId, kind);
     },
-    onSettled: () => {
-      if (!currentSession()) return;
-      // A verify that restores a lost authorization rewrites the stored config,
-      // and the next save compares against the whole of it.
+    onSettled: (_, error) => {
+      if (!currentSession() || isConflict(error)) return;
+      // Verification can restore authorization and rewrite the stored config.
       void client.invalidateQueries({ queryKey: ['connection', connectionId] });
       void client.invalidateQueries({ queryKey: ['connections'] });
     },

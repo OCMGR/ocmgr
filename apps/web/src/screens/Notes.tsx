@@ -267,7 +267,7 @@ function NoteCard({
   const [deleting, setDeleting] = useState(false);
   const form = useEditForm(editing ? note.id : '', { body: note.body ?? '' });
   const { value: body, setValue: setBody } = form.field('body');
-  const save = useUpdateNote(note.id, body, () => {
+  const save = useUpdateNote(note.id, body, { body: note.body ?? null }, () => {
     setEditing(false);
     void onChanged();
   });

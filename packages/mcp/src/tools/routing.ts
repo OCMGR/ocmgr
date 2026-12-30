@@ -198,6 +198,7 @@ export const update_routing_rule = defineTool({
     );
     return ctx.run((tx) =>
       updateRoutingRule(tx, {
+        expected: input.expected,
         rule: input.rule,
         ...(input.destination_user_email === undefined
           ? {}

@@ -21,7 +21,10 @@ it('offers one owner opt-out and sends the boolean without provider or cap field
     ),
     http.patch('*/v1/settings', async ({ request }) => {
       const body = await request.json();
-      expect(body).toEqual({ judgment: { enabled: false } });
+      expect(body).toEqual({
+        judgment: { enabled: false },
+        expected: { judgment: { enabled: true } },
+      });
       enabled = false;
       return HttpResponse.json({ judgmentEnabled: false });
     }),

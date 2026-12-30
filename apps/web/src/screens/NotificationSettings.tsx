@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
+import { expectedFor, isConflict, unwrapEdit } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useConnections, useDiscoveredTargets } from '../api/queries.js';
 import { useSessionScope } from '../api/screen-request.js';
@@ -41,8 +42,14 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
       unwrap(await api.GET('/v1/attention-notifications', { params: { query: { target } } })),
   });
   const save = useMutation({
-    mutationFn: async (body: Settings) =>
-      unwrap(await api.PUT('/v1/attention-notifications', { body })),
+    mutationFn: async ({ target, ...fields }: Settings) =>
+      unwrapEdit(
+        client,
+        queryKey,
+        await api.PUT('/v1/attention-notifications', {
+          body: { target, ...fields, ...expectedFor(fields, prefs.data?.settings ?? {}) },
+        }),
+      ),
     onSuccess: (value) => {
       if (!currentSession()) return;
       client.setQueryData(queryKey, value);
@@ -86,7 +93,7 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
             target={target}
             saved={prefs.data.settings}
             onSave={(body) => save.mutate(body, { onSuccess: close })}
-            failed={save.isError}
+            failed={save.error}
           />
         ) : prefs.isError ? (
           <LoadError what="preferences" onRetry={() => void prefs.refetch()} />
@@ -108,7 +115,7 @@ function Preferences({
   saved: Settings | null;
   onSave: (body: Settings) => void;
   pending: boolean;
-  failed: boolean;
+  failed: Error | null;
 }) {
   const personal = target === 'personal';
   const connections = useConnections();
@@ -361,7 +368,13 @@ function Preferences({
             }}
             overwrite
           />
-          {failed && <ErrorLine>Check your account, connection and permissions.</ErrorLine>}
+          {failed && (
+            <ErrorLine>
+              {isConflict(failed)
+                ? failed.message
+                : 'Check your account, connection and permissions.'}
+            </ErrorLine>
+          )}
           <Control
             variant="solid"
             className="self-start"

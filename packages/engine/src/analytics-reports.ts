@@ -1,5 +1,6 @@
 import { chartConfig } from '@ocmgr/chart-theme';
 import type { Actor } from '@ocmgr/core';
+import { checkExpected, expectedFields } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -58,7 +59,7 @@ export const CreateReportInput = z.strictObject({
   pinned: z.boolean().default(false),
 });
 export const ReportId = z.strictObject({ id: z.uuid() });
-export const UpdateReportInput = z.strictObject({
+const UpdateReportInputFields = z.strictObject({
   id: z.uuid(),
   name: CreateReportInput.shape.name.optional(),
   description: z.string().max(1000).nullable().optional(),
@@ -81,6 +82,19 @@ export const UpdateReportInput = z.strictObject({
     .optional()
     .describe('Set the caller’s personal star without changing Home pins.'),
   pinned: z.boolean().optional(),
+});
+export const UpdateReportInput = UpdateReportInputFields.extend({
+  expected: expectedFields(
+    UpdateReportInputFields.shape,
+    'name',
+    'description',
+    'sql',
+    'params',
+    'chart',
+    'tags',
+    'starred',
+    'pinned',
+  ),
 });
 export const ReportOutput = z.object({
   id: z.uuid(),
@@ -365,6 +379,7 @@ export async function updateReport(
   const {
     id,
     starred,
+    expected,
     tags: replacement,
     add_tags,
     remove_tags,
@@ -376,6 +391,7 @@ export async function updateReport(
     );
   await lockWorkspace(tx, 'exclusive', 'reports.update');
   const before = await getReport(tx, id, actor);
+  checkExpected(expected, before, ['tags']);
   if (starred !== undefined) {
     if (!actor.id) throw new AnalyticsQueryError('A personal star needs an identified caller');
     const owner = `${actor.type}:${actor.id}`;

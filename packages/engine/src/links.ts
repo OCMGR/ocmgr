@@ -16,6 +16,7 @@ import {
   CheckLinkSlugInput,
   type CheckLinkSlugOutput,
   CreateTrackedLinkInput,
+  checkExpected,
   customSlugProblem,
   GetTrackedLinkInput,
   GetTrackedLinkQrInput,
@@ -768,6 +769,17 @@ export async function updateTrackedLink(
   return writeThenView(db, workspaceId, settings, dryRun, async (tx) => {
     if (!dryRun) await lockWorkspace(tx, 'exclusive', 'links.update');
     const link = await loadLink(tx, input.id);
+    checkExpected(
+      input.expected,
+      {
+        ...link,
+        utm_policy: link.utmPolicy,
+        pass_click_token: link.passClickToken,
+        event_id: link.communityEventId,
+      },
+      [],
+      (key, v) => (key === 'slug' && typeof v === 'string' ? normaliseSlug(v) : v),
+    );
     if (link.takenDownAt !== null)
       throw new RequestRefusedError(
         'CONFLICT',

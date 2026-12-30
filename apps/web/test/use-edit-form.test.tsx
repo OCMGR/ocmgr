@@ -13,6 +13,18 @@ function editor() {
   });
 }
 
+it('exposes the original values for just the edited keys until reset', () => {
+  const { result, rerender } = editor();
+  expect(result.current.expected).toBeUndefined();
+  act(() => result.current.change('name', 'Draft'));
+  rerender({ ...initialProps, saved: { name: 'Remote', note: 'Unrelated' } });
+  expect(result.current.expected).toEqual({ name: 'One' });
+  act(() => result.current.resetConflicts());
+  expect(result.current.expected).toBeUndefined();
+  act(() => result.current.change('name', 'New draft'));
+  expect(result.current.expected).toEqual({ name: 'Remote' });
+});
+
 it('composes functional changes in one batch under StrictMode', () => {
   const { result } = renderHook(() => useEditForm('one', saved), { reactStrictMode: true });
   act(() => {

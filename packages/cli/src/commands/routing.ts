@@ -349,6 +349,7 @@ export function registerRouting(program: Command): void {
 
   rule
     .command('update <rule>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Rename a rule, narrow it, move it, or switch it on and off')
     .option('--name <name>', 'Rename it')
     .option('--event-types <list>', 'Replace the list of types (empty string clears it)')
@@ -403,6 +404,7 @@ export function registerRouting(program: Command): void {
         out.result(
           await write(ws, opts.dryRun === true, (tx) =>
             updateRoutingRule(tx, {
+              expected: opts.expectedFields,
               rule: ref,
               checkDestination,
               ...(user !== undefined ? { destinationUserId: user } : {}),

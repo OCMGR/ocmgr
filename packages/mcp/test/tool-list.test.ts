@@ -16,7 +16,7 @@ import {
   toolList,
 } from '../src/tool-list.js';
 import { TOOLS } from '../src/tools.js';
-import { toolListFixture } from './tool-list-fixture.js';
+import { compactExpected, compactInputFixture, toolListFixture } from './tool-list-fixture.js';
 
 describe('scope-aware discovery', () => {
   it.each([
@@ -32,7 +32,7 @@ describe('scope-aware discovery', () => {
     expect(listed.result.tools).toHaveLength(
       TOOLS.filter((t) => listedForScopes(t, scopes) && listedInMode(t, 'compact')).length,
     );
-    // Match SDK definitions except for the intentionally unadvertised output schema.
+    // The compact listing omits outputs and abbreviates conditional edit inputs.
     expect(listed.result.tools).toEqual(
       full.result.tools
         .filter((tool) => {
@@ -41,7 +41,10 @@ describe('scope-aware discovery', () => {
             definition && listedForScopes(definition, scopes) && listedInMode(definition, 'compact')
           );
         })
-        .map(({ outputSchema: _output, ...tool }) => tool),
+        .map(({ outputSchema: _output, inputSchema, ...tool }) => ({
+          ...tool,
+          inputSchema: compactInputFixture(inputSchema),
+        })),
     );
     expect(listed.result.tools.map((t) => t.name)).not.toContain('create_api_key');
     expect(listed.result.tools.some((t) => t.name === 'create_workspace')).toBe(
@@ -183,6 +186,70 @@ describe('scope-aware discovery', () => {
     expect(full.result.tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
     expect(full.result.tools).toEqual(toolList(undefined, 'full').tools);
     expect(off.instructions).toBe(`${SERVER_INSTRUCTIONS}\n\n${compactDiscoveryInstructions()}`);
+  });
+
+  it('abbreviates only conditional expected objects on compact connections', async () => {
+    const compact = await toolListFixture(true, true);
+    const full = await toolListFixture(true, true, { toolListMode: 'full' });
+    const inputs = new Map(compact.result.tools.map((t) => [t.name, t.inputSchema]));
+    for (const { name, inputSchema } of full.result.tools) {
+      const field = inputSchema.properties?.expected;
+      if (!field) continue;
+      const advertised = inputs.get(name)?.properties?.expected;
+      if (name === 'submit_feedback') {
+        expect(field).toMatchObject({ type: 'string' });
+        expect(advertised).toEqual(field);
+        continue;
+      }
+      expect(field, name).toMatchObject({
+        type: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: expect.any(Object),
+      });
+      expect(
+        Object.keys((field as { properties: object }).properties).length,
+        name,
+      ).toBeGreaterThan(0);
+      expect(advertised, name).toEqual(compactExpected);
+    }
+  });
+
+  it('validates the full expected input even after advertising a compact object', async () => {
+    const run = vi.fn(async () => {
+      throw new Error('Invalid input reached the database');
+    });
+    const server = createMcpServer(
+      {
+        workspaceId: 'test',
+        actor: { type: 'api', id: 'test' },
+        writeEnabled: true,
+        adminEnabled: true,
+        run,
+      },
+      { toolListMode: 'compact' },
+    );
+    const client = new Client({ name: 'conditional-edits', version: '1' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const tag = (await client.listTools()).tools.find((t) => t.name === 'update_tag');
+      expect(tag?.inputSchema.properties?.expected).toEqual(compactExpected);
+      for (const expected of [{ unknown: 'guess' }, {}, 'wrong', { name: 42 }]) {
+        const result = await client.callTool({
+          name: 'update_tag',
+          arguments: { tag: 'Mentors', description: 'New description', expected },
+        });
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.content)).toContain(
+          'Supply a non-empty expected object with valid readable fields.',
+        );
+      }
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 
   it('lists the act profile with scope filtering and no output schemas', async () => {

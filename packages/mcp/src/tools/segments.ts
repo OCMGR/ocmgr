@@ -164,6 +164,7 @@ export const update_segment = defineTool({
   handler: async (ctx, input) => {
     const segment = await ctx.run((tx) =>
       updateSegment(tx, {
+        expected: input.expected,
         segment: input.segment,
         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         ...(input.name !== undefined ? { name: input.name } : {}),

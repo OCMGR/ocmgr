@@ -1,3 +1,4 @@
+import { expectedFields } from '@ocmgr/core';
 import {
   AgentPrivacyMode,
   AuditKind,
@@ -628,12 +629,36 @@ export const WORKSPACE_SETTING_ALIASES = {
   eventsIncludePersonalData: 'events_include_personal_data',
 } as const;
 
-export const SetWorkspaceSettingsInput = LegacyWorkspaceSettingsInput.extend({
+const SetWorkspaceSettingsInputFields = LegacyWorkspaceSettingsInput.extend({
   teamDomains: LegacyWorkspaceSettingsInput.shape.team_domains,
   replySlaHours: LegacyWorkspaceSettingsInput.shape.reply_sla_hours,
   enrichmentCaps: LegacyWorkspaceSettingsInput.shape.enrichment_caps,
   eventsIncludePersonalData: LegacyWorkspaceSettingsInput.shape.events_include_personal_data,
   judgmentEnabled: WorkspaceSettingsView.shape.judgmentEnabled.optional(),
+});
+export const SetWorkspaceSettingsInput = SetWorkspaceSettingsInputFields.extend({
+  expected: expectedFields(
+    {
+      ...SetWorkspaceSettingsInputFields.shape,
+      // Legacy windows can exceed the current write limit. An owner must
+      // still be able to guard the old value while reducing it.
+      replySlaHours: WorkspaceSettingsView.shape.replySlaHours,
+      reply_sla_hours: WorkspaceSettingsView.shape.replySlaHours,
+    },
+    'requireTwoFactor',
+    'ssoDefaultRole',
+    'agent_privacy',
+    'judgment',
+    'judgmentEnabled',
+    'enrichmentCaps',
+    'enrichment_caps',
+    'teamDomains',
+    'team_domains',
+    'replySlaHours',
+    'reply_sla_hours',
+    'eventsIncludePersonalData',
+    'events_include_personal_data',
+  ),
 })
   .superRefine((value, ctx) => {
     for (const [alias, key] of Object.entries(WORKSPACE_SETTING_ALIASES)) {
@@ -661,7 +686,8 @@ export const SetWorkspaceSettingsInput = LegacyWorkspaceSettingsInput.extend({
       });
   })
   .overwrite((value) => {
-    const normalized: Record<string, unknown> = { ...value };
+    const { expected, ...rest } = value;
+    const normalized: Record<string, unknown> = rest;
     for (const [alias, key] of Object.entries(WORKSPACE_SETTING_ALIASES)) {
       if (normalized[alias] !== undefined) normalized[key] = normalized[alias];
       delete normalized[alias];
@@ -670,7 +696,7 @@ export const SetWorkspaceSettingsInput = LegacyWorkspaceSettingsInput.extend({
       normalized.judgment = { enabled: value.judgmentEnabled };
     delete normalized.judgmentEnabled;
     const parsed = LegacyWorkspaceSettingsInput.safeParse(normalized);
-    return parsed.success ? parsed.data : value;
+    return parsed.success ? { ...parsed.data, ...(expected ? { expected } : {}) } : value;
   });
 
 export const SetWorkspaceSettingsOutput = WorkspaceSettingsView;

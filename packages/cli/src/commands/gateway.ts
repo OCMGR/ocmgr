@@ -115,6 +115,8 @@ export function registerGateway(program: Command) {
       .option('--auth-mode <mode>', 'none, oauth2 or cimd')
       .option('--credentials <json>', 'Write-only OAuth clientId and optional clientSecret JSON')
       .option('--policy <json>', 'Complete gateway policy JSON');
+    if (action === 'update')
+      command.option('--expected <json>', 'Require these fields to still match before saving');
     command.action(
       withOutput(async (out, opts: Options, id?: string) => {
         const input = configuration(opts);
@@ -126,7 +128,7 @@ export function registerGateway(program: Command) {
             ),
           );
         } else {
-          const parsed = GatewayUpdateInput.parse({ ...input, id });
+          const parsed = GatewayUpdateInput.parse({ ...input, id, expected: opts.expectedFields });
           out.result(
             await run(opts, true, (tx) =>
               updateGatewayServer(tx, parsed, terminalActor(opts.actor), publicUrl()),
@@ -178,6 +180,7 @@ export function registerGateway(program: Command) {
     );
   gateway
     .command('policy <id>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Replace the complete policy; audit before/after field lists')
     .requiredOption('--policy <json>', 'Policy with fields, approved tools and member limits')
     .action(
@@ -186,7 +189,14 @@ export function registerGateway(program: Command) {
         const policy = parseGatewayPolicy(json(opts.policy));
         out.result(
           await run(opts, true, (tx) =>
-            setGatewayPolicy(tx, id, policy, terminalActor(opts.actor), publicUrl()),
+            setGatewayPolicy(
+              tx,
+              id,
+              policy,
+              terminalActor(opts.actor),
+              publicUrl(),
+              opts.expectedFields,
+            ),
           ),
         );
       }),

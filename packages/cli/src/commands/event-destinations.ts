@@ -262,6 +262,7 @@ export function registerEventDestinations(events: Command): void {
     );
   destination
     .command('update <id>')
+    .option('--expected <json>', 'Require these fields to still match before saving')
     .description('Change a destination’s topics, config or credentials')
     .requiredOption(
       '--file <path>',
@@ -271,10 +272,15 @@ export function registerEventDestinations(events: Command): void {
       withOutput(async (out, opts: GlobalOptions & { file: string }, id: string) => {
         const ws = requireWorkspace(opts.workspace);
         DestinationId.parse(id);
-        const patch = DestinationPatch.parse(await jsonFile(opts.file));
+        const { expected, ...patch } = DestinationPatch.parse(await jsonFile(opts.file));
         const result = await withDestinationContext(
           ws,
-          (ctx) => TOOL_DEFINITIONS.update_destination.handler(ctx, { id, ...patch }),
+          (ctx) =>
+            TOOL_DEFINITIONS.update_destination.handler(ctx, {
+              id,
+              ...patch,
+              expected: opts.expectedFields ?? expected,
+            }),
           opts.dryRun,
         );
         out.result(opts.dryRun ? { dryRun: true, id, request: destinationPreview(patch) } : result);

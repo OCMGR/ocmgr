@@ -149,11 +149,20 @@ export function Team({ isOwner }: { isOwner: boolean }) {
                 .split(/[\n,\s]+/)
                 .map((d) => d.trim())
                 .filter((d) => d !== '');
+              const domainChanged = JSON.stringify(teamDomains) !== JSON.stringify(domains);
               save
                 .mutateAsync({
-                  ...(JSON.stringify(teamDomains) === JSON.stringify(domains)
-                    ? {}
-                    : { teamDomains }),
+                  ...(domainChanged ? { teamDomains } : {}),
+                  ...(domainChanged || hoursChanged
+                    ? {
+                        expected: {
+                          ...(domainChanged ? { team_domains: domains } : {}),
+                          ...(hoursChanged && current
+                            ? { reply_sla_hours: current.replySlaHours }
+                            : {}),
+                        },
+                      }
+                    : {}),
                   ...(hoursChanged ? { replySlaHours: parsed } : {}),
                 })
                 .then((updated) => {

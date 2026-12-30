@@ -248,6 +248,20 @@ From [REST API](https://ocmgr.com/docs/agents/rest).
 - Repeating a fragment writes nothing: `observationsWritten: 0`.
 - `ocmgr ingest` resumes from its stored cursor.
 
+## Conditional edits
+
+From [REST API](https://ocmgr.com/docs/agents/rest).
+
+When an edit accepts `expected`, copy the fields you want to guard from the last read. Use the edit tool's field names. A field can be checked even if the edit leaves it alone. For example, to change a tag's description only while its name is still “Mentors”, send `{"description":"Active mentors","expected":{"name":"Mentors"}}` to `PATCH /v1/tags/{id}`. The CLI equivalent is `ocmgr tags update <id> --description 'Active mentors' --expected '{"name":"Mentors"}' --json`.
+
+A mismatch returns `CONFLICT` (HTTP 409, CLI exit 6) with the changed field names. Read the record again and review the changes before retrying. A preview checks the same fields. Omit `expected` to skip this check. Empty objects, credentials and fields hidden from the caller cannot be used as preconditions.
+
+On a connection, `expected.config` checks just the supplied settings. The separate `expectedConfig` / `--expected-config` still checks the entire saved configuration. Use it to replace or clear an inline mapping that includes samples, because `expected.config` refuses samples that contain token values. Conditional destination edits are available for locally stored routines and automations only.
+
+Compact MCP lists show a short description of `expected`. In `explore`, use `await ocmgr.help("update_tag")` or substitute the edit tool's name to see which fields it accepts. The full tool list also includes the field schemas.
+
+An empty string, null and an absent value compare equally for a top-level text field. Nested values keep their usual comparison rules. When a web form saves a group of settings together, it checks the saved values of the whole group. After a conflict the form refreshes the record and keeps your edits for review. It never retries the save automatically.
+
 ## Read and administration boundaries
 
 From [REST API](https://ocmgr.com/docs/agents/rest).

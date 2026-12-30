@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
 import { useScreenRequest } from '../api/screen-request.js';
 import { verifyConnection } from '../api/verification.js';
 import { useEditForm } from '../lib/use-edit-form.js';
@@ -59,29 +59,23 @@ export function CircleChatCheck({
       )
         throw new Error('Enter numeric admin, space and optional thread IDs, and a room UUID.');
       if (dirty) {
-        try {
-          await unwrap(
-            await api.PATCH('/v1/connections/{id}', {
-              params: { path: { id: connectionId } },
-              body: {
-                config: enabled
-                  ? {
-                      headlessMemberId: saved.member || member,
-                      chatEnabled: collect,
-                      chatAccessCheck: {
-                        spaceId: space,
-                        roomUuid: room,
-                        threadId: thread || null,
-                      },
-                    }
-                  : { chatAccessCheck: null, chatEnabled: false },
-                ...(enabled && token ? { credentials: { headlessAuthToken: token } } : {}),
-              },
-            }),
-          );
-        } catch {
-          throw new Error('Could not save chat settings. Check connection access, then retry.');
-        }
+        await saveConnectionSettings(
+          client,
+          connectionId,
+          config,
+          enabled
+            ? {
+                headlessMemberId: saved.member || member,
+                chatEnabled: collect,
+                chatAccessCheck: { spaceId: space, roomUuid: room, threadId: thread || null },
+              }
+            : { chatAccessCheck: null, chatEnabled: false },
+          {
+            failure: 'Could not save chat settings. Check connection access, then retry.',
+            ...(enabled && token ? { credentials: { headlessAuthToken: token } } : {}),
+          },
+        );
+
         // PATCH is durable even when the subsequent verification request fails.
         // The selection is part of a walk's traversal only while it collects.
         const collected = (selection: Omit<typeof saved, 'enabled' | 'member'>) =>

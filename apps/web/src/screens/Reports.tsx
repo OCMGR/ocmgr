@@ -2,6 +2,7 @@ import type { ChartPalette } from '@ocmgr/chart-theme';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useId, useMemo, useRef, useState } from 'react';
 import type { WorkspaceMember } from '../api/auth.js';
+import { expectedFor } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import {
   exportReport,
@@ -157,7 +158,10 @@ export function Reports() {
       (tag === null ? !r.tags?.length : r.tags?.some((t) => t.toLowerCase() === tag.toLowerCase())),
   );
   if (byName) reports.sort((a, b) => a.name.localeCompare(b.name));
-  const selected = reports.find((r) => r.id === route.open);
+  // A concurrent rename or tag change can remove the open editor from the filters.
+  const [editingId, setEditingId] = useState<string>();
+  if (editingId && editingId !== route.open) setEditingId(undefined);
+  const selected = (editingId ? all : reports).find((r) => r.id === route.open);
   const ordered =
     phone && selected ? [selected, ...reports.filter((r) => r.id !== selected.id)] : reports;
   const pageSize = phone ? PHONE_REPORT_PAGE : 40;
@@ -203,7 +207,11 @@ export function Reports() {
       onSave={(add, remove) => {
         const ids = selection.kind === 'edit' ? [selection.report.id] : (bulk ?? []);
         saveTags.mutate(
-          { ids, add, remove },
+          {
+            ids,
+            add,
+            remove,
+          },
           {
             onSuccess: () => {
               cancel();
@@ -511,6 +519,8 @@ export function Reports() {
         {!phone && selected && (
           <ReportDetail
             key={selected.id}
+            open={editingId === selected.id}
+            setEditing={(open) => setEditingId(open ? selected.id : undefined)}
             hidden={!!editor}
             report={selected}
             onEditTags={() => edit(selected)}
@@ -612,12 +622,16 @@ function reportDateKeys(sql: string) {
 }
 
 function ReportDetail({
+  open,
+  setEditing,
   report,
   onEditTags,
   hidden,
 }: {
   report: Report;
   onEditTags: () => void;
+  open: boolean;
+  setEditing: (open: boolean) => void;
   hidden: boolean;
 }) {
   const canWrite = useCanWrite();
@@ -669,7 +683,6 @@ function ReportDetail({
   // the saved definition, so saving a title cannot freeze a run's dates.
   const caption = result.data?.caption ?? report.description;
   const definition = caption?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report';
-  const [open, setEditing] = useState(false);
   const form = useEditForm(open ? report.id : '', {
     name: report.name,
     description: report.description ?? '',
@@ -777,6 +790,17 @@ function ReportDetail({
                 // `description ?? …` fallback would then read as a blank line.
                 {
                   id: report.id,
+                  ...(form.dirty || parameters.dirty
+                    ? {
+                        expected: {
+                          ...expectedFor(form.patch, {
+                            name: report.name,
+                            description: report.description ?? null,
+                          }).expected,
+                          ...(parameters.dirty ? { params: report.params } : {}),
+                        },
+                      }
+                    : {}),
                   ...(form.field('name').dirty ? { name: editing.name } : {}),
                   ...(form.field('description').dirty
                     ? {

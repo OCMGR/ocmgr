@@ -3050,6 +3050,99 @@
                     ],
                     "format": "uuid",
                     "description": "Set the event, or null to re-derive it."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "slug": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 2000
+                      },
+                      "channel": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "newsletter",
+                          "email",
+                          "slack",
+                          "discord",
+                          "social",
+                          "forum",
+                          "event_page",
+                          "docs",
+                          "print",
+                          "partner",
+                          "paid",
+                          "other",
+                          null
+                        ]
+                      },
+                      "source": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "campaign": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "content": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "utm_policy": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "append",
+                          "override",
+                          "off",
+                          null
+                        ]
+                      },
+                      "pass_click_token": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "event_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uuid"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -9453,6 +9546,48 @@
                   "enabled": {
                     "type": "boolean"
                   },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "acceptedAudiences": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "minItems": 1,
+                        "maxItems": 100
+                      },
+                      "allowedGrants": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "jwt_bearer",
+                            "token_exchange"
+                          ]
+                        },
+                        "minItems": 1,
+                        "maxItems": 2
+                      },
+                      "enabled": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
+                  },
                   "dry_run": {
                     "type": "boolean"
                   }
@@ -10435,6 +10570,50 @@
                   "jwksUri": {
                     "type": "string",
                     "maxLength": 2048
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "allowedGrants": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "jwt_bearer",
+                            "token_exchange"
+                          ]
+                        },
+                        "minItems": 1,
+                        "maxItems": 2
+                      },
+                      "enabled": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "jwksUri": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 2048
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   },
                   "dry_run": {
                     "type": "boolean"
@@ -13565,6 +13744,36 @@
                     "type": "object",
                     "additionalProperties": {},
                     "description": "Organisation-only filter tree: {all:[...]}, {any:[...]} or {field,op,value}. Fields and operators: organisation.search (text; contains; example {\"field\":\"organisation.search\",\"op\":\"contains\",\"value\":\"acme\"}); organisation.corporate (boolean; is; example {\"field\":\"organisation.corporate\",\"op\":\"is\",\"value\":true}); organisation.key (list; any_of, none_of; example {\"field\":\"organisation.key\",\"op\":\"any_of\",\"value\":[\"domain:acme.io\"]}); organisation.members (number; eq, ne, gt, gte, lt, lte, between; example {\"field\":\"organisation.members\",\"op\":\"gte\",\"value\":3}); organisation.activity_90d (number; eq, ne, gt, gte, lt, lte, between; example {\"field\":\"organisation.activity_90d\",\"op\":\"gt\",\"value\":0}); organisation.kind (enum; any_of, none_of; example {\"field\":\"organisation.kind\",\"op\":\"any_of\",\"value\":[\"email_domain\"]}); organisation.domain (text; is, is_not, contains, not_contains, starts_with, is_empty, is_not_empty; example {\"field\":\"organisation.domain\",\"op\":\"is\",\"value\":\"acme.io\"}); organisation.tags (list; any_of, none_of, is_empty; example {\"field\":\"organisation.tags\",\"op\":\"any_of\",\"value\":[\"customer\"]}); organisation.first_seen (date; before, after, within_last, not_within_last, within_next, is_empty, is_not_empty; example {\"field\":\"organisation.first_seen\",\"op\":\"within_last\",\"value\":{\"days\":90}}); organisation.last_seen (date; before, after, within_last, not_within_last, within_next, is_empty, is_not_empty; example {\"field\":\"organisation.last_seen\",\"op\":\"not_within_last\",\"value\":{\"days\":180}}). These differ from member filters returned by list_segment_fields."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 2000
+                      },
+                      "filter": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -23672,6 +23881,96 @@
                   },
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "connection": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uuid"
+                      },
+                      "destination": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "events": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "opened",
+                            "reopened",
+                            "claim",
+                            "assign",
+                            "comment",
+                            "review",
+                            "resolved",
+                            "resolve",
+                            "mention"
+                          ]
+                        },
+                        "maxItems": 9
+                      },
+                      "daily": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "opened",
+                            "assign"
+                          ]
+                        },
+                        "maxItems": 2
+                      },
+                      "first_failure": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "summary": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "time": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                      },
+                      "timezone": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 80
+                      },
+                      "enabled": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 },
                 "required": [
@@ -24790,6 +25089,163 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "slug": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "pattern": "^[a-z0-9-]{1,40}$"
+                      },
+                      "display_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uri"
+                      },
+                      "connection_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uuid"
+                      },
+                      "mapping": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                      },
+                      "auth_mode": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "none",
+                          "oauth2",
+                          "cimd",
+                          null
+                        ]
+                      },
+                      "policy": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "version": {
+                            "type": "number",
+                            "enum": [
+                              2
+                            ]
+                          },
+                          "generation": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "rules": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "tool": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 256
+                                },
+                                "fingerprint": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-f]{64}$"
+                                },
+                                "inputs": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "description": "Allowed fields: email, email_sha256, email_md5, name, first_name, last_name, handle.<source>, external_id.<source>, company, title, custom.<key>; phone (ephemeral only). Dynamic fields also accept handle.*, external_id.* and custom.*."
+                                    },
+                                    "minItems": 1,
+                                    "maxItems": 50
+                                  }
+                                }
+                              },
+                              "required": [
+                                "tool",
+                                "fingerprint",
+                                "inputs"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 100
+                          },
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "description": "Allowed fields: email, email_sha256, email_md5, name, first_name, last_name, handle.<source>, external_id.<source>, company, title, custom.<key>; phone (ephemeral only). Dynamic fields also accept handle.*, external_id.* and custom.*."
+                            },
+                            "default": []
+                          },
+                          "embed": {
+                            "type": "boolean",
+                            "default": false
+                          },
+                          "tools": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "default": []
+                          },
+                          "max_members_per_call": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000,
+                            "default": 50
+                          },
+                          "act_only": {
+                            "type": "boolean",
+                            "default": false
+                          },
+                          "act_max_calls": {
+                            "type": "integer",
+                            "minimum": 25,
+                            "maximum": 100
+                          },
+                          "act_max_members": {
+                            "type": "integer",
+                            "minimum": 100,
+                            "maximum": 1000
+                          },
+                          "require_plan_over": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 10
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -25679,6 +26135,115 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "version": {
+                            "type": "number",
+                            "enum": [
+                              2
+                            ]
+                          },
+                          "generation": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "rules": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "tool": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 256
+                                },
+                                "fingerprint": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-f]{64}$"
+                                },
+                                "inputs": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "description": "Allowed fields: email, email_sha256, email_md5, name, first_name, last_name, handle.<source>, external_id.<source>, company, title, custom.<key>; phone (ephemeral only). Dynamic fields also accept handle.*, external_id.* and custom.*."
+                                    },
+                                    "minItems": 1,
+                                    "maxItems": 50
+                                  }
+                                }
+                              },
+                              "required": [
+                                "tool",
+                                "fingerprint",
+                                "inputs"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 100
+                          },
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "description": "Allowed fields: email, email_sha256, email_md5, name, first_name, last_name, handle.<source>, external_id.<source>, company, title, custom.<key>; phone (ephemeral only). Dynamic fields also accept handle.*, external_id.* and custom.*."
+                            },
+                            "default": []
+                          },
+                          "embed": {
+                            "type": "boolean",
+                            "default": false
+                          },
+                          "tools": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "default": []
+                          },
+                          "max_members_per_call": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000,
+                            "default": 50
+                          },
+                          "act_only": {
+                            "type": "boolean",
+                            "default": false
+                          },
+                          "act_max_calls": {
+                            "type": "integer",
+                            "minimum": 25,
+                            "maximum": 100
+                          },
+                          "act_max_members": {
+                            "type": "integer",
+                            "minimum": 100,
+                            "maximum": 1000
+                          },
+                          "require_plan_over": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 10
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 },
                 "required": [
@@ -26501,6 +27066,35 @@
                   "description": {
                     "type": "string",
                     "maxLength": 4000
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 4000
+                      },
+                      "agent_visible": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -29152,6 +29746,92 @@
                   },
                   "pinned": {
                     "type": "boolean"
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 1000
+                      },
+                      "sql": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 32000
+                      },
+                      "params": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 10000
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "chart": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {}
+                      },
+                      "tags": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60,
+                          "pattern": "^[^\\p{Cc}]+$"
+                        },
+                        "maxItems": 20
+                      },
+                      "starred": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "pinned": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -33520,6 +34200,22 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Check permission and return the proposed result without changing the note."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "body": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1,
+                        "maxLength": 8192
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 },
                 "required": [
@@ -37013,6 +37709,27 @@
                     "type": "object",
                     "additionalProperties": {},
                     "description": "Apply the update only if the stored config still equals this complete config from get_connection. On conflict, read it again before retrying."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "config": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -44766,6 +45483,27 @@
                   "description": {
                     "type": "string",
                     "description": "What it is for, for whoever reads the list next."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -48337,6 +49075,145 @@
                     },
                     "maxItems": 8,
                     "description": "The status vocabulary, replaced whole; `[]` clears it. Statuses already set on people are kept."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "definition": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "filter": {
+                            "type": "object",
+                            "additionalProperties": {},
+                            "description": "The filter language (ADR 0025): a tree over the fields list_segment_fields returns. This is the one to use; the five keys below are what a segment could be saved with before the language existed and are still accepted."
+                          },
+                          "query": {
+                            "type": "string",
+                            "description": "Free text over name, handle, company and email."
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "self",
+                              "github",
+                              "slack",
+                              "discourse",
+                              "vanilla",
+                              "bevy",
+                              "gainsight-cc",
+                              "gradual",
+                              "bettermode",
+                              "circle",
+                              "flarum",
+                              "verint",
+                              "dev",
+                              "stackoverflow",
+                              "meetup",
+                              "luma",
+                              "discord",
+                              "generic",
+                              "csv",
+                              "enrichment"
+                            ],
+                            "description": "Only members with an identity on this source."
+                          },
+                          "company": {
+                            "type": "string",
+                            "description": "Only members whose golden record names this company."
+                          },
+                          "seen_since": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "Only members seen at or after this instant."
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Only members carrying at least one of these tags."
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "filter": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {}
+                      },
+                      "statuses": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "filter": {
+                              "type": "object",
+                              "additionalProperties": {},
+                              "description": "Set automatically when this member filter matches, first matching status wins. A person-held status is preserved. Cannot reference this segment directly or indirectly."
+                            },
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 32,
+                              "description": "What a write names: lower case letters, digits, - and _, e.g. `contacted`."
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40,
+                              "description": "What a person reads, e.g. \"Contacted\"."
+                            },
+                            "tone": {
+                              "type": "string",
+                              "enum": [
+                                "accent",
+                                "healthy",
+                                "danger",
+                                "muted"
+                              ],
+                              "description": "The colour, from the theme’s four: accent (new, act on it), healthy (done, going well), danger (blocked, lost), muted (parked)."
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "label",
+                            "tone"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 8
+                      },
+                      "pinned": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -49949,6 +50826,20 @@
                   "name": {
                     "type": "string",
                     "description": "Only used when this call defines the field."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "value": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 },
                 "required": [
@@ -50148,6 +51039,20 @@
                       "organisation",
                       "both"
                     ]
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "value": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 },
                 "required": [
@@ -55727,6 +56632,160 @@
                   "judgmentEnabled": {
                     "type": "boolean",
                     "description": "Allow instance judgment and thread tone for this workspace. Default true; false sends nothing."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "requireTwoFactor": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "ssoDefaultRole": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "member",
+                          "viewer",
+                          null
+                        ]
+                      },
+                      "agent_privacy": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "standard",
+                          "masked",
+                          "pseudonymous",
+                          null
+                        ]
+                      },
+                      "judgment": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "enabled"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "judgmentEnabled": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "enrichmentCaps": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "pdl": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000000,
+                            "default": 0
+                          },
+                          "mcp": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000000,
+                            "default": 0
+                          },
+                          "apollo": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000000,
+                            "default": 0
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "enrichment_caps": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "pdl": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000000,
+                            "default": 0
+                          },
+                          "mcp": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000000,
+                            "default": 0
+                          },
+                          "apollo": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000000,
+                            "default": 0
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "teamDomains": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "team_domains": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "replySlaHours": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "reply_sla_hours": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "eventsIncludePersonalData": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "events_include_personal_data": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -62996,6 +64055,179 @@
                   "enabled": {
                     "type": "boolean",
                     "description": "Switching a rule on checks that its destination can post."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1
+                      },
+                      "event_types": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "filter": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "needs_reply": {
+                            "type": "object",
+                            "properties": {
+                              "after_hours": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 168
+                              }
+                            },
+                            "required": [
+                              "after_hours"
+                            ],
+                            "additionalProperties": false,
+                            "description": "Unanswered community thread roots older than after_hours (1–168), excluding handled threads. Evaluated every five minutes; null thread references never match."
+                          },
+                          "organisation_tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Any of these tags on the actor’s derived organisations, by case-insensitive name or id. Source may be omitted to watch all sources."
+                          },
+                          "tone": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "positive",
+                                "neutral",
+                                "negative",
+                                "mixed"
+                              ]
+                            },
+                            "maxItems": 4,
+                            "description": "Any of these event tone labels. Unjudged events, and labels under 0.5 confidence (unclear), never match."
+                          },
+                          "activity_tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Any of these activity thread tags, by name or id; not actor tags."
+                          },
+                          "channel_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Slack channels this rule cares about, by id (C…) or by name (support, or #support). Ids are what the channel picker stores, because a renamed channel keeps its id."
+                          },
+                          "category_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Discourse categories, by numeric id or by name."
+                          },
+                          "repo_names": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "GitHub repositories, as owner/name."
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Only people carrying one of these tags. Case-insensitive. Tags are the community’s own labels, so this is how \"tell me when a champion does anything\" is expressed."
+                          },
+                          "not_team": {
+                            "type": "boolean",
+                            "description": "Leave the workspace’s own staff out. **On unless you turn it off** — a channel that also relays your colleagues talking to each other is one people mute, and a muted channel is a routing rule that has stopped working."
+                          },
+                          "first_time_contributor": {
+                            "type": "boolean",
+                            "description": "Only somebody’s first activity on this source, not counting badges. The \"a new person just showed up\" rule. Asked of the person, not the account, so a second account we have just matched to somebody who has been here a year is not announced as new."
+                          },
+                          "member": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "Only this member, following merges. Source may be omitted to watch all sources. Cannot combine with a segment trigger."
+                          },
+                          "segment": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "The segment a **segment rule** watches, by id or name (stored as the id): with event_types `segment.entered` and/or `segment.left`, the rule posts the member card — never message text — when somebody enters or leaves it. Only with those event types, and they only with it; a segment rule takes `not_team` and `tags` and no source clause."
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "destination_connection_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "uuid"
+                      },
+                      "destination_channel_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1
+                      },
+                      "destination_channel_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "destination_user_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1
+                      },
+                      "destination_user_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "template": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "enabled": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -72874,6 +74106,103 @@
                       "type": "string"
                     },
                     "description": "Write-only credentialFields from list_destination_types. Never returned by reads or recorded in audit history."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "topics": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "*"
+                            ]
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "organisation_set.entered",
+                                "organisation_set.left",
+                                "member.created",
+                                "member.tagged",
+                                "member.untagged",
+                                "activity.tagged",
+                                "member.merged",
+                                "member.split",
+                                "member.updated",
+                                "member.redacted",
+                                "segment.member_entered",
+                                "segment.member_left",
+                                "identity.created",
+                                "activity.created",
+                                "review.item_created",
+                                "review.item_decided",
+                                "import.completed",
+                                "organisation.created",
+                                "organisation.updated",
+                                "organisation.dissolved",
+                                "connection.unhealthy",
+                                "routing.delivered",
+                                "commonroom.contact",
+                                "commonroom.organization",
+                                "commonroom.activity",
+                                "commonroom.contacts-matching"
+                              ]
+                            }
+                          },
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "*"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "filters": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "config": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }
@@ -77750,6 +79079,184 @@
                   "enabled": {
                     "type": "boolean",
                     "description": "Switching one on is refused until it has verified. That is the only place the two are coupled, and it is the one that matters: without the key property every delivery creates a new record."
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "minLength": 1
+                      },
+                      "topics": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "member.created",
+                            "member.updated",
+                            "member.merged",
+                            "member.split",
+                            "member.redacted",
+                            "organisation.created",
+                            "organisation.updated",
+                            "organisation.dissolved",
+                            "activity.created",
+                            "segment.member_entered",
+                            "segment.member_left"
+                          ]
+                        },
+                        "minItems": 1
+                      },
+                      "filter": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "segmentId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "Alias for segment_id, matching the read response. Supply only one spelling."
+                          },
+                          "segment_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "Only members of this segment. A CRM usually wants customers and champions. Refused on an organisation sink: a segment is a list of people, and a company is not in one."
+                          },
+                          "filter": {
+                            "description": "A saved-filter tree for an audience nobody has made a segment of, in the language of the mapping’s subject: the member vocabulary (ADR 0025), as `segments.definition` holds one, or the organisation one — `{\"field\":\"organisation.members\",\"op\":\"gte\",\"value\":3}` is \"accounts with three or more people in this community\", over `organisation.search`, `organisation.corporate`, `organisation.key`, `organisation.members`, `organisation.activity_90d`, `organisation.kind`, `organisation.domain`, `organisation.tags`, `organisation.first_seen` and `organisation.last_seen`. Give this or `segment_id`, never both."
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "fields": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "config": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "mark_merges": {
+                                "type": "boolean",
+                                "description": "Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling."
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "workflow_events": {
+                                "type": "boolean",
+                                "default": false,
+                                "description": "Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days."
+                              },
+                              "include_titles": {
+                                "type": "boolean",
+                                "default": false
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "user_key": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "verified_email",
+                                      "member_id"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^custom_field:[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+                                  }
+                                ],
+                                "default": "verified_email"
+                              },
+                              "missing_key": {
+                                "type": "string",
+                                "enum": [
+                                  "skip",
+                                  "member_id"
+                                ],
+                                "default": "skip"
+                              },
+                              "lowercase_email": {
+                                "type": "boolean",
+                                "default": true
+                              },
+                              "include_titles": {
+                                "type": "boolean",
+                                "default": false
+                              },
+                              "groups": {
+                                "type": "boolean",
+                                "default": false
+                              },
+                              "group_type": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128,
+                                "default": "ocmgr_organisation"
+                              },
+                              "event_format": {
+                                "type": "string",
+                                "enum": [
+                                  "descriptive",
+                                  "classic"
+                                ],
+                                "description": "New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history."
+                              },
+                              "segment_events": {
+                                "type": "boolean",
+                                "default": false
+                              },
+                              "workflow_events": {
+                                "type": "boolean",
+                                "default": false,
+                                "description": "Workflow runs and outreach. A backfill sends outreach and the runs still kept. Runs are kept for 14 days."
+                              },
+                              "outcome_tests": {
+                                "type": "boolean",
+                                "default": false,
+                                "description": "Send who joined which group of an Outcomes test, and their result. Run a backfill to include people who already joined. A filter that a test affects, such as its target segment, makes the results wrong."
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "enabled": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "Compare only these fields before writing. A stale value returns CONFLICT."
                   }
                 }
               }

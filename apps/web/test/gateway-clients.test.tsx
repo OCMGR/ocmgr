@@ -441,6 +441,11 @@ describe('gateway clients', () => {
           id: client.id,
           body: {
             name: 'Renamed gateway',
+            expected: {
+              name: client.name,
+              allowedGrants: client.allowedGrants,
+              ...(client.authMethod === 'private_key_jwt' ? { jwksUri: client.jwksUri } : {}),
+            },
             allowedGrants:
               client.authMethod === 'private_key_jwt'
                 ? ['token_exchange']

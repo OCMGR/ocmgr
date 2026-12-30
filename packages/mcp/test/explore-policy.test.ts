@@ -134,6 +134,27 @@ describe('explore explicit policy', () => {
       callableInExplore: false,
     });
   });
+  it('keeps the conditional edit fields in ocmgr.help for writes', async () => {
+    const result = await runSandbox('return await ocmgr.help("update_tag")', (request) =>
+      exploreDispatch(ctx, request),
+    );
+    expect(result.value).toMatchObject({
+      name: 'update_tag',
+      callableInExplore: false,
+      inputSchema: {
+        properties: {
+          expected: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              name: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'null' }] },
+              description: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            },
+          },
+        },
+      },
+    });
+  });
   it.each([
     ['digest', 'get_digest'],
     ['report', 'run_report'],
