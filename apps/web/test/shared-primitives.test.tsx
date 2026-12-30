@@ -6,9 +6,11 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/api/client.js';
 import { SESSION_KEY } from '../src/api/session.js';
+import { firstCharacter, firstCharacters } from '../src/lib/characters.js';
 import { errorCopy } from '../src/lib/error-copy.js';
 import { BulkBar } from '../src/ui/BulkBar.js';
 import { MaskedEmail } from '../src/ui/MaskedEmail.js';
+import { Avatar } from '../src/ui/primitives.js';
 import {
   Scope,
   ScopeStatus,
@@ -18,9 +20,19 @@ import {
 } from '../src/ui/Scope.js';
 import { LineSparkline, Sparkline, VolumeStrip } from '../src/ui/Sparkline.js';
 import { StatusWord } from '../src/ui/StatusWord.js';
+import { initialOf } from '../src/ui/UserAvatar.js';
 import { ViewChips } from '../src/ui/ViewChips.js';
 
 describe('shared controls', () => {
+  it('shows a whole character as an avatar initial', () => {
+    const { container } = render(<Avatar name=" 👩🏽‍💻 Garcia" />);
+    expect(container.textContent).toBe('👩🏽‍💻');
+    expect(initialOf({ name: '𠮷田', image: null })).toBe('𠮷');
+    expect(initialOf(undefined)).toBe('');
+    expect(firstCharacter('')).toBe('');
+    expect(firstCharacters('e\u0301𠮷ab', 3)).toEqual(['e\u0301', '𠮷', 'a']);
+  });
+
   it('limits scopes to the caller’s capabilities and keeps URL meanings', async () => {
     const user = userEvent.setup();
     function Example() {

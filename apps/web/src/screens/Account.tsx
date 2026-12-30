@@ -8,6 +8,7 @@ import {
   viewBackupCodes,
 } from '../api/auth.js';
 import { activeWorkspace, useSession, useSignOut, useSwitchWorkspace } from '../api/session.js';
+import { firstCharacter } from '../lib/characters.js';
 import { Confirm } from '../ui/Confirm.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -92,7 +93,7 @@ export function Account() {
                     aria-hidden="true"
                     className="flex size-workspace-m shrink-0 items-center justify-center rounded-control bg-solid text-base font-semibold text-solid-ink"
                   >
-                    {item.name.slice(0, 1).toUpperCase()}
+                    {firstCharacter(item.name).toUpperCase()}
                   </span>
                   <span className="min-w-0 grow break-words text-admin-row-m">{item.name}</span>
                   {item.id === workspace?.id && (

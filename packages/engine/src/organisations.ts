@@ -52,7 +52,7 @@ import {
 import { EnrichmentDomain } from '@ocmgr/enrichment-core';
 import type { RecordEventInput } from '@ocmgr/events';
 import { and, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
-import { NON_CONTRIBUTION_SQL, RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
+import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { observationRetractedSql } from './crm-field-states.js';
 import { csvCell } from './csv.js';
@@ -80,7 +80,11 @@ import {
   resolveOrganisationKey,
   resolveOrganisationKeys,
 } from './organisation-alias-resolution.js';
-import { organisationReadySql, staffOnlyOrganisationSql } from './organisation-community.js';
+import {
+  organisationReadySql,
+  recentOrganisationActivity,
+  staffOnlyOrganisationSql,
+} from './organisation-community.js';
 import { organisationCustomFields } from './organisation-custom-fields.js';
 import {
   deleteAllOrphanedOrganisations,
@@ -122,6 +126,17 @@ const {
 
 /** Twelve weeks, in days: the growth window, and the one before it. */
 const GROWTH_DAYS = 84;
+
+// Share the same windows across rebuilds, incremental refreshes and live community reads.
+// A transaction may already see imports committed after it began, so use the statement clock.
+const growthCounts = sql`count(*) filter (
+    where first_seen >= statement_timestamp() - interval '${sql.raw(String(GROWTH_DAYS))} days'
+      and first_seen <= statement_timestamp()
+  )::int as new12,
+  count(*) filter (
+    where first_seen >= statement_timestamp() - interval '${sql.raw(String(GROWTH_DAYS * 2))} days'
+      and first_seen < statement_timestamp() - interval '${sql.raw(String(GROWTH_DAYS))} days'
+  )::int as prev12`;
 
 /** Connections created before GitHub membership evidence shipped keep the legacy rule. */
 const LEGACY_GITHUB_ORG_BEFORE = '2026-11-14T00:00:00Z';
@@ -646,8 +661,7 @@ export async function rebuildOrganisations(
     memberId: sql`i.member_id`,
     identityId: sql`i.id`,
   });
-  const recentActivity = sql`a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days'
-        ${activityErasure ? sql`and ${activityErasure}` : sql``}`;
+  const recentActivity = recentOrganisationActivity(activityErasure);
   // A slice's companies, their memberships, accounts and each account's
   // ninety days, are read one probe at a time. Recovery turns nested loops
   // off, and as joins these became hash joins over every membership, account
@@ -701,11 +715,7 @@ export async function rebuildOrganisations(
     ), agg as (
       select om.organisation_id,
              count(*)::int as n,
-             count(*) filter (where om.first_seen >= now() - interval '${sql.raw(String(GROWTH_DAYS))} days')::int as new12,
-             count(*) filter (
-               where om.first_seen >= now() - interval '${sql.raw(String(GROWTH_DAYS * 2))} days'
-                 and om.first_seen < now() - interval '${sql.raw(String(GROWTH_DAYS))} days'
-             )::int as prev12,
+             ${growthCounts},
              min(om.first_seen) as first_seen,
              max(om.last_seen) as last_seen
       from scoped om
@@ -1350,6 +1360,7 @@ function orgView(r: OrgRow, trend: number[] = Array(12).fill(0)): OrganisationVi
   const firstSeen = iso(r.first_seen);
   const lastSeen = iso(r.last_seen);
   const prior = r.prev_members_12w;
+  const change = r.new_members_12w - prior;
   return {
     id: r.id,
     hasLogo: r.has_logo === true,
@@ -1364,7 +1375,7 @@ function orgView(r: OrgRow, trend: number[] = Array(12).fill(0)): OrganisationVi
     // No prior joiners means no percentage — "+5 (+∞%)" is not a number a
     // person can act on, and "+5 (+100%)" would be a lie about the denominator.
     ...(prior > 0
-      ? { growthPercent: Math.round(((r.new_members_12w - prior) / prior) * 100) }
+      ? { growthPercent: Math.sign(change) * Math.round((Math.abs(change) * 100) / prior) }
       : {}),
     sources: r.source_counts ?? {},
     activity90d: r.activity_90d,
@@ -1412,6 +1423,7 @@ function organisationsRelation(
       where ${organisationReadySql(sql`o.id`)} ${prefilter ? sql`and ${prefilter}` : sql``})`;
   }
   const community = sql`not ${isOutsideCommunitySetSql(settings, sql`omc.member_id`)}`;
+  const recentActivity = recentOrganisationActivity(activityErasure);
   const oneMember = only === undefined ? sql`` : sql`and omc.organisation_id = ${only}::uuid`;
   const oneOrg = only === undefined ? sql`` : sql`and org.id = ${only}::uuid`;
   const accounts = boundedDetail
@@ -1436,11 +1448,7 @@ function organisationsRelation(
     agg as (
       select organisation_id,
              count(*)::int as n,
-             count(*) filter (where first_seen >= now() - interval '${sql.raw(String(GROWTH_DAYS))} days')::int as new12,
-             count(*) filter (
-               where first_seen >= now() - interval '${sql.raw(String(GROWTH_DAYS * 2))} days'
-                 and first_seen < now() - interval '${sql.raw(String(GROWTH_DAYS))} days'
-             )::int as prev12,
+             ${growthCounts},
              min(first_seen) as first_seen,
              max(last_seen) as last_seen
       from om_c group by organisation_id
@@ -1465,20 +1473,17 @@ function organisationsRelation(
           ? sql`cross join lateral (
         select a.id from activity_events a
         where a.workspace_id = i.workspace_id and a.identity_id = i.id
-          and a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days'
-          ${activityErasure ? sql`and ${activityErasure}` : sql``}
+          and ${recentActivity}
         offset 0
       ) a`
           : prefilter
             ? sql`cross join lateral (
-        select count(*)::int as n from activity_events ae
-        where ae.workspace_id = i.workspace_id and ae.identity_id = i.id
-          and ae.type not in ${RECORDED_MILESTONE_SQL} and ae.occurred_at >= now() - interval '90 days'
-          ${activityErasure ? sql`and ${activityErasure}` : sql``}
+        select count(*)::int as n from activity_events a
+        where a.workspace_id = i.workspace_id and a.identity_id = i.id
+          and ${recentActivity}
       ) a`
             : sql`join activity_events a on a.identity_id = i.id
-      where a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= now() - interval '90 days'
-        ${activityErasure ? sql`and ${activityErasure}` : sql``}`
+      where ${recentActivity}`
       }
       group by om_c.organisation_id
     )
@@ -1674,7 +1679,8 @@ async function listOrganisationsPage(
                 from ${organisationTags} ot join ${tagsTable} t on t.id = ot.tag_id
                where ot.organisation_id = o.id and t.deleted_at is null) as tag_names
       from (select count(*)::int as total,
-                   count(*) filter (where o.first_seen >= date_trunc('month', now()))::int as new_this_month,
+                   count(*) filter (where o.first_seen >= date_trunc('month', statement_timestamp())
+                     and o.first_seen <= statement_timestamp())::int as new_this_month,
                    count(*) filter (where ${warmingSql()})::int as warming_count
             from ${candidates} o) totals
       left join page o on true

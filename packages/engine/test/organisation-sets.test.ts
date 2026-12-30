@@ -266,6 +266,11 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
         externalId: 'old',
         occurredAt: new Date(Date.now() - 91 * 86400000),
       });
+      await tx.insert(schema.activityEvents).values({
+        ...activity,
+        externalId: 'future',
+        occurredAt: new Date(Date.now() + 40 * 86400000),
+      });
       const rolling = { field: 'organisation.activity_90d', op: 'gte', value: 1 };
       expect((await previewOrganisationSet(tx, { filter: rolling })).count).toBe(0);
       const set = await createOrganisationSet(tx, { name: 'Active company', filter: rolling });

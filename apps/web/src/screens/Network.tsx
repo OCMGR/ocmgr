@@ -8,6 +8,7 @@ import {
 } from '../api/queries/network.js';
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { firstCharacter, firstCharacters } from '../lib/characters.js';
 import { counted } from '../lib/counted.js';
 import { webHref } from '../lib/href.js';
 import { sourceName as sourceLabel } from '../lib/language.js';
@@ -128,7 +129,16 @@ export function Network() {
     }
   }, [focusRankings]);
   const evidence = useNetworkEvidence(filter, selectedNode?.memberId, peer);
-  const events = evidence.data?.pages.flatMap((page) => page.events) ?? [];
+  const events = useMemo(() => {
+    const rows = evidence.data?.pages.flatMap((page) => page.events) ?? [];
+    // Older pages can arrive in UUID order. Compare UTC timestamps without the
+    // trailing Z so fractional seconds sort correctly at either precision.
+    return rows.sort((a, b) => {
+      const left = a.occurredAt.slice(0, -1);
+      const right = b.occurredAt.slice(0, -1);
+      return left > right ? -1 : left < right ? 1 : 0;
+    });
+  }, [evidence.data]);
   const bridges = rankBy === 'bridges' && data?.bridges.status === 'exact';
   const graphPanel =
     data &&
@@ -753,6 +763,12 @@ function Metric({
   );
 }
 
+function graphLabel(name: string) {
+  if (name.length <= 24) return name;
+  const characters = firstCharacters(name, 25);
+  return characters.length > 24 ? `${characters.slice(0, 23).join('')}…` : name;
+}
+
 function MemberAvatar({ name, selected = false }: { name: string; selected?: boolean }) {
   return (
     <span
@@ -765,9 +781,9 @@ function MemberAvatar({ name, selected = false }: { name: string; selected?: boo
       )}
     >
       {name
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((part) => part.slice(0, 1))
+        .trim()
+        .split(/\s+/, 2)
+        .map((part) => firstCharacter(part))
         .join('')
         .toUpperCase()}
     </span>
@@ -974,7 +990,7 @@ function NetworkGraph({
             className={cx('pointer-events-none', chosen ? 'text-accent-text' : 'text-muted')}
             style={{ paintOrder: 'stroke', stroke: 'var(--color-panel)', strokeWidth: 4 }}
           >
-            {label.length > 24 ? `${label.slice(0, 23)}…` : label}
+            {graphLabel(label)}
           </text>
         );
       })}

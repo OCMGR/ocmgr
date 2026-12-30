@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AuthContext } from '../api/auth.js';
+import { firstCharacter } from '../lib/characters.js';
 import { cx } from './primitives.js';
 
 type User = NonNullable<AuthContext['user']>;
@@ -8,7 +9,7 @@ type AvatarUser = Pick<User, 'name' | 'image'> & Partial<Pick<User, 'email'>>;
 /** The first letter of the name the person goes by, or of their address. */
 export function initialOf(user: AvatarUser | undefined): string {
   const label = user?.name !== undefined && user.name !== '' ? user.name : (user?.email ?? '');
-  return label.slice(0, 1).toUpperCase();
+  return firstCharacter(label).toUpperCase();
 }
 
 /**

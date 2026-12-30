@@ -9,11 +9,11 @@ import {
   preciseIsoTimestamp,
   subMillisecondDigits,
 } from '@ocmgr/core';
-import { anyEstimateDisproved, type TenantTx, withPlanRecovery } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
+import { anyEstimateDisproved, schema, type TenantTx, withPlanRecovery } from '@ocmgr/db';
+import { eq, sql } from 'drizzle-orm';
 import { contextScopes } from './activity-contexts.js';
 import { notErasedActivitySql } from './erasedGuard.js';
-import { MemberNotFoundError, RequestRefusedError } from './errors.js';
+import { InvalidCursorError, MemberNotFoundError, RequestRefusedError } from './errors.js';
 import { cursorInstant } from './link-sql.js';
 import { resolveMemberIds } from './member-resolution.js';
 import { networkSourceCoverage } from './network-coverage.js';
@@ -243,13 +243,18 @@ export async function communityNetwork(
   }));
   const safe = counts.totalNodes <= MAX_BRIDGE_NODES && counts.totalEdges <= MAX_BRIDGE_EDGES;
   const scores = safe ? networkBetweenness(admitted) : new Map<string, number>();
-  if (input.rankBy === 'bridges' && safe)
+  if (input.rankBy === 'bridges' && safe) {
+    // Ignore summation noise on symmetric graphs. A rounded sort key keeps the
+    // comparator transitive and leaves the reported scores at full precision.
+    const rank = new Map<string, number>();
+    for (const [id, score] of scores) rank.set(id, Number(score.toPrecision(13)));
     nodes.sort(
       (a, b) =>
-        (scores.get(b.memberId) ?? 0) - (scores.get(a.memberId) ?? 0) ||
+        (rank.get(b.memberId) ?? 0) - (rank.get(a.memberId) ?? 0) ||
         b.connections - a.connections ||
         a.memberId.localeCompare(b.memberId),
     );
+  }
   const displayed = nodes.slice(0, input.limit);
   const selectedIds = new Set(displayed.map((node) => node.memberId));
   const edges = admitted.filter(
@@ -312,6 +317,19 @@ export async function networkEvidence(
   const memberId = resolved.get(input.memberId);
   const peerId = input.peerId === undefined ? undefined : resolved.get(input.peerId);
   if (memberId === peerId) return { events: [] };
+  // The cursor is an activity ID and its position is that activity's time. An
+  // ID nobody has gives no position, and an empty page would read as the end.
+  if (input.cursor !== undefined) {
+    const [position] = await tx
+      .select({ id: schema.activityEvents.id })
+      .from(schema.activityEvents)
+      .where(eq(schema.activityEvents.id, input.cursor));
+    if (position === undefined)
+      throw new InvalidCursorError(
+        input.cursor,
+        'cursor is not one this list returned; restart from the first page',
+      );
+  }
   const events = (
     await withPlanRecovery(tx, (await networkPlanRecovery(tx)) && 'joins', () =>
       tx.execute<{
@@ -331,8 +349,15 @@ export async function networkEvidence(
         : sql`((e.author = ${memberId}::uuid and e.recipient = ${peerId}::uuid)
           or (e.recipient = ${memberId}::uuid and e.author = ${peerId}::uuid))`
     }
-      ${input.cursor ? sql`and e.id > ${input.cursor}::uuid` : sql``}
-    order by e.id limit ${input.limit + 1}`),
+      ${
+        input.cursor
+          ? sql`and (e.occurred_at, e.id) < (
+        select a.occurred_at, a.id from activity_events a
+        where a.workspace_id = ${tx.workspaceId}::uuid and a.id = ${input.cursor}::uuid
+      )`
+          : sql``
+      }
+    order by e.occurred_at desc, e.id desc limit ${input.limit + 1}`),
     )
   ).rows;
   const page = events.slice(0, input.limit);
