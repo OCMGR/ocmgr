@@ -3,6 +3,42 @@ import { fakeProvider } from '../../core/test/server.js';
 import { createApollo } from '../src/index.js';
 
 describe('Apollo adapter', () => {
+  it.each([' LOW ', 'None', '\tlow', 'none '])(
+    'rejects weak confidence %j',
+    async (match_confidence) => {
+      const adapter = createApollo({
+        fetch: async () => Response.json({ match_confidence, person: { title: 'Wrong' } }),
+      });
+      expect(await adapter.lookup({ kind: 'email', value: 'ada@acme.test' }, 'key')).toBeNull();
+    },
+  );
+  it.each([
+    ['', '  ', 'Acme', 'acme.test'],
+    [' \t ', 'parent.test', 'Acme', 'parent.test'],
+    ['Parent', '\n', 'Parent', 'acme.test'],
+    ['Parent', 'parent.test', 'Parent', 'parent.test'],
+  ] as const)(
+    'uses organization fallbacks only for blank fields (%j, %j)',
+    async (organization_name, primary_domain, company, domain) => {
+      const person = {
+        organization_name,
+        organization: {
+          name: 'Acme',
+          primary_domain,
+          website_url: 'https://www.acme.test/about',
+          estimated_num_employees: 70,
+        },
+      };
+      const adapter = createApollo({ fetch: async () => Response.json({ person }) });
+      expect(await adapter.lookup({ kind: 'email', value: 'ada@acme.test' }, 'key')).toEqual({
+        organisationDomain: domain,
+        fragments: [
+          { field: 'company', value: company },
+          { field: 'employees', value: '70' },
+        ],
+      });
+    },
+  );
   it('checks authentication and disables email and phone purchases', async () => {
     const server = await fakeProvider((req) =>
       req.url === '/api/v1/auth/health'

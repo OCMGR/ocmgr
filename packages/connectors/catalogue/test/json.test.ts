@@ -8,6 +8,16 @@ const ctx = {
   observedAt: '2026-09-10T00:00:00.000Z',
 };
 describe('JSON catalogue selectors', () => {
+  it('keeps the Namibia code only in the explicit country field', () => {
+    const page = applyJson(
+      mappingById('generic-users-activities'),
+      {
+        users: [{ id: 'ada', location_country: 'NA', location_city: 'NA', name: 'NA' }],
+      },
+      ctx,
+    );
+    expect(page.fragments).toMatchObject([{ field: 'location_country', value: 'NA' }]);
+  });
   it('decodes RFC 6901 escapes and never reads inherited properties', () => {
     expect(jsonPointer({ 'a/b': { '~': 3 } }, '/a~1b/~0')).toBe(3);
     expect(jsonPointer({}, '/constructor')).toBeUndefined();

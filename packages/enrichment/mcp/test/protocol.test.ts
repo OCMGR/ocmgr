@@ -243,6 +243,41 @@ describe('MCP wire and mapping contracts without sockets', () => {
       fragments: [{ field: 'employees', value: '42' }],
     });
   });
+  it('preserves an exact www employer key and still rejects other domains', () => {
+    const mapping = enrichmentMapping('mcp-example');
+    const domainKey = { kind: 'domain' as const, value: 'www.example.com' };
+    const lookup = (domain: string) =>
+      mapMcpResult(mapping, { result: { domain, employees: 42 } }, domainKey);
+    expect(lookup('WWW.Example.com.')).toEqual({
+      organisationDomain: domainKey.value,
+      fragments: [{ field: 'employees', value: '42' }],
+    });
+    expect(lookup('example.com')).toBeNull();
+    expect(lookup('other.example.com')).toBeNull();
+    expect(lookup('www.www.example.com')).toBeNull();
+    expect(lookup('https://www.example.com/')).toBeNull();
+    expect(
+      mapMcpResult(
+        mapping,
+        { result: { domain: 'www.example.com', employees: 42 } },
+        { kind: 'domain', value: 'example.com' },
+      ),
+    ).toBeNull();
+  });
+  it.each([true, false])('drops a boolean name %s and retains valid text fields', (name) => {
+    const mapping = enrichmentMapping('mcp-example');
+    expect(
+      mapMcpResult(mapping, { result: { name, title: 'Engineer', country: 'NA' } }, key),
+    ).toEqual({
+      fragments: [
+        { field: 'title', value: 'Engineer' },
+        { field: 'location_country', value: 'NA' },
+      ],
+    });
+    expect(mapMcpResult(mapping, { result: { name: String(name) } }, key)).toEqual({
+      fragments: [{ field: 'name', value: String(name) }],
+    });
+  });
   it('drops a value it cannot read as a cell rather than the whole paid result', () => {
     const mapping = enrichmentMapping('mcp-example');
     expect(

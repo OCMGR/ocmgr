@@ -11,6 +11,7 @@ import {
 import {
   companyDomain,
   type EnrichmentAdapter,
+  EnrichmentDomain,
   EnrichmentError,
   EnrichmentField,
   EnrichmentKey,
@@ -61,7 +62,11 @@ function readableRecord(mapping: Mapping, stream: string, record: unknown) {
   for (const [id, column] of Object.entries(mapping.streams[stream]?.columns ?? {})) {
     if (column.value !== undefined || column.select !== undefined) continue;
     const pointer = column.pointer ?? `/${id.replace(/~/g, '~0').replace(/\//g, '~1')}`;
-    if (pointer === '' || !unmappable(jsonPointer(out, pointer), column.split)) continue;
+    if (pointer === '') continue;
+    const value = jsonPointer(out, pointer);
+    // Generic JSON cells stringify booleans. They are never a person's name.
+    const booleanName = column.field === 'name' && typeof value === 'boolean';
+    if (!booleanName && !unmappable(value, column.split)) continue;
     const path = pointer
       .slice(1)
       .split('/')
@@ -104,7 +109,11 @@ export function mapMcpResult(
     /** The mapping read something from a domain answer, usable here or not. */
     let answered = false;
     if (key.kind === 'domain' && header.organisation?.domain_matched) {
-      const domain = companyDomain(jsonPointer(selected, header.organisation.domain));
+      const rawDomain = jsonPointer(selected, header.organisation.domain);
+      // A bare employer domain can itself start with www. Only website
+      // values should lose that label, independent of which key we requested.
+      const domain =
+        EnrichmentDomain.safeParse(textValue(rawDomain)).data ?? companyDomain(rawDomain);
       const employees = jsonPointer(selected, header.organisation.employees);
       // Any value the mapping reads counts, a headcount with no domain
       // beside it included: that is still a company answer with nothing

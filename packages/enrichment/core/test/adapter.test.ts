@@ -77,6 +77,17 @@ describe('bounded enrichment transport', () => {
   ])('rejects an invalid LinkedIn profile URL %s', (url) => {
     expect(linkedin(url)).toBeUndefined();
   });
+  it('bounds the encoded LinkedIn URL without losing other profile fields', () => {
+    const prefix = 'https://www.linkedin.com/in/';
+    const slug = '河'.repeat(224);
+    const limit = slug + 'a'.repeat(2048 - prefix.length - encodeURIComponent(slug).length);
+    expect(linkedin(prefix + limit)).toHaveLength(2048);
+    const url = `${prefix}${limit}a`;
+    expect(mappedResult({ url, title: 'Engineer' })).toEqual({
+      fragments: [{ field: 'title', value: 'Engineer' }],
+    });
+    expect(mappedResult({ url })).toBeNull();
+  });
   it('uses the same DNS key and provider evidence for Unicode and punycode company names', () => {
     const ascii = 'xn--r8jz45g.xn--zckzah';
     for (const name of [ascii, '例え.テスト', '例え.xn--zckzah']) {

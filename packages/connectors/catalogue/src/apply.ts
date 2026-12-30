@@ -172,8 +172,8 @@ function transformed(raw: string, column: ColumnMapping, keepPlaceholder = false
 }
 
 /**
- * Whether a JSON activity's cell means what it says although it looks like a
- * placeholder: `NA` can be the ID of an event, a thread or a post, and `unknown`
+ * Whether a cell means what it says although it looks like a placeholder.
+ * In JSON activities `NA` can be the ID of an event, a thread or a post, and `unknown`
  * is one of the visibilities. The other placeholders stay empty in an ID too. A
  * sender's template writes `null`, `None` or `undefined` for a field it does not
  * have, and keeping that would join every such activity into one thread.
@@ -185,6 +185,9 @@ function keepsPlaceholder(
   column: ColumnMapping,
   cell: string,
 ): boolean {
+  // Namibia's ISO code. Keep the exception out of free-form locations and row hashes.
+  if (column.field === 'location_country' && column.split === undefined && cell.trim() === 'NA')
+    return true;
   if (mapping.format !== 'json' || stream.kind !== 'activity' || column.split !== undefined)
     return false;
   // JSON null and absent fields already arrive as empty cells. A nonempty
@@ -484,13 +487,14 @@ export function applyRecord(
     // The join reads the file's *cells*, not other columns' mapped output. A
     // combined `location` maps to the city, and a rule wanting the country out
     // of it would otherwise be handed "Nottingham" and find no country there.
-    const parts = derived.join
-      .map((id) => {
-        const part = cellFor(row, plan, id);
-        budget.text(part, 1);
-        return part.trim();
-      })
-      .filter((v) => v.length > 0 && !isEmptyValue(v));
+    const cells = derived.join.map((id) => {
+      const part = cellFor(row, plan, id);
+      budget.text(part, 1);
+      return part.trim();
+    });
+    // A name such as Na Chen can be split across cells. A lone Na remains ambiguous.
+    const keepNa = derived.field === 'name' && cells.some((v) => !isEmptyValue(v));
+    const parts = cells.filter((v) => (keepNa && v === 'Na') || !isEmptyValue(v));
     if (parts.length === 0) continue;
     budget.charge(Buffer.byteLength(derived.separator) * (parts.length - 1));
     const joined = parts.join(derived.separator);

@@ -32,6 +32,43 @@ function streamOf(mapping: Mapping, name: string): StreamMapping {
 }
 
 describe('catalogue', () => {
+  it.each(['commonroom-upload', 'commonroom-export'])(
+    'keeps country codes, split names and relative LinkedIn profiles in %s',
+    (id) => {
+      const mapping = mappingById(id, catalogue);
+      const plan = planFor(streamOf(mapping, 'contacts'), [
+        'first_name',
+        'last_name',
+        'country',
+        'linkedin',
+        'full_name',
+      ]);
+      const read = (...row: string[]) =>
+        applyRecord(
+          mapping,
+          'contacts',
+          row,
+          { connectionId: 'csv', ingestRunId: 'import', observedAt: '2026-11-01T00:00:00.000Z' },
+          { plan },
+        );
+      expect(read(' Na ', 'Chen', ' NA ', 'in/River').fragments).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: 'name', value: 'Na Chen' }),
+          expect.objectContaining({ field: 'location_country', value: 'NA' }),
+          expect.objectContaining({ field: 'xref', value: 'linkedin:river' }),
+        ]),
+      );
+      expect(read('Na', 'Chen', 'NA').externalId).toBe(read('Na', 'Chen', '').externalId);
+      expect(read('Na', 'Chen', '', 'in/River').externalId).toBe(
+        read('Na', 'Chen', '', 'River').externalId,
+      );
+      expect(read('Na', 'N/A', 'na').fragments).toEqual([]);
+      expect(read('NA', 'Chen', 'N/A').fragments).toMatchObject([{ field: 'name', value: 'Chen' }]);
+      expect(read('Na', 'Chen', '', '', 'Ada').fragments).toMatchObject([
+        { field: 'name', value: 'Ada' },
+      ]);
+    },
+  );
   it.each([
     ['123456', '89ae6d8401508adaabfa9c9fadf94e4a', '123456'],
     // V8 parsed the milliseconds as .640 when constructing the original key.
