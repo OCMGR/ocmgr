@@ -137,6 +137,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/db/migrations/0396_badges_not_contributions.sql',
       'packages/db/migrations/0397_recorded_milestones.sql',
       'packages/db/migrations/0397_recorded_milestones.sql',
+      'packages/db/migrations/0400_conversation_reporting.sql',
+      'packages/db/migrations/0400_conversation_reporting.sql',
       'packages/db/src/migrate.ts',
       'packages/db/src/system.ts',
       'packages/db/src/system.ts',
@@ -230,6 +232,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       '20260916',
       '20260916',
       // The migration runner's precondition uses the analytics lock.
+      '20260916',
+      '20260916',
       '20260916',
       '1868787058',
       // Its second key: a served process holding environment credentials keeps this

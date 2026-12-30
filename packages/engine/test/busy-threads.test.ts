@@ -46,6 +46,36 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
   afterAll(async () => {
     await t?.close();
   });
+  it('uses the thread fact when the source title contains only whitespace', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const author = await seedIdentity(tx, connectionId);
+      const at = new Date('2026-09-01T12:00:00Z');
+      for (const [i, title] of ['\t', '\u00a0', ' \n ', '\u3000'].entries()) {
+        const threadRef = `topic:${i}`;
+        await tx.insert(schema.activityEvents).values({
+          connectionId,
+          identityId: author.id,
+          externalId: threadRef,
+          threadRef,
+          type: 'issue',
+          occurredAt: at,
+          payload: { title },
+        });
+        await tx.insert(schema.threadFacts).values({
+          connectionId,
+          threadRef,
+          title: 'Useful title',
+          source: 'tightknit',
+          origin: 'site',
+          postedAt: at,
+        });
+      }
+      const { threads } = await listBusyThreads(tx);
+      expect(threads.map((t) => t.title)).toEqual(Array(4).fill('Useful title'));
+    });
+  });
   it.each(['metadata-first', 'starter-first', 'same-time'] as const)(
     'counts one Discord reply while retaining both opening records (%s)',
     async (order) => {
@@ -69,7 +99,7 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
             type,
             threadRef,
             occurredAt: new Date(Date.UTC(2026, 8, 1, 0, minute)),
-            payload: { title: 'Discord topic' },
+            payload: type === 'thread_created' ? { title: 'Discord topic' } : {},
           });
         }
         const expected = { threadRef, replies: 1, participants: 2, title: 'Discord topic' };

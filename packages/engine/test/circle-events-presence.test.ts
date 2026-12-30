@@ -363,6 +363,40 @@ describe.skipIf(databaseUrl() === null)('Circle events and presence through inge
     expect(
       weekly.rows.find((row) => row.line === 'events' && row.venue === 'online'),
     ).toMatchObject({ total: 1, registrations: 1, attendees: 0 });
+    // A delayed workflow confirmation counts against the event's week.
+    // The earlier zero-attendance control also checks RSVP alone isn't attendance.
+    await t.db.tenant(ws, async (tx) => {
+      const [connection] = await tx.select().from(schema.connections);
+      if (!connection) throw new Error('missing Circle connection');
+      await ingest(tx, {
+        connectionId: connection.id,
+        ingestRunId: await seedIngestRun(tx, connection.id),
+        fragments: [],
+        activities: [],
+        attendance: [
+          {
+            externalId: '123:user:30',
+            eventId: '5',
+            spaceId: '20',
+            observedAt: '2026-09-10T12:00:00Z',
+            occurredAt: null,
+            basis: 'circle_attended_live_event_workflow',
+          },
+        ],
+      });
+    });
+    for (const [name, end] of [
+      ['event-scorecard', '2026-09-07'],
+      ['weekly-scorecard', 'No cohort'],
+    ] as const) {
+      const report = await runQuery(t.db, ws, {
+        sql: recipe(name),
+        params: { 1: '2026-08-31', 2: end },
+      });
+      const online = report.rows.find((row) => row.venue === 'online');
+      expect(online).toMatchObject({ registrations: 1, attendees: 1 });
+      expect(Number(online?.attendance_rate)).toBe(1);
+    }
     const other = await seedWorkspace(t.system);
     expect(
       (

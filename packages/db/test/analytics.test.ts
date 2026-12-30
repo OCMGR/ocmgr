@@ -26,6 +26,7 @@ const views = [
   'presence',
   'threads',
   'event_rsvps',
+  'event_attendance',
   'contribution_days',
   'thread_firsts',
 ];
@@ -63,6 +64,26 @@ describe.skipIf(databaseUrl() === null)('analytics role boundaries', () => {
           rsvpStatus: 'yes',
           basis: 'circle_roster_listed',
           observedAt: new Date('2026-09-01T12:00:00Z'),
+        });
+        const circle = await seedConnection(tx, 'circle');
+        const [account] = await tx
+          .insert(schema.identities)
+          .values({
+            connectionId: circle,
+            externalId: '42:user:77',
+            sourceKind: 'circle',
+            memberId: member.memberId,
+          })
+          .returning();
+        if (!account) throw new Error('missing Circle account');
+        await tx.insert(schema.attendanceObservations).values({
+          connectionId: circle,
+          identityId: account.id,
+          ingestRunId: await seedIngestRun(tx, circle),
+          eventId: '30',
+          spaceId: '5',
+          observedAt: new Date('2026-09-01T14:00:00Z'),
+          basis: 'circle_attended_live_event_workflow',
         });
         // A reader's day and a titled thread, per tenant.
         await tx.insert(schema.presenceDays).values({

@@ -192,6 +192,17 @@ export const LATERAL_START_HOME_REPORTS = {
   ],
 };
 
+// Last default that counted passive and event activity in response times.
+export const ALL_ACTIVITY_HOME_REPORTS = {
+  responsiveness: [
+    {
+      sql: "with candidates as (\n select thread_id, min(first_at) as started_at from analytics.thread_firsts\n where not is_team and first_at >= (case when $1::timestamptz is null then now() - interval '12 weeks' else $1::timestamptz end) group by thread_id having min(first_at) < (case when $2::timestamptz is null then now() else $2::timestamptz end)\n), earlier as (\n select distinct p.thread_id from analytics.thread_firsts p\n where not p.is_team and p.first_at < (case when $1::timestamptz is null then now() - interval '12 weeks' else $1::timestamptz end)\n and p.thread_id = any(array(select c.thread_id from candidates c))\n), starts as (\n select c.thread_id, c.started_at from candidates c\n left join earlier e on e.thread_id = c.thread_id\n where e.thread_id is null\n), timeline as (\n select thread_id, started_at as at, true as is_start from starts\n union all\n select thread_id, occurred_at, false from analytics.activity\n where is_team and thread_id is not null\n and occurred_at >= (case when $1::timestamptz is null then now() - interval '12 weeks' else $1::timestamptz end) and occurred_at < (case when $2::timestamptz is null then now() else $2::timestamptz end)\n), marked as (\n select thread_id, at, is_start,\n max(case when is_start then at end) over (partition by thread_id) as started_at\n from timeline\n), replies as (\n select thread_id, started_at, min(case when not is_start and at > started_at then at end) as replied_at\n from marked where started_at >= (case when $1::timestamptz is null then now() - interval '12 weeks' else $1::timestamptz end) and started_at < (case when $2::timestamptz is null then now() else $2::timestamptz end)\n group by thread_id, started_at\n), measured as (\n select date_trunc('week', started_at)::date as week, count(*)::int as known_threads,\n count(replied_at)::int as answered_threads,\n percentile_cont(0.5) within group (order by extract(epoch from replied_at - started_at)) as median_seconds\n from replies group by 1\n), bucket_starts as (\n select generate_series(date_trunc('week', (case when $1::timestamptz is null then now() - interval '12 weeks' else $1::timestamptz end)), (case when $2::timestamptz is null then now() else $2::timestamptz end), interval '1 week')::date as week\n), buckets as (select week from bucket_starts where week < (case when $2::timestamptz is null then now() else $2::timestamptz end))\nselect b.week, coalesce(m.known_threads, 0)::int as known_threads,\n coalesce(m.answered_threads, 0)::int as answered_threads, m.median_seconds / 3600 as median_hours\nfrom buckets b left join measured m on m.week = b.week order by 1",
+      description:
+        'Median hours from each known thread’s first non-team event to its first later team reply; weekly over 12 weeks, with known and answered coverage. No answer means null.',
+    },
+  ],
+};
+
 const window = (span: string) =>
   `bounds as (select coalesce($1::timestamptz, now() - interval '${span}') as lo, coalesce($2::timestamptz, now()) as hi)`;
 
@@ -224,5 +235,6 @@ for (const [key, versions] of [
   ...Object.entries(LIVE_ACTIVITY_HOME_REPORTS),
   ...Object.entries(UNBOUNDED_START_HOME_REPORTS),
   ...Object.entries(LATERAL_START_HOME_REPORTS),
+  ...Object.entries(ALL_ACTIVITY_HOME_REPORTS),
 ])
   SUPERSEDED[key] = [...(SUPERSEDED[key] ?? []), ...versions];

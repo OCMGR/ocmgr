@@ -1826,9 +1826,12 @@ connection trust and newer sightings. The pinned New vs returning
 report still uses first seen; it is not yet aligned with digest's first contribution.
 
 Digest-only aggregates: `median_first_reply` applies the responsiveness report's
-SQL definition (first non-team event to first later team reply before period end),
-returns median seconds rounded to the nearest integer, and reports answered/known
-thread coverage. Unanswered threads do not enter the median. `last_event_at` is
+SQL definition. It measures the time from the first non-team post to the first
+later team reply before the period ends. Reactions, signups and attendance
+do not start or answer a conversation. Opening a Discord thread on a post
+does not answer it. The digest reports the median in whole
+seconds and the number of answered and known threads. Unanswered threads do
+not enter the median. `last_event_at` is
 the latest community activity for stale-data explanations. Newcomers'
 `at_known_organisations` counts distinct people at a derived organisation with
 another community member with pre-period relationship evidence (a non-enrichment

@@ -7,6 +7,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import {
+  ALL_ACTIVITY_HOME_REPORTS,
   COALESCE_BOUND_HOME_REPORTS,
   FIRST_SHARED_HOME_REPORTS,
   LATERAL_START_HOME_REPORTS,
@@ -33,6 +34,7 @@ describe.skipIf(databaseUrl() === null)('automatic default report upgrades', () 
     COALESCE_BOUND_HOME_REPORTS,
     LIVE_ACTIVITY_HOME_REPORTS,
     UNBOUNDED_START_HOME_REPORTS,
+    ALL_ACTIVITY_HOME_REPORTS,
     LATERAL_START_HOME_REPORTS,
   ].flatMap((versions) =>
     Object.entries(versions).flatMap(([key, entries]) => entries.map((old) => ({ key, old }))),
