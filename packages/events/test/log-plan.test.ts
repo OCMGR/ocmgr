@@ -10,10 +10,18 @@
  */
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
 import { eventPageTiers, listEvents } from '../src/index.js';
-import { claimPublishBatch, releaseUnattemptedDrain } from '../src/log.js';
+import {
+  claimPublishBatch,
+  countPendingEvents,
+  decodePosition,
+  newestEventPosition,
+  pendingEventIds,
+  pendingReplayQuery,
+  releaseUnattemptedDrain,
+} from '../src/log.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
 const COMMITS = 4000;
@@ -117,6 +125,15 @@ describe.skipIf(databaseUrl() === null)('event log page plans', () => {
         await publish();
         expect(await genericExecutions(), `batch of ${size}`).toBe(before + 2);
       }
+    });
+  });
+
+  it('treats historical events as one commit at zero', async () => {
+    await t.db.tenant(ws, async (tx) => {
+      const since = '2000-01-01T00:00:00Z';
+      expect(decodePosition(historyMiddle).seq).toBe('0');
+      expect(await countPendingEvents(tx, since, '0')).toBe(HISTORY);
+      expect(await pendingEventIds(tx, 5, since, { throughSeq: '0' })).toHaveLength(5);
     });
   });
 
@@ -298,3 +315,84 @@ describe.skipIf(databaseUrl() === null)('event log page plans inside one large c
       expect(await read(options), label).toBeLessThanOrEqual(104);
   });
 });
+
+describe.skipIf(databaseUrl() === null || process.env.DATABASE_PERFORMANCE_BENCHMARK !== '1')(
+  'bounded replay under RLS',
+  () => {
+    let t: TestDatabase;
+    beforeEach(async () => {
+      t = await freshDatabase();
+    });
+    afterEach(async () => {
+      await t?.close();
+    });
+    it.each([
+      { delivered: 0, waiting: 5, newer: 100_000 },
+      { delivered: 300_000, waiting: 200, newer: 1 },
+    ])(
+      'bounds replay pages and counts with $delivered delivered, $waiting waiting and $newer newer events',
+      async ({ delivered, waiting, newer }) => {
+        const tenant = await seedDeliveryWorkspace(t);
+        const insert = (n: number) =>
+          t.superuser.query(
+            `
+        insert into outbound_events (workspace_id,topic,payload,occurred_at)
+        select $1::uuid, 'member.created', '{}'::jsonb, now() - make_interval(secs=>i)
+        from generate_series(1, ${n}) i`,
+            [tenant],
+          );
+        if (delivered) {
+          // Separate transactions give the history many commits, like a busy ledger.
+          for (let i = 0; i < delivered; i += 1000) await insert(1000);
+          await t.superuser.query(
+            'update outbound_publications set published_at = now() where workspace_id = $1',
+            [tenant],
+          );
+        }
+        await insert(waiting);
+        const position = await t.db.tenant(tenant, newestEventPosition);
+        if (!position) throw new Error('missing position');
+        const { seq } = position;
+        await insert(newer);
+        for (const table of ['event_commits', 'outbound_events', 'outbound_publications'])
+          await t.superuser.query(`vacuum analyze ${table}`);
+        await t.db.tenant(tenant, async (tx) => {
+          type Analyzed = PlanNode & {
+            'Actual Rows': number;
+            'Actual Loops': number;
+            'Rows Removed by Filter'?: number;
+            'Shared Hit Blocks': number;
+            'Shared Read Blocks': number;
+          };
+          for (const since of [undefined, '2000-01-01T00:00:00Z']) {
+            expect(await countPendingEvents(tx, since, seq)).toBe(waiting);
+            expect(
+              await pendingEventIds(tx, 100, since, { throughSeq: seq, erasuresFirst: true }),
+            ).toHaveLength(Math.min(100, waiting));
+            for (const limit of [undefined, 100]) {
+              const query = pendingReplayQuery(tx, since, seq, limit);
+              const plan = await tx.execute<{ 'QUERY PLAN': { Plan: Analyzed }[] }>(
+                sql`explain (analyze,buffers,format json) ${query}`,
+              );
+              const root = plan.rows[0]?.['QUERY PLAN'][0]?.Plan;
+              if (!root) throw new Error('no plan');
+              const scans = (nodes(root) as Analyzed[]).filter((n) => n['Actual Loops'] > 0);
+              // Count visits, including rejected rows and repeated index probes.
+              // An anti-join may read all waiting rows plus the newer commits.
+              const tail = waiting + newer;
+              for (const scan of scans.filter((n) => n['Relation Name']?.startsWith('outbound_')))
+                expect(
+                  (scan['Actual Rows'] + (scan['Rows Removed by Filter'] ?? 0)) *
+                    scan['Actual Loops'],
+                ).toBeLessThan(2 * tail + 100);
+              expect(root['Shared Hit Blocks'] + root['Shared Read Blocks']).toBeLessThan(
+                10 * tail + 1000,
+              );
+            }
+          }
+        });
+      },
+      120_000,
+    );
+  },
+);

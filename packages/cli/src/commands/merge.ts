@@ -28,6 +28,7 @@ import {
   undoGroup,
   unmergeLink,
 } from '@ocmgr/engine';
+import { PreviewScopeVersion } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { databaseUrl, openHandles, requireWorkspace } from '../context.js';
 import { isoDate } from '../date-flag.js';
@@ -281,6 +282,10 @@ export function registerMerge(program: Command): void {
       '--force',
       'Include merges somebody pinned. Off by default: a filter that happens to catch one leaves it alone and counts it',
     )
+    .option(
+      '--scope-version <digest>',
+      'Require the same removable links as the dry run. Also pass its --until',
+    )
     .option('--preview <n>', 'Rows of preview to print', '25')
     .action(
       withOutput(
@@ -298,6 +303,7 @@ export function registerMerge(program: Command): void {
             allowRelink?: boolean;
             force?: boolean;
             preview: string;
+            scopeVersion?: string;
           },
         ) => {
           const ws = requireWorkspace(opts.workspace);
@@ -325,8 +331,7 @@ export function registerMerge(program: Command): void {
            * `--dry-run` is honoured by the engine rather than by rolling a
            * transaction back, unlike the two writes above it. A bulk undo's
            * dry run is a *selection*, not a rehearsal: it writes nothing at
-           * all, so there is nothing to roll back, and the count it prints is
-           * the count the real run removes because both go through one filter.
+           * all. The optional version checks the removable links again.
            */
           out.result(
             await write(
@@ -334,6 +339,9 @@ export function registerMerge(program: Command): void {
               ws,
               (tx) =>
                 bulkUnmerge(tx, {
+                  ...(opts.scopeVersion !== undefined
+                    ? { scopeVersion: PreviewScopeVersion.parse(opts.scopeVersion) }
+                    : {}),
                   filter,
                   by: terminalActor(),
                   reason: opts.reason,

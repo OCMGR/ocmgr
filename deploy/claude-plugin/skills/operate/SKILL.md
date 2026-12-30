@@ -400,7 +400,10 @@ publishing before an upgrade, starts at its own creation. Pending events
 `ocmgr events retry` refuses them. Inspect
 `ocmgr events list --status unpublished --json`; only when historical delivery
 is intended, preview `ocmgr events publish --since <iso> --dry-run --json`, then
-run it without `--dry-run`. The inclusive date applies to native and compat
+review `matchedTotal`. If `throughPosition` is null the log was empty. Otherwise
+run `ocmgr events publish --since <iso> --through <throughPosition> --json`
+with that same position for every approved batch. Later commits remain outside
+the replay. The inclusive date applies to native and compat
 topics. `matched` counts the batch, `unpublished` its marked history and
 `touched` publication attempts; repeat bounded batches until `matched` is zero.
 Verify with `ocmgr events list --status published --json`. REST/MCP publication
@@ -830,7 +833,8 @@ occurrence among all waiting events, including failures and unpublished history.
 For an explicit replay of all waiting history, pass this value to
 `events publish --since <ISO timestamp> --dry-run --json` first. A null value
 means there is no waiting history. **Check**: inspect `matchedTotal` before
-performing the authorized replay.
+performing the authorized replay. Pass the returned `throughPosition` with
+`--through` on each batch and keep the same `--since`.
 
 ## Scoped reads and staff administration
 

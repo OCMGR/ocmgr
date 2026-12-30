@@ -133,6 +133,13 @@ export const ListEventsOutput = z.object({
 });
 
 export const PublishEventsInput = z.strictObject({
+  through_position: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Pass the dry run’s throughPosition to include only commits through that position. Omit event_id.',
+    ),
   since: z.iso
     .datetime({ offset: true })
     .optional()
@@ -157,6 +164,10 @@ export const PublishEventsInput = z.strictObject({
 });
 
 export const PublishEventsOutput = z.object({
+  throughPosition: z
+    .string()
+    .nullable()
+    .describe('Supplied bound or newest log position at selection. Null for an empty log.'),
   matched: z.int().describe('Events selected in this bounded batch, including in a dry run.'),
   matchedTotal: z
     .int()

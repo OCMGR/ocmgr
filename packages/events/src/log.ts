@@ -347,6 +347,26 @@ export function decodePosition(cursor: string): Position {
   return { seq, at: fixedPublicationTimestamp(utc), id: id.toLowerCase() };
 }
 
+// Seek the last non-empty commit and just its last event. History (before
+// commit tokens) forms a single commit numbered zero.
+export async function newestEventPosition(tx: TenantTx) {
+  const { rows } = await tx.execute<Position & Record<string, unknown>>(sql`
+    select seq::text, id, to_char(occurred_at at time zone 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
+      (select c.seq, e.id, e.occurred_at from event_commits c
+       cross join lateral (
+         select id, occurred_at from outbound_events
+         where workspace_id = c.workspace_id and commit_id = c.id
+         order by occurred_at desc, id desc limit 1
+       ) e order by c.seq desc limit 1)
+      union all
+      (select 0, id, occurred_at from outbound_events where commit_id is null
+       order by occurred_at desc, id desc limit 1)
+    ) latest order by latest.seq desc limit 1`);
+  const row = rows[0];
+  return row ? { position: encodePosition(row), seq: row.seq } : null;
+}
+
 /** Exact committed position, including PostgreSQL microseconds. */
 export async function eventPosition(tx: TenantTx, id: string): Promise<string | undefined> {
   const result = await tx.execute<{ seq: string; at: string; id: string }>(sql`
@@ -591,7 +611,7 @@ function toEventRow(r: Record<string, unknown>): EventRow {
 export async function getEvent(
   tx: TenantTx,
   id: string,
-  options: { lockForDelivery?: boolean } = {},
+  options: { lockForDelivery?: boolean; throughSeq?: string } = {},
 ): Promise<
   | {
       id: string;
@@ -615,11 +635,16 @@ export async function getEvent(
   // it is Postgres's `22P02`, which reads as `DATABASE` ("Postgres is
   // unreachable") for `events publish --id <typo>` on every surface.
   if (!z.guid().safeParse(id).success) return undefined;
-  return (await getEventRows(tx, [id], options.lockForDelivery))[0];
+  return (await getEventRows(tx, [id], options.lockForDelivery, options.throughSeq))[0];
 }
 
 /** Read a bounded set of ledger rows with a single ordered lock acquisition. */
-export async function getEventRows(tx: TenantTx, ids: string[], lockForDelivery = false) {
+export async function getEventRows(
+  tx: TenantTx,
+  ids: string[],
+  lockForDelivery = false,
+  throughSeq?: string,
+) {
   if (!ids.length) return [];
   // Lock first, then read in a fresh READ COMMITTED statement: the joined
   // publication marker must reflect an erasure we waited for on the body.
@@ -631,7 +656,14 @@ export async function getEventRows(tx: TenantTx, ids: string[], lockForDelivery 
     .select({ ...attemptEventColumns, createdAt: outboundEvents.createdAt })
     .from(outboundEvents)
     .innerJoin(outboundPublications, publicationJoin)
-    .where(inArray(outboundEvents.id, ids));
+    .where(
+      and(
+        inArray(outboundEvents.id, ids),
+        throughSeq === undefined
+          ? undefined
+          : sql`coalesce((select seq from event_commits c where c.id = ${outboundEvents.commitId}), 0) <= ${throughSeq}::bigint`,
+      ),
+    );
   return rows.map((row) => ({
     id: row.id,
     topic: row.topic,
@@ -672,56 +704,80 @@ export async function pendingEventIds(
   tx: TenantTx,
   limit = 500,
   since?: string,
-  options: { erasuresFirst?: boolean } = {},
+  options: { erasuresFirst?: boolean; throughSeq?: string } = {},
 ): Promise<string[]> {
-  const pending = and(
-    isNull(outboundPublications.publishedAt),
-    since === undefined
-      ? automaticDeliveryEligible(tx)
-      : sql`${outboundPublications.occurredAt} >= ${eventCutoff(since, 'ceil')}::timestamptz`,
-  );
-  const select = (where: SQL | undefined, n: number) =>
-    tx
-      .select({ id: outboundPublications.id })
-      .from(outboundPublications)
-      .where(where)
-      .orderBy(asc(outboundPublications.createdAt), asc(outboundPublications.id))
-      .limit(n);
-  if (options.erasuresFirst !== true) return (await select(pending, limit)).map((r) => r.id);
-  const erasures = await select(
-    and(pending, eq(outboundPublications.topic, 'member.redacted')),
-    limit,
-  );
-  const rest =
-    erasures.length < limit
-      ? await select(
-          and(pending, ne(outboundPublications.topic, 'member.redacted')),
-          limit - erasures.length,
-        )
-      : [];
-  return [...erasures, ...rest].map((r) => r.id);
+  const select = async (n: number, topic?: SQL) =>
+    (
+      await tx.execute<{ id: string }>(pendingReplayQuery(tx, since, options.throughSeq, n, topic))
+    ).rows.map((row) => row.id);
+  if (!options.erasuresFirst) return select(limit);
+  const erasures = await select(limit, eq(outboundPublications.topic, 'member.redacted'));
+  if (erasures.length === limit) return erasures;
+  return [
+    ...erasures,
+    ...(await select(limit - erasures.length, ne(outboundPublications.topic, 'member.redacted'))),
+  ];
 }
 
 /**
  * How many rows `pendingEventIds` would select with no limit: the whole of what
  * one `since` (or the default boundary) reaches, across every batch. A dry run
  * reports it beside the bounded batch, so previewing weeks of history is one
- * call rather than repeated dry runs that all count the same first page
- *.
+ * call rather than repeated dry runs that all count the same first page.
  */
-export async function countPendingEvents(tx: TenantTx, since?: string): Promise<number> {
+export async function countPendingEvents(
+  tx: TenantTx,
+  since?: string,
+  throughSeq?: string,
+): Promise<number> {
+  const { rows } = await tx.execute<{ n: number }>(pendingReplayQuery(tx, since, throughSeq));
+  return rows[0]?.n ?? 0;
+}
+
+// Start with waiting publications and exclude only newer commits. This also
+// keeps historical rows with no commit, without walking delivered history.
+export function pendingReplayQuery(
+  tx: TenantTx,
+  since?: string,
+  throughSeq?: string,
+  limit?: number,
+  topic?: SQL,
+) {
+  const pending = and(
+    isNull(outboundPublications.publishedAt),
+    since === undefined
+      ? automaticDeliveryEligible(tx)
+      : sql`${outboundPublications.occurredAt} >= ${eventCutoff(since, 'ceil')}::timestamptz`,
+    // With since, either pending or deliberately unpublished rows qualify.
+    // Spell out both partial-index predicates for a bitmap OR over a sparse tail.
+    since !== undefined && throughSeq !== undefined
+      ? sql`(${outboundPublications.unpublishedAt} is null or ${outboundPublications.unpublishedAt} is not null)`
+      : undefined,
+    topic,
+    throughSeq === undefined
+      ? undefined
+      : sql`not exists (
+      select 1 from event_commits c
+      join outbound_events e on e.workspace_id = c.workspace_id and e.commit_id = c.id
+      where c.workspace_id = ${tx.workspaceId}::uuid and c.seq > ${throughSeq}::bigint
+        and e.id = ${outboundPublications.id}
+    )`,
+  );
+  const page = limit === undefined ? sql`` : sql`order by created_at, id limit ${limit}`;
+  const columns = limit === undefined ? sql`count(*)::int as n` : sql`id`;
+  return sql`select ${columns} from outbound_publications where ${pending} ${page}`;
+}
+
+// The remaining count spans the whole pending tail, even on a bounded
+// replay. Avoid aggregating already published history just for this field.
+export async function remainingPublications(tx: TenantTx) {
   const [row] = await tx
-    .select({ n: sql<number>`count(*)::int` })
+    .select({ pending: sql<number>`count(*)::int` })
     .from(outboundPublications)
     .where(
-      and(
-        isNull(outboundPublications.publishedAt),
-        since === undefined
-          ? automaticDeliveryEligible(tx)
-          : sql`${outboundPublications.occurredAt} >= ${eventCutoff(since, 'ceil')}::timestamptz`,
-      ),
+      and(isNull(outboundPublications.publishedAt), isNull(outboundPublications.unpublishedAt)),
     );
-  return row?.n ?? 0;
+  return row?.pending ?? 0;
 }
 
 const automaticReleaseEligible = sql`(outbound_publications.attempts = 0 or outbound_publications.publish_claimed_at is not null)`;

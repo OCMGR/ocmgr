@@ -78,6 +78,8 @@ function discover(tool: string, node: Schema, path = '') {
     const types = [child, ...(child.anyOf ?? []), ...(child.oneOf ?? [])].map((s) => s.type);
     if (
       types.includes('array') ||
+      (tool === 'publish_events' && key === 'through_position') ||
+      (['bulk_unmerge', 'backfill_sink'].includes(tool) && key === 'scope_version') ||
       /ids$|^(filters?|segment|tags?|organisations?|organisation_id|event_id|source|query|search|q|text|connection(_?id)?|member_?id|all|since|until|from|to|sink|rule)$/i.test(
         key,
       ) ||
@@ -136,6 +138,8 @@ const selectors = [
   ...fields('send_to_sink', 'member_ids organisation_ids'),
   ...fields('tag_activity untag_activity', 'event_id'),
   'publish_events.event_id',
+  'publish_events.through_position',
+  ...fields('bulk_unmerge backfill_sink', 'scope_version'),
   'tag_organisations.organisations',
   'resolve_review_items.ids',
   'disconnect_agent.only.gateways',

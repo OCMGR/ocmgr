@@ -6,6 +6,7 @@ import {
   migrationRun,
   OrganisationCardCooldownError,
   OrganisationNotFoundError,
+  PreviewChangedError,
   RequestRefusedError,
   RoutingRuleNotFoundError,
   SegmentNotFoundError,
@@ -109,6 +110,19 @@ it('publishes the base event id for a Common Room delivery', () => {
   }
 });
 
+it('keeps the preview conflict and hint across API, MCP and CLI', () => {
+  const error = new PreviewChangedError();
+  const expected = {
+    code: 'CONFLICT',
+    message: 'The reviewed selection has changed.',
+    hint: 'Preview again before confirming.',
+  };
+  expect(toApiError(error)).toMatchObject({ ...expected, status: 409 });
+  expect(toCliError(error)).toMatchObject({ ...expected, exitCode: 6 });
+  expect(publicError(error)).toMatchObject(expected);
+  expect(renderError(error)).toEqual(expected);
+});
+
 it('renders only the top-level publication hint', () => {
   const errors = [{ message: 'ocmgr events list', hint: 'set_workspace_settings' }];
   const result = restGuidance('publish_events', { paused: true, hint: EVENTS_PAUSED_HINT, errors });
@@ -120,7 +134,7 @@ it('renders only the top-level publication hint', () => {
 });
 
 it('keeps the preview arguments when delivery has not started', async () => {
-  const replies = [[], false, 0, { pending: 0 }, null];
+  const replies = [null, false, 0, null];
   const preview = await publishRecordedEvents(
     async <T>() => replies.shift() as T,
     'workspace',

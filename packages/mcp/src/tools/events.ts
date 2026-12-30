@@ -248,7 +248,7 @@ export const publish_events = defineTool({
   privacy: TOOL_PRIVACY.publish_events,
   title: 'Publish pending events',
   description:
-    'Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. dry_run counts a bounded batch without writing or sending. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.',
+    'Publish recorded events to the delivery service. Admin scope required. By default recovers pending publication; since explicitly includes unpublished history from that instant onward. Use dry_run first. Pass throughPosition back as through_position for each batch to exclude later commits. Like automatic publication, it waits while a hosted subscription has ended (only member.redacted is sent; paused says so) and leaves an event a live automatic job owns to that job. Automatic publication starts when delivery first becomes available, and never replays older history on its own.',
   input: PublishEventsInput,
   output: PublishEventsOutput,
   // A write in the sense that it changes `published_at` and causes somebody

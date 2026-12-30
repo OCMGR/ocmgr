@@ -1,7 +1,7 @@
 import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { recorded, reset, SINKS, server, setAuth } from './server.js';
 
 const at = new Date().toISOString();
@@ -168,6 +168,7 @@ it('uses the same rolling seven days for the replay preview and every send', asy
       bodies.push(body);
       return HttpResponse.json({
         configured: true,
+        throughPosition: 'reviewed',
         matchedTotal: 3,
         matched: 3,
         published: bodies.length === 3 ? 2 : 0,
@@ -187,8 +188,8 @@ it('uses the same rolling seven days for the replay preview and every send', asy
   await user.click(await screen.findByRole('button', { name: 'Replay 3 events' }));
   await waitFor(() =>
     expect(bodies.filter((body) => !body.dry_run)).toEqual([
-      { since: cutoff, limit: 500 },
-      { since: cutoff, limit: 500 },
+      { since: cutoff, through_position: 'reviewed', limit: 500 },
+      { since: cutoff, through_position: 'reviewed', limit: 500 },
     ]),
   );
 });
@@ -199,7 +200,7 @@ it('previews a custom replay at local midnight and keeps the selected calendar d
     http.post('/v1/events/publish', async ({ request }) => {
       const body = (await request.json()) as { since: string };
       since.push(body.since);
-      return HttpResponse.json({ matchedTotal: 0 });
+      return HttpResponse.json({ matchedTotal: 0, throughPosition: null });
     }),
   );
   const { user } = mountAt('/settings?section=destinations');
@@ -221,6 +222,7 @@ it('previews replay, sends bounded batches and stops when no progress is possibl
       bodies.push(body);
       return HttpResponse.json({
         matched: 3,
+        throughPosition: 'reviewed',
         matchedTotal: 3,
         unpublished: 3,
         touched: body.dry_run ? 0 : 3,
@@ -244,8 +246,8 @@ it('previews replay, sends bounded batches and stops when no progress is possibl
   expect(await screen.findByText('event-1 · Service unavailable')).toBeVisible();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
   expect(bodies.filter((b) => !b.dry_run)).toEqual([
-    { since: '2026-10-01T12:00:00.000Z', limit: 500 },
-    { since: '2026-10-01T12:00:00.000Z', limit: 500 },
+    { since: '2026-10-01T12:00:00.000Z', through_position: 'reviewed', limit: 500 },
+    { since: '2026-10-01T12:00:00.000Z', through_position: 'reviewed', limit: 500 },
   ]);
   expect(screen.getByText('Sent 2 of 3')).toBeVisible();
 });
@@ -427,7 +429,7 @@ it('previews all waiting using occurrence time, including failed-only publicatio
     http.get('/v1/events', () => HttpResponse.json({ events: [], eventsDeliverySince: at })),
     http.post('/v1/events/publish', async ({ request }) => {
       bodies.push(await request.json());
-      return HttpResponse.json({ matchedTotal: 2 });
+      return HttpResponse.json({ matchedTotal: 2, throughPosition: 'reviewed' });
     }),
   );
   const { user } = mountAt('/settings?section=destinations');
@@ -488,6 +490,7 @@ it('explains a paused replay with a link to the subscription and no CLI hint', a
         configured: true,
         paused: !body.dry_run,
         hint: 'Run ocmgr events publish',
+        throughPosition: 'reviewed',
         matchedTotal: 3,
         matched: 3,
         published: 0,
@@ -505,4 +508,178 @@ it('explains a paused replay with a link to the subscription and no CLI hint', a
   expect(screen.queryByText(/ocmgr events publish/)).toBeNull();
   await user.hover(screen.getByText('Delivery is paused'));
   expect(await screen.findByText(/when the subscription is renewed/)).toBeVisible();
+});
+
+it('continues the reviewed replay after a lost batch even when all waiting moves', async () => {
+  const writes: unknown[] = [];
+  const held = deferredResponse();
+  const since = '2026-10-01T12:00:00.000Z';
+  server.use(
+    http.post('/v1/events/publish', async ({ request }) => {
+      const body = (await request.json()) as { dry_run?: boolean };
+      if (body.dry_run)
+        return HttpResponse.json({
+          matchedTotal: writes.length ? 18 : 3,
+          throughPosition: writes.length ? 'later' : 'original',
+        });
+      writes.push(body);
+      if (writes.length === 2) return HttpResponse.error();
+      if (writes.length === 3) await held.promise;
+      // New commits always leave more waiting. Guard the fixture against runaway loops.
+      if (writes.length > 3) return HttpResponse.error();
+      return HttpResponse.json({
+        configured: true,
+        matched: 2,
+        published: writes.length === 1 ? 1 : 2,
+        matchedTotal: writes.length === 1 ? 2 : 0,
+        pendingRemaining: 50,
+        errors: [],
+      });
+    }),
+  );
+  const { user, queryClient } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  await user.click(await screen.findByRole('button', { name: 'Replay 3 events' }));
+  await screen.findByRole('button', { name: 'Try again' });
+  expect(screen.getByText('Sent 1 of 3')).toBeVisible();
+  act(() => {
+    queryClient.setQueriesData(
+      { queryKey: ['events', 'replay-preview'] },
+      { matchedTotal: 99, throughPosition: 'different' },
+    );
+    queryClient.setQueryData(['ops', 'replay-cutoff'], {
+      events: { oldestWaitingOccurredAt: '2026-12-01T00:00:00Z' },
+    });
+  });
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(writes).toHaveLength(3));
+  expect(screen.getByText('Sent 1 of 3')).toBeVisible();
+  held.resolve();
+  await screen.findByText('Sent 3 of 3');
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Replay range' })).toBeEnabled());
+  expect(writes).toEqual(Array(3).fill({ since, through_position: 'original', limit: 500 }));
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+it('drops replay progress and reviews a new range after failure', async () => {
+  const held = deferredResponse();
+  const writes: unknown[] = [];
+  let reviews = 0;
+  server.use(
+    http.post('/v1/events/publish', async ({ request }) => {
+      const body = (await request.json()) as { dry_run?: boolean };
+      if (body.dry_run) {
+        if (++reviews === 2) await held.promise;
+        return HttpResponse.json({ matchedTotal: reviews + 1, throughPosition: String(reviews) });
+      }
+      writes.push(body);
+      if (writes.length === 1) return HttpResponse.error();
+      return HttpResponse.json({
+        configured: true,
+        matched: 3,
+        published: 3,
+        matchedTotal: 0,
+        pendingRemaining: 20,
+        errors: [],
+      });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  await user.click(await screen.findByRole('button', { name: 'Replay 2 events' }));
+  await screen.findByRole('button', { name: 'Try again' });
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Replay range' }), 'custom');
+  fireEvent.change(screen.getByLabelText('Replay from', { selector: 'input' }), {
+    target: { value: '2026-02-03' },
+  });
+  expect(screen.queryByText(/Sent 0 of/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Replay events' })).toBeDisabled();
+  held.resolve();
+  await user.click(await screen.findByRole('button', { name: 'Replay 3 events' }));
+  await screen.findByText('Sent 3 of 3');
+  expect(writes[1]).toEqual({
+    since: new Date(2026, 1, 3).toISOString(),
+    through_position: '2',
+    limit: 500,
+  });
+});
+
+it('recounts replay after a conflict and sends the new position only after review', async () => {
+  const held = deferredResponse();
+  const writes: unknown[] = [];
+  let reviews = 0;
+  server.use(
+    http.post('/v1/events/publish', async ({ request }) => {
+      const body = (await request.json()) as { dry_run?: boolean };
+      if (body.dry_run) {
+        if (++reviews === 2) await held.promise;
+        return HttpResponse.json({ matchedTotal: reviews + 1, throughPosition: String(reviews) });
+      }
+      writes.push(body);
+      if (writes.length === 1)
+        return HttpResponse.json(
+          { error: { code: 'CONFLICT', message: 'Preview again.' } },
+          { status: 409 },
+        );
+      return HttpResponse.json({
+        configured: true,
+        matched: 3,
+        published: 3,
+        matchedTotal: 0,
+        pendingRemaining: 20,
+        errors: [],
+      });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  await user.click(await screen.findByRole('button', { name: 'Replay 2 events' }));
+  await screen.findByText(/waiting events changed/i);
+  expect(screen.getByRole('button', { name: 'Replay events' })).toBeDisabled();
+  held.resolve();
+  await user.click(await screen.findByRole('button', { name: 'Replay 3 events' }));
+  await screen.findByText('Sent 3 of 3');
+  expect(writes).toEqual(
+    ['1', '2'].map((through_position) => ({
+      through_position,
+      since: '2026-10-01T12:00:00.000Z',
+      limit: 500,
+    })),
+  );
+});
+
+it('disables replay when the preview has no log position', async () => {
+  server.use(
+    http.post('/v1/events/publish', () =>
+      HttpResponse.json({ matchedTotal: 0, throughPosition: null }),
+    ),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  await screen.findByText(/Nothing waiting since/);
+  expect(screen.getByRole('button', { name: 'Replay 0 events' })).toBeDisabled();
+});
+
+it.each(['preview', 'batch'])('shows the server’s reason for a refused replay %s', async (step) => {
+  server.use(
+    http.post('/v1/events/publish', async ({ request }) => {
+      const body = (await request.json()) as { dry_run?: boolean };
+      if (step === 'batch' && body.dry_run)
+        return HttpResponse.json({ matchedTotal: 3, throughPosition: 'reviewed' });
+      return HttpResponse.json(
+        { error: { code: 'FORBIDDEN', message: 'Ask an admin for replay access.' } },
+        { status: 403 },
+      );
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Replay waiting events' }));
+  if (step === 'batch')
+    await user.click(await dialog.findByRole('button', { name: 'Replay 3 events' }));
+  const error = await dialog.findByText(/Ask an admin for replay access/);
+  expect(error).toBeVisible();
+  if (step === 'batch') expect(error).toHaveTextContent('Try again to continue this replay.');
+  expect(dialog.getByRole('button', { name: 'Try again' })).toBeEnabled();
 });

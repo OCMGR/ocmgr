@@ -58,6 +58,7 @@ export interface Ids {
   report: string;
   activity: string;
   event: string;
+  sink: string;
 }
 type Entry = Record<string, unknown> | { skip: string };
 const day = (offset: number) =>
@@ -633,6 +634,7 @@ export function sweepTools(t: TestDatabase, exportDir: string) {
         .insert(schema.sinks)
         .values({
           name: 'Privacy sweep analytics',
+          config: { user_key: 'member_id' },
           kind: 'analytics',
           subject: 'activity',
           mapping: 'amplitude',
@@ -733,6 +735,7 @@ export function sweepTools(t: TestDatabase, exportDir: string) {
         review: review.id,
         activity: activity.id,
         event: event.id,
+        sink: sink.id,
       };
     });
     // Ordinary (non-agent) setup through the tools themselves.

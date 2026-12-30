@@ -28,6 +28,7 @@ import {
   useDestination,
   useDestinationTypes,
 } from '../api/destinations.js';
+import { isConflict } from '../api/edit.js';
 import { useEventSubscriptions } from '../api/event-subscriptions.js';
 import { useDeliveryEvents, useDeliveryStatus } from '../api/queries/delivery-screen.js';
 import {
@@ -1105,7 +1106,8 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
   const [weekSince, setWeekSince] = useState<string>();
   const [custom, setCustom] = useState('');
   const [sent, setSent] = useState(0);
-  const [sendingTotal, setSendingTotal] = useState<number>();
+  const [run, setRun] = useState<{ since: string; throughPosition: string; total: number }>();
+  const [revision, setRevision] = useState(0);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<Json200<'publish_events'>>();
   const [failure, setFailure] = useState<string>();
@@ -1136,37 +1138,75 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         ? weekSince
         : customSince;
   const preview = useQuery({
-    queryKey: ['events', 'replay-preview', since],
-    enabled: !!since && !running,
+    queryKey: ['events', 'replay-preview', since, revision],
+    enabled: !!since && !run,
+    staleTime: 0,
     retry: false,
     queryFn: async () =>
       unwrap(
         await api.POST('/v1/events/publish', { body: { since: since as string, dry_run: true } }),
       ),
   });
-  const total = preview.data?.matchedTotal;
-  const send = async () => {
-    if (!since) return;
-    setRunning(true);
-    setSendingTotal(preview.data?.matchedTotal);
+  const counting = !run && (preview.isFetching || (preset === 'all' && waiting.isFetching));
+  const answer =
+    since && preview.isSuccess && preview.fetchStatus === 'idle' ? preview.data : undefined;
+  const total = run?.total ?? (answer && (answer.throughPosition ? answer.matchedTotal : 0));
+  const retry = !!run && !!(failure || result?.failed);
+
+  function resetRange() {
+    setRevision((n) => n + 1);
+    setRun(undefined);
     setSent(0);
     setFailure(undefined);
     setResult(undefined);
-    let count = 0;
+  }
+
+  const send = async () => {
+    // A retry continues the same run even if the oldest waiting event or
+    // the cached preview has moved since the first batch.
+    const reviewed =
+      run ??
+      (since && answer?.throughPosition && total
+        ? { since, throughPosition: answer.throughPosition, total }
+        : undefined);
+    if (!reviewed || running || (run && !retry)) return;
+    setRun(reviewed);
+    setRunning(true);
+    setFailure(undefined);
+    setResult(undefined);
+    let count = sent;
     try {
       while (mounted.current) {
-        const batch = unwrap(await api.POST('/v1/events/publish', { body: { since, limit: 500 } }));
-        count += batch.published;
+        const batch = unwrap(
+          await api.POST('/v1/events/publish', {
+            body: { since: reviewed.since, through_position: reviewed.throughPosition, limit: 500 },
+          }),
+        );
+        count = Math.min(reviewed.total, count + batch.published);
         setSent(count);
         setResult(batch);
-        if (!batch.configured || batch.paused || batch.matched === 0 || batch.published === 0)
+        // pendingRemaining also includes commits made after this review.
+        if (
+          !batch.configured ||
+          batch.paused ||
+          batch.matchedTotal === 0 ||
+          batch.matched === 0 ||
+          batch.published === 0
+        )
           break;
       }
-      toast({ message: `Replayed ${counted(count, 'event')}` });
+      if (count) toast({ message: `Replayed ${counted(count, 'event')}` });
       void cache.invalidateQueries({ queryKey: ['events'] });
       void cache.invalidateQueries({ queryKey: ['ops'] });
     } catch (err) {
-      setFailure(message(err));
+      if (isConflict(err)) {
+        resetRange();
+        setFailure('The waiting events changed. Review the new count before replaying.');
+      } else {
+        setFailure(
+          `Could not confirm the last batch. ${message(err)} Try again to continue this replay.`,
+        );
+      }
     } finally {
       setRunning(false);
     }
@@ -1184,6 +1224,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
           disabled={running}
           value={preset}
           onChange={(e) => {
+            resetRange();
             setPreset(e.target.value);
             if (e.target.value === 'week')
               setWeekSince(new Date(Date.now() - 7 * 86400000).toISOString());
@@ -1202,19 +1243,23 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
           aria-invalid={!!custom && !customSince}
           value={custom}
           disabled={running}
-          onChange={(e) => setCustom(e.target.value)}
+          onChange={(e) => {
+            resetRange();
+            setCustom(e.target.value);
+          }}
           className="w-full"
         />
       )}
       {preset === 'custom' && custom && !customSince && (
         <ErrorLine>Choose a date between years 1 and 9999.</ErrorLine>
       )}
-      {preset === 'all' && waiting.isError && (
+      {!run && preset === 'all' && waiting.isError && (
         <Control onClick={() => void waiting.refetch()}>Retry waiting dates</Control>
       )}
-      {preview.isFetching || (preset === 'all' && waiting.isFetching) ? (
+      {counting ? (
         <p role="status">Counting…</p>
       ) : (
+        !run &&
         total !== undefined && (
           <p>
             {total
@@ -1226,24 +1271,27 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
       <p className="text-cell text-muted">
         An event that has reached a destination cannot be recalled.
       </p>
-      {(running || result) && (
+      {run && (
         <div role="status">
           <p>
-            Sent {sent.toLocaleString('en-GB')} of{' '}
-            {(sendingTotal ?? total)?.toLocaleString('en-GB') ?? '—'}
+            Sent {sent.toLocaleString('en-GB')} of {run.total.toLocaleString('en-GB')}
           </p>
           <progress
             aria-label="Replay progress"
             className="w-full accent-ink"
             value={sent}
-            max={Math.max(sendingTotal ?? total ?? 1, 1)}
+            max={Math.max(run.total, 1)}
           />
         </div>
       )}
-      {preview.error && <ErrorLine>{message(preview.error)}</ErrorLine>}
+      {!run && !counting && preview.isError && (
+        <ErrorLine onRetry={() => void preview.refetch()}>
+          Could not count waiting events. {message(preview.error)}
+        </ErrorLine>
+      )}
       {failure && <ErrorLine>{failure}</ErrorLine>}
       {result && !result.configured && (
-        <ErrorLine>Delivery isn't configured; nothing was sent.</ErrorLine>
+        <ErrorLine>Set up delivery before replaying events.</ErrorLine>
       )}
       {result?.paused && (
         <ErrorLine as="div" className="flex items-center gap-3">
@@ -1271,18 +1319,15 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         <Control
           disabled={
             running ||
-            !since ||
-            preview.isFetching ||
-            preview.isError ||
-            !total ||
+            (run ? !retry : !total || counting) ||
             result?.paused ||
             result?.configured === false
           }
           onClick={() => void send()}
         >
-          {failure || result?.failed
+          {retry
             ? 'Try again'
-            : total === undefined
+            : run || total === undefined
               ? 'Replay events'
               : `Replay ${counted(total, 'event')}`}
         </Control>

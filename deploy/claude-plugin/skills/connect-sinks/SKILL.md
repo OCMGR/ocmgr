@@ -259,9 +259,15 @@ written as it happens, in order per person.
 
 ## 7. Backfill the people who were already there
 
+Review the counts and use the top-level `scopeVersion` from that preview.
+On `CONFLICT`, preview again and review the new counts. The version checks
+the settings and full audience at start or resume. Later pages read the live
+audience. Activity totals can change.
+
 ```sh
 $CF jobs status --json                    # a pieces worker must be live
-$CF sink backfill <sinkId> --json
+$CF sink backfill <sinkId> --preview --json
+$CF sink backfill <sinkId> --scope-version <scopeVersion> --json
 $CF sink deliveries --sink <sinkId> --json
 ```
 
@@ -463,7 +469,7 @@ Report preview.users, preview.events and preview.groups before starting. After
 the user's existing instructions authorize that external write:
 
 ```sh
-$CF sink backfill <sinkId> --json
+$CF sink backfill <sinkId> --scope-version <scopeVersion> --json
 $CF sink show <sinkId> --json             # backfill cursor / completedAt
 $CF sink deliveries --sink <sinkId> --json       # individual outcomes and skip reasons
 ```
@@ -635,7 +641,7 @@ $CF sink update <sinkId> --enable --json
 $CF sink show <sinkId> --json
 $CF sink backfill <sinkId> --preview --json
 $CF sink show <sinkId> --json  # cursor unchanged
-$CF sink backfill <sinkId> --json
+$CF sink backfill <sinkId> --scope-version <scopeVersion> --json
 $CF sink deliveries --sink <sinkId> --json
 ```
 

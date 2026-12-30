@@ -321,7 +321,7 @@ export const bulk_unmerge = defineTool({
   privacy: TOOL_PRIVACY.bulk_unmerge,
   title: 'Undo every merge a filter selects',
   description:
-    'Undo a whole run of merges at once — a bad night of matching, or everything a CSV import joined together. The filter is exactly list_links’s, so read the rows first, then pass the identical filter here. Always call it with dry_run first: it returns the count and a page of what would change, and that count is what the real call removes, because both go through the same selection. The whole batch gets one id, and passing that id to undo_bulk_action puts every one of the merges back, so this is reversible in one action rather than several hundred. Merges somebody pinned are left alone and counted unless you pass force. A reason is required.',
+    'Undo a whole run of merges at once — a bad night of matching, or everything a CSV import joined together. The filter is exactly list_links’s, so read the rows first, then pass the identical filter here. Call with dry_run first. Pass until back as filter.until and scopeVersion as scope_version. Keep force and allow_relink unchanged. The version checks only the IDs to remove. The whole batch gets one id, and passing that id to undo_bulk_action puts every one of the merges back, so this is reversible in one action rather than several hundred. Merges somebody pinned are left alone and counted unless you pass force. A reason is required.',
   input: BulkUnmergeInput,
   output: BulkUnmergeOutput,
   annotations: { ...WRITE('Undo every merge a filter selects', false), openWorldHint: true },
@@ -340,6 +340,7 @@ export const bulk_unmerge = defineTool({
     }
     const result = await ctx.run((tx) =>
       bulkUnmerge(tx, {
+        ...(input.scope_version !== undefined ? { scopeVersion: input.scope_version } : {}),
         filter: {
           ...(filter.member_id !== undefined ? { memberId: filter.member_id } : {}),
           ...(filter.connection_id !== undefined ? { connectionId: filter.connection_id } : {}),
