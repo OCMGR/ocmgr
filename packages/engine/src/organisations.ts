@@ -918,21 +918,6 @@ export async function rebuildOrganisations(
         )
           moved.push(id);
       }
-      // One that somebody else's unfinished erasure still hides reads as absent
-      // to every segment. Its coworkers wait for the rebuild that shows it.
-      const waiting = new Set<string>();
-      for (const slice of chunk([...renamed, ...moved]))
-        for (const row of await tx
-          .selectDistinct({ id: organisationMembers.organisationId })
-          .from(organisationMembers)
-          .where(
-            and(
-              inArray(organisationMembers.organisationId, slice),
-              eq(organisationMembers.erasurePending, true),
-            ),
-          ))
-          waiting.add(row.id);
-      const shown = (id: string) => !waiting.has(id);
       // Bound the two lookups separately: a large count change must neither
       // hide a rename nor send unrelated searches to the sweep.
       const renamedCoworkers = options.renamedCoworkers ?? new Set<string>();
@@ -963,11 +948,11 @@ export async function rebuildOrganisations(
           for (const row of rows) if (!scoped.has(row.memberId)) target.add(row.memberId);
         }
       };
-      if (renamed.some(shown)) {
-        await collect(renamed.filter(shown), renamedCoworkers);
+      if (renamed.length) {
+        await collect(renamed, renamedCoworkers);
         for (const id of renamedCoworkers) coworkers.add(id);
       }
-      await collect(moved.filter(shown), coworkers);
+      await collect(moved, coworkers);
       if (options.evaluateSegments !== false) {
         // The members asked about against every segment, always inline; their
         // coworkers only against the segments an employer can move, deferred

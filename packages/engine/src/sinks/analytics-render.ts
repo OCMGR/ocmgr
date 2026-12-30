@@ -251,15 +251,15 @@ export async function analyticsGroupSelected(
   return false;
 }
 
-/** Whether another member in the community is this user as well. */
+/** The other members of the community who were sent as this user too. */
 async function sharedAnalyticsUser(
   tx: TenantTx,
   sinkId: string,
   userId: string,
   memberId: string,
-): Promise<boolean> {
-  const [other] = await tx
-    .select({ id: sinkDeliveries.id })
+): Promise<string[]> {
+  const others = await tx
+    .selectDistinct({ id: sinkDeliveries.memberId })
     .from(sinkDeliveries)
     .innerJoin(schema.members, eq(schema.members.id, sinkDeliveries.memberId))
     .where(
@@ -270,8 +270,8 @@ async function sharedAnalyticsUser(
         eq(schema.members.status, 'active'),
       ),
     )
-    .limit(1);
-  return other !== undefined;
+    .limit(100);
+  return others.flatMap((other) => (other.id ? [other.id] : []));
 }
 
 /** A deletion was requested for this user ID, or is owed: it can never be sent again. */
@@ -646,13 +646,25 @@ export async function analyticsProperties(
       });
   const gone = Object.keys(properties).filter((key) => properties[key] === null);
   for (const key of gone) delete properties[key];
-  // Two members with one product ID are one user there. What this one lacks may
-  // be what the other one sent.
-  const unset =
-    gone.length > 0 &&
-    (userId === memberId || !(await sharedAnalyticsUser(tx, row.sinkId, userId, memberId)))
-      ? gone
+  // Two members with one product ID are one user there. What this one lacks
+  // stays while the other one has it: it may be what they sent.
+  const others =
+    gone.length > 0 && userId !== memberId
+      ? await sharedAnalyticsUser(tx, row.sinkId, userId, memberId)
       : [];
+  const kept = new Set<string>();
+  if (others.length > 0)
+    for (const other of (
+      await renderSinkSubjects(tx, others, { includePersonalData: personal })
+    ).values())
+      for (const key of Object.keys(
+        applySinkFields(loaded.mapping, other, {
+          includePersonalData: personal,
+          allow: loaded.sink.fields,
+        }),
+      ))
+        kept.add(key);
+  const unset = gone.filter((key) => !kept.has(key));
   // Names and labels have the same bounded strings as track properties.
   for (const [key, value] of Object.entries(properties))
     properties[key] =

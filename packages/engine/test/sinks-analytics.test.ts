@@ -918,6 +918,15 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     await identify({ ...f, ...nameless });
     expect(f.calls.at(-1)?.body.identification).toMatchObject([{ user_id: 'shared-user' }]);
     expect(JSON.stringify(f.calls.at(-1)?.body)).not.toContain('$unset');
+    // Once neither of them has one, the name they were sent with goes.
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.memberProfiles)
+        .set({ attrs: {} })
+        .where(eq(schema.memberProfiles.memberId, f.memberId)),
+    );
+    await identify({ ...f, ...nameless });
+    expect(JSON.stringify(f.calls.at(-1)?.body)).toContain('"$unset":{"ocmgr_name":"-"}');
   });
 
   it('clears an erased person’s name from somebody else without deleting them', async () => {

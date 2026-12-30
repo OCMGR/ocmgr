@@ -121,7 +121,7 @@ import { eraseMigrationData } from './migration/state.js';
 import { logoEligibleOrganisationSql } from './organisation-community.js';
 import { refreshOrganisationsFor } from './organisations.js';
 import { recomputeProfiles } from './profiles.js';
-import { evaluateSegmentsFor } from './segment-membership.js';
+import { evaluateCoworkers, evaluateSegmentsFor } from './segment-membership.js';
 import { eraseSlackActorCaches } from './slack-actor-cache.js';
 import { getWorkspaceSettings } from './team-state.js';
 import { redactThreadFacts } from './thread-facts.js';
@@ -1448,12 +1448,29 @@ export async function redactMember(
      *
      * All of them at once and before the profiles: while one of these rows is
      * still held, its organisation is hidden, and whoever is looked at then
-     * would leave the segments that name it only to enter them again.
+     * would leave the segments that name it only to enter them again. Nobody is
+     * looked at until the profiles are back either: they are blank here.
      */
-    await refreshOrganisationsFor(tx, [
-      ...new Set([memberId, ...result.twinMembers, ...result.activeOthers]),
-    ]);
+    const held = [...new Set([memberId, ...result.twinMembers, ...result.activeOthers])];
+    const coworkers = new Set<string>();
+    const renamedCoworkers = new Set<string>();
+    await refreshOrganisationsFor(tx, held, {
+      evaluateSegments: false,
+      coworkers,
+      renamedCoworkers,
+    });
+    // Looks at every segment for these members itself.
     if (rebuild.length > 0) await recomputeProfiles(tx, rebuild, { membershipChanged: true });
+    await evaluateSegmentsFor(
+      tx,
+      held.filter((id) => !rebuild.includes(id)),
+      { by: 'organisations.refresh' },
+    );
+    for (const id of held) {
+      coworkers.delete(id);
+      renamedCoworkers.delete(id);
+    }
+    await evaluateCoworkers(tx, coworkers, renamedCoworkers, { by: 'organisations.refresh' });
     // A protected organisation can outlive its sole member. Its logo cannot;
     // the same eligibility check also fences a fetch that started before erasure.
     if (logoKeys.rows.length > 0) {
@@ -1687,7 +1704,7 @@ async function eraseOperatorReasons(
  * account of theirs. Only a value one of those facts `said` goes: what that
  * member's own corrections replaced since, and the new value, are theirs. A
  * field with many values keeps its others. The row that wrote an emptied fact,
- * the first on that account and field after it, loses the value too, whoever
+ * the first on that account and field after it, loses the same value too, whoever
  * held the account: one typed just after a split is dated within the slack of
  * the erased person's window.
  */
@@ -1696,10 +1713,14 @@ async function eraseCorrectedFrom(
   records: ErasureScope,
   said: readonly SaidFact[],
 ): Promise<void> {
+  // Everything `String.trim` takes off, which the stored fact went through:
+  // `\s` alone leaves a no-break space.
+  const blank = '[\\s\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+';
+  const same = (value: SQL) =>
+    sql`lower(f.value) = lower(regexp_replace(${value}, ${`^${blank}|${blank}$`}, 'g'))`;
   const quotes = (value: SQL) => sql`exists (
     select 1 from jsonb_to_recordset(${JSON.stringify(said)}::jsonb) as f(field text, value text)
-    where f.field = a.subjects ->> 'field'
-      and lower(f.value) = lower(regexp_replace(${value}, '^\\s+|\\s+$', 'g')))`;
+    where f.field = a.subjects ->> 'field' and ${same(value)})`;
   const before = sql`a.before -> 'value'`;
   await tx.execute(sql`update ${auditEvents} a set before = case jsonb_typeof(${before})
         when 'array' then jsonb_build_object('value', coalesce((
@@ -1713,13 +1734,16 @@ async function eraseCorrectedFrom(
           case jsonb_typeof(${before}) when 'array' then ${before}
             else jsonb_build_array(${before}) end) v
         where ${quotes(sql`v.value #>> '{}'`)})`);
+  // A fact can have no such row, like the avatar check's own: then the first
+  // one after it is somebody's later correction, and says something else.
   await tx.execute(sql`update ${auditEvents} set after = null where id in (
-    select (select a.id from ${auditEvents} a
-      where a.action = 'profile.corrected' and a.created_at >= f.at
-        and a.subjects ->> 'identityId' = f."identityId" and a.subjects ->> 'field' = f.field
-      order by a.created_at, a.id limit 1)
-    from jsonb_to_recordset(${JSON.stringify(said)}::jsonb)
-      as f("identityId" text, field text, at timestamptz))`);
+    select a.id from jsonb_to_recordset(${JSON.stringify(said)}::jsonb)
+        as f("identityId" text, field text, value text, at timestamptz)
+      cross join lateral (select e.id, e.after from ${auditEvents} e
+        where e.action = 'profile.corrected' and e.created_at >= f.at
+          and e.subjects ->> 'identityId' = f."identityId" and e.subjects ->> 'field' = f.field
+        order by e.created_at, e.id limit 1) a
+    where ${same(sql`a.after ->> 'value'`)})`);
 }
 
 /**

@@ -485,6 +485,26 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
       expect(JSON.stringify(f.slack.updates)).toContain(`/members/${f.b.memberId}`);
     });
 
+    it('asks for an edit when it cannot tell, and posts once', async () => {
+      const f = await card('pending');
+      const post = f.slack.post.bind(f.slack);
+      f.slack.post = async (message) => {
+        const result = await post(message);
+        await t.superuser.query('revoke select on member_profiles from ocmgr_app');
+        return result;
+      };
+      try {
+        await f.jobs.deliver.run({ workspaceId: f.ws, deliveryId: f.deliveryId }, f.ctx);
+      } finally {
+        await t.superuser.query('grant select on member_profiles to ocmgr_app');
+      }
+      expect(f.enqueue.mock.calls).toEqual([
+        [f.jobs.relabel, { workspaceId: f.ws, memberId: f.a.memberId }],
+      ]);
+      await f.jobs.deliver.run({ workspaceId: f.ws, deliveryId: f.deliveryId }, f.ctx);
+      expect(f.slack.posts).toHaveLength(1);
+    });
+
     it('asks for no edit when nothing changed meanwhile', async () => {
       const f = await card('pending');
       await f.jobs.deliver.run({ workspaceId: f.ws, deliveryId: f.deliveryId }, f.ctx);

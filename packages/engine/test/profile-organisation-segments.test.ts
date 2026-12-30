@@ -133,7 +133,7 @@ describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers seg
     });
   });
 
-  it('leaves coworkers alone while somebody else’s erasure still hides the organisation', async () => {
+  it('moves a coworker when the headcount changes while two erasures hide the organisation', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       const connection = await seedConnection(tx);
@@ -157,7 +157,7 @@ describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers seg
       const coworker = await seed('coworker@twice.example');
       const segment = await createSegment(tx, {
         name: 'Twice held employer',
-        definition: { filter: { field: 'organisation.member_count', op: 'gte', value: 1 } },
+        definition: { filter: { field: 'organisation.member_count', op: 'gte', value: 3 } },
       });
       const stays = async () =>
         (
@@ -170,9 +170,13 @@ describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers seg
         update organisation_members set erasure_pending = true
         where member_id in (${first}::uuid, ${second}::uuid)
       `);
+      await tx.execute(sql`
+        update identities set member_id = ${second}::uuid where member_id = ${first}::uuid
+      `);
       await recomputeProfiles(tx, [first]);
-      await recomputeProfiles(tx, [second]);
-      expect(await stays()).toEqual([{ left: false }]);
+      // An import brings the organisation back, and looks at no segment.
+      await recomputeProfiles(tx, [second], { historical: true });
+      expect(await stays()).toEqual([{ left: true }]);
     });
   });
 

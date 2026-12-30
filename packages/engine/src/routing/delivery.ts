@@ -482,7 +482,7 @@ export async function deliver(
       await announceIfTerminal(tx, deliveryId, memberId, updated, at);
       // Under the same fence as the row: any later merge finds this card, and
       // only an earlier one did not. A look that fails must not undo the row,
-      // or the card would be posted again.
+      // or the card would be posted again: it asks for an edit instead.
       if (updated !== undefined && patch.status === 'sent')
         outdated = await tx
           .transaction((savepoint) =>
@@ -493,7 +493,7 @@ export async function deliver(
               options,
             ),
           )
-          .catch(() => undefined);
+          .catch(() => memberId);
       return updated !== undefined;
     });
   };

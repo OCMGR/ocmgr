@@ -28,6 +28,7 @@ import { addIdentityFragments } from '../src/fragments.js';
 import { createGatewayServer, gatewayServerRow } from '../src/gateway.js';
 import { ephemeralValue, storeEphemeralReferences } from '../src/gateway-ephemeral.js';
 import { mergeMembers } from '../src/merge-members.js';
+import { setSegmentMemberStatus } from '../src/notes.js';
 import { withholdPersonalOrganisations } from '../src/organisation-privacy.js';
 import { organisationsForMember, refreshOrganisationsFor } from '../src/organisations.js';
 import { recomputeProfiles } from '../src/profiles.js';
@@ -383,7 +384,7 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
   });
 
   it('clears a correction typed with white space, and leaves the same words typed later', async () => {
-    const { ws, ada, holder } = await splitCorrection('title', '\tDirector\n');
+    const { ws, ada, holder } = await splitCorrection('title', '\u00a0\tDirector\n');
     // Hers, by hand, on the same account and with the same words.
     await typed(ws, holder, 'Engineer');
     await tick();
@@ -437,6 +438,54 @@ describe.skipIf(databaseUrl() === null)('erasure of provenance facts on windowed
     expect(before).toHaveLength(4);
     await erase(ws, ada.memberId);
     // Nobody left and came back: the same four stays, all still open.
+    expect(await spans()).toEqual(before);
+  });
+
+  it('leaves a later correction alone when the emptied fact had no audit row of its own', async () => {
+    const { ws, ada, holder } = await splitCorrection('title', 'typed by hand');
+    // The fact without the row, as the avatar check writes one.
+    await t.superuser.query('set session_replication_role = replica');
+    await t.superuser.query(`delete from audit_events where action = 'profile.corrected'`);
+    await t.superuser.query('set session_replication_role = default');
+    await typed(ws, holder, 'their own title');
+    await erase(ws, ada.memberId);
+    const { rows } = await t.db.tenant(ws, (tx) =>
+      tx.execute<{ before: string | null; after: string | null }>(sql`
+        select a.before ->> 'value' as before, a.after ->> 'value' as after from audit_events a
+        where a.action = 'profile.corrected'`),
+    );
+    expect(rows).toEqual([{ before: null, after: 'their own title' }]);
+  });
+
+  it('keeps the segment and the status of somebody who once held the person’s facts', async () => {
+    const { ws, ada, holder } = await splitCorrection('email', 'ada@held.example');
+    await typed(ws, holder, 'Engineer');
+    await tick();
+    const segment = await t.db.tenant(ws, async (tx) => {
+      const created = await createSegment(tx, {
+        name: 'Engineers',
+        definition: { filter: { field: 'contact.title', op: 'is', value: 'Engineer' } },
+      });
+      await setSegmentMemberStatus(tx, {
+        segment: created.id,
+        memberId: holder,
+        status: 'contacted',
+      });
+      return created.id;
+    });
+    const spans = () =>
+      t.db.tenant(
+        ws,
+        async (tx) =>
+          (
+            await tx.execute(sql`
+              select id, status, left_at from segment_memberships
+              where segment_id = ${segment}::uuid and member_id = ${holder}::uuid`)
+          ).rows,
+      );
+    const before = await spans();
+    expect(before).toMatchObject([{ status: 'contacted', left_at: null }]);
+    await erase(ws, ada.memberId);
     expect(await spans()).toEqual(before);
   });
 
