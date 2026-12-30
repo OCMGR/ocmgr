@@ -20,6 +20,52 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.8.1] - 2026-12-30
+
+### Added
+
+- Refuse an edit when somebody else has changed the same field ([#278](https://github.com/OCMGR/ocmgr/pull/278)). Datum saves nothing and names the field, and the web form keeps what you typed. In REST, MCP and the CLI, this is optional: send the values that you last read in `expected` (`--expected` in the CLI). A mismatch returns `CONFLICT` (HTTP 409, CLI exit code 6), so read the record again before you retry. Without it, edits work as before. Destinations that the delivery service holds don't have this check.
+
+### Fixed
+
+- Correct text that said message text is never stored ([#238](https://github.com/OCMGR/ocmgr/pull/238)). By default, Datum keeps no message text on new activity records, but incoming webhook records can hold it until they expire after 14 days.
+- Keep milestones out of busy threads and distinguish failed imports from successful syncs ([#239](https://github.com/OCMGR/ocmgr/pull/239))
+- Fix undone merges, reporter names and report dates in the web app ([#240](https://github.com/OCMGR/ocmgr/pull/240)). In pseudonymous agent privacy mode, `unmerge_link` and `explain_link` no longer return account labels, which could show an account ID.
+- Fix time zone, viewer, manual source and form faults across the web app ([#242](https://github.com/OCMGR/ocmgr/pull/242)). The activity chart works again in browsers that report an old time zone name, such as Asia/Calcutta. Verify passes for the Manual source. You can no longer switch a source between the Push API and activity added by hand, so add a separate source instead. Viewers no longer see exports and buttons that the server refuses.
+- Leave out activity CSV columns that could hold message text ([#243](https://github.com/OCMGR/ocmgr/pull/243)). An activity file keeps only the columns that its mapping names, a short title and a few metadata columns. `connection verify` and the Import screen show what is left out. If a server-side CSV import is part-way through when you upgrade, and it reads a Common Room file or has no saved mapping, start it again with `--cursor null`. Activity that is already stored and column choices that you saved don't change.
+- Keep CSV identities, time zone offsets and saved filters intact, and skip incomplete Calendly events ([#244](https://github.com/OCMGR/ocmgr/pull/244))
+- Show times in your own time zone and let you change the morning summary's ([#245](https://github.com/OCMGR/ocmgr/pull/245)). Vanilla, Gainsight, Tightknit, PostHog and connector-app imports now read a time that has no zone as UTC. This changes new imports only if your server isn't set to UTC. Tightknit and connector-app imports now refuse or skip dates that don't exist, such as 30 February.
+- Fix missing event and reply links, Slack imports, tone label parsing and routing card titles ([#246](https://github.com/OCMGR/ocmgr/pull/246)). A push that sends one activity as an object, not a list, now gets the same title check: at most 200 characters. `ocmgr tone eval --labels` refuses a file with duplicate column names.
+- Fix an empty strip on Destinations and a rule form that reopens on reload ([#247](https://github.com/OCMGR/ocmgr/pull/247))
+- Fix note recipients, tag archive warnings, outcome forecasts, CLI counts and routine labels ([#248](https://github.com/OCMGR/ocmgr/pull/248)). Most CLI options that take a count, such as `--limit` and `--min-members`, now accept plain whole numbers only, so `1e2` and `100.0` are refused.
+- Fix cancelled report edits, Circle settings, search selection and emoji in chart exports ([#251](https://github.com/OCMGR/ocmgr/pull/251))
+- Keep drafts and multiline custom fields intact, validate reminder times and accept spaces in network filters ([#252](https://github.com/OCMGR/ocmgr/pull/252)). In a custom field, Shift+Enter starts a new line.
+- Preserve tracked link drafts and avoid overwriting refreshed workspace and source settings ([#253](https://github.com/OCMGR/ocmgr/pull/253))
+- Preserve refreshed Snowflake, HubSpot and enrichment settings and fix activity entry and filters ([#254](https://github.com/OCMGR/ocmgr/pull/254))
+- Keep segment and destination edits, member searches and agent selections intact ([#255](https://github.com/OCMGR/ocmgr/pull/255))
+- Preserve webhook edits and CSV import choices and clear stale filters and drafts ([#256](https://github.com/OCMGR/ocmgr/pull/256)). Removing a column from an inline webhook mapping now removes it from later deliveries.
+- Keep the verify status on one line and shorten verify messages ([#257](https://github.com/OCMGR/ocmgr/pull/257)). `connection verify` returns the shorter messages in REST, the CLI and MCP too. `ok` and `details` don't change.
+- Preserve sync settings, webhook selections and saved workflow instructions during edits ([#258](https://github.com/OCMGR/ocmgr/pull/258))
+- Preserve routing rule filters and member profile corrections across edits and refreshes ([#259](https://github.com/OCMGR/ocmgr/pull/259))
+- Keep alias undo, CRM sends and member cards tied to the choices you reviewed ([#260](https://github.com/OCMGR/ocmgr/pull/260))
+- Refuse a blank event ID, merge method, tag or member ID ([#261](https://github.com/OCMGR/ocmgr/pull/261)). This covers event attendance, `publish_events`, `bulk_unmerge`, `untag_organisation` and `send_sink_test`.
+- Show who added a tag and where somebody is on phones, and fix the Members count wording ([#262](https://github.com/OCMGR/ocmgr/pull/262)). `get_member` (`GET /v1/members/{id}`) can now give the name of the teammate who added a tag, if the caller is allowed to see it.
+- Fix name matching, Pulse locations, imported replies and cut-off emoji in exports ([#263](https://github.com/OCMGR/ocmgr/pull/263)). After the upgrade, Datum rebuilds each workspace's matching keys once in the background, and new matches wait until that finishes. `ocmgr jobs status` shows the progress.
+- Say that live Slack messages still count when channel history is off ([#265](https://github.com/OCMGR/ocmgr/pull/265))
+- Stop Verify showing OK when PostHog, Segment or Mixpanel sends an unexpected response ([#266](https://github.com/OCMGR/ocmgr/pull/266))
+- Preserve profile links and signed CSV values, and correct source explanations, segment summaries and reactivation dates ([#270](https://github.com/OCMGR/ocmgr/pull/270)). Existing profiles pick up the link fix the next time that Datum recomputes them.
+- Fix Bevy and Luma imports, daily activity counts and campaign attribution ([#271](https://github.com/OCMGR/ocmgr/pull/271)). If a tracked link is set to `override` and has no campaign, it now removes a `utm_campaign` that its target URL already has. Before, it passed that value on.
+- Fix Circle quiz results, Tightknit journey details, Slack workflow timing and Gradual registrations ([#272](https://github.com/OCMGR/ocmgr/pull/272))
+- Fix reply times, weekly post counts, Circle attendance and missing thread titles ([#273](https://github.com/OCMGR/ocmgr/pull/273)). Reactions from your team, and Discord threads that your team opens on a post, no longer count as the first reply. Signups and attendance alone no longer count as conversations. Reply times and post counts can change after the upgrade, also for past weeks. The upgrade reads past thread activity once, so a large instance takes longer to start.
+- Keep Circle RSVPs, points and levels accurate and restore tone report titles and Stack Overflow text ([#274](https://github.com/OCMGR/ocmgr/pull/274)). Activity that you already imported does not change.
+- Calculate presence stickiness before rounding daily visitor counts ([#275](https://github.com/OCMGR/ocmgr/pull/275)). The values of `stickiness` and `stickinessPrevious` can change slightly.
+- Keep unsaved edits when an open form refreshes its saved data, across every edit form ([#276](https://github.com/OCMGR/ocmgr/pull/276))
+- Send, undo and merge exactly what you reviewed ([#277](https://github.com/OCMGR/ocmgr/pull/277))
+
+### Security
+
+- Sign S3 backups and refuse replaced ones on restore ([#249](https://github.com/OCMGR/ocmgr/pull/249)). This is optional, and backups go on as before if you don't turn it on. To turn it on, run the command in `deploy/.env.example`, which prints `OCMGR_BACKUP_SIGNING_KEY` and `OCMGR_BACKUP_VERIFY_KEYS`. Set the signing key where backups run and the verify keys where you restore. Keep a copy of the verify key with your age private key. To restore a backup from before that, clear `OCMGR_BACKUP_VERIFY_KEYS` for that one command. Datum 0.8.0 and earlier can't restore a signed backup.
+
 ## [0.8.0] - 2026-12-29
 
 ### Breaking changes
@@ -496,6 +542,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.8.1]: https://github.com/OCMGR/ocmgr/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/OCMGR/ocmgr/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/OCMGR/ocmgr/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/OCMGR/ocmgr/compare/v0.6.0...v0.6.1
