@@ -463,13 +463,18 @@ describe.skipIf(databaseUrl() === null)('guarded member erasure preview', () => 
           const onlyTwin = await account('X', 'Ada private');
           const liveTwin = await account('X', 'Ada private');
           const cy = await account('cy', 'Cy Bystander');
+          return { target, onlyTwin, liveTwin, cy, live: cy.memberId };
+        });
+        // The older member survives the merge, and stays Cy's after the split.
+        await t.superuser.query('update members set created_at = $1 where id = $2', [at, f.live]);
+        await t.db.tenant(ws, async (tx) => {
           const merged = await mergeMembers(tx, {
-            memberId: liveTwin.memberId,
-            otherMemberId: cy.memberId,
+            memberId: f.liveTwin.memberId,
+            otherMemberId: f.live,
             reason: 'synthetic merge',
           });
+          expect(merged.memberId).toBe(f.live);
           await rebuildKeys(tx, 'all');
-          return { target, onlyTwin, liveTwin, cy, live: merged.memberId };
         });
         await sleep(SKEW_MS + 50);
         await t.db.tenant(ws, async (tx) => {
