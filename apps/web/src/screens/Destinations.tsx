@@ -550,7 +550,7 @@ function useDestinationActions(
           Up to {counted(d?.held?.count ?? 0, 'event was', 'events were')} held while this
           destination was off
           {d?.held?.oldestAt ? ` (oldest ${ago(d.held.oldestAt)})` : ''}. Deliver them, or skip?
-          Events older than 72 hours won't be kept. Events already attempted are excluded before
+          Events older than 72 hours won't be kept. Events already delivered are excluded before
           sending. Skip: events created while it was disabled are never delivered to it. A retry of
           an earlier event, already scheduled before you disabled it, may still complete. Skip is
           final.
