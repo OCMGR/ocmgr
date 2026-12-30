@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { isEnter } from '../lib/enter.js';
 import { usePageTitle } from '../lib/page-title.js';
 import { byDay, clock, localDate, localMidnight, zone, zoneName } from '../lib/since.js';
 import { wording } from '../lib/workflow-labels.js';
@@ -52,7 +53,7 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
   const note = r.progress
     ? [`${r.progress.done} of ${r.progress.total} milestones`, r.step].filter(Boolean).join(' · ')
     : r.reason === 'connection'
-      ? (r.step ? wording(r.step) + ' · ' : '') + 'Connection problem'
+      ? `${r.step ? `${wording(r.step)} · ` : ''}Connection problem`
       : r.state === 'waiting' && r.reason === 'approval_required'
         ? 'Review request'
         : r.state === 'waiting' && r.reason === 'input_required'
@@ -266,7 +267,7 @@ export function Automations() {
                 defaultValue={filters.workflow}
                 placeholder="Workflow"
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur();
+                  if (isEnter(e)) e.currentTarget.blur();
                 }}
                 onBlur={(e) => apply('workflow', e.target.value.trim())}
               />
@@ -322,7 +323,7 @@ export function Automations() {
                     defaultValue={filters.executor}
                     placeholder="Runs in"
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') e.currentTarget.blur();
+                      if (isEnter(e)) e.currentTarget.blur();
                     }}
                     onBlur={(e) => apply('executor', e.target.value.trim())}
                   />

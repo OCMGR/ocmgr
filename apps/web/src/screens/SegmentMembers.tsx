@@ -32,6 +32,7 @@ import {
   useSetSegmentStatus,
 } from '../api/segments.js';
 import { counted } from '../lib/counted.js';
+import { isEnter } from '../lib/enter.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { localInstant } from '../lib/since.js';
 import { SearchInput, TextInput } from '../ui/Field.js';
@@ -500,13 +501,14 @@ function AddStatus({ onAdd }: { onAdd: (label: string) => Promise<void> }) {
           <div className="flex items-center gap-2 px-3 py-2">
             <TextInput
               aria-label="New status"
+              disabled={busy}
               placeholder="e.g. Contacted"
               value={draft}
               maxLength={40}
               autoFocus
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (isEnter(e)) {
                   e.preventDefault();
                   add();
                 }

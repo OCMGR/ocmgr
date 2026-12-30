@@ -9,6 +9,22 @@ import { StatusChip } from '../../ui/StatusChip.js';
 import { PanelHeader, PanelRow, panelAction, panelFooter, profileCard } from './parts.js';
 import { useMemberSegments } from './use-segments.js';
 
+/** Who put a tag on. A teammate goes unnamed to a viewer, or once they have left. */
+function addedBy(by: Member['tagAssignments'][number]['addedBy']): string {
+  switch (by?.type) {
+    case 'user':
+      return ` by ${by.name ?? 'a teammate'}`;
+    case 'api_key':
+      return ' via API';
+    case 'operator':
+      return ' from the terminal';
+    case 'system':
+      return ' automatically';
+    default:
+      return '';
+  }
+}
+
 export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag: () => void }) {
   const { memberId, tags, tagAssignments } = member;
   const canWrite = useCanWrite();
@@ -169,11 +185,14 @@ export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag:
           </PanelRow>
         );
       })}
-      {tags.map((tag) => {
-        const assignment = tagAssignments?.find((a) => a.name === tag);
+      {tags.map((tag, index) => {
+        // By place, not by name: two masked names can read the same.
+        const listed = tagAssignments?.[index];
+        const assignment = listed?.name === tag ? listed : undefined;
         return (
           <PanelRow
-            key={`tag-${tag}`}
+            // biome-ignore lint/suspicious/noArrayIndexKey: two masked names can read the same.
+            key={`tag-${index}-${tag}`}
             icon={
               <span className="text-muted">
                 <TagIcon />
@@ -189,7 +208,7 @@ export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag:
                 <time className="whitespace-nowrap" dateTime={assignment.addedAt}>
                   added {dayMonthYear(assignment.addedAt)}
                 </time>
-                {assignment.addedBy?.name ? ` by ${assignment.addedBy.name}` : ''}
+                {addedBy(assignment.addedBy)}
               </>
             )}
           </PanelRow>

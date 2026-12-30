@@ -1,11 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { useState } from 'react';
+import { saveConnectionSettings } from '../api/edit.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import type { operations } from '../api/schema.js';
 import type { ConnectorSetup } from '../api/sources.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { InlineMarkdown } from '../ui/InlineMarkdown.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
@@ -67,9 +71,9 @@ function SettingsForm({
   importing: boolean;
 }) {
   const client = useQueryClient();
-  const [saved, setSaved] = useState(() => read(inputs, config));
-  const [values, setValues] = useState(saved);
-  const seen = useRef(config);
+  const record = useRecordConnectionSettings();
+  const form = useEditForm(connectionId, read(inputs, config));
+  const { values, dirty } = form;
   const [restartRequired, setRestartRequired] = useState(false);
   const restart = useMutation({
     mutationFn: onRestart,
@@ -77,15 +81,13 @@ function SettingsForm({
       if (result.status === 'enqueued') setRestartRequired(false);
     },
   });
-  const dirty = inputs.some(({ name }) => values[name] !== saved[name]);
   const save = useMutation({
     mutationFn: async () => {
       const patch: Record<string, unknown> = {};
-      const changed: Values = {};
+
       for (const input of inputs) {
         const value = values[input.name] ?? '';
-        if (value === saved[input.name]) continue;
-        changed[input.name] = value;
+        if (!form.field(input.name).dirty) continue;
         // Null is the shared config-merge API's "use connector default" operation.
         patch[input.name] =
           value === ''
@@ -96,37 +98,19 @@ function SettingsForm({
                 ? value === 'true'
                 : Number(value);
       }
-      await unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: patch },
-        }),
-      );
-      const next = { ...read(inputs, config), ...changed };
-      seen.current = config;
-      setSaved(next);
-      setValues(next);
+      const updated = await saveConnectionSettings(client, connectionId, config, patch);
+      record(updated, connectionId);
+      form.clearSubmitted();
       if (['posts', 'comments', 'events', 'pageSize'].some((name) => name in patch)) {
         setRestartRequired(true);
         restart.reset();
       }
       await Promise.all([
-        client.invalidateQueries({ queryKey: ['connection', connectionId] }),
         client.invalidateQueries({ queryKey: ['connections'] }),
         client.invalidateQueries({ queryKey: ['setup-status'] }),
       ]);
     },
   });
-  // A clean form follows server defaults/changes. Background refreshes must not
-  // discard edits or replace values while PATCH is pending.
-  useEffect(() => {
-    if (seen.current === config || dirty || save.isPending) return;
-    seen.current = config;
-    const next = read(inputs, config);
-    setSaved(next);
-    setValues(next);
-  }, [config, inputs, dirty, save.isPending]);
-
   const field = (input: Input) => (
     <Field
       key={input.name}
@@ -143,10 +127,15 @@ function SettingsForm({
           onChange={(event) => {
             save.reset();
             restart.reset();
-            setValues({ ...values, [input.name]: event.target.value });
+            form.change(input.name, event.target.value);
           }}
         >
           <option value="">Use connector default</option>
+          <HeldOption
+            value={values[input.name] ?? ''}
+            choices={input.options ?? ['true', 'false']}
+            unavailable="Saved option unavailable"
+          />
           {(input.options ?? ['true', 'false']).map((option) => (
             <option key={option} value={option}>
               {input.options
@@ -168,7 +157,7 @@ function SettingsForm({
           onChange={(event) => {
             save.reset();
             restart.reset();
-            setValues({ ...values, [input.name]: event.target.value });
+            form.change(input.name, event.target.value);
           }}
         />
       )}
@@ -253,6 +242,13 @@ function SettingsForm({
                   : 'Settings saved.'}
           </p>
         )}
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ ...Object.fromEntries(inputs.map((i) => [i.name, i.label])) }}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+          overwrite
+        />
       </form>
       {showRestart && restartControl}
     </section>

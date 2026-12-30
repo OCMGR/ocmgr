@@ -1,10 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
+import { useEditForm } from '../lib/use-edit-form.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Textarea } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
+
+function spaceIds(lines: string[]) {
+  return [...new Set(lines.map((id) => id.trim()).filter(Boolean))].sort();
+}
 
 export function BettermodeSettings({
   connectionId,
@@ -18,38 +24,36 @@ export function BettermodeSettings({
   importing: boolean;
 }) {
   const client = useQueryClient();
-  const [saved, setSaved] = useState(() =>
-    Array.isArray(config.spaceIds)
-      ? config.spaceIds.filter((id): id is string => typeof id === 'string').join('\n')
-      : '',
+  const record = useRecordConnectionSettings();
+  const saved = Array.isArray(config.spaceIds)
+    ? spaceIds(config.spaceIds.filter((id): id is string => typeof id === 'string')).join('\n')
+    : '';
+  const form = useEditForm(
+    connectionId,
+    { spaces: saved },
+    {
+      equal: {
+        spaces: (a, b) => spaceIds(a.split('\n')).join('\n') === spaceIds(b.split('\n')).join('\n'),
+      },
+    },
   );
-  const [draft, setDraft] = useState(saved);
-  const ids = [
-    ...new Set(
-      draft
-        .split('\n')
-        .map((id) => id.trim())
-        .filter(Boolean),
-    ),
-  ].sort();
+  const { value: draft, setValue: setDraft, dirty } = form.field('spaces');
+  const ids = spaceIds(draft.split('\n'));
   const invalid = ids.length > 100 || ids.some((id) => /[\s,]/.test(id));
-  const dirty = draft !== saved;
   const save = useMutation({
     mutationFn: async () => {
-      try {
-        await unwrap(
-          await api.PATCH('/v1/connections/{id}', {
-            params: { path: { id: connectionId } },
-            body: { config: { spaceIds: ids } },
-          }),
-        );
-      } catch {
-        throw new Error('Could not save the space scope. Your changes are still here; try again.');
-      }
-      const text = ids.join('\n');
-      setSaved(text);
-      setDraft(text);
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
+      const updated = await saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        {
+          spaceIds: ids,
+        },
+        { failure: 'Could not save the space scope. Your changes are still here; try again.' },
+      );
+      record(updated, connectionId);
+      form.clearSubmitted();
+
       void client.invalidateQueries({ queryKey: ['connections'] });
       return true;
     },
@@ -100,6 +104,13 @@ export function BettermodeSettings({
         {invalid && (
           <ErrorLine>Enter up to 100 space IDs, one per line, without spaces or commas.</ErrorLine>
         )}
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ spaces: 'Space IDs' }}
+          disabled={pending}
+          reset={form.resetConflicts}
+          overwrite
+        />
         <Control type="submit" disabled={pending || !dirty || invalid}>
           {save.isPending ? 'Saving…' : 'Save scope'}
         </Control>

@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { agentTextScrubber } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
-import { mergeMembers, recomputeProfiles, setAgentPrivacyMode, valueNorm } from '@ocmgr/engine';
+import {
+  mergeMembers,
+  recomputeProfiles,
+  setAgentPrivacyMode,
+  tagMember,
+  valueNorm,
+} from '@ocmgr/engine';
 import { agentGraph, setEventsIncludePersonalData } from '@ocmgr/events';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -115,6 +121,33 @@ describe.skipIf(databaseUrl() === null)('agent privacy tool boundary', () => {
     });
     return { ws, id: person.memberId };
   }
+  it.each(['standard', 'masked', 'pseudonymous'] as const)(
+    '%s names who added a tag only when that cannot undo a pseudonym',
+    async (mode) => {
+      const { ws, id } = await fixture();
+      await t.db.tenant(ws, async (tx) => {
+        await setAgentPrivacyMode(tx, mode);
+        // A teammate who is this member too: naming them would undo the pseudonym.
+        await tagMember(tx, {
+          memberId: id,
+          tag: 'tagged-by-self',
+          actor: { type: 'user', id: 'teammate' },
+        });
+      });
+      const tool = TOOLS_BY_NAME.get('get_member');
+      if (!tool) throw new Error('get_member');
+      const tagged = JSON.stringify(
+        await invokeTool(
+          tool,
+          { ...context(ws), auditActorNames: async () => new Map([['teammate', 'Quillon']]) },
+          tool.input.parse({ id }),
+        ),
+      );
+      expect(tagged).toContain('tagged-by-self');
+      if (mode === 'pseudonymous') expect(tagged).not.toContain('Quillon');
+      else expect(tagged).toContain('"addedBy":{"type":"user","name":"Quillon"}');
+    },
+  );
   it('hides Outbox subject names from an agent channel in a web session', async () => {
     const { ws, id } = await fixture();
     const eventId = randomUUID();

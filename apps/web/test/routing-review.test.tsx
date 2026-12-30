@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { plainFailure } from '../src/screens/settings/routing.js';
-import { mountAt, pickSlackTarget } from './render.js';
+import { deferredResponse, mountAt, pickSlackTarget } from './render.js';
 import { ROUTING_RULES, recorded, reset, server } from './server.js';
 
 beforeEach(reset);
@@ -69,11 +69,15 @@ it('shows names in saved conditions and keeps their IDs when saving', async () =
   const { user } = await edit();
   expect(screen.getByLabelText('Person tag')).toHaveValue('Champions');
   expect(screen.getByLabelText('Member')).toHaveDisplayValue('Bea Example');
+  fireEvent.change(screen.getByLabelText('No reply after hours'), { target: { value: '24' } });
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
     expect(
       recorded.find((r) => r.method === 'PATCH' && r.path.startsWith('/v1/routing-rules/'))?.body,
-    ).toMatchObject({ filter: { member, tags: [tag] } }),
+    ).toEqual({
+      expected: { filter: { member, tags: [tag] } },
+      filter: { member, tags: [tag], needs_reply: { after_hours: 24 } },
+    }),
   );
 });
 
@@ -170,11 +174,73 @@ it('preserves every existing tag name and ID when renaming a rule', async () => 
   await user.type(screen.getByLabelText('Name'), 'Renamed');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
-    expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      expected: { name: 'New issues → #support' },
       name: 'Renamed',
-      filter: { activity_tags: activityTags, tags: personTags },
     }),
   );
+});
+
+it.each(['rename', 'delay', 'conflict'])('preserves concurrent rule edits on %s', async (mode) => {
+  const initial = {
+    filter: { repo_names: ['acme/old'], tone: ['positive'], needs_reply: { after_hours: 2 } },
+    eventTypes: ['issue'],
+  };
+  serveRule(initial);
+  const { user, queryClient } = await edit();
+  if (mode === 'rename')
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New name' } });
+  else fireEvent.change(screen.getByLabelText('No reply after hours'), { target: { value: '12' } });
+  const filter = {
+    repo_names: ['acme/new'],
+    tone: ['negative'],
+    needs_reply: { after_hours: mode === 'conflict' ? 6 : 2 },
+  };
+  serveRule({ filter, eventTypes: ['pull_request'] });
+  await act(() => queryClient.refetchQueries({ queryKey: ['routing-rules'] }));
+  await waitFor(() =>
+    expect(queryClient.getQueryData(['routing-rules'])).toMatchObject({ rules: [{ filter }] }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  const patch = () => recorded.find((r) => r.method === 'PATCH');
+  if (mode === 'conflict') {
+    expect(await screen.findByText(/rule changed while you were editing/)).toBeVisible();
+    expect(screen.getByLabelText('No reply after hours')).toHaveValue(12);
+    expect(patch()).toBeUndefined();
+  } else {
+    await waitFor(() =>
+      expect(patch()?.body).toEqual(
+        mode === 'rename'
+          ? { name: 'New name', expected: { name: 'New issues → #support' } }
+          : { expected: { filter }, filter: { ...filter, needs_reply: { after_hours: 12 } } },
+      ),
+    );
+  }
+});
+
+it('freezes delay and condition removals while saving', async () => {
+  const gate = deferredResponse();
+  serveRule({
+    filter: { tone: ['positive'], tags: ['Customers'], needs_reply: { after_hours: 2 } },
+  });
+  server.use(
+    http.patch('/v1/routing-rules/:id', async () => {
+      await gate.promise;
+      return HttpResponse.json(rule());
+    }),
+  );
+  const { user } = await edit();
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New name' } });
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  try {
+    await screen.findByRole('button', { name: 'Saving…' });
+    expect(screen.getByLabelText('No reply after hours')).toBeDisabled();
+    for (const label of ['Tone', 'Person tag'])
+      expect(screen.getByRole('button', { name: `Remove condition: ${label}` })).toBeDisabled();
+  } finally {
+    gate.resolve();
+  }
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit rule' })).toBeNull());
 });
 
 it('edits, adds and removes tags as separate values', async () => {
@@ -352,9 +418,27 @@ it.each([
     new RegExp(`^${present}$`),
   );
   expect(screen.getByText('Member name').closest('p')).toHaveTextContent(`Member name ${past} `);
+  await user.clear(screen.getByLabelText('Name'));
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
-    expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({ event_types: events }),
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      expected: { name: 'New issues → #support' },
+      name: expect.stringContaining(` ${present} →`),
+    }),
+  );
+});
+
+it('names a new one-way segment rule after its actual direction', async () => {
+  const { user } = mountAt('/settings?section=routing&rule=new&segment=seg-1&type=segment.left');
+  await pickSlackTarget(user, 'C0WINS');
+  await user.click(screen.getByRole('button', { name: 'Create rule' }));
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+    ).toMatchObject({
+      name: 'Champions leaves → #wins',
+      event_types: ['segment.left'],
+    }),
   );
 });
 
@@ -555,27 +639,32 @@ it('offers an edit for a DM skipped because the colleague is no longer in the ro
   ).toMatchObject({ fix: 'edit' });
 });
 
-it('keeps a custom event name containing a comma as one activity when creating a rule', async () => {
-  const { user } = mountAt('/activity?source=generic&type=order%2Cpaid');
-  await user.click(await screen.findByRole('button', { name: 'Send these to Slack…' }));
-  await user.type(await screen.findByLabelText('Name'), 'Payments');
-  await pickSlackTarget(user, 'C0WINS');
-  await user.click(screen.getByRole('button', { name: 'Create rule' }));
-  await waitFor(() =>
-    expect(
-      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
-    ).toMatchObject({ event_types: ['order,paid'] }),
-  );
-});
+it.each(['order,paid', `order.${'a'.repeat(251)}`])(
+  'keeps a custom activity type intact when creating a rule (case %#)',
+  async (type) => {
+    const { user } = mountAt(`/activity?source=generic&type=${encodeURIComponent(type)}`);
+    await user.click(await screen.findByRole('button', { name: 'Send these to Slack…' }));
+    await user.type(await screen.findByLabelText('Name'), 'Payments');
+    await pickSlackTarget(user, 'C0WINS');
+    await user.click(screen.getByRole('button', { name: 'Create rule' }));
+    await waitFor(() =>
+      expect(
+        recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+      ).toMatchObject({ event_types: [type] }),
+    );
+  },
+);
 
 it('preserves custom event names when editing an existing activity rule', async () => {
   const eventTypes = ['order,paid', 'segment.synced', ' custom '];
   serveRule({ source: 'generic', eventTypes });
   const { user } = await edit();
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Orders' } });
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
-    expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({
-      event_types: eventTypes,
+    expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+      expected: { name: 'New issues → #support' },
+      name: 'Orders',
     }),
   );
 });
@@ -592,4 +681,16 @@ it('still accepts a comma-separated list when typing types for CSV activity', as
       event_types: ['one', 'two'],
     }),
   );
+});
+
+it('keeps a saved condition in place while retyping until explicitly removed', async () => {
+  serveRule({ filter: { tags: ['Champions'] } });
+  const { user } = await edit();
+  const input = screen.getByLabelText('Person tag');
+  await user.clear(input);
+  expect(input).toHaveFocus();
+  await user.type(input, 'Partners');
+  expect(input).toHaveValue('Partners');
+  await user.click(screen.getByRole('button', { name: 'Remove condition: Person tag' }));
+  expect(screen.queryByLabelText('Person tag')).toBeNull();
 });

@@ -1,5 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import type { UpdatedWorkspaceSettings, WorkspaceSettings } from '../../api/client.js';
 import { useSetWorkspaceSettings, useWorkspaceSettings } from '../../api/queries.js';
+import { useSessionScope } from '../../api/screen-request.js';
+import { useSession } from '../../api/session.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { useToast } from '../../ui/Toast.js';
 
 /**
@@ -11,30 +16,50 @@ export const MAX_REPLY_SLA_HOURS = 8760;
 
 export function useTeamSettings() {
   const settings = useWorkspaceSettings();
+  const client = useQueryClient();
+  const currentSession = useSessionScope();
   const save = useSetWorkspaceSettings();
   const toast = useToast();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [hours, setHours] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
   const current = settings.data;
   const domains = current?.teamDomains ?? [];
-  const text = draft ?? domains.join('\n');
-  const slaText = hours ?? String(current?.replySlaHours ?? 4);
-  const dirty = text !== domains.join('\n') || slaText !== String(current?.replySlaHours ?? 4);
+  const form = useEditForm(
+    useSession().data?.activeWorkspaceId ?? '',
+    {
+      domains: domains.join('\n'),
+      hours: String(current?.replySlaHours ?? 4),
+    },
+    { pending: save.isPending },
+  );
   return {
     settings,
     save,
     toast,
-    draft,
-    setDraft,
-    setHours,
     failure,
     setFailure,
     current,
     domains,
-    text,
-    slaText,
-    dirty,
+    form,
+    domainField: form.field('domains'),
+    hoursField: form.field('hours'),
+    dirty: form.dirty,
+    onStored: (updated: UpdatedWorkspaceSettings) => {
+      if (!currentSession()) return;
+      client.setQueryData<WorkspaceSettings>(
+        ['workspace-settings'],
+        (previous) =>
+          previous && {
+            ...previous,
+            ...(form.patch.domains !== undefined ? { teamDomains: updated.teamDomains } : {}),
+            ...(form.patch.hours !== undefined ? { replySlaHours: updated.replySlaHours } : {}),
+          },
+      );
+      form.clearSubmitted();
+    },
+    reset: () => {
+      form.reset();
+      setFailure(null);
+    },
   };
 }

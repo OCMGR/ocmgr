@@ -6,8 +6,15 @@
  * and which hosts a link may use, come from `workspace_stats.trackedLinks`,
  * which the sidebar already reads on every page.
  */
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { api, type Json200, type Json201, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import { useStats } from './queries.js';
 import type { operations } from './schema.js';
 import { useScreenScope } from './screen-request.js';
@@ -121,9 +128,10 @@ export function useSignupSources(scope: SignupScope, days: number, enabled = tru
   });
 }
 
-export function useTrackedLink(id: string) {
+export function useTrackedLink(id: string, enabled = true) {
   return useQuery<TrackedLink, Error>({
     queryKey: ['tracked-link', id],
+    enabled,
     queryFn: async ({ signal }) =>
       unwrap(await api.GET('/v1/tracked-links/{id}', { params: { path: { id } }, signal })),
   });
@@ -190,6 +198,19 @@ function useLinkCacheUpdates() {
     onSuccess: (link: TrackedLink, _variables: unknown, generation: number | undefined) => {
       if (generation !== sessionGeneration(client)) return;
       client.setQueryData(['tracked-link', link.id], link);
+      // Reopening from the list before its refresh finishes must use the saved row.
+      client.setQueriesData<InfiniteData<TrackedLinkPage>>(
+        { queryKey: ['tracked-links'] },
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              links: page.links.map((row) => (row.id === link.id ? link : row)),
+            })),
+          },
+      );
+      void client.invalidateQueries({ queryKey: ['tracked-link', link.id], exact: true });
       void client.invalidateQueries({ queryKey: ['tracked-links'] });
     },
   };
@@ -202,11 +223,14 @@ export function useCreateTrackedLink() {
   });
 }
 
-export function useUpdateTrackedLink() {
+export function useUpdateTrackedLink(source: 'list' | 'detail' = 'detail') {
+  const client = useQueryClient();
   return useMutation<TrackedLink, Error, { id: string; body: UpdateLinkBody }, number>({
     ...useLinkCacheUpdates(),
     mutationFn: async ({ id, body }) =>
-      unwrap(
+      await unwrapEdit(
+        client,
+        source === 'list' ? ['tracked-links'] : ['tracked-link', id],
         await api.PATCH('/v1/tracked-links/{id}', {
           params: { path: { id } },
           body: { ...body, id },

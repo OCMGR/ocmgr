@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
@@ -45,6 +45,7 @@ it('shows disabled collection options and saves changes without replacing tags o
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { comments: false, enabled: false } },
     config: { comments: true, enabled: true },
   });
   expect(recorded.filter((r) => r.path === '/v1/connections/c1/verify')).toHaveLength(1);
@@ -68,7 +69,8 @@ it('uses connector defaults for older configs and can turn collection off', asyn
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    config: { comments: false, enabled: false },
+    expected: { config: { comments: null } },
+    config: { comments: false },
   });
 });
 
@@ -119,4 +121,35 @@ it('does not expose collection controls to non-owners', async () => {
     expect(screen.queryByRole('region', { name: 'Stack Overflow collection' })).toBeNull(),
   );
   expect(recorded.some((r) => r.method === 'PATCH')).toBe(false);
+});
+
+it('keeps a refreshed collection option when saving only sync', async () => {
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  const activity = await screen.findByRole('checkbox', {
+    name: 'Include question and answer comments',
+  });
+  const sync = screen.getByRole('checkbox', { name: 'Sync automatically every 15 minutes' });
+  await user.click(sync);
+  const config = { comments: true, enabled: false };
+  server.use(http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })));
+  await act(async () => queryClient.refetchQueries({ queryKey: ['connection', 'c1'] }));
+  await waitFor(() => expect(activity).toBeChecked());
+  expect(sync).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText(/Settings saved and access verified/);
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({
+    config: { enabled: true },
+  });
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).not.toHaveProperty('config.comments');
+});
+it('clears verification feedback on the next checkbox edit', async () => {
+  const { user } = mountAt('/sources/c1?tab=settings');
+  const activity = await screen.findByRole('checkbox', {
+    name: 'Include question and answer comments',
+  });
+  await user.click(activity);
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText(/Settings saved and access verified/);
+  await user.click(screen.getByRole('checkbox', { name: 'Sync automatically every 15 minutes' }));
+  expect(screen.queryByText(/Settings saved and access verified/)).toBeNull();
 });

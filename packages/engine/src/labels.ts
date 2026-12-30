@@ -20,7 +20,14 @@
  *    name, case-insensitively, because a push and a CLI call and a CSV column
  *    all say "champion" and none of them knows a uuid.
  */
-import { type Actor, customFieldValueProblem, type LabelAssertion } from '@ocmgr/core';
+import {
+  type Actor,
+  checkExpected,
+  customFieldValueProblem,
+  type Expected,
+  type LabelAssertion,
+  segmentReferencesTag,
+} from '@ocmgr/core';
 import {
   anyEstimateDisproved,
   lockSegmentRows,
@@ -532,6 +539,7 @@ async function ensureTag(
 }
 
 export interface UpdateTagInput {
+  expected?: Expected | undefined;
   admin?: boolean;
   tag: string;
   name?: string;
@@ -551,9 +559,12 @@ export async function updateTag(tx: TenantTx, input: UpdateTagInput): Promise<Ta
     throw new RequestRefusedError('USAGE', 'a tag needs a name');
   }
   // A rename re-evaluates segments below, which every such caller does locked.
-  if (input.name !== undefined) await lockWorkspace(tx, 'exclusive', 'labels.update');
+  await lockWorkspace(tx, 'exclusive', 'labels.update');
   const row = await findTagRow(tx, input.tag);
   if (row === undefined) throw new TagNotFoundError(input.tag);
+  checkExpected(input.expected, row, [], (key, v) =>
+    key === 'name' && typeof v === 'string' ? v.trim() : v,
+  );
   if (input.name !== undefined && !sameName(row.name, input.name)) {
     if (isReservedTeamTag(row.name)) throw new ReservedTagError(row.name, 'renamed');
     if (isReservedTeamTag(input.name))
@@ -636,22 +647,12 @@ async function segmentsUsingTag(
     .from(schema.segments)
     .where(isNull(schema.segments.deletedAt));
   const resolve = filterReferences(tx, 'legacy');
-  const references = (value: unknown): boolean => {
-    if (Array.isArray(value)) return value.some(references);
-    if (!value || typeof value !== 'object') return false;
-    const node = value as Record<string, unknown>;
-    if (
-      ['contact.tags', 'organisation.tags'].includes(String(node.field)) &&
-      Array.isArray(node.value) &&
-      node.value.includes(tagId)
-    )
-      return true;
-    if (Array.isArray(node.tags) && node.tags.includes(tagId)) return true;
-    return Object.values(node).some(references);
-  };
   const affected: { id: string; name: string }[] = [];
   for (const row of rows)
-    if (references(await resolve(row.definition)) || references(await resolve(row.statuses)))
+    if (
+      segmentReferencesTag(await resolve(row.definition), tagId) ||
+      segmentReferencesTag(await resolve(row.statuses), tagId)
+    )
       affected.push({ id: row.id, name: row.name });
   return affected.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -1169,6 +1170,8 @@ export function normaliseValueType(raw: string | undefined): CustomFieldValueTyp
 }
 
 export interface SetCustomFieldInput {
+  expected?: Expected | undefined;
+  agentChannel?: boolean;
   subject?: 'member' | 'both';
   memberId: string;
   /** The field's key or uuid; an unknown key defines the field. */
@@ -1194,6 +1197,40 @@ export interface SetCustomFieldResult {
   previousValue?: string | null;
 }
 
+// Both value writers hold the exclusive graph fence. Check before
+// defineCustomField can create a definition or extend its subject.
+export async function checkCustomValue(
+  tx: TenantTx,
+  input: { field: string; agentChannel?: boolean; expected?: Expected | undefined },
+  subject: { memberId: string } | { organisationId: string },
+) {
+  if (!input.expected) return;
+  const field = await findCustomFieldRow(tx, input.field.trim());
+  if (input.agentChannel && !field?.agent_visible)
+    throw new RequestRefusedError(
+      'FORBIDDEN',
+      'Cannot compare this custom field on an agent channel.',
+    );
+  if (!field) return checkExpected(input.expected, {});
+  const org = schema.organisationCustomValues;
+  const [current] =
+    'memberId' in subject
+      ? await tx
+          .select({ value: memberCustomValues.value })
+          .from(memberCustomValues)
+          .where(
+            and(
+              eq(memberCustomValues.memberId, subject.memberId),
+              eq(memberCustomValues.fieldId, field.id),
+            ),
+          )
+      : await tx
+          .select({ value: org.value })
+          .from(org)
+          .where(and(eq(org.organisationId, subject.organisationId), eq(org.fieldId, field.id)));
+  checkExpected(input.expected, current ?? {});
+}
+
 export async function setCustomField(
   tx: TenantTx,
   input: SetCustomFieldInput,
@@ -1201,6 +1238,7 @@ export async function setCustomField(
   await lockWorkspace(tx, 'exclusive', 'custom.fields.set');
   const memberId = await resolveMemberId(tx, input.memberId);
   await erasedGuard(tx, [memberId]);
+  await checkCustomValue(tx, input, { memberId });
   await assertCustomFieldWrite(tx, input.field, input.value);
   const field = await defineCustomField(tx, {
     key: input.field,
@@ -1315,7 +1353,10 @@ export interface MemberLabels {
   tags: ({ id: string; name: string } & Pick<
     typeof memberTags.$inferSelect,
     'createdAt' | 'createdByType'
-  >)[];
+  > & {
+      /** The workspace user who added it, to look their name up by. Never returned: an id can be an address. */
+      createdByUserId: string | null;
+    })[];
   segments: { id: string; name: string }[];
   customFields: {
     id: string;
@@ -1387,6 +1428,9 @@ export async function memberLabels(
           name: tags.name,
           createdAt: memberTags.createdAt,
           createdByType: memberTags.createdByType,
+          createdByUserId: sql<
+            string | null
+          >`case when ${memberTags.createdByType} = 'user' then ${memberTags.createdById} end`,
         })
         .from(memberTags)
         .innerJoin(tags, eq(tags.id, memberTags.tagId))
@@ -1399,6 +1443,7 @@ export async function memberLabels(
         name: r.name,
         createdAt: r.createdAt,
         createdByType: r.createdByType,
+        createdByUserId: r.createdByUserId,
       });
 
     const segmentRows = await withPlanRecovery(tx, boundedSegments && 'joins', async () =>
@@ -1864,6 +1909,7 @@ export async function assertCustomFieldWrite(tx: TenantTx, key: string, value: s
 export async function updateCustomField(
   tx: TenantTx,
   input: {
+    expected?: Expected | undefined;
     field: string;
     agent_visible?: boolean | undefined;
     name?: string | undefined;
@@ -1884,6 +1930,7 @@ export async function updateCustomField(
     );
   const field = await findCustomFieldRow(tx, input.field);
   if (!field) throw new RequestRefusedError('NOT_FOUND', 'No such custom field in this workspace.');
+  checkExpected(input.expected, field);
   const patch: { agentVisible?: boolean; name?: string; description?: string } = {};
   const changed: string[] = [];
   if (input.agent_visible !== undefined && input.agent_visible !== field.agent_visible) {

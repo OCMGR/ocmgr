@@ -2,7 +2,7 @@
  * The profile editor applies the API's type checks before Save, so an
  * invalid value such as "twelve" for an int field is explained and not sent.
  */
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
@@ -38,4 +38,45 @@ it('refuses a word in a whole-number field before saving it', async () => {
   await user.type(input, '14');
   expect(within(row).queryByRole('alert')).toBeNull();
   expect(within(row).getByRole('button', { name: 'Save' })).toBeEnabled();
+});
+
+it('preserves a multiline member field when appending text', async () => {
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        customFields: [{ key: 'plan', name: 'Plan', valueType: 'string', value: '  Dawn\r\nTeam' }],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit Plan' }));
+  await user.type(screen.getByLabelText('Edit Plan'), ' 3');
+  await user.click(
+    within(screen.getByTestId('custom-field')).getByRole('button', { name: 'Save' }),
+  );
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path.endsWith('/custom-fields'))?.body,
+    ).toMatchObject({ value: '  Dawn\nTeam 3' }),
+  );
+});
+
+it('drops stray spaces around a single line', async () => {
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        customFields: [{ key: 'plan', name: 'Plan', valueType: 'string', value: 'Dawn' }],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit Plan' }));
+  await user.type(screen.getByLabelText('Edit Plan'), ' Pro {Enter}');
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path.endsWith('/custom-fields'))?.body,
+    ).toMatchObject({ value: 'Dawn Pro' }),
+  );
 });

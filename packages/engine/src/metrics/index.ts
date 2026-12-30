@@ -33,7 +33,7 @@ export const METRIC_DEFINITIONS: Record<Name, string> = {
   reactivation:
     'Active in this period after a whole inactive prior period of equal duration and at least one contribution before the gap; new arrivals cannot reactivate.',
   responsiveness:
-    'Median seconds from the first eligible event in each known thread to its first later team reply; only answered threads enter the median, and coverage is reported.',
+    'Median seconds from the first eligible conversation post in each known thread to its first later team reply; only answered threads enter the median, and coverage is reported.',
   contributor_funnel:
     'People with at least one contribution, at least two contributions, and contributions in at least three distinct UTC weeks in the period.',
   organisation_coverage:
@@ -109,7 +109,7 @@ export async function getMetricWithQuery(
     notes.push('The preceding gap has the same number of UTC days as the requested period.');
   if (input.name === 'event_scorecard')
     notes.push(
-      'Cumulative observed registrations and attendance; cancelled/future events omitted. Luma joined_link is a click, not confirmed participation. People count once per week/venue; no registrations means null rate.',
+      'Circle attendance counts workflow confirmations and may be incomplete. Cumulative observed registrations and attendance; cancelled/future events omitted. Luma joined_link is a click, not confirmed participation. People count once per week/venue; no registrations means null rate.',
     );
   if (result.truncated)
     notes.push(

@@ -121,7 +121,11 @@ describe('reviewed piece recipes', () => {
       if (status !== 200) expect(result.details.status).toBe(status);
       if (status === 403) {
         expect(result.details.limitsProbe).toBe('forbidden');
-        expect(result.message).toMatch(/View Setup and Configuration.*run sink verify/);
+        expect(result.message.split('. ')[0]).toBe(
+          'Salesforce accepted the credentials but refused the limits check',
+        );
+        expect(result.message).toContain('optional View Setup and Configuration permission');
+        expect(result.message).toContain('Run sink verify to check object access.');
       }
     });
 
@@ -147,6 +151,24 @@ describe('reviewed piece recipes', () => {
       });
       expect(result.ok).toBe(ok);
       expect(result.details.status).toBe(status);
+    });
+
+    it('does not claim Google accepted credentials when the piece has no OAuth validator', async () => {
+      const connector = createPieceConnector(pieceMapping('piece:google-sheets'), {
+        invoke: async (_mapping, invocation) => {
+          expect(invocation).toMatchObject({ kind: 'verify', authType: 'OAUTH2' });
+          return { ok: true, result: { valid: null }, store: {} };
+        },
+      });
+      const result = await connector.verify({
+        connectionId: 'c',
+        ingestRunId: 'verify',
+        config: connector.configSchema.parse({}),
+        credentials: { access_token: 'test' },
+        now: () => new Date().toISOString(),
+      });
+      expect(result.ok).toBe(true);
+      expect(result.message).toContain('Google credentials were not checked.');
     });
 
     it('is every write-only package, and not HubSpot, which is read as well', () => {

@@ -1,5 +1,6 @@
 /** Analytics has a closed event vocabulary projection: never copy payloads. */
 
+import { textPrefix } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eventsIncludePersonalData } from '@ocmgr/events';
 import {
@@ -44,11 +45,12 @@ const SOURCE_NAMES: Readonly<Record<string, string>> = {
   posthog: 'PostHog',
   discord: 'Discord',
 };
+const analyticsText = (value: string) => textPrefix(value, 1024);
 export function analyticsEventName(type: string): string {
   const [source = 'community', ...verb] = type.split('.');
   const label =
     SOURCE_NAMES[source] ?? source.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-  return `Community: ${label} ${verb.join(' ').replace(/[_-]/g, ' ')}`.trim().slice(0, 1024);
+  return analyticsText(`Community: ${label} ${verb.join(' ').replace(/[_-]/g, ' ')}`.trim());
 }
 
 export function workflowAnalyticsEvent(
@@ -173,9 +175,9 @@ export function analyticsActivityEvent(input: {
       : undefined);
   const title =
     input.config.include_titles && input.personal && typeof input.payload.title === 'string'
-      ? input.payload.title.slice(0, 1024)
+      ? analyticsText(input.payload.title)
       : undefined;
-  const tags = input.tags.map((tag) => tag.slice(0, 1024));
+  const tags = input.tags.map(analyticsText);
   const event =
     input.config.event_format === 'descriptive'
       ? descriptiveActivity({
@@ -283,8 +285,8 @@ export async function analyticsProperties(
             ? { set: { members: 0 }, unset: ['name', 'domain'] }
             : {
                 set: {
-                  name: org.name.slice(0, 1024),
-                  domain: org.domain?.slice(0, 1024),
+                  name: analyticsText(org.name),
+                  domain: org.domain == null ? undefined : analyticsText(org.domain),
                   members: org.members,
                 },
               }),
@@ -556,7 +558,7 @@ export async function analyticsProperties(
         ? descriptiveEvent(
             adapter.id,
             type === 'Community: Segment entered' ? 'Segment Entered' : 'Segment Left',
-            { Segment: segment?.name.slice(0, 1024) },
+            { Segment: segment ? analyticsText(segment.name) : undefined },
           )
         : { name: type, properties: {} };
     return {
@@ -588,9 +590,9 @@ export async function analyticsProperties(
   for (const [key, value] of Object.entries(properties))
     properties[key] =
       typeof value === 'string'
-        ? value.slice(0, 1024)
+        ? analyticsText(value)
         : Array.isArray(value)
-          ? value.map((v) => (typeof v === 'string' ? v.slice(0, 1024) : v))
+          ? value.map((v) => (typeof v === 'string' ? analyticsText(v) : v))
           : value;
   return {
     properties: {
@@ -601,7 +603,7 @@ export async function analyticsProperties(
       properties: {
         ...properties,
         ocmgr_member_id: memberId,
-        ocmgr_segments: subject.segments.map((name) => name.slice(0, 1024)),
+        ocmgr_segments: subject.segments.map(analyticsText),
       },
     },
   };

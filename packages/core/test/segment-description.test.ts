@@ -74,11 +74,35 @@ it.each([
   expect(shortDate(value)).toBe(expected);
 });
 
+it('distinguishes both reply states from an unrestricted count', () => {
+  expect(describeWhere({ source: 'github' })).toBe(' (GitHub)');
+  expect(describeWhere({ source: 'github', needs_reply: true })).toBe(' (GitHub, needing a reply)');
+  expect(describeWhere({ source: 'github', needs_reply: false })).toBe(
+    ' (GitHub, not needing a reply)',
+  );
+});
+
+it('shows exact UTC cutoffs, including the instant admitted by after', () => {
+  const say = (op: 'before' | 'after', value: string) =>
+    describeFilter({ field: 'activity.first_at', op, value }, SEGMENT_FIELDS);
+  expect(say('after', '2025-02-10')).toBe('first activity is on or after 10 Feb 2025');
+  expect(say('after', '2025-02-10T11:00:00+02:00')).toBe(
+    'first activity is on or after 10 Feb 2025 at 09:00 UTC',
+  );
+  expect(say('after', '2025-02-10T12:00:00Z')).toBe(
+    'first activity is on or after 10 Feb 2025 at 12:00 UTC',
+  );
+  expect(say('before', '2025-02-10T12:34:50.0000001Z')).toBe(
+    'first activity is before 10 Feb 2025 at 12:34:50.000001 UTC',
+  );
+  expect(say('before', '2025-02-10T23:59:59.9999999Z')).toBe(
+    'first activity is before 11 Feb 2025',
+  );
+});
+
 it('keeps contribution qualifiers visible in a first-activity filter', () => {
   expect(describeWhere({ is_contribution: true })).toBe(' (contributions only)');
-  expect(describeWhere({ is_contribution: false })).toBe(' (membership and account events only)');
+  expect(describeWhere({ is_contribution: false })).toBe(' (non-contributions only)');
   expect(describeWhere({ initiated_by_member: true })).toBe(' (started by the member)');
-  expect(describeWhere({ initiated_by_member: false })).toBe(
-    ' (reactions, votes and account events only)',
-  );
+  expect(describeWhere({ initiated_by_member: false })).toBe(' (not started by the member)');
 });

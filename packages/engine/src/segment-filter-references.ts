@@ -1,8 +1,10 @@
 /** Saved filter references are ids; names are an input and display vocabulary. */
-import { SegmentFilterError } from '@ocmgr/core';
+import { type Expected, ExpectedConflictError, SegmentFilterError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
+import { MemberNotFoundError, SegmentNotFoundError } from './errors.js';
 import { lowerNames } from './lower-names.js';
+import { UnrecoverableMemberReferenceError } from './member-anchor.js';
 
 type Ref = { id: string; name: string; lowered: string; deletedAt: Date | null };
 type Mode = 'save' | 'read' | 'legacy';
@@ -150,6 +152,38 @@ export async function pinLegacyFilterReferences(tx: TenantTx): Promise<void> {
       .set({ definition, statuses })
       .where(eq(schema.segments.id, row.id));
   }
+}
+
+/**
+ * Compare in the same ID vocabulary as a save. Only visit the supplied
+ * filter fields, under the writer's lock. A vanished name is a stale read:
+ * never forward resolver diagnostics containing a guessed name or ID.
+ */
+export async function expectedFilterReferences(
+  tx: TenantTx,
+  expected: Expected,
+  prepareFilter?: (filter: unknown) => unknown,
+): Promise<Expected> {
+  const resolve = filterReferences(tx, 'save');
+  const result = { ...expected };
+  for (const key of ['definition', 'filter', 'statuses']) {
+    if (expected[key] == null) continue;
+    try {
+      const value =
+        key === 'filter' && prepareFilter ? await prepareFilter(expected[key]) : expected[key];
+      result[key] = await resolve(value, key);
+    } catch (error) {
+      if (
+        error instanceof SegmentFilterError ||
+        error instanceof SegmentNotFoundError ||
+        error instanceof MemberNotFoundError ||
+        error instanceof UnrecoverableMemberReferenceError
+      )
+        throw new ExpectedConflictError([key]);
+      throw error;
+    }
+  }
+  return result;
 }
 
 /** Public filter views keep identity and display labels separate. */

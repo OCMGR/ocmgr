@@ -244,6 +244,8 @@ describe('Enter in the Tag menu while the search still runs', () => {
     await waitFor(() =>
       expect(screen.getByTestId('selection-count')).toHaveTextContent('1 selected'),
     );
+    // Clearing these would turn the rest of the name into a tag to add.
+    expect(screen.getByRole('textbox', { name: 'Tag to take off' })).toHaveValue('vip');
     answer();
     expect(await screen.findByRole('menuitem', { name: 'vip' })).toBeVisible();
     await settle();

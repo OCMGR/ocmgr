@@ -95,6 +95,24 @@ function serve(pages: Record<string, unknown[]>) {
     return Response.json(pages[path]?.shift() ?? { data: [] });
   });
 }
+it('falls back to a member name and shortens labels at whole characters', async () => {
+  const prefix = 'a'.repeat(255);
+  const label = `${prefix}🎓 graduation`;
+  serve({
+    activity_logs: [
+      { data: [{ ...log, initiator: { ...member, display_name: ' \u00a0 ', name: 'June Hall' } }] },
+    ],
+    milestone_achievements: [{ data: [achieved] }],
+    journeys: [
+      { data: [{ ...journey, label, milestones: [{ id: achieved.milestone_id, label }] }] },
+    ],
+  });
+  const activity = await tk.backfill(tkctx, null);
+  expect(activity.fragments).toMatchObject([{ field: 'name', value: 'June Hall' }]);
+  const page = await tk.backfill(tkctx, activity.nextCursor);
+  expect(page.journeys).toMatchObject([{ name: prefix, milestones: [{ name: prefix }] }]);
+});
+
 it('keeps a zoneless Tightknit creation time at the UTC checkpoint', async () => {
   vi.stubEnv('TZ', 'America/Los_Angeles');
   try {
@@ -325,6 +343,14 @@ it('pins one Slack workflow and keeps only typed provider results with no actor 
     headers: { Authorization: 'Bearer service-secret' },
   });
 });
+it('keeps Slack microseconds including leading zeroes', async () => {
+  const created = row.created - 995;
+  request.mockResolvedValueOnce(Response.json({ ok: true, activities: [{ ...row, created }] }));
+  expect((await slack.backfill(ctx, null)).outcomes).toMatchObject([
+    { micros: created, at: '2026-12-19T11:59:59.999005Z' },
+  ]);
+});
+
 it('honours throttles and fails closed on a Slack error or stalled cursor', async () => {
   request
     .mockResolvedValueOnce(new Response('', { status: 429, headers: { 'Retry-After': '123' } }))

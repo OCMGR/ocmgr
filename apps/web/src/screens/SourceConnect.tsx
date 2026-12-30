@@ -14,6 +14,7 @@ import {
 } from '../api/sources.js';
 import { hasFileDiagnostics } from '../api/verification.js';
 import { setupGuideUrl } from '../lib/docs.js';
+import { isEnter } from '../lib/enter.js';
 import { providerHref } from '../lib/redirect.js';
 import { ADD_SINK_PREFIX } from '../lib/sink-mappings.js';
 import { categoryLabel, groupsFor, sourceOptions, writesOnly } from '../lib/source-catalogue.js';
@@ -379,7 +380,7 @@ export function DestinationConnect() {
       <PageHeader
         parent={{ label: 'Destinations', to: '/destinations' }}
         title={`Connect ${connector?.name ?? kind}`}
-        summary="Store the account a destination writes with. Nothing is read from it."
+        summary="Store the account a destination writes with. Nothing is imported from it."
       />
       <div className="min-h-0 grow overflow-y-auto">
         <div className="mx-auto max-w-[640px] px-6 py-5">
@@ -1115,8 +1116,7 @@ function SetupForm({
           // Enter normally activates the first submit button, even when the
           // owner is typing in the other app's fields. Keep native validation.
           if (
-            event.key !== 'Enter' ||
-            event.nativeEvent.isComposing ||
+            !isEnter(event) ||
             !(event.target instanceof HTMLInputElement) ||
             !setup.instanceApp ||
             !ownAppOpen ||

@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt, watchMutations } from './render.js';
 import { MEMBER, reset, server } from './server.js';
 
 beforeEach(reset);
@@ -12,17 +12,19 @@ it('keeps the correction field bound to the submitted location component', async
     release = resolve;
   });
   let received: unknown;
+  let country = 'IN';
   server.use(
     http.get('/v1/members/mem-1', () =>
       HttpResponse.json({
         ...MEMBER,
-        profile: { location_city: 'Bengaluru', location_country: 'IN' },
-        provenance: [{ field: 'location', value: ['Bengaluru', 'IN'], sentence: 'GitHub' }],
+        profile: { location_city: 'Bengaluru', location_country: country },
+        provenance: [{ field: 'location', value: ['Bengaluru', country], sentence: 'GitHub' }],
       }),
     ),
     http.post('/v1/members/mem-1/fragments', async ({ request }) => {
       received = await request.json();
       await pending;
+      country = (received as { value: string }).value;
       return HttpResponse.json({ memberId: 'mem-1' });
     }),
   );
@@ -229,4 +231,127 @@ it('reuses the manual event id for an unchanged failed retry and replaces it whe
   await user.click(screen.getByRole('button', { name: 'Add activity' }));
   await waitFor(() => expect(bodies).toHaveLength(3));
   expect(bodies[2]?.id).not.toBe(bodies[0]?.id);
+});
+
+it('keeps an unsaved custom field while addresses are shown and the member refreshes', async () => {
+  const { user, queryClient } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Show addresses' }));
+  await screen.findByText('priya.raghunathan@lattice.com');
+  await user.click(screen.getByRole('button', { name: 'Edit Plan' }));
+  const box = screen.getByRole('textbox', { name: 'Edit Plan' });
+  await user.clear(box);
+  await user.type(box, 'Unsaved');
+  await queryClient.invalidateQueries({ queryKey: ['member'] });
+  await screen.findByText('priya.raghunathan@lattice.com');
+  expect(screen.getByRole('textbox', { name: 'Edit Plan' })).toHaveValue('Unsaved');
+});
+
+it.each(['custom', 'profile'])(
+  'keeps submitted %s addresses out of the shared mutation cache',
+  async (kind) => {
+    const address = 'private@example.org';
+    let submitted = false;
+    server.use(
+      http.get('/v1/members/:id', () =>
+        HttpResponse.json({
+          ...MEMBER,
+          profile: { bio: 'Bio' },
+          provenance: [{ field: 'bio', value: ['Bio'] }],
+          customFields: [
+            { key: 'contact', name: 'Contact', valueType: 'string', value: 'Contact' },
+          ],
+        }),
+      ),
+      http.post(
+        kind === 'custom' ? '/v1/members/:id/custom-fields' : '/v1/members/:id/fragments',
+        async ({ request }) => {
+          submitted = (await request.text()).includes(address);
+          return HttpResponse.json({ memberId: 'mem-1' }, { status: 201 });
+        },
+      ),
+    );
+    const { user, queryClient } = mountAt('/members/mem-1');
+    const shared = watchMutations(queryClient);
+    if (kind === 'profile')
+      await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
+    await user.click(
+      await screen.findByRole('button', {
+        name: kind === 'custom' ? 'Edit Contact' : 'Correct bio',
+      }),
+    );
+    const input = screen.getByRole('textbox', {
+      name: kind === 'custom' ? 'Edit Contact' : 'New bio',
+    });
+    await user.clear(input);
+    await user.type(input, address);
+    await user.click(
+      screen.getByRole('button', { name: kind === 'custom' ? 'Save' : 'Save correction' }),
+    );
+    await waitFor(() => expect(submitted).toBe(true));
+    await waitFor(() => expect(input).not.toBeInTheDocument());
+    expect(shared()).not.toContain(address);
+  },
+);
+
+it('keeps focus and accepts typing while the same member’s revealed read is pending', async () => {
+  const hold = deferredResponse();
+  const again = deferredResponse();
+  let reads = 0;
+  server.use(
+    http.get('/v1/members/:id', async ({ request }) => {
+      const revealed = new URL(request.url).searchParams
+        .get('fields')
+        ?.split(',')
+        .includes('emails');
+      if (revealed) {
+        reads++;
+        if (reads === 2) await hold.promise;
+        if (reads === 3) await again.promise;
+      }
+      return HttpResponse.json({
+        ...MEMBER,
+        customFields: [
+          {
+            key: 'contact',
+            name: 'Contact',
+            valueType: 'string',
+            value: revealed ? 'private@example.org' : 'p***@example.org',
+          },
+        ],
+      });
+    }),
+  );
+  const { user, queryClient } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Show addresses' }));
+  await user.click(await screen.findByRole('button', { name: 'Edit Contact' }));
+  const input = screen.getByRole('textbox', { name: 'Edit Contact' });
+  await user.clear(input);
+  await user.type(input, 'Before');
+  try {
+    await queryClient.invalidateQueries({ queryKey: ['member'] });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(input).toHaveFocus();
+    await user.keyboard(' and during');
+    expect(input).toHaveValue('Before and during');
+    hold.resolve();
+    await user.click(screen.getByRole('button', { name: 'Hide addresses' }));
+    expect(input).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show addresses' }));
+    await waitFor(() => expect(reads).toBe(3));
+    expect(screen.queryByText('private@example.org')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit Contact' })).toBeNull();
+  } finally {
+    hold.resolve();
+    again.resolve();
+  }
+});
+
+it('names an ordinary custom field in the save toast', async () => {
+  server.use(
+    http.post('/v1/members/:id/custom-fields', () => HttpResponse.json({ memberId: 'mem-1' })),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit Plan' }));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Saved Plan.')).toBeVisible();
 });

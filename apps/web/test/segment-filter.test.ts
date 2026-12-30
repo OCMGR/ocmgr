@@ -151,7 +151,7 @@ describe('describeFilter', () => {
     try {
       expect(new Date('2026-01-01T00:00:00.000Z').getDate()).toBe(31);
       expect(say('contact.last_seen', 'after', '2026-01-01T00:00:00.000Z')).toBe(
-        'last seen is after 1 Jan 2026',
+        'last seen is on or after 1 Jan 2026',
       );
     } finally {
       if (zone === undefined) delete process.env.TZ;
@@ -182,7 +182,7 @@ describe('describeFilter', () => {
       'last seen is before 1 Jan 2026',
     );
     expect(say('contact.last_seen', 'after', '2026-01-01T00:00:00.000Z')).toBe(
-      'last seen is after 1 Jan 2026',
+      'last seen is on or after 1 Jan 2026',
     );
     expect(say('contact.last_seen', 'within_last', { days: 30 })).toBe(
       'last seen in the last 30 days',

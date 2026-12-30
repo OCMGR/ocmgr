@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { connectionStartHref } from '../api/browser-session.js';
-import { api, unwrap } from '../api/client.js';
+import type { Json200 } from '../api/client.js';
+import { isConflict, saveConnectionSettings } from '../api/edit.js';
+import { useSessionScope } from '../api/screen-request.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -16,40 +18,59 @@ export function ZoomAttendanceSettings({
   config: Record<string, unknown>;
 }) {
   const client = useQueryClient();
-  const initial = config.webinar_attendance === 'all-occurrences' ? 'all-occurrences' : 'latest';
-  const [selection, setSelection] = useState(initial);
-  const [saved, setSaved] = useState(false);
+  const currentSession = useSessionScope();
+  const saved = config.webinar_attendance === 'all-occurrences' ? 'all-occurrences' : 'latest';
   const save = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: { webinar_attendance: selection } },
-        }),
-      ),
-    onSuccess: () => {
-      setSaved(true);
+    mutationFn: async (attendance: string) =>
+      saveConnectionSettings(client, connectionId, config, { webinar_attendance: attendance }),
+    onSuccess: async (updated, attendance) => {
+      const queryKey = ['connection', connectionId];
+      if (!currentSession()) return;
+      client.setQueryData<Json200<'get_connection'>>(
+        queryKey,
+        (current) =>
+          current && {
+            ...current,
+            config: updated.config ?? { ...current.config, webinar_attendance: attendance },
+          },
+      );
       void client.invalidateQueries({ queryKey: ['connections'] });
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
+      await client.invalidateQueries({ queryKey });
+      // Older connections may omit the setting on read. Keep the confirmed
+      // value in that case, without replacing a newer explicit selection.
+      if (!currentSession()) return;
+      const failed = client.getQueryState(queryKey)?.status === 'error';
+      client.setQueryData<Json200<'get_connection'>>(queryKey, (current) => {
+        if (!current || (!failed && current.config.webinar_attendance !== undefined)) return;
+        return {
+          ...current,
+          config: {
+            ...current.config,
+            webinar_attendance: updated.config?.webinar_attendance ?? attendance,
+          },
+        };
+      });
     },
   });
+  const form = useEditForm(connectionId, { attendance: saved }, { pending: save.isPending });
+  const { value: selection, setValue: setSelection, dirty } = form.field('attendance');
   return (
     <Disclosure title="Webinar attendance">
       <form
         className="flex flex-col items-start gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (selection !== initial && !save.isPending) save.mutate();
+          if (dirty && !save.isPending) save.mutate(selection);
         }}
       >
-        <SettingsLeaveGuard dirty={!saved && selection !== initial} pending={save.isPending} />
+        <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
         <Field label="Webinar attendance history">
           <Select
             value={selection}
             disabled={save.isPending}
             onChange={(event) => {
               setSelection(event.target.value);
-              setSaved(false);
+              save.reset();
             }}
           >
             <option value="latest">Latest occurrence</option>
@@ -65,12 +86,20 @@ export function ZoomAttendanceSettings({
             reconnect Zoom.
           </p>
         )}
-        <Control type="submit" disabled={selection === initial || save.isPending}>
+        <Control type="submit" disabled={!dirty || save.isPending}>
           Save attendance settings
         </Control>
-        {save.error && <ErrorLine>Could not save attendance settings. Please try again.</ErrorLine>}
-        {saved && <p role="status">Attendance settings saved. Existing history is preserved.</p>}
-        {selection === 'all-occurrences' && (saved || selection === initial) && (
+        {save.error && (
+          <ErrorLine>
+            {isConflict(save.error)
+              ? save.error.message
+              : 'Could not save attendance settings. Please try again.'}
+          </ErrorLine>
+        )}
+        {save.isSuccess && save.variables === saved && (
+          <p role="status">Attendance settings saved. Existing history is preserved.</p>
+        )}
+        {selection === 'all-occurrences' && !dirty && (
           <a className="text-accent-text" href={connectionStartHref('piece:zoom', connectionId)}>
             Reconnect for occurrence history
           </a>

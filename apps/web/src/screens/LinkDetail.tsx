@@ -5,7 +5,7 @@
  */
 
 import { useNavigate, useParams } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   bare,
   type TrackedLink,
@@ -17,9 +17,12 @@ import {
 import { useCanWrite } from '../api/permissions.js';
 import { useSegments } from '../api/segments.js';
 import { webHref } from '../lib/href.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { ActionMenu } from '../ui/ActionMenu.js';
 import { useCopy, useShareLink } from '../ui/Copy.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Select, Textarea } from '../ui/Field.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Control, CopyIcon } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
@@ -231,9 +234,8 @@ function Body({ link }: { link: TrackedLink }) {
 function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
   const update = useUpdateTrackedLink();
   const toast = useToast();
-  const [text, setText] = useState(link.note ?? '');
-  useEffect(() => setText(link.note ?? ''), [link.note]);
-  const dirty = text.trim() !== (link.note ?? '');
+  const form = useEditForm(link.id, { note: link.note ?? '' }, { pending: update.isPending });
+  const { value: text, setValue: setText, dirty } = form.field('note');
   return (
     <section className="flex flex-col gap-2">
       <label htmlFor="link-note" className="text-title font-semibold text-ink">
@@ -248,6 +250,15 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
         maxLength={2000}
         className="w-full"
       />
+      {!disabled && (
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={{ note: 'Note' }}
+          disabled={update.isPending}
+          reset={form.resetConflicts}
+          overwrite
+        />
+      )}
       {!disabled && dirty && (
         <div className="flex gap-2">
           <Control
@@ -255,9 +266,18 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
             disabled={update.isPending}
             onClick={() =>
               update.mutate(
-                { id: link.id, body: { note: text.trim() === '' ? null : text.trim() } },
                 {
-                  onSuccess: () => toast({ message: 'Note saved' }),
+                  id: link.id,
+                  body: {
+                    expected: { note: link.note ?? null },
+                    note: text.trim() === '' ? null : text,
+                  },
+                },
+                {
+                  onSuccess: () => {
+                    form.clearSubmitted();
+                    toast({ message: 'Note saved' });
+                  },
                   onError: (error) => toast({ message: error.message, tone: 'error' }),
                 },
               )
@@ -265,7 +285,7 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
           >
             {update.isPending ? 'Saving…' : 'Save note'}
           </Control>
-          <Control variant="ghost" onClick={() => setText(link.note ?? '')}>
+          <Control variant="ghost" disabled={update.isPending} onClick={form.reset}>
             Cancel
           </Control>
         </div>
@@ -292,6 +312,11 @@ function Recipients({ link }: { link: TrackedLink }) {
           className="grow sm:max-w-[320px]"
         >
           <option value="">{segments.isPending ? 'Loading segments…' : 'Choose a segment'}</option>
+          <HeldOption
+            value={segment}
+            choices={options.map((s) => s.id)}
+            loaded={segments.isSuccess}
+          />
           {options.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}

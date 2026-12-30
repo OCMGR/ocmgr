@@ -297,7 +297,7 @@ export const GetMemberOutput = MemberSummary.extend({
   tagAssignments: z
     .array(TagAssignment)
     .describe(
-      'Current tag assignments in the same order as tags, with assignment time and actor type. Actor ids and addresses are never returned as names.',
+      'Current tag assignments in the same order as tags, with assignment time, actor type and, for a workspace user, their display name. Actor ids and addresses are never returned as names.',
     ),
   segmentNames: z
     .array(z.string())

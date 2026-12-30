@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import type { operations } from './schema.js';
+import { useSessionScope } from './screen-request.js';
 import { CONNECTORS_KEY } from './session.js';
 
 export type TrustedIssuer = Json200<'list_trusted_issuers'>['issuers'][number];
@@ -46,16 +48,19 @@ export function useDiscoverTrustedIssuer(issuer: string, fromSso: boolean, enabl
   });
 }
 
-function useTrustMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
+function useTrustMutation<T, R>(mutationFn: (input: T) => Promise<R>, saved?: (result: R) => void) {
   const client = useQueryClient();
   return useMutation({
     mutationFn,
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: (result) => {
+      saved?.(result);
+      const refresh = Promise.all([
         client.invalidateQueries({ queryKey: TRUSTED_ISSUERS_KEY, exact: true }),
         client.invalidateQueries({ queryKey: AGENT_CONNECTIONS_KEY }),
         client.invalidateQueries({ queryKey: CONNECTORS_KEY }),
-      ]),
+      ]);
+      if (!saved) return refresh;
+    },
   });
 }
 export function useAddTrustedIssuer() {
@@ -64,8 +69,26 @@ export function useAddTrustedIssuer() {
   );
 }
 export function useUpdateTrustedIssuer() {
-  return useTrustMutation(async ({ id, ...body }: TrustedIssuerUpdate & { id: string }) =>
-    unwrap(await api.PATCH('/v1/idp/trust/{id}', { params: { path: { id } }, body })),
+  const client = useQueryClient();
+  const current = useSessionScope();
+  return useTrustMutation(
+    async ({ id, ...body }: TrustedIssuerUpdate & { id: string }) =>
+      await unwrapEdit(
+        client,
+        TRUSTED_ISSUERS_KEY,
+        await api.PATCH('/v1/idp/trust/{id}', { params: { path: { id } }, body }),
+      ),
+    ({ issuer }) => {
+      if (!current()) return;
+      client.setQueryData<Json200<'list_trusted_issuers'>>(
+        TRUSTED_ISSUERS_KEY,
+        (data) =>
+          data && {
+            ...data,
+            issuers: data.issuers.map((item) => (item.id === issuer.id ? issuer : item)),
+          },
+      );
+    },
   );
 }
 export function useRemoveTrustedIssuer() {

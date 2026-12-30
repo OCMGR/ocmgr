@@ -9,6 +9,7 @@ import {
   type TextareaHTMLAttributes,
   useId,
 } from 'react';
+import { isEnter } from '../lib/enter.js';
 import { ChevronDown, cx, describedBy, SearchIcon } from './primitives.js';
 
 /**
@@ -257,6 +258,32 @@ export function Textarea({
         mono && 'font-mono text-fine',
         className,
       )}
+    />
+  );
+}
+
+/**
+ * Keep Enter to save a single line. Shift+Enter starts a multiline value. The box grows with
+ * its value, so a long line wraps in view. Without a width it is as wide as its text.
+ */
+export function CustomFieldInput({
+  value,
+  className,
+  ...props
+}: Omit<Parameters<typeof Textarea>[0], 'rows' | 'onKeyDown' | 'value'> & { value: string }) {
+  const multiline = /[\r\n]/.test(value);
+  return (
+    <Textarea
+      {...props}
+      value={value}
+      rows={multiline ? 3 : 1}
+      className={cx('max-h-60 [field-sizing:content]', className)}
+      onKeyDown={(event) => {
+        if (isEnter(event) && !multiline && !event.shiftKey) {
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }
+      }}
     />
   );
 }

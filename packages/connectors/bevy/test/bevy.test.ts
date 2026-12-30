@@ -58,6 +58,51 @@ const attendee = {
 };
 
 describe('Bevy parsing and identity safety', () => {
+  it('keeps adjacent decimal attendee IDs distinct even beyond safe integer precision', () => {
+    const ids = ['9007199254740992', '9007199254740993'];
+    const data = ids.map((id) => ({ ...attendee, id: `00${id}` }));
+    const out = parseWebhook(context(), [{ type: 'attendee', data }]);
+    expect(
+      out.activities.filter((a) => a.type === 'event_registered').map((a) => a.externalId),
+    ).toEqual(ids.map((id) => `attendee:${id}:registered`));
+    expect(id(Number.MAX_SAFE_INTEGER + 1)).toBeUndefined();
+  });
+
+  it('preserves fractional occurrence times without changing historical replay IDs', () => {
+    const data = [
+      {
+        ...attendee,
+        created_date: '2020-03-01T10:00:00.000489Z',
+        checkin_date: '2020-03-02T11:00:00.123456+01:00',
+      },
+    ];
+    const out = parseWebhook(context(), [{ type: 'attendee', data }]);
+    expect(out.activities[0]?.occurredAt).toBe('2020-03-01T10:00:00.000489Z');
+    expect(out.activities[1]).toMatchObject({
+      occurredAt: '2020-03-02T10:00:00.123456Z',
+      externalId: 'attendee:8:checked-in:2020-03-02T10:00:00.123Z',
+    });
+  });
+
+  it('recognizes bare profile hosts and keeps community-relative paths', () => {
+    const data = {
+      id: 1,
+      website: 'github.com/adalovelace',
+      linkedin: 'www.linkedin.com/in/ada',
+      profile_url: '/members/ada',
+      facebook: 'example.org/Team',
+    };
+    const out = parseWebhook(context(), [{ type: 'user', data }]);
+    expect(out.fragments.map((f) => f.value)).toEqual(
+      expect.arrayContaining([
+        'github:adalovelace',
+        'linkedin:ada',
+        'https://community.example/members/ada',
+        'https://example.org/Team',
+      ]),
+    );
+  });
+
   it('keeps registration, attendance and cancellation as separate reproducible facts', () => {
     const out = parseWebhook(context(), [{ type: 'attendee', data: [attendee] }]);
     expect(out.activities.map((event) => event.type)).toEqual([

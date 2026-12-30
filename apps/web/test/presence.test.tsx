@@ -506,3 +506,15 @@ it('tells a member with no recent visits from one no source reports on', async (
   mountAt('/members/mem-1');
   expect(await screen.findByText('No visit data')).toBeVisible();
 });
+
+it('discards a custom start date when the current preset is chosen again', async () => {
+  const { user } = mountAt('/activity?view=presence');
+  const trigger = await screen.findByRole('button', { name: 'Last 30 days' });
+  await user.click(trigger);
+  const from = screen.getByLabelText<HTMLInputElement>('Presence from');
+  const start = from.value;
+  await user.clear(from);
+  await user.click(screen.getByRole('menuitemradio', { name: 'Last 30 days' }));
+  await user.click(trigger);
+  expect(screen.getByLabelText('Presence from')).toHaveValue(start);
+});

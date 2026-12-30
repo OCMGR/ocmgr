@@ -20,7 +20,7 @@ import { HttpResponse, http } from 'msw';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useSegmentHistory, useSetSegmentStatus } from '../src/api/segments.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { bodyOf, recorded, reset, SEGMENT_FIELDS, SEGMENTS, server } from './server.js';
 
 const requestsTo = (path: string) => recorded.filter((r) => r.path === path);
@@ -928,7 +928,7 @@ describe('the filter builder', () => {
    * preserve the bare JSON. The engine compares JSON, so an added wrapper
    * would re-walk the community and bump the definition version on a rename.
    */
-  it('sends an unedited filter back exactly as it was saved', async () => {
+  it('omits an unedited bare filter and other untouched fields on rename', async () => {
     const bare = { field: 'contact.company', op: 'contains', value: 'Acme' };
     server.use(
       http.get('/v1/segments/:id', ({ params }) =>
@@ -950,7 +950,70 @@ describe('the filter builder', () => {
 
     const saves = () => requestsTo('/v1/segments/seg-8').filter((r) => r.method === 'PATCH');
     await waitFor(() => expect(saves()).toHaveLength(1));
-    expect(bodyOf(saves()[0]).definition).toEqual({ filter: bare });
+    expect(bodyOf(saves()[0])).toEqual({
+      name: 'Acme people (EMEA)',
+      expected: { name: 'Acme people' },
+    });
+  });
+
+  it('keeps newer rules, statuses and description on a rename after refresh', async () => {
+    const { user, queryClient } = mountAt('/segments?open=seg-1&tab=filter');
+    const name = await screen.findByLabelText('Name');
+    await waitFor(() => expect(name).toHaveValue(SEGMENTS[0]?.name));
+    fireEvent.change(name, { target: { value: 'Prospects' } });
+    server.use(
+      http.get('/v1/segments/seg-1', () =>
+        HttpResponse.json({
+          ...SEGMENTS[0],
+          description: 'New description',
+          statuses: [],
+          definition: {},
+        }),
+      ),
+    );
+    await act(() => queryClient.refetchQueries({ queryKey: ['segment', 'seg-1'] }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(bodyOf(requestsTo('/v1/segments/seg-1').find((r) => r.method === 'PATCH'))).toEqual({
+        name: 'Prospects',
+        expected: { name: SEGMENTS[0]?.name },
+      }),
+    );
+  });
+
+  it('keeps a local rename for review if a refresh changed the name too', async () => {
+    const { user, queryClient } = mountAt('/segments?open=seg-1&tab=filter');
+    const name = await screen.findByLabelText('Name');
+    await waitFor(() => expect(name).toHaveValue(SEGMENTS[0]?.name));
+    fireEvent.change(name, { target: { value: 'Local name' } });
+    server.use(
+      http.get('/v1/segments/seg-1', () =>
+        HttpResponse.json({ ...SEGMENTS[0], name: 'Other name' }),
+      ),
+    );
+    await act(() => queryClient.refetchQueries({ queryKey: ['segment', 'seg-1'] }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/This segment changed/)).toBeVisible();
+    expect(name).toHaveValue('Local name');
+    expect(requestsTo('/v1/segments/seg-1').some((r) => r.method === 'PATCH')).toBe(false);
+  });
+
+  it('asks before discarding a second edit made after a save', async () => {
+    server.use(http.patch('/v1/segments/seg-1', () => HttpResponse.json(SEGMENTS[0])));
+    const { user, router } = mountAt('/segments?open=seg-1&tab=filter');
+    const rename = async (value: string) => {
+      const name = await screen.findByLabelText('Name');
+      await waitFor(() => expect(name).toHaveValue(SEGMENTS[0]?.name));
+      fireEvent.change(name, { target: { value } });
+    };
+    await rename('First');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(router.state.location.search).toHaveProperty('tab', 'members'));
+    await act(() => router.navigate({ to: '/segments', search: { open: 'seg-1', tab: 'filter' } }));
+    await rename('Second');
+    act(() => void router.navigate({ to: '/members' }));
+    expect(await screen.findByText('Discard changes?')).toBeVisible();
+    expect(router.state.location.pathname).toBe('/segments');
   });
 
   it('clears a description somebody emptied, rather than keeping the old one', async () => {
@@ -1365,6 +1428,34 @@ describe('one segment, as it opens', () => {
     expect(body).toEqual({
       append_status: { key: 'speaking', label: 'Speaking', tone: 'accent' },
     });
+  });
+
+  it('waits for composition to finish and locks a pending status until the save settles', async () => {
+    const gate = deferredResponse();
+    let posted = 0;
+    server.use(
+      http.patch('/v1/segments/seg-1', async () => {
+        posted++;
+        await gate.promise;
+        return HttpResponse.json(SEGMENTS[0]);
+      }),
+    );
+    const { user } = mountAt('/segments?open=seg-1');
+    await user.click(await screen.findByRole('button', { name: 'Add a status' }));
+    const input = screen.getByLabelText('New status');
+    try {
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'Review 日本' } });
+      expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true);
+      expect(input).toBeEnabled();
+      fireEvent.compositionEnd(input);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(posted).toBe(1));
+      expect(input).toBeDisabled();
+    } finally {
+      gate.resolve();
+    }
+    expect(await screen.findByText('Added “Review 日本”.')).toBeVisible();
   });
 
   it('searches inside the segment', async () => {

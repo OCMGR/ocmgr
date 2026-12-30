@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type Actor, preciseIsoTimestamp } from '@ocmgr/core';
+import {
+  type Actor,
+  checkExpected,
+  type Expected,
+  expectedFields,
+  preciseIsoTimestamp,
+} from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { egressPolicy } from '@ocmgr/egress';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
@@ -77,7 +83,7 @@ export const GatewayCreateInput = GatewayConfiguration.superRefine((input, ctx) 
     });
 });
 // Create defaults must never turn a partial update into a policy/auth reset.
-export const GatewayUpdateInput = GatewayConfiguration.omit({
+const GatewayUpdateInputFields = GatewayConfiguration.omit({
   auth_mode: true,
   policy: true,
   kind: true,
@@ -89,7 +95,22 @@ export const GatewayUpdateInput = GatewayConfiguration.omit({
     auth_mode: AuthMode.optional(),
     policy: GatewayPolicy.optional(),
   });
-export const GatewayPolicyInput = GatewayIdInput.extend({ policy: GatewayPolicy });
+export const GatewayUpdateInput = GatewayUpdateInputFields.extend({
+  expected: expectedFields(
+    GatewayUpdateInputFields.shape,
+    'slug',
+    'display_name',
+    'url',
+    'connection_id',
+    'mapping',
+    'auth_mode',
+    'policy',
+  ),
+});
+const GatewayPolicyInputFields = GatewayIdInput.extend({ policy: GatewayPolicy });
+export const GatewayPolicyInput = GatewayPolicyInputFields.extend({
+  expected: expectedFields(GatewayPolicyInputFields.shape, 'policy'),
+});
 export const GatewayPageInput = z.strictObject({
   limit: z.int().min(1).max(200).default(50),
   cursor: z.uuid().optional(),
@@ -369,6 +390,7 @@ export async function updateGatewayServer(
   if (parsed.credentials || parsed.connection_id) await lockWorkspace(tx, 'shared');
   if (parsed.connection_id) await lockPieceTarget(tx, parsed.connection_id);
   const row = await gatewayServerRow(tx, parsed.id, 'update');
+  if (parsed.expected) checkExpected(parsed.expected, gatewayView(row), policySets);
   if (parsed.kind && parsed.kind !== row.kind)
     throw new RequestRefusedError('USAGE', 'Gateway kind is immutable; register a new gateway.');
   if (row.kind === 'piece') {
@@ -437,17 +459,20 @@ export async function updateGatewayServer(
     });
   return getGatewayServer(tx, row.id, publicUrl);
 }
+const policySets = ['policy.tools', 'policy.fields', 'policy.rules', 'policy.rules[].inputs.*'];
 export async function setGatewayPolicy(
   tx: TenantTx,
   id: string,
   policy: unknown,
   actor: Actor,
   publicUrl?: string,
+  expected?: Expected,
 ) {
   const parsed = parseGatewayPolicy(policy);
   const row = await gatewayServerRow(tx, id, 'update');
   if (parsed.version || row.policy.version === 2)
     throw new RequestRefusedError('FORBIDDEN', 'Use owner review for protected policies.');
+  if (expected) checkExpected(expected, gatewayView(row), policySets);
   await tx
     .update(servers)
     .set({ policy: parsed, policyRevision: row.policyRevision + 1, updatedAt: new Date() })

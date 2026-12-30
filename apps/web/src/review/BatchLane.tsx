@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReviewItem } from '../api/client.js';
 import {
   type BatchDecision,
@@ -8,6 +8,7 @@ import {
 } from '../api/queries/review-screen.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
+import { useReviewThenConfirm } from '../lib/use-review-then-confirm.js';
 import { Control } from '../ui/primitives.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
@@ -19,7 +20,9 @@ export interface BatchLaneProps {
   total: number | undefined;
   checked: Set<string>;
   selectedCount: number;
-  prepare: (stillMounted: () => boolean) => Promise<ReviewItem[]>;
+  reviewScope: string;
+  prepare: (stillMounted: () => boolean) => Promise<{ items: ReviewItem[]; allIds?: string[] }>;
+  holdSelection: (ids: string[]) => void;
   toggle: (id: string) => void;
   toggleAll: () => void;
   selectedId: string | undefined;
@@ -46,7 +49,6 @@ export interface BatchLaneProps {
 export function BatchLane(props: BatchLaneProps) {
   const { items, checked } = props;
   const checkbox = useRef<HTMLInputElement>(null);
-  const [confirm, setConfirm] = useState(false);
   const { mergingCount } = props;
   const busy = mergingCount > 0;
   const alive = useRef(true);
@@ -80,15 +82,15 @@ export function BatchLane(props: BatchLaneProps) {
       });
     }
   };
-  const merge = async () => {
-    setConfirm(false);
-    props.onMerging(props.selectedCount);
+  const merge = async (
+    { reason, customReason }: { reason: string; customReason: boolean },
+    { items: selected }: { items: readonly ReviewItem[] },
+  ) => {
+    if (!alive.current) return;
+    props.onMerging(selected.length);
     const results: BatchDecision[] = [];
     try {
-      const selected = await props.prepare(() => alive.current);
-      if (!alive.current) return;
-      const reason = props.reason;
-      if (props.customReason && selected.length) props.onReasonUsed();
+      if (customReason && selected.length) props.onReasonUsed();
       for (let offset = 0; offset < selected.length; offset += 500) {
         if (!alive.current) return;
         const items = selected.slice(offset, offset + 500);
@@ -123,6 +125,20 @@ export function BatchLane(props: BatchLaneProps) {
       props.onMerging(0);
     }
   };
+  const { review, reviewed, confirm, pending, reset } = useReviewThenConfirm(
+    props.reviewScope,
+    async () => {
+      const { items, allIds } = await props.prepare(() => alive.current);
+      return { items: Object.freeze(structuredClone(items)), allIds };
+    },
+    merge,
+  );
+  const { holdSelection } = props;
+  const allIds = reviewed?.answer.allIds;
+  useLayoutEffect(() => {
+    if (allIds) holdSelection(allIds);
+  }, [allIds, holdSelection]);
+  const question = !busy && reviewed?.answer.items.length ? reviewed : undefined;
   if (props.loading && props.total === undefined) return <QueueSkeleton />;
   if (props.failed)
     return (
@@ -136,7 +152,7 @@ export function BatchLane(props: BatchLaneProps) {
   const refused = receipts.flatMap((receipt) => receipt.refused);
   return (
     <>
-      {(props.total ?? 0) > 0 && (
+      {((props.total ?? 0) > 0 || question) && (
         <>
           <div className="flex flex-col gap-2.5 border-b border-rule px-4 pt-3.5 pb-3">
             <div className="flex items-center gap-2.5">
@@ -159,18 +175,20 @@ export function BatchLane(props: BatchLaneProps) {
                 </span>
               </Tooltip>
             </div>
-            {confirm ? (
+            {question ? (
               <fieldset
                 className="flex flex-wrap items-center gap-2 text-base text-ink"
                 aria-label="Confirm batch merge"
               >
-                Merge {counted(props.selectedCount, 'pair')}?
-                {props.customReason && (
-                  <span className="basis-full text-fine text-muted">Reason: “{props.reason}”</span>
+                Merge {counted(question.answer.items.length, 'pair')}?
+                {question.request.customReason && (
+                  <span className="basis-full text-fine text-muted">
+                    Reason: “{question.request.reason}”
+                  </span>
                 )}
-                <Control onClick={() => setConfirm(false)}>Cancel</Control>
-                <Control disabled={props.selectedCount === 0} onClick={() => void merge()}>
-                  Merge {props.selectedCount}
+                <Control onClick={reset}>Cancel</Control>
+                <Control disabled={pending} onClick={() => void confirm()}>
+                  Merge {question.answer.items.length}
                 </Control>
               </fieldset>
             ) : (
@@ -186,10 +204,16 @@ export function BatchLane(props: BatchLaneProps) {
                 <Control
                   id="review-merge-selected"
                   className="self-start border-ink font-semibold"
-                  disabled={busy || props.selectedCount === 0 || !props.canWrite}
-                  onClick={() => setConfirm(true)}
+                  disabled={busy || pending || props.selectedCount === 0 || !props.canWrite}
+                  onClick={() =>
+                    void review({ reason: props.reason, customReason: props.customReason })
+                  }
                 >
-                  {busy ? `Merging ${mergingCount}…` : `Merge selected (${props.selectedCount})`}
+                  {busy
+                    ? `Merging ${mergingCount}…`
+                    : pending
+                      ? 'Collecting…'
+                      : `Merge selected (${props.selectedCount})`}
                 </Control>
               </Tooltip>
             )}

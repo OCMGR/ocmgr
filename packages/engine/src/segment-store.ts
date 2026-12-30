@@ -1,7 +1,10 @@
 import {
   type Actor,
+  checkExpected,
+  type Expected,
   legacyToFilter,
   parseSegmentFilter,
+  publicSegmentDefinition,
   type SegmentFilter,
   SegmentFilterError,
 } from '@ocmgr/core';
@@ -14,7 +17,11 @@ import { actorColumns, iso, UUID } from './label-helpers.js';
 import { clampLimit, decodeCursor, encodeCursor, likeEscape } from './query-helpers.js';
 import type { SegmentDefinition } from './segment-filter.js';
 import { segmentPredicate, validateSegmentDefinition } from './segment-filter.js';
-import { filterReferences, pinLegacyFilterReferences } from './segment-filter-references.js';
+import {
+  expectedFilterReferences,
+  filterReferences,
+  pinLegacyFilterReferences,
+} from './segment-filter-references.js';
 import { isBrokenFilterAt, segmentMoveSql } from './segment-membership.js';
 import { addSegmentOwners, type SegmentOwner } from './segment-owner.js';
 import {
@@ -554,6 +561,7 @@ export async function storeSegment(
 export async function storeSegmentUpdate(
   tx: TenantTx,
   input: {
+    expected?: Expected | undefined;
     segment: string;
     name?: string;
     description?: string;
@@ -574,6 +582,20 @@ export async function storeSegmentUpdate(
   await lockSegmentRows(tx);
   const row = await findSegmentRow(tx, input.segment);
   if (row === undefined) throw new SegmentNotFoundError(input.segment);
+  if (input.expected) {
+    const definition = publicSegmentDefinition(row.definition);
+    checkExpected(
+      await expectedFilterReferences(tx, input.expected),
+      {
+        ...row,
+        definition,
+        filter: definition.filter,
+        statuses: row.statuses ?? [],
+      },
+      ['definition.tags'],
+      (key, v) => (key === 'name' && typeof v === 'string' ? v.trim() : v),
+    );
+  }
   if (input.pinned === true && !row.pinned) {
     const pins = await listSegments(tx, { pinned: true, limit: 6 });
     if (pins.total >= 6) throw new SegmentStatusError('Home allows at most six pinned segments');

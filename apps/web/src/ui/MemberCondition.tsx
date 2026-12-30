@@ -10,6 +10,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MemberSearch, RoutingRule } from '../api/client.js';
 import { type MemberFilter, useMember, useMembers } from '../api/queries.js';
+import { isEnter } from '../lib/enter.js';
 import { cx } from './primitives.js';
 import { usePopover } from './usePopover.js';
 
@@ -131,7 +132,7 @@ export function MemberCondition({
             const step = e.key === 'ArrowDown' ? 1 : -1;
             if (people.length)
               setActiveId(people[(active + step + people.length) % people.length]?.memberId);
-          } else if (e.key === 'Enter') {
+          } else if (isEnter(e)) {
             e.preventDefault();
             const person = people[active];
             if (person) pick(person);
@@ -191,7 +192,7 @@ export function MemberCondition({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(m)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') pick(m);
+                    if (isEnter(e)) pick(m);
                   }}
                 >
                   {label(m)}

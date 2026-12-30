@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -200,6 +200,11 @@ it('keeps the signing secret available until the owner saves it or confirms leav
   const history = screen.getByRole('link', { name: 'Delivery history' });
   await user.click(screen.getByRole('button', { name: 'Create webhook' }));
   try {
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    expect(screen.getByLabelText('Endpoint URL')).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Activity recorded' })).toBeDisabled();
+    expect(screen.getByLabelText('Activity events')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Needs attention' })).toBeDisabled();
     await user.click(history);
     expect(await screen.findByRole('dialog', { name: 'Please wait' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Stay here' }));
@@ -1008,6 +1013,63 @@ it('gives the winner of a test to everyone, once confirmed', async () => {
   expect(saved?.definition).toEqual({ ...definition, groups: [{ workflow: 'cr_hi' }] });
 });
 
+it.each([7, 20])('preserves the saved target on a draft at %i points', async (change) => {
+  const saved = { ...tested, change, people: 400 };
+  const plan = { ...options.plans[0], state: 'draft', definition: saved };
+  let previewed: Definition | undefined;
+  let written: Definition | undefined;
+  server.use(
+    http.get('/v1/outcomes', () => HttpResponse.json({ ...options, starts, plans: [plan] })),
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({ revision: 1, definition: saved, counts, entries: [], next: null }),
+    ),
+    http.post('/v1/outcomes/preview', async ({ request }) => {
+      previewed = ((await request.json()) as { definition: Definition }).definition;
+      return HttpResponse.json({
+        candidates: 120,
+        eligible: 120,
+        breakdown: [],
+        examples: [],
+        note: '',
+        forecast: {
+          baseline: 0.5,
+          monthly: 60,
+          sizes: [{ change: 20, people: 186, joinDays: 93, days: 123 }],
+          clashes: [],
+        },
+      });
+    }),
+    http.post('/v1/outcomes', async ({ request }) => {
+      written = ((await request.json()) as { definition: Definition }).definition;
+      return HttpResponse.json(plan);
+    }),
+  );
+  const { user } = mountAt(`/outcomes?plan=${id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  await screen.findByText(/60 people a month qualify/);
+  expect(screen.queryByText(/Nobody has qualified/)).toBeNull();
+  expect(previewed?.change).toBe(change);
+  expect(screen.getByText(/Saved target of 400 people/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Start test' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Save draft' }));
+  await waitFor(() => expect(written).toEqual(saved));
+});
+
+it.each(['reply', 'contribution', 'activity'] as const)(
+  'distinguishes %s goals by source in the list',
+  (kind) => {
+    const d = {
+      ...blank,
+      goal: kind,
+      source: 'github',
+      ...(kind === 'activity' ? { goalActivity: 'issue' } : {}),
+    };
+    const o = named({ ...options, plans: [] });
+    expect(goal(d, o)).toContain(' on GitHub within');
+    expect(goal({ ...d, source: 'slack' }, o)).toContain(' on Slack within');
+  },
+);
+
 it('sets up a test from the builder', async () => {
   let previewed: Definition | undefined;
   let saved: { definition?: Definition; state?: string } | undefined;
@@ -1272,6 +1334,42 @@ it('chooses milestones on a phone and clears dependent choices before saving', a
   expect(saved).not.toHaveProperty('definition.startStep');
 });
 
+it('keeps an unavailable webhook filter visible until the owner clears or replaces it', async () => {
+  let segments = options.segments;
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/v1/outcomes', () => HttpResponse.json({ ...options, segments })),
+    http.get('/v1/signal-webhooks', () =>
+      HttpResponse.json({
+        topics: ['segment.member_entered'],
+        hooks: [],
+        deliveries: [],
+        next: null,
+      }),
+    ),
+    http.post('/v1/signal-webhooks', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json({ signingSecret: null });
+    }),
+  );
+  const { user, queryClient } = mountAt('/destinations/webhooks');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Joins');
+  await user.type(screen.getByLabelText('Endpoint URL'), 'https://example.test/events');
+  await user.click(await screen.findByRole('checkbox', { name: 'Member joins a segment' }));
+  const picker = screen.getByLabelText('Segment changes');
+  await user.selectOptions(picker, id);
+  const save = screen.getByRole('button', { name: 'Create webhook' });
+  expect(save).toBeEnabled();
+  segments = [];
+  await act(() => queryClient.refetchQueries({ queryKey: ['outcomes'] }));
+  await waitFor(() => expect(picker).toHaveDisplayValue('Selection unavailable'));
+  expect(save).toBeDisabled();
+  await user.selectOptions(picker, '');
+  await user.click(save);
+  await screen.findByText('Signing secret unavailable');
+  expect(writes).toEqual([expect.objectContaining({ filters: {} })]);
+});
+
 it('names activity types and clears the filters once a webhook is created', async () => {
   const bodies: { filters?: unknown }[] = [];
   server.use(
@@ -1296,4 +1394,48 @@ it('names activity types and clears the filters once a webhook is created', asyn
   await screen.findByText('sample-secret');
   expect(bodies[0]?.filters).toEqual({ activity: 'event_registered' });
   expect(screen.getByLabelText('Activity events')).toHaveValue('');
+});
+
+it('ignores Enter during composition in the outcome name', async () => {
+  const { user } = mountAt(`/outcomes?plan=${id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  await user.click(await screen.findByRole('button', { name: 'Rename outcome' }));
+  const input = screen.getByLabelText('Name');
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+  expect(input).toBeVisible();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input).not.toBeInTheDocument();
+});
+
+it('adopts the displayed revision only after resetting conflicting tracking edits', async () => {
+  const writes: unknown[] = [];
+  server.use(
+    http.post('/v1/outcomes', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json({ id });
+    }),
+    http.post('/v1/outcomes/preview', () =>
+      HttpResponse.json({ candidates: 0, eligible: 0, note: '' }),
+    ),
+  );
+  const { user, queryClient } = mountAt(`/outcomes?plan=${id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tracking' }));
+  await user.click(await screen.findByRole('button', { name: 'Rename outcome' }));
+  const name = screen.getByLabelText('Name');
+  fireEvent.change(name, { target: { value: 'Mine' } });
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        plans: [{ ...options.plans[0], revision: 2, name: 'Theirs' }],
+      }),
+    ),
+  );
+  await act(() => queryClient.invalidateQueries({ queryKey: ['outcomes'] }));
+  await user.click(await screen.findByRole('button', { name: 'Reset conflicting edits' }));
+  expect(name).toHaveValue('Theirs');
+  fireEvent.change(name, { target: { value: 'Agreed' } });
+  await user.click(screen.getByRole('button', { name: 'Save and track' }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ revision: 2, name: 'Agreed' });
 });

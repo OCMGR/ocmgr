@@ -1,5 +1,10 @@
 import type { BackfillPage, Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
-import { ConnectorCheckpointError, verificationFailure, verificationGuidance } from '@ocmgr/core';
+import {
+  ConnectorCheckpointError,
+  compareInstants,
+  verificationFailure,
+  verificationGuidance,
+} from '@ocmgr/core';
 import {
   attendanceIntake,
   handleAttendanceWebhook,
@@ -761,7 +766,8 @@ export function createCircleConnector(
               const status = parsed ? (str(record.rsvp_status) ?? null) : null;
               roster.listed.push([account, null]);
               const prior = answers.get(account);
-              if (!prior || at > prior.at || (at === prior.at && status === 'yes'))
+              const order = prior ? compareInstants(at, prior.at) : 1;
+              if (order > 0 || (order === 0 && status === 'yes'))
                 answers.set(account, { at, status });
               if (parsed === null) {
                 skipped++;

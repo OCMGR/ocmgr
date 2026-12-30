@@ -76,6 +76,24 @@ async function command(args: string[]) {
   return JSON.parse(stderr.join('')) as { error: { code: string; message: string } };
 }
 
+it.each(['CANARY{', 'null', '{}', '{"CANARY":1}'])(
+  'rejects invalid --expected before opening a database (%s)',
+  async (raw) => {
+    const result = await command([
+      'tags',
+      'update',
+      'existing',
+      '--name',
+      'next',
+      '--expected',
+      raw,
+    ]);
+    expect(result.error.code).toBe('USAGE');
+    expect(result.error.message).toContain('--expected');
+    expect(JSON.stringify(result)).not.toContain('CANARY');
+  },
+);
+
 it.each([
   ['activity summary member', ['activity', 'summary']],
   ['activity summary window', ['activity', 'summary', '--member', workspace, '--days', '367']],
@@ -249,8 +267,8 @@ describe('JSON flags and files outside the first sweep', () => {
   });
 
   it.each([
-    ['{"version":3}', /manifest is version 3/],
-    ['{"version":2}', /invalid or missing fields/],
+    ['{"version":4}', /manifest is version 4/],
+    ['{"version":3}', /invalid or missing fields/],
   ] as const)(
     'checks the manifest format before inspecting the restore database',
     async (body, message) => {

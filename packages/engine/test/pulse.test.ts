@@ -10,6 +10,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { classifyError } from '../src/errors.js';
+import places from '../src/geography/places.json' with { type: 'json' };
 import { approximatePlace } from '../src/geography.js';
 import { tagMember } from '../src/labels.js';
 import { communityPulse, pulseWindow, StatsOptions } from '../src/pulse.js';
@@ -65,6 +66,32 @@ describe('adaptive activity windows and approximate places', () => {
     });
     expect(approximatePlace(null, 'Monaco')).toMatchObject({ country: 'MC', precision: 'country' });
     expect(approximatePlace('Singapore', 'SG')).toMatchObject({ country: 'SG', precision: 'city' });
+  });
+  it('gives every catalog country name and code priority over other countries’ aliases', () => {
+    for (const [name, code] of places.countries as [string, string, ...unknown[]][]) {
+      expect(approximatePlace(null, name)?.country, name).toBe(code);
+      expect(approximatePlace(null, code.toLowerCase())?.country, code).toBe(code);
+    }
+    expect(approximatePlace('Madrid', 'ES')).toEqual(approximatePlace('Madrid', 'Spain'));
+    expect(approximatePlace(null, 'NGA')?.country).toBe('NG');
+    // Both Saint Martin and Sint Maarten list this translated alias.
+    expect(approximatePlace(null, 'San Martín')).toBeUndefined();
+  });
+  it('accepts a city’s own code even when the country table lacks its territory', () => {
+    for (const [city, code] of [
+      ['Cayenne', 'GF'],
+      ['Fort-de-France', 'MQ'],
+      ['Longyearbyen', 'SJ'],
+    ] as const) {
+      expect(approximatePlace(city, code.toLowerCase())).toMatchObject({
+        country: code,
+        precision: 'city',
+      });
+    }
+    expect(approximatePlace(null, 'GF')).toBeUndefined();
+    expect(approximatePlace('Madrid', 'GF')).toBeUndefined();
+    expect(approximatePlace('Cayenne, Spain', 'GF')).toBeUndefined();
+    expect(approximatePlace('Cayenne', 'MQ')).toBeUndefined();
   });
   it('keeps country codes tied to their principal area, not a dependency sharing the code', () => {
     for (const [code, name] of [

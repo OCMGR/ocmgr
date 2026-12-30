@@ -2,6 +2,7 @@ import type { ChartPalette } from '@ocmgr/chart-theme';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useId, useMemo, useRef, useState } from 'react';
 import type { WorkspaceMember } from '../api/auth.js';
+import { expectedFor } from '../api/edit.js';
 import { useCanWrite } from '../api/permissions.js';
 import {
   exportReport,
@@ -17,12 +18,14 @@ import {
 import { useSessionScope } from '../api/screen-request.js';
 import { activeWorkspace, useSession, useWorkspaceMembers } from '../api/session.js';
 import { ago } from '../lib/since.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Card } from '../ui/Card.js';
 import { useChartTheme } from '../ui/Chart.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
 import { useShareLink } from '../ui/Copy.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, SearchInput, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -155,7 +158,10 @@ export function Reports() {
       (tag === null ? !r.tags?.length : r.tags?.some((t) => t.toLowerCase() === tag.toLowerCase())),
   );
   if (byName) reports.sort((a, b) => a.name.localeCompare(b.name));
-  const selected = reports.find((r) => r.id === route.open);
+  // A concurrent rename or tag change can remove the open editor from the filters.
+  const [editingId, setEditingId] = useState<string>();
+  if (editingId && editingId !== route.open) setEditingId(undefined);
+  const selected = (editingId ? all : reports).find((r) => r.id === route.open);
   const ordered =
     phone && selected ? [selected, ...reports.filter((r) => r.id !== selected.id)] : reports;
   const pageSize = phone ? PHONE_REPORT_PAGE : 40;
@@ -198,17 +204,13 @@ export function Reports() {
       pending={saveTags.isPending}
       error={saveTags.error}
       untagged={tag === null}
-      onSave={(tags) => {
+      onSave={(add, remove) => {
         const ids = selection.kind === 'edit' ? [selection.report.id] : (bulk ?? []);
-        // An edit sends what changed since it opened, never the whole old list.
-        const before = selection.kind === 'edit' ? (selection.report.tags ?? []) : [];
-        const has = (list: string[], t: string) =>
-          list.some((x) => x.toLowerCase() === t.toLowerCase());
         saveTags.mutate(
           {
             ids,
-            add: tags.filter((t) => !has(before, t)),
-            remove: before.filter((t) => !has(tags, t)),
+            add,
+            remove,
           },
           {
             onSuccess: () => {
@@ -517,6 +519,8 @@ export function Reports() {
         {!phone && selected && (
           <ReportDetail
             key={selected.id}
+            open={editingId === selected.id}
+            setEditing={(open) => setEditingId(open ? selected.id : undefined)}
             hidden={!!editor}
             report={selected}
             onEditTags={() => edit(selected)}
@@ -618,12 +622,16 @@ function reportDateKeys(sql: string) {
 }
 
 function ReportDetail({
+  open,
+  setEditing,
   report,
   onEditTags,
   hidden,
 }: {
   report: Report;
   onEditTags: () => void;
+  open: boolean;
+  setEditing: (open: boolean) => void;
   hidden: boolean;
 }) {
   const canWrite = useCanWrite();
@@ -641,7 +649,8 @@ function ReportDetail({
     if (report.default_key && key === '2') return 'End date (exclusive)';
     return `Date ${key}`;
   }
-  const [draft, setDraft] = useState<ReportParams>(report.params);
+  const parameters = useEditForm(report.id, report.params);
+  const draft = parameters.values;
   const [params, setParams] = useState<ReportParams>(report.params);
   /*
    * Keep a number box's draft text while empty or incomplete, such as "-".
@@ -674,9 +683,11 @@ function ReportDetail({
   // the saved definition, so saving a title cannot freeze a run's dates.
   const caption = result.data?.caption ?? report.description;
   const definition = caption?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report';
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(report.name);
-  const [description, setDescription] = useState(report.description ?? '');
+  const form = useEditForm(open ? report.id : '', {
+    name: report.name,
+    description: report.description ?? '',
+  });
+  const editing = open ? form.values : undefined;
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState<string>();
   const [error, setError] = useState<string>();
@@ -779,32 +790,59 @@ function ReportDetail({
                 // `description ?? …` fallback would then read as a blank line.
                 {
                   id: report.id,
-                  name,
-                  description: description.trim() === '' ? null : description,
-                  params: draft,
+                  ...(form.dirty || parameters.dirty
+                    ? {
+                        expected: {
+                          ...expectedFor(form.patch, {
+                            name: report.name,
+                            description: report.description ?? null,
+                          }).expected,
+                          ...(parameters.dirty ? { params: report.params } : {}),
+                        },
+                      }
+                    : {}),
+                  ...(form.field('name').dirty ? { name: editing.name } : {}),
+                  ...(form.field('description').dirty
+                    ? {
+                        description: editing.description.trim() === '' ? null : editing.description,
+                      }
+                    : {}),
+                  ...(parameters.dirty ? { params: draft } : {}),
                 },
-                { onSuccess: () => setEditing(false) },
+                {
+                  onSuccess: () => {
+                    parameters.clearSubmitted();
+                    setEditing(false);
+                  },
+                },
               );
             }}
           >
             <Field label="Name">
               <TextInput
                 disabled={save.isPending}
-                value={name}
+                value={editing.name}
                 maxLength={160}
                 required
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => form.change('name', e.target.value)}
               />
             </Field>
             <Field label="Definition">
               <Textarea
                 disabled={save.isPending}
-                value={description}
+                value={editing.description}
                 maxLength={1000}
                 rows={3}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => form.change('description', e.target.value)}
               />
             </Field>
+            <EditConflicts
+              conflicts={form.conflicts}
+              labels={{ name: 'Name', description: 'Description' }}
+              disabled={save.isPending}
+              reset={form.resetConflicts}
+              overwrite
+            />
             {Object.keys(draft).length > 0 && (
               <p className="text-fine text-muted">
                 Saving also keeps the values below as this report’s defaults.
@@ -831,13 +869,24 @@ function ReportDetail({
         }}
       >
         <div className="flex flex-wrap items-end gap-3">
+          <EditConflicts
+            conflicts={parameters.conflicts.map(String)}
+            labels={{
+              ...Object.fromEntries(
+                parameters.conflicts.map((k) => [k, parameterLabel(String(k))]),
+              ),
+            }}
+            disabled={save.isPending}
+            reset={parameters.resetConflicts}
+            overwrite
+          />
           {Object.entries(draft).map(([key, value]) => (
             <Field key={key} label={parameterLabel(key)}>
               {typeof value === 'boolean' ? (
                 <Select
                   disabled={save.isPending}
                   value={String(value)}
-                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value === 'true' })}
+                  onChange={(e) => parameters.change(key, e.target.value === 'true')}
                   className="w-[100px]"
                 >
                   <option>true</option>
@@ -858,7 +907,7 @@ function ReportDetail({
                       return;
                     }
                     setUnfinished(rest);
-                    setDraft({ ...draft, [key]: Number(text) });
+                    parameters.change(key, Number(text));
                   }}
                 />
               ) : (
@@ -878,7 +927,7 @@ function ReportDetail({
                     // Restore nullable defaults on clear. Empty text is a value,
                     // and the engine handles blank date casts for all clients.
                     const cleared = report.params[key] === null ? null : '';
-                    setDraft({ ...draft, [key]: e.target.value || cleared });
+                    parameters.change(key, e.target.value || cleared);
                   }}
                 />
               )}

@@ -13,13 +13,13 @@
  * 4. The connection picker offers only reviewed pieces, which is the engine's
  *    refusal made visible as an absence rather than as an error afterwards.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dayMonthYear } from '../src/lib/language.js';
-import { mountAt } from './render.js';
-import { bodyOf, iso, recorded, reset, SINKS, server, setAuth } from './server.js';
+import { deferredResponse, mountAt } from './render.js';
+import { bodyOf, iso, recorded, reset, SEGMENTS, SINKS, server, setAuth } from './server.js';
 
 beforeEach(reset);
 beforeEach(() => {
@@ -591,13 +591,16 @@ describe('Destinations → Sinks', () => {
     await waitFor(() => expect(save).toBeEnabled());
     await user.click(save);
     await waitFor(() =>
-      expect(
-        bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).filter,
-      ).toEqual({ segment_id: 'seg-1' }),
+      expect(recorded.some((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).toBe(
+        true,
+      ),
     );
-    expect(
-      bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).config,
-    ).toMatchObject({ workflow_events: true });
+    const patch = bodyOf(
+      recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1'),
+    );
+    // Leaving the audience out keeps the current segment on the server.
+    expect(patch).not.toHaveProperty('filter');
+    expect(patch.config).toMatchObject({ workflow_events: true });
   });
 
   it.each(['bigquery', 'snowflake', 'postgres', 's3'])(
@@ -768,6 +771,247 @@ describe('Destinations → Sinks', () => {
     expect(within(about).queryByRole('option', { name: 'Champions' })).toBeNull();
   });
 
+  it('renames a sync without overwriting a refreshed audience or topic list', async () => {
+    let sink = { ...SINKS[0], filter: { segmentId: 'seg-1' } as { segmentId?: string } };
+    server.use(http.get('/v1/sinks', () => HttpResponse.json({ sinks: [sink] })));
+    const { user, queryClient } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const about = await screen.findByLabelText('About');
+    await waitFor(() => expect(about).toHaveDisplayValue('Champions'));
+    fireEvent.change(screen.getByLabelText('Call it'), { target: { value: 'Customers' } });
+    sink = { ...sink, filter: {}, topics: ['member.updated'] };
+    await act(() => queryClient.refetchQueries({ queryKey: ['sinks'] }));
+    await waitFor(() => expect(about).toHaveValue(''));
+    expect(screen.getByLabelText('a merge')).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(bodyOf(recorded.find((r) => r.method === 'PATCH'))).toEqual({
+        name: 'Customers',
+        expected: { name: SINKS[0]?.name },
+      }),
+    );
+  });
+
+  it('resets only conflicting edits and keeps unrelated topic changes', async () => {
+    let name = 'Original';
+    server.use(http.get('/v1/sinks', () => HttpResponse.json({ sinks: [{ ...SINKS[0], name }] })));
+    const { user, queryClient } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const input = await screen.findByLabelText('Call it');
+    fireEvent.change(input, { target: { value: 'My edit' } });
+    await user.click(screen.getByLabelText('a merge'));
+    name = 'Updated elsewhere';
+    await act(() => queryClient.refetchQueries({ queryKey: ['sinks'] }));
+    const reset = await screen.findByRole('button', { name: 'Reset conflicting edits' });
+    expect(input).toHaveValue('My edit');
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+    await user.click(reset);
+    expect(input).toHaveValue(name);
+    expect(screen.getByLabelText('a merge')).not.toBeChecked();
+    await user.click(save);
+    await waitFor(() =>
+      expect(bodyOf(recorded.find((r) => r.method === 'PATCH'))).toEqual({
+        topics: SINKS[0]?.topics.filter((t) => t !== 'member.merged'),
+        expected: { topics: SINKS[0]?.topics },
+      }),
+    );
+  });
+
+  it('follows a refreshed warehouse merge setting without sending it on rename', async () => {
+    let mark = false;
+    server.use(
+      http.get('/v1/sinks', () =>
+        HttpResponse.json({
+          sinks: [
+            {
+              ...SINKS[1],
+              topics: ['member.updated', 'member.merged'],
+              config: { mark_merges: mark },
+            },
+          ],
+        }),
+      ),
+    );
+    const { user, queryClient } = mountAt('/settings?section=destinations&destination=sink:sink-2');
+    const marker = await screen.findByLabelText('Mark merged member IDs');
+    fireEvent.change(screen.getByLabelText('Call it'), { target: { value: 'Warehouse' } });
+    mark = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ['sinks'] }));
+    await waitFor(() => expect(marker).toBeChecked());
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(bodyOf(recorded.find((r) => r.method === 'PATCH'))).toEqual({
+        name: 'Warehouse',
+        expected: { name: SINKS[1]?.name },
+      }),
+    );
+  });
+
+  it('merges an analytics edit with refreshed settings and locks identity fields during save', async () => {
+    const connection = {
+      ...PIECE,
+      kind: 'amplitude',
+      connector: 'amplitude',
+      config: { region: 'us' },
+    };
+    let config = { user_key: 'custom_field:previous', event_format: 'classic' };
+    const pending = deferredResponse();
+    let write: unknown;
+    server.use(
+      http.get('/v1/connections', () => HttpResponse.json({ connections: [connection] })),
+      http.get('/v1/connections/:id', () => HttpResponse.json(connection)),
+      http.get('/v1/sinks', () =>
+        HttpResponse.json({
+          sinks: [
+            {
+              ...SINKS[0],
+              kind: 'analytics',
+              mapping: 'amplitude',
+              subject: 'activity',
+              topics: ['activity.created'],
+              config,
+            },
+          ],
+        }),
+      ),
+      http.patch('/v1/sinks/:id', async ({ request }) => {
+        write = await request.json();
+        await pending.promise;
+        return HttpResponse.json({ id: 'sink-1' });
+      }),
+    );
+    const { user, queryClient } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const missing = await screen.findByLabelText('Missing user ID');
+    await user.selectOptions(missing, 'member_id');
+    config = { user_key: 'custom_field:current', event_format: 'descriptive' };
+    await act(() => queryClient.refetchQueries({ queryKey: ['sinks'] }));
+    await screen.findByDisplayValue('current');
+    expect(screen.getByLabelText('Event format')).toHaveValue('descriptive');
+    try {
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(write).toMatchObject({ config: { ...config, missing_key: 'member_id' } }),
+      );
+      expect(missing).toBeDisabled();
+      expect(screen.getByLabelText('Custom field key')).toBeDisabled();
+      expect(screen.getByLabelText('Amplitude user key')).toBeDisabled();
+    } finally {
+      pending.resolve();
+    }
+    await screen.findByText('Saved.');
+  });
+
+  it('can retry a save after a hidden PostHog host was cleared with the region', async () => {
+    let config: Record<string, string> = {
+      region: 'custom',
+      host: 'https://old.example',
+      projectId: '1',
+    };
+    const connection = () => ({
+      ...PIECE,
+      kind: 'posthog-analytics',
+      connector: 'posthog-analytics',
+      config,
+    });
+    let fail = true;
+    server.use(
+      http.get('/v1/connections', () => HttpResponse.json({ connections: [connection()] })),
+      http.get('/v1/connections/:id', () => HttpResponse.json(connection())),
+      http.patch('/v1/connections/:id', async ({ request }) => {
+        expect(await request.json()).toEqual({
+          config: { region: 'eu', host: null },
+          expected: { config: { region: 'custom', host: 'https://old.example' } },
+        });
+        config = { region: 'eu', projectId: '1' };
+        return HttpResponse.json(connection());
+      }),
+      http.get('/v1/sinks', () =>
+        HttpResponse.json({
+          sinks: [
+            {
+              ...SINKS[0],
+              kind: 'analytics',
+              mapping: 'posthog',
+              subject: 'activity',
+              topics: ['activity.created'],
+              config: { user_key: 'member_id' },
+            },
+          ],
+        }),
+      ),
+      http.patch('/v1/sinks/:id', () =>
+        fail
+          ? HttpResponse.json(
+              { error: { code: 'INTERNAL', message: 'Try again' } },
+              { status: 500 },
+            )
+          : HttpResponse.json({ id: 'sink-1' }),
+      ),
+    );
+    const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const host = await screen.findByLabelText('PostHog host');
+    await waitFor(() => expect(host).toBeEnabled());
+    fireEvent.change(host, { target: { value: 'https://draft.example' } });
+    const region = screen.getByLabelText('PostHog region');
+    await user.selectOptions(region, 'eu');
+    fireEvent.change(screen.getByLabelText('Call it'), { target: { value: 'Product' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    await user.click(save);
+    await screen.findAllByText('Try again');
+    await waitFor(() => expect(region).toBeEnabled());
+    expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+    expect(save).toBeEnabled();
+    fail = false;
+    await user.click(save);
+    await screen.findByText('Saved.');
+  });
+
+  it('requires an available audience and connection when creating a sync', async () => {
+    let available = true;
+    const other = { ...PIECE, id: 'other', name: 'Other project' };
+    server.use(
+      http.get('/v1/connections', () =>
+        HttpResponse.json({ connections: available ? [PIECE, other] : [other] }),
+      ),
+      http.get('/v1/segments', () => HttpResponse.json({ segments: available ? SEGMENTS : [] })),
+    );
+    const { user, queryClient } = await openSinks();
+    await addSink(user);
+    await user.type(await screen.findByLabelText('Call it'), 'Sync');
+    await user.selectOptions(screen.getByLabelText('Through'), PIECE.id);
+    const about = screen.getByLabelText('About');
+    await user.selectOptions(
+      about,
+      await within(about).findByRole('option', { name: 'Champions' }),
+    );
+    const create = screen.getByRole('button', { name: 'Create it' });
+    expect(create).toBeEnabled();
+    available = false;
+    await act(() => queryClient.refetchQueries({ queryKey: ['segments'] }));
+    await waitFor(() => expect(create).toBeDisabled());
+    await user.selectOptions(about, '');
+    expect(create).toBeEnabled();
+    await act(() => queryClient.refetchQueries({ queryKey: ['connections'] }));
+    await waitFor(() => expect(create).toBeDisabled());
+    await user.selectOptions(screen.getByLabelText('Through'), other.id);
+    expect(create).toBeEnabled();
+  });
+
+  it('asks about real changes but leaves a new sync after name and topic edits are undone', async () => {
+    const { user } = await openSinks();
+    await addSink(user);
+    const input = await screen.findByLabelText('Call it');
+    await user.type(input, 'Draft');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Stay here' }));
+    await user.clear(input);
+    const topic = screen.getByLabelText('somebody new');
+    await user.click(topic);
+    await user.click(topic);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(input).not.toBeInTheDocument());
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+
   it('keeps an unavailable segment visible instead of displaying the whole community', async () => {
     server.use(http.get('/v1/segments', () => HttpResponse.json({ segments: [] })));
     const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
@@ -833,6 +1077,10 @@ describe('Destinations → Sinks', () => {
     }
     expect(region).toHaveValue('eu');
     expect(screen.queryByLabelText('PostHog host')).toBeNull();
+    await user.selectOptions(region, 'custom');
+    await user.type(screen.getByLabelText('PostHog host'), 'https://last.example');
+    await user.selectOptions(region, 'eu');
+    expect(screen.queryByLabelText('PostHog host')).toBeNull();
     await user.type(project, '-edit');
     await user.click(screen.getByRole('button', { name: 'Create it' }));
     await waitFor(() =>
@@ -843,6 +1091,7 @@ describe('Destinations → Sinks', () => {
     ]);
     expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
       config: { projectId: 'last-edit' },
+      expected: { config: { projectId: 'last' } },
     });
   });
 

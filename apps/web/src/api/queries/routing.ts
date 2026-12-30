@@ -10,7 +10,9 @@ import {
   type SentOrganisationCard,
   unwrap,
 } from '../client.js';
+import { expectedFor, unwrapEdit } from '../edit.js';
 import type { operations } from '../schema.js';
+import { useSessionScope } from '../screen-request.js';
 import { ROUTING_RULES_KEY } from './keys.js';
 
 /**
@@ -128,15 +130,61 @@ export function useCreateRoutingRule() {
 }
 
 export function useUpdateRoutingRule() {
+  const current = useSessionScope();
   const client = useQueryClient();
-  return useMutation<CreatedRoutingRule, Error, { id: string } & Partial<RoutingRuleDraft>>({
-    mutationFn: async ({ id, ...rest }) =>
-      unwrap(
+  return useMutation<
+    CreatedRoutingRule,
+    Error,
+    { id: string; saved?: RoutingRuleList['rules'][number] } & Partial<RoutingRuleDraft>
+  >({
+    mutationFn: async ({ id, saved, ...rest }) => {
+      const patch = ruleBody(rest);
+      const d = saved?.destination;
+      const expected = saved &&
+        d && {
+          ...expectedFor(patch, {
+            name: saved.name,
+            event_types: saved.eventTypes,
+            filter: saved.filter,
+            enabled: saved.enabled,
+          }).expected,
+          ...(rest.destinationConnectionId !== undefined ||
+          rest.destinationChannelId !== undefined ||
+          rest.destinationUserId !== undefined
+            ? {
+                destination_connection_id: d.connectionId,
+                ...(d.kind === 'channel'
+                  ? {
+                      destination_channel_id: d.channelId ?? null,
+                      destination_channel_name: d.channelName ?? null,
+                    }
+                  : {
+                      destination_user_id: d.userId ?? null,
+                      destination_user_name: d.userName ?? null,
+                    }),
+              }
+            : {}),
+        };
+      return unwrapEdit(
+        client,
+        ROUTING_RULES_KEY,
         await api.PATCH('/v1/routing-rules/{id}', {
           params: { path: { id } },
-          body: ruleBody(rest),
+          body: { ...patch, ...(expected ? { expected } : {}) },
         }),
-      ),
+      );
+    },
+    onSuccess: (updated, { id }) => {
+      if (!current()) return;
+      client.setQueryData<RoutingRuleList>(
+        ROUTING_RULES_KEY,
+        (data) =>
+          data && {
+            ...data,
+            rules: data.rules.map((item) => (item.id === id ? { ...item, ...updated } : item)),
+          },
+      );
+    },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ROUTING_RULES_KEY });
       void client.invalidateQueries({ queryKey: ['digest'] });

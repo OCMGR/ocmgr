@@ -47,7 +47,7 @@ Source users and warehouse-sink users should implement these same definitions.
 | new vs returning | Active people split by first_seen within the period or before it; joining alone is not activity. | Start, end |
 | retention cohort | First-seen UTC month defines the whole cohort; retention is its people active in the selected UTC month, including zero-activity cohorts. | Activity month start |
 | reactivated | Active in this period after a whole inactive prior period and at least one contribution before the gap; new arrivals cannot reactivate. | Gap start, current start, current end |
-| responsiveness | Median seconds from the first non-team event in each known thread to its first later team reply; only answered threads enter the median, and coverage is reported. | Start, end |
+| responsiveness | Median seconds from the first non-team post in each known thread to its first later team reply. Only answered threads enter the median. Coverage excludes reactions, registrations and attendance. | Start, end |
 | contributor funnel | At least one event, at least two events, and activity in at least three distinct UTC weeks in the period; sustained is a documented threshold. | Start, end |
 | segment movement | Distinct non-team people entering or leaving each segment in a UTC week; repeated transitions of the same kind that week count once. | Start, end |
 | organisation coverage | All non-team people grouped by derived organisation, including an unknown bucket; active counts rank organisations and coverage is the sum outside unknown divided by all people. | Start, end |

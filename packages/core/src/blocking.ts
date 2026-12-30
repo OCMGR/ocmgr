@@ -61,7 +61,7 @@ import type {
  */
 // The version also covers transactionally maintained employer-domain counts.
 // A rollback writer must force their rebuild before they can be read again.
-export const BLOCKING_KEY_VERSION = 19;
+export const BLOCKING_KEY_VERSION = 20;
 
 /** Per-key-value cap on the number of identities before a value is dropped from blocking. */
 export const BLOCKING_CAPS: Readonly<Record<BlockingKeyKind, number>> = {

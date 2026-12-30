@@ -7,10 +7,10 @@
  *    tag rather than a second one, and the screen says nothing changed.
  * 3. **Archiving asks with the number**, and the row goes.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountAt } from './render.js';
 import { bodyOf, recorded, reset, server, TAGS } from './server.js';
 
@@ -100,9 +100,31 @@ describe('archiving a tag a segment uses', () => {
               definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['tag-2'] } },
               memberCount: 7,
             },
+            {
+              id: 'seg-status',
+              name: 'Automatic',
+              definition: {},
+              memberCount: 2,
+              statuses: [
+                {
+                  key: 'qualified',
+                  label: 'Qualified',
+                  tone: 'healthy',
+                  filter: {
+                    not: { field: 'organisation.tags', op: 'any_of', value: ['tag-2'] },
+                  },
+                },
+              ],
+            },
+            {
+              id: 'seg-title',
+              name: 'Job title',
+              memberCount: 1,
+              definition: { filter: { field: 'contact.title', op: 'contains', value: 'speaker' } },
+            },
             { id: 'seg-o', name: 'Other', definition: {}, memberCount: 1 },
           ],
-          total: 2,
+          total: 4,
         }),
       ),
     );
@@ -111,8 +133,10 @@ describe('archiving a tag a segment uses', () => {
     await screen.findByText('speaker');
     await user.click(screen.getByRole('button', { name: 'Archive tag speaker' }));
     const list = await screen.findByTestId('archive-segments');
-    expect(list).toHaveTextContent('This segment filters on it and will stop updating');
+    expect(list).toHaveTextContent('These segments filter on it and will stop updating');
     expect(within(list).getByRole('link', { name: 'Speakers' })).toBeVisible();
+    expect(within(list).getByRole('link', { name: 'Automatic' })).toBeVisible();
+    expect(within(list).queryByRole('link', { name: 'Job title' })).toBeNull();
     expect(within(list).queryByRole('link', { name: 'Other' })).toBeNull();
     expect(screen.getByText(/restores the tag, but not who carried it/)).toBeVisible();
   });
@@ -272,4 +296,23 @@ it('narrows the Members tag picker on the server, so a tag past the first thirty
   await waitFor(() => expect(within(menu).getAllByRole('menuitem')).toHaveLength(1));
   await user.click(within(menu).getByRole('menuitem', { name: /speaker/ }));
   await waitFor(() => expect(router.state.location.search).toMatchObject({ tag: 'speaker' }));
+});
+
+it('ignores Enter during composition in the phone tag search', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  try {
+    const { user } = mountAt('/tags');
+    const input = await screen.findByLabelText('Search tags');
+    await user.type(input, 'proposed');
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(screen.queryByRole('dialog', { name: 'New tag' })).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByRole('dialog', { name: 'New tag' })).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

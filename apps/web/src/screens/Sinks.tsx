@@ -24,7 +24,7 @@ import { AnalyticsSinkConfig, isMemberWarehouse } from '@ocmgr/connector-catalog
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import {
   api,
   type Connection,
@@ -33,6 +33,8 @@ import {
   type SinkTopic,
   unwrap,
 } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import {
   closeSinkErasure,
   useBackfillSink,
@@ -73,11 +75,14 @@ import {
   vendorOf,
 } from '../lib/sink-mappings.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { ActionMenu, type MenuAction } from '../ui/ActionMenu.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, Panel } from '../ui/primitives.js';
@@ -1395,31 +1400,28 @@ export function SinkForm({
   const segments = useSegments();
   const settings = useWorkspaceSettings();
   const personal = settings.data?.eventsIncludePersonalData === true;
-  const [analytics, setAnalytics] = useState(() =>
-    AnalyticsSinkConfig.parse({
-      event_format: sink ? 'classic' : 'descriptive',
-      ...(sink?.subject === 'activity' ? sink.config : {}),
-    }),
-  );
-  const [markMerges, setMarkMerges] = useState(sink?.config?.mark_merges === true);
-  const [connectionDraft, setConnectionDraft] = useState<{
-    region?: string;
-    host?: string;
-    projectId?: string;
-    regulationType?: string;
-  }>({});
-  const { region, host, projectId, regulationType } = connectionDraft;
+  const id = sink?.id ?? 'new';
   const client = useQueryClient();
+  const record = useRecordConnectionSettings();
   const regionWrite = useMutation({
-    mutationFn: async ({ id, value }: { id: string; value: Record<string, unknown> }) =>
-      unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id } },
-          body: { config: value },
-        }),
+    mutationFn: async ({
+      id,
+      value,
+      base,
+    }: {
+      id: string;
+      value: Record<string, unknown>;
+      base: Record<string, unknown>;
+    }) =>
+      saveConnectionSettings(
+        client,
+        id,
+        base,
+        value,
+        value.host !== undefined ? { dependencies: ['region'] } : {},
       ),
-    onSuccess: (_, { id }) => {
-      void client.invalidateQueries({ queryKey: ['connection', id] });
+    onSuccess: (updated, { id }) => {
+      record(updated, id);
       void client.invalidateQueries({ queryKey: ['connections'] });
       void client.invalidateQueries({ queryKey: ['sinks'] });
     },
@@ -1429,20 +1431,60 @@ export function SinkForm({
   const test = useSendSinkTest();
   const toast = useToast();
 
+  const busy = create.isPending || update.isPending || regionWrite.isPending;
+  const activity = useEditForm(
+    id,
+    AnalyticsSinkConfig.parse({
+      event_format: sink ? 'classic' : 'descriptive',
+      ...(sink?.subject === 'activity' ? sink.config : {}),
+    }),
+    { pending: busy },
+  );
+  const analytics = activity.values;
   const offered =
     sink === undefined ? mappingsIn(family) : (Object.keys(MAPPINGS) as SinkMappingId[]);
-  const [name, setName] = useState(sink?.name ?? '');
-  const [mapping, setMapping] = useState<SinkMappingId>(
-    (sink?.mapping as SinkMappingId | undefined) ??
+  // A mapping change updates the catalogue URL in place. Compare against
+  // the original selection when deciding whether to warn before leaving.
+  const [initial] = useState(() => ({
+    mapping:
+      (sink?.mapping as SinkMappingId | undefined) ??
       (initialMapping !== undefined && offered.includes(initialMapping)
         ? initialMapping
         : (offered[0] as SinkMappingId)),
-  );
-  const [connectionId, setConnectionId] = useState(sink?.connectionId ?? initialConnectionId ?? '');
+    connectionId: sink?.connectionId ?? initialConnectionId ?? '',
+  }));
+  const [chosenMapping, setMapping] = useState(initial.mapping);
+  const mapping = (sink?.mapping as SinkMappingId | undefined) ?? chosenMapping;
+  const [chosenConnection, setConnectionId] = useState(initial.connectionId);
+  const connectionId = sink?.connectionId ?? chosenConnection;
   const savedFilter = sink?.filter.filter !== undefined;
-  const [segmentId, setSegmentId] = useState(
-    sink?.filter.segmentId ?? (savedFilter ? SAVED_FILTER : ''),
+  const savedAudience = sink?.subject === 'organisation' ? sink.filter.filter : undefined;
+  const root = useMemo<BuilderNode>(
+    () =>
+      toBuilderRoot(
+        savedAudience
+          ? (savedAudience as SegmentFilter)
+          : { field: 'organisation.key', op: 'any_of', value: [] },
+      ),
+    [savedAudience],
   );
+  const saved = {
+    audienceRoot: root,
+    name: sink?.name ?? '',
+    segmentId: sink?.filter.segmentId ?? (savedFilter ? SAVED_FILTER : ''),
+    markMerges: sink?.config?.mark_merges === true,
+    topics:
+      (sink?.topics as SinkTopic[] | undefined) ??
+      topicsFor(mappingSubject(initial.mapping), initial.mapping).map((t) => t.id),
+  };
+  const form = useEditForm(id, saved, {
+    pending: busy,
+    equal: {
+      audienceRoot: (a, b) => JSON.stringify(toFilter(a)) === JSON.stringify(toFilter(b)),
+      topics: (a, b) => a.length === b.length && a.every((t) => b.includes(t)),
+    },
+  });
+  const { name, segmentId, markMerges, topics, audienceRoot } = form.values;
   const subject = mappingSubject(mapping);
   // Both member and activity sinks select people by segment. A controlled
   // select without a matching option displays its first option (everyone).
@@ -1452,13 +1494,6 @@ export function SinkForm({
     segmentId !== '' &&
     segmentId !== SAVED_FILTER &&
     !audienceSegments.some((s) => s.id === segmentId);
-  const [audienceRoot, setAudienceRoot] = useState<BuilderNode>(() =>
-    toBuilderRoot(
-      sink?.subject === 'organisation' && sink.filter.filter
-        ? (sink.filter.filter as SegmentFilter)
-        : { field: 'organisation.key', op: 'any_of', value: [] },
-    ),
-  );
   const audienceFilter = toFilter(audienceRoot);
   const encodedAudience = JSON.stringify(audienceFilter);
   const filteredOrganisations = subject === 'organisation' && segmentId === ORGANISATION_FILTER;
@@ -1475,10 +1510,6 @@ export function SinkForm({
     onSuccess: setPreview,
   });
   const previewProblem = problemsOffTheRows(previewAudience.error?.message, audienceRoot);
-  const [topics, setTopics] = useState<SinkTopic[]>(
-    (sink?.topics as SinkTopic[] | undefined) ??
-      topicsFor(mappingSubject(mapping), mapping).map((t) => t.id),
-  );
   const [member, setMember] = useState('');
   const [confirmingTest, setConfirmingTest] = useState(false);
   // What the test sends is the saved sink's subject: a Company mapping is
@@ -1494,23 +1525,48 @@ export function SinkForm({
   const usable = (connections.data?.connections ?? []).filter(
     (c) => (c.connector ?? '') === piece || (sink !== undefined && c.id === sink.connectionId),
   );
-  const noConnection = sink === undefined && usable.length === 0 && !connections.isPending;
+  const noConnection =
+    sink === undefined && usable.length === 0 && !connectionId && connections.isSuccess;
   // Show any network policy restriction here as well as on the connect form.
   const vendor = useConnector(sink === undefined ? piece : '');
   const unavailable = vendor.data?.availability?.available === false;
-  const busy = create.isPending || update.isPending || regionWrite.isPending;
   const analyticsConnection = useQuery({
     queryKey: ['connection', connectionId],
     enabled: mappingSubject(mapping) === 'activity' && connectionId !== '',
     queryFn: async () =>
       unwrap(await api.GET('/v1/connections/{id}', { params: { path: { id: connectionId } } })),
   });
-  const connectionRegion = String(analyticsConnection.data?.config.region ?? 'us');
+  const project = useEditForm(
+    connectionId,
+    {
+      region: String(analyticsConnection.data?.config.region ?? 'us'),
+      host: String(analyticsConnection.data?.config.host ?? ''),
+      projectId: String(analyticsConnection.data?.config.projectId ?? ''),
+      regulationType: String(analyticsConnection.data?.config.regulationType ?? 'DELETE_ONLY'),
+    },
+    { pending: busy },
+  );
+  // Keep a custom host draft while switching regions, but never send the
+  // hidden field. Switching away from a saved custom region clears its host.
+  const projectPatch: Record<string, unknown> = { ...project.patch };
+  const hostHidden = mapping === 'posthog' && project.values.region !== 'custom';
+  if (hostHidden) {
+    if (project.patch.region) projectPatch.host = null;
+    else delete projectPatch.host;
+  }
+  const projectChanged = Object.keys(projectPatch).length > 0;
+  // A hidden host is never sent, so a change to it elsewhere (or our own save
+  // clearing it) is nothing to resolve.
+  const conflicts = [
+    ...form.conflicts.filter((field) => field !== 'audienceRoot' || filteredOrganisations),
+    ...activity.conflicts,
+    ...project.conflicts.filter((field) => !(hostHidden && field === 'host')),
+  ];
+  const conflict = conflicts.length > 0;
   const isAnalytics = MAPPINGS[mapping].family === 'analytics';
   const memberWarehouse = isMemberWarehouse(mapping);
   const missingMergeTopic = memberWarehouse && markMerges && !topics.includes('member.merged');
-  const mergeSettingChanged =
-    memberWarehouse && markMerges !== (sink?.config?.mark_merges === true);
+  const mergeSettingChanged = memberWarehouse && form.patch.markMerges !== undefined;
   const connectionReady =
     analyticsConnection.isSuccess &&
     analyticsConnection.data.id === connectionId &&
@@ -1526,7 +1582,7 @@ export function SinkForm({
         disabled={busy}
         value={segmentId}
         aria-label="About"
-        onChange={(e) => setSegmentId(e.target.value)}
+        onChange={(e) => form.change('segmentId', e.target.value)}
       >
         {savedFilter && <option value={SAVED_FILTER}>a saved filter</option>}
         <option value="">
@@ -1535,11 +1591,12 @@ export function SinkForm({
         {subject === 'organisation' && (
           <option value={ORGANISATION_FILTER}>organizations matching a filter</option>
         )}
-        {missingSegment && (
-          <option value={segmentId} disabled>
-            {segments.isPending ? 'Loading saved segment…' : 'Saved segment unavailable'}
-          </option>
-        )}
+        <HeldOption
+          value={missingSegment ? segmentId : ''}
+          choices={audienceSegments.map((s) => s.id)}
+          loaded={segments.isSuccess}
+          unavailable="Saved segment unavailable"
+        />
         {audienceSegments.map((s) => (
           <option key={s.id} value={s.id}>
             {s.name}
@@ -1556,7 +1613,7 @@ export function SinkForm({
         <TextInput
           disabled={busy}
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => form.change('name', e.target.value)}
           placeholder={`Champions → ${vendorLabel(mapping)}`}
           aria-label="Call it"
           className={warehouseDetail ? undefined : 'w-[240px]'}
@@ -1573,8 +1630,8 @@ export function SinkForm({
             const next = e.target.value as SinkMappingId;
             setMapping(next);
             onProviderChange?.(mappingPiece(next));
-            setMarkMerges(false);
-            setConnectionDraft({});
+            form.change('markMerges', false);
+            project.reset();
             /*
              * The topics belong to the subject, so choosing a Company mapping
              * with `member.created` still ticked would create a sink refused
@@ -1586,7 +1643,10 @@ export function SinkForm({
               to !== mappingSubject(mapping) ||
               MAPPINGS[next].family !== MAPPINGS[mapping].family
             )
-              setTopics(topicsFor(to, next).map((t) => t.id));
+              form.change(
+                'topics',
+                topicsFor(to, next).map((t) => t.id),
+              );
             // A connection to another vendor cannot carry the new mapping.
             if (mappingPiece(next) !== mappingPiece(mapping)) setConnectionId('');
             // A segment is a list of people, so it cannot be an organisation
@@ -1595,7 +1655,7 @@ export function SinkForm({
               (to === 'organisation') !== (subject === 'organisation') &&
               segmentId !== SAVED_FILTER
             )
-              setSegmentId('');
+              form.change('segmentId', '');
           }}
         >
           {offered.map((id) => (
@@ -1633,12 +1693,17 @@ export function SinkForm({
             aria-label="Through"
             disabled={busy || sink !== undefined}
             onChange={(e) => {
-              setConnectionDraft({});
-              setMarkMerges(false);
+              form.change('markMerges', false);
               setConnectionId(e.target.value);
             }}
           >
             <option value="">Choose a connection</option>
+            <HeldOption
+              value={connectionId}
+              choices={usable.map((c) => c.id)}
+              loaded={connections.isSuccess}
+              unavailable="Saved connection unavailable"
+            />
             {usable.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -1663,9 +1728,9 @@ export function SinkForm({
             label={topic.label}
             disabled={busy}
             checked={topics.includes(topic.id)}
-            onChange={(e) =>
-              setTopics((current) =>
-                e.target.checked ? [...current, topic.id] : current.filter((t) => t !== topic.id),
+            onChange={({ target: { checked } }) =>
+              form.change('topics', (current) =>
+                checked ? [...current, topic.id] : current.filter((t) => t !== topic.id),
               )
             }
           />
@@ -1673,11 +1738,15 @@ export function SinkForm({
       </div>
     </fieldset>
   );
-  const [changed, setChanged] = useState(false);
+  const changed =
+    form.dirty ||
+    mapping !== initial.mapping ||
+    connectionId !== initial.connectionId ||
+    (subject === 'activity' && activity.dirty) ||
+    projectChanged;
 
   return (
     <div
-      onChangeCapture={() => setChanged(true)}
       className={
         warehouseDetail
           ? '@container flex min-w-0 flex-col gap-9'
@@ -1715,7 +1784,7 @@ export function SinkForm({
             onChange={(next) => {
               // The answer was about the filter as it stood; this is a new one.
               previewAudience.reset();
-              setAudienceRoot(next);
+              form.change('audienceRoot', next);
             }}
             error={previewAudience.error?.message}
           />
@@ -1760,7 +1829,7 @@ export function SinkForm({
           description={WORKFLOW_BACKFILL}
           checked={analytics.workflow_events}
           disabled={busy}
-          onChange={(e) => setAnalytics((a) => ({ ...a, workflow_events: e.target.checked }))}
+          onChange={(e) => activity.change('workflow_events', e.target.checked)}
         />
       )}
       {mapping.endsWith('-activities') && (
@@ -1769,7 +1838,7 @@ export function SinkForm({
           description="Titles travel only when this option and Include personal data in events are on. Message text never travels."
           checked={analytics.include_titles}
           disabled={busy || !personal}
-          onChange={(e) => setAnalytics((a) => ({ ...a, include_titles: e.target.checked }))}
+          onChange={(e) => activity.change('include_titles', e.target.checked)}
         />
       )}
       {isAnalytics && (
@@ -1778,9 +1847,9 @@ export function SinkForm({
           <Field label="Project region">
             <Select
               aria-label={`${mappingLabel(mapping)} region`}
-              value={region ?? connectionRegion}
+              value={project.values.region}
               disabled={busy || !connectionReady}
-              onChange={(e) => setConnectionDraft({ ...connectionDraft, region: e.target.value })}
+              onChange={(e) => project.change('region', e.target.value)}
             >
               <option value="us">United States</option>
               <option value="eu">European Union</option>
@@ -1790,15 +1859,16 @@ export function SinkForm({
           </Field>
           {mapping === 'posthog' && (
             <>
-              {(region ?? connectionRegion) === 'custom' && (
-                <Field label="Custom HTTPS origin">
+              {project.values.region === 'custom' && (
+                <Field
+                  label="Custom HTTPS origin"
+                  hint="Use an HTTPS origin. Private addresses are blocked by default."
+                >
                   <TextInput
                     aria-label="PostHog host"
-                    value={host ?? String(analyticsConnection.data?.config.host ?? '')}
+                    value={project.values.host}
                     disabled={busy || !connectionReady}
-                    onChange={(e) =>
-                      setConnectionDraft({ ...connectionDraft, host: e.target.value })
-                    }
+                    onChange={(e) => project.change('host', e.target.value)}
                     placeholder="https://posthog.example.com"
                   />
                 </Field>
@@ -1806,11 +1876,9 @@ export function SinkForm({
               <Field label="Project ID">
                 <TextInput
                   aria-label="PostHog project ID"
-                  value={projectId ?? String(analyticsConnection.data?.config.projectId ?? '')}
+                  value={project.values.projectId}
                   disabled={busy || !connectionReady}
-                  onChange={(e) =>
-                    setConnectionDraft({ ...connectionDraft, projectId: e.target.value })
-                  }
+                  onChange={(e) => project.change('projectId', e.target.value)}
                 />
               </Field>
             </>
@@ -1818,14 +1886,9 @@ export function SinkForm({
           {mapping === 'segment' && (
             <Field label="Deletion scope">
               <Select
-                value={
-                  regulationType ??
-                  String(analyticsConnection.data?.config.regulationType ?? 'DELETE_ONLY')
-                }
+                value={project.values.regulationType}
                 disabled={busy || !connectionReady}
-                onChange={(e) =>
-                  setConnectionDraft({ ...connectionDraft, regulationType: e.target.value })
-                }
+                onChange={(e) => project.change('regulationType', e.target.value)}
               >
                 <option value="DELETE_ONLY">Segment and supported destinations</option>
                 <option value="DELETE_INTERNAL">Segment only</option>
@@ -1843,14 +1906,14 @@ export function SinkForm({
           )}
           <Field label="User ID">
             <Select
+              disabled={busy}
               aria-label={`${mappingLabel(mapping)} user key`}
               value={analytics.user_key.startsWith('custom_field:') ? 'custom' : analytics.user_key}
               onChange={(e) =>
-                setAnalytics((a) => ({
-                  ...a,
-                  user_key:
-                    e.target.value === 'custom' ? 'custom_field:product_id' : e.target.value,
-                }))
+                activity.change(
+                  'user_key',
+                  e.target.value === 'custom' ? 'custom_field:product_id' : e.target.value,
+                )
               }
             >
               <option value="verified_email">Verified primary email</option>
@@ -1861,10 +1924,9 @@ export function SinkForm({
           {analytics.user_key.startsWith('custom_field:') && (
             <Field label="Custom field key">
               <TextInput
+                disabled={busy}
                 value={analytics.user_key.slice(13)}
-                onChange={(e) =>
-                  setAnalytics((a) => ({ ...a, user_key: `custom_field:${e.target.value}` }))
-                }
+                onChange={(e) => activity.change('user_key', `custom_field:${e.target.value}`)}
               />
             </Field>
           )}
@@ -1886,11 +1948,11 @@ export function SinkForm({
           <p className="text-muted">Member ID erasures run automatically.</p>
           <p className="text-muted">
             {mapping === 'segment'
-              ? 'The Public API token is optional. Without it, erasures wait until you add one. Verification checks that token only. The write key cannot be verified without sending data. A receipt means Segment accepted the request, not that each event was ingested.'
+              ? 'Verify does not check the write key. Erasures wait until the connection has a Public API token. A receipt means Segment accepted the request, not that it ingested each event.'
               : mapping === 'mixpanel'
-                ? 'Verification checks GDPR endpoint access; it does not test ingestion. Register the group key in project settings before enabling groups. Group Analytics is a paid add-on.'
+                ? 'Verify does not test event import. Groups require the paid Group Analytics add-on. Register the group key in project settings first.'
                 : mapping === 'posthog'
-                  ? 'Verification checks the personal key and project access; it does not test capture. Group Analytics is a paid add-on. Custom hosts must be HTTPS origins; hosted egress refuses private destinations.'
+                  ? 'Verify does not check the project API key. Groups require the paid Group Analytics add-on.'
                   : 'Groups require the paid Accounts add-on.'}
           </p>
           <Field label="Event format">
@@ -1898,10 +1960,7 @@ export function SinkForm({
               value={analytics.event_format}
               disabled={busy}
               onChange={(e) =>
-                setAnalytics((a) => ({
-                  ...a,
-                  event_format: e.target.value as 'classic' | 'descriptive',
-                }))
+                activity.change('event_format', e.target.value as 'classic' | 'descriptive')
               }
             >
               <option value="descriptive">Descriptive</option>
@@ -1938,9 +1997,10 @@ export function SinkForm({
           )}
           <Field label="Missing user ID">
             <Select
+              disabled={busy}
               value={analytics.missing_key}
               onChange={(e) =>
-                setAnalytics((a) => ({ ...a, missing_key: e.target.value as 'skip' | 'member_id' }))
+                activity.change('missing_key', e.target.value as 'skip' | 'member_id')
               }
             >
               <option value="skip">Skip the member</option>
@@ -1963,7 +2023,7 @@ export function SinkForm({
               description={description}
               checked={analytics[key]}
               disabled={busy || (key === 'include_titles' && !personal)}
-              onChange={(e) => setAnalytics((a) => ({ ...a, [key]: e.target.checked }))}
+              onChange={(e) => activity.change(key, e.target.checked)}
             />
           ))}
           {analytics.outcome_tests && (
@@ -1997,7 +2057,7 @@ export function SinkForm({
             missingTopic={missingMergeTopic}
             enabled={sink?.enabled}
             changed={mergeSettingChanged}
-            onChange={setMarkMerges}
+            onChange={(checked) => form.change('markMerges', checked)}
           />
         </>
       ) : (
@@ -2014,6 +2074,40 @@ export function SinkForm({
         </div>
       )}
 
+      {conflict && (
+        <div className="flex flex-col items-start gap-2">
+          <EditConflicts
+            conflicts={conflicts}
+            labels={{
+              name: 'Name',
+              audienceRoot: 'Audience',
+              segmentId: 'Audience',
+              markMerges: 'Mark merged records',
+              topics: 'Topics',
+              projectId: 'Project ID',
+              host: 'Project host',
+              region: 'Project region',
+              user_key: 'User ID',
+              lowercase_email: 'Lowercase email IDs',
+              groups: 'Send organization groups',
+              group_type: 'Group type',
+              segment_events: 'Track segment entries and departures',
+              outcome_tests: 'Send Outcomes test groups and results',
+              missing_key: 'Missing user ID',
+              event_format: 'Event format',
+              workflow_events: 'Send workflow runs and outreach',
+              include_titles: 'Include activity titles',
+              regulationType: 'Deletion policy',
+            }}
+            disabled={busy}
+            reset={() => {
+              form.resetConflicts();
+              activity.resetConflicts();
+              project.resetConflicts();
+            }}
+          />
+        </div>
+      )}
       {topics.length === 0 && <p className="text-fine text-muted">Pick at least one.</p>}
 
       <div
@@ -2031,8 +2125,10 @@ export function SinkForm({
           }
           disabled={
             busy ||
+            conflict ||
+            (missingSegment && segmentId !== saved.segmentId) ||
             (isAnalytics && !connectionReady) ||
-            (MAPPINGS[mapping].family === 'analytics' &&
+            (isAnalytics &&
               !personal &&
               (analytics.user_key === 'verified_email' || analytics.include_titles)) ||
             (filteredOrganisations &&
@@ -2042,30 +2138,27 @@ export function SinkForm({
             name === '' ||
             missingMergeTopic ||
             topics.length === 0 ||
-            (sink === undefined && connectionId === '')
+            (sink === undefined && !usable.some((c) => c.id === connectionId))
           }
           onClick={async () => {
-            if (isAnalytics && Object.keys(connectionDraft).length) {
+            if (isAnalytics && projectChanged) {
               try {
                 await regionWrite.mutateAsync({
                   id: connectionId,
-                  value: {
-                    ...connectionDraft,
-                    ...(mapping === 'posthog' && region && region !== 'custom'
-                      ? { host: null }
-                      : {}),
-                  },
+                  value: projectPatch,
+                  base: analyticsConnection.data?.config ?? {},
                 });
+                project.clearSubmitted();
               } catch (err) {
                 toast({ message: message(err), tone: 'error' });
                 return;
               }
             }
-            // PATCH replaces the whole filter. Leave an unavailable saved
-            // segment or custom filter alone unless the user replaces it.
+            // PATCH replaces config, topics and audience wholesale. Submit
+            // edited groups only, with untouched settings from the latest read.
             const draft = {
               ...(mergeSettingChanged ? { config: { mark_merges: markMerges } } : {}),
-              ...(mappingSubject(mapping) === 'activity'
+              ...(subject === 'activity' && (!sink || activity.dirty)
                 ? {
                     config:
                       MAPPINGS[mapping].family === 'warehouse'
@@ -2076,18 +2169,18 @@ export function SinkForm({
                         : analytics,
                   }
                 : {}),
-              name,
-              topics,
+              ...(!sink || form.patch.topics ? { topics } : {}),
               ...(filteredOrganisations && audienceFilter
                 ? { audienceFilter }
-                : segmentId === SAVED_FILTER ||
-                    (missingSegment && segmentId === sink?.filter.segmentId)
+                : segmentId === SAVED_FILTER || (sink && segmentId === saved.segmentId)
                   ? {}
                   : { segmentId }),
             };
             const done = {
               onError: (err: unknown) => toast({ message: message(err), tone: 'error' as const }),
               onSuccess: () => {
+                form.clearSubmitted();
+                activity.clearSubmitted();
                 // A changed merge projection invalidates verification. Keep the
                 // owner beside Verify and Backfill, both still explicit actions.
                 if (!warehouseDetail || !mergeSettingChanged) onSaved();
@@ -2109,9 +2202,12 @@ export function SinkForm({
               },
             };
             if (sink === undefined) {
-              create.mutate({ ...draft, mapping, connectionId }, done);
+              create.mutate({ ...draft, name, mapping, connectionId }, done);
             } else {
-              update.mutate({ id: sink.id, ...draft }, done);
+              update.mutate(
+                { id: sink.id, saved: sink, ...(name !== saved.name ? { name } : {}), ...draft },
+                done,
+              );
             }
           }}
         >

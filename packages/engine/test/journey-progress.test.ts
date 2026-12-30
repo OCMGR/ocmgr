@@ -11,6 +11,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { automationQuery } from '../src/automation-read.js';
 import {
   getAction,
   listActions,
@@ -145,6 +146,45 @@ describe.skipIf(databaseUrl() === null)('Tightknit journeys in Automations', () 
     // A finished journey never stalls, however long ago that was.
     await c.write([done(grace, undefined, day(9))]);
     expect(await c.runs({ state: 'stalled' })).toEqual([]);
+  });
+
+  it('finds a journey by its displayed name and keeps the first milestone instant in the detail', async () => {
+    const c = await community();
+    const name = 'a'.repeat(127);
+    const at = '2026-09-15T11:52:34.959396Z';
+    await c.write([done(ada, 1, at)], [definition(`${name}\u00a0welcome`, 2)]);
+    const [run] = await c.runs();
+    expect(run).toMatchObject({ name, at });
+    expect(await c.runs({ workflow: name })).toEqual([run]);
+    const detail = await t.db.tenant(c.ws, (tx) => getAction(tx, teammate, run?.id ?? ''));
+    expect(detail.occurred_at).toBe(at);
+    expect(detail.journey?.milestones[0]?.completed_at).toBe(at);
+  });
+
+  it('takes every displayed name as a filter, for a long name with emoji and a Slack workflow', async () => {
+    const c = await community();
+    await c.write([done(ada, 1, day(1))], [definition('🎓'.repeat(128), 2)]);
+    const [journey] = await c.runs();
+    await t.db.tenant(c.ws, async (tx) => {
+      const slack = await seedConnection(tx, 'generic');
+      await tx.execute(sql`update connections set config='{"connector":"slack-workflows"}',
+        name=${`${'a'.repeat(127)} welcome`} where id=${slack}`);
+      await writeProviderOutcomes(tx, slack, 'slack-workflows', [
+        {
+          provider: 'slack-workflows',
+          key: 'Tr12345',
+          kind: 'workflow_execution_started',
+          state: 'attempted',
+          at: day(2),
+          micros: Date.parse(day(2)) * 1000,
+        },
+      ]);
+    });
+    const [slack] = await c.runs({ origin: 'slack' });
+    for (const run of [journey, slack]) {
+      const query = automationQuery.parse({ limit: 10, workflow: run?.name });
+      expect(await c.runs(query)).toEqual([run]);
+    }
   });
 
   it('lists every milestone in the detail, and follows an edited journey', async () => {

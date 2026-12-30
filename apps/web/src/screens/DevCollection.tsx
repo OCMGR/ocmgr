@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -8,37 +9,36 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
 export function DevCollection({
   connectionId,
-  enabled: initial,
+  config,
 }: {
   connectionId: string;
-  enabled: boolean;
+  config: Record<string, unknown>;
 }) {
   const client = useQueryClient();
-  const [enabled, setEnabled] = useState(initial);
-  const [saved, setSaved] = useState(initial);
+  const record = useRecordConnectionSettings();
+  const form = useEditForm(connectionId, { enabled: config.enabled === true });
+  const { value: enabled, setValue: setEnabled, dirty } = form.field('enabled');
   const save = useMutation({
     mutationFn: async () => {
-      try {
-        await unwrap(
-          await api.PATCH('/v1/connections/{id}', {
-            params: { path: { id: connectionId } },
-            body: { config: { enabled } },
-          }),
-        );
-      } catch {
-        throw new Error('Could not save daily sync. Retry when connection access is available.');
-      }
+      const updated = await saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        { enabled },
+        { failure: 'Could not save daily sync. Retry when connection access is available.' },
+      );
+      return { updated, enabled };
     },
-    onSuccess: () => {
-      setSaved(enabled);
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
+    onSuccess: ({ updated }) => {
+      record(updated, connectionId);
+      form.clearSubmitted();
       void client.invalidateQueries({ queryKey: ['connections'] });
     },
   });
   return (
     <section aria-label="DEV collection" className="flex flex-col gap-3">
       <h3 className="text-title font-semibold text-ink">Collection</h3>
-      <SettingsLeaveGuard dirty={enabled !== saved} pending={save.isPending} />
+      <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <form
         className="flex flex-col items-start gap-3"
         onSubmit={(event) => {
@@ -59,11 +59,11 @@ export function DevCollection({
           Rechecks members, published articles and comments, including replies on older articles.
           Large organizations take longer. Run now is always available.
         </p>
-        <Control type="submit" disabled={save.isPending || enabled === saved}>
+        <Control type="submit" disabled={save.isPending || !dirty}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Control>
         <ErrorLine>{save.error?.message}</ErrorLine>
-        {save.isSuccess && <p role="status">Daily sync {saved ? 'on' : 'off'}.</p>}
+        {save.isSuccess && <p role="status">Daily sync {save.data.enabled ? 'on' : 'off'}.</p>}
       </form>
     </section>
   );

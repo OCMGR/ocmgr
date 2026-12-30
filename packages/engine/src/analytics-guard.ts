@@ -19,6 +19,7 @@ export const ANALYTICS_VIEWS = [
   'presence',
   'threads',
   'event_rsvps',
+  'event_attendance',
   'contribution_days',
   'thread_firsts',
 ] as const;
@@ -73,6 +74,7 @@ export const ANALYTICS_VIEW_COLUMNS: Record<(typeof ANALYTICS_VIEWS)[number], re
     'thread_id',
     'is_contribution',
     'is_event_registration',
+    'is_thread_post',
   ],
   segment_memberships: ['member_id', 'segment_id', 'entered_at', 'left_at', 'is_team'],
   organisations: ['organisation_id', 'name', 'kind', 'employees', 'first_seen', 'last_seen'],
@@ -92,6 +94,7 @@ export const ANALYTICS_VIEW_COLUMNS: Record<(typeof ANALYTICS_VIEWS)[number], re
     'answered',
     'is_team',
   ],
+  event_attendance: ['thread_id', 'member_id', 'is_team'],
   event_rsvps: [
     'thread_id',
     'connection_id',
@@ -111,7 +114,7 @@ export const ANALYTICS_VIEW_COLUMNS: Record<(typeof ANALYTICS_VIEWS)[number], re
     'is_team',
     'organisation_id',
   ],
-  thread_firsts: ['thread_id', 'member_id', 'source', 'first_at', 'is_team'],
+  thread_firsts: ['thread_id', 'member_id', 'source', 'first_at', 'is_team', 'first_post_at'],
 };
 export const QueryInput = z.strictObject({
   include_non_persons: z

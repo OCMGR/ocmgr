@@ -34,8 +34,10 @@ import { uiErrorMessage, uiErrorText } from '../../lib/ui-error-text.js';
 import { ActionMenu } from '../../ui/ActionMenu.js';
 import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, Select, TextInput } from '../../ui/Field.js';
 import { ErrorLine } from '../../ui/FormMessage.js';
+import { HeldOption } from '../../ui/HeldOption.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { MemberCondition } from '../../ui/MemberCondition.js';
 import { Overlay, SheetFooter } from '../../ui/Overlay.js';
@@ -356,11 +358,11 @@ export function plainFailure(reason: string): { text: string; fix?: 'reconnect' 
 /** What a rule is called when nobody has named it. */
 function generatedName(
   draft: Draft,
-  ctx: { segmentName?: string | undefined; destination?: string | undefined },
+  ctx: { segmentName?: string | undefined; segmentVerb: string; destination?: string | undefined },
 ): string {
   const what =
     draft.trigger === 'segment'
-      ? `${ctx.segmentName ?? 'Segment'} joins and leaves`
+      ? `${ctx.segmentName ?? 'Segment'} ${ctx.segmentVerb}`
       : draft.source === ''
         ? 'Member activity'
         : draft.eventTypes.length > 0
@@ -839,9 +841,19 @@ export function Routing({
       )}
       {skippedRule && <SkippedCards rule={skippedRule} onClose={() => setSkippedRule(null)} />}
 
-      {sheet !== null && <RuleSheet state={state} onTest={sendTest} />}
+      {sheet !== null && (
+        <RuleSheet
+          connectionsLoaded={connectionQuery?.isSuccess ?? true}
+          state={state}
+          onTest={sendTest}
+        />
+      )}
       <SettingsLeaveGuard
-        dirty={sheet !== null && (draft.name !== '' || draft.channel !== '')}
+        dirty={
+          sheet?.mode === 'edit'
+            ? state.form.dirty
+            : sheet !== null && (draft.name !== '' || draft.channel !== '')
+        }
         pending={create.isPending || update.isPending}
         onBlocked={state.onLeaveBlocked}
       />
@@ -1489,9 +1501,11 @@ const SEGMENT_TRIGGER = '__segment';
 const ACTIVITY_TRIGGER = '__activity';
 
 function RuleSheet({
+  connectionsLoaded,
   state,
   onTest,
 }: {
+  connectionsLoaded: boolean;
   state: ReturnType<typeof useRoutingSettings>;
   onTest: (rule: RoutingRule) => void;
 }) {
@@ -1522,7 +1536,7 @@ function RuleSheet({
     eventTypes,
   } = state;
   const [focusKey, setFocusKey] = useState<ConditionKey | null>(null);
-  const editing = sheet?.mode === 'edit' ? sheet.rule : undefined;
+  const editing = sheet?.mode === 'edit' ? (state.latest ?? sheet.rule) : undefined;
   const pending = create.isPending || update.isPending;
   // With no messaging connection there is nowhere to post, so creation waits.
   const noDestination = destinations.length === 0;
@@ -1540,6 +1554,10 @@ function RuleSheet({
           ? editing.destination.userId
           : editing.destination.channelId) ?? ''));
   const segmentEvents = eventTypes();
+  const invalidTrigger = incompatible || triggerless;
+  const triggerHint = isSegment
+    ? 'Choose a segment to watch.'
+    : 'Choose a source, a member, a segment or an organization tag.';
   const enters = segmentEvents.includes('segment.entered');
   const leaves = segmentEvents.includes('segment.left');
   const segmentVerb = enters === leaves ? 'joins or leaves' : enters ? 'joins' : 'leaves';
@@ -1572,6 +1590,7 @@ function RuleSheet({
       ? undefined
       : `${person ? 'DM · ' : '#'}${chosenOption?.name ?? heldName ?? fallback}`;
   const generated = generatedName(draft, {
+    segmentVerb,
     segmentName: draft.segment ? segmentName(draft.segment) : undefined,
     destination: destName,
   });
@@ -1671,24 +1690,30 @@ function RuleSheet({
       setFailure('Choose where to post it.');
       return false;
     }
-    const d = rule.destination;
-    const movedConnection = chosen !== undefined && chosen !== d.connectionId;
-    const movedTarget =
-      draft.destinationKind !== d.kind ||
-      draft.channel !== ((d.kind === 'user' ? d.userId : d.channelId) ?? '');
-    await update.mutateAsync({
-      id: rule.id,
-      name: draft.name.trim() || generated,
-      eventTypes: eventTypes(),
-      filter: filter(),
-      ...(movedConnection ? { destinationConnectionId: chosen } : {}),
-      ...(movedConnection || movedTarget ? destinationFields() : {}),
-    });
+    if (!state.latest) {
+      setFailure(
+        'This rule changed while you were editing. Reopen it to review the latest settings.',
+      );
+      return false;
+    }
+    if (state.form.conflicts.length) return false;
+    const changes = state.changes(draft.name.trim() || generated);
+    if (Object.keys(changes).length || destinationChanged) {
+      await update.mutateAsync({
+        id: rule.id,
+        saved: state.latest,
+        ...changes,
+        ...(chosen !== undefined && chosen !== rule.destination.connectionId
+          ? { destinationConnectionId: chosen }
+          : {}),
+        ...(destinationChanged ? destinationFields() : {}),
+      });
+    }
     return true;
   };
 
   const submit = () => {
-    if (pending) return;
+    if (pending || invalidTrigger) return;
     if (editing !== undefined) {
       saveEdit(editing)
         .then((saved) => {
@@ -1712,7 +1737,7 @@ function RuleSheet({
   };
 
   const sendTest = () => {
-    if (pending || test.isPending || destinationChanged || unverified) return;
+    if (pending || test.isPending || destinationChanged || unverified || invalidTrigger) return;
     if (editing !== undefined) {
       onTest(editing);
       return;
@@ -1811,7 +1836,7 @@ function RuleSheet({
                   <option value={SEGMENT_TRIGGER}>{segmentVerb}</option>
                   <option value={ACTIVITY_TRIGGER}>does something on a source</option>
                 </Token>
-                {segmentList.length > 0 ? (
+                {segmentList.length > 0 || draft.segment ? (
                   <Token
                     label="Segment"
                     value={draft.segment}
@@ -1819,9 +1844,11 @@ function RuleSheet({
                     disabled={pending}
                   >
                     <option value="">choose a segment</option>
-                    {draft.segment !== '' && !segmentList.some((s) => s.id === draft.segment) && (
-                      <option value={draft.segment}>{draft.segment}</option>
-                    )}
+                    <HeldOption
+                      value={draft.segment}
+                      choices={segmentList.map((s) => s.id)}
+                      loaded={state.segmentsLoaded}
+                    />
                     {segmentList.map((s) => (
                       <option key={s.id} value={s.id}>
                         the {s.name} segment
@@ -1845,10 +1872,15 @@ function RuleSheet({
                   <TextInput
                     key={draft.source}
                     aria-label="Event type"
-                    defaultValue={draft.eventTypes.join(',')}
+                    value={editing ? state.eventText : undefined}
+                    defaultValue={editing ? undefined : draft.eventTypes.join(',')}
                     disabled={pending}
                     placeholder="any event type"
-                    onChange={(e) => set({ eventTypes: list(e.target.value) })}
+                    onChange={(e) =>
+                      editing
+                        ? state.form.change('eventTypes', e.target.value)
+                        : set({ eventTypes: list(e.target.value) })
+                    }
                     className="w-[160px]"
                   />
                 ) : (
@@ -1925,6 +1957,7 @@ function RuleSheet({
                   carry one; it stays visible until somebody removes it. */}
             {isSegment && draft.source !== '' && (
               <ConditionChip
+                disabled={pending}
                 label={`On ${sourceName(draft.source)}`}
                 onRemove={() => set({ source: '' })}
                 conflict
@@ -1935,6 +1968,7 @@ function RuleSheet({
                   non-segment type is a conflict. */}
             {isSegment && draft.eventTypes.some((type) => !isSegmentEvent(type)) && (
               <ConditionChip
+                disabled={pending}
                 label={`Event: ${orList(draft.eventTypes.map(pastVerb))}`}
                 onRemove={() => set({ eventTypes: [] })}
                 conflict
@@ -1956,6 +1990,7 @@ function RuleSheet({
               ) : (
                 <ConditionChip
                   key={key}
+                  disabled={pending}
                   label={CONDITIONS[key].label}
                   aria={CONDITIONS[key].aria}
                   conflict={isSegment}
@@ -2030,7 +2065,7 @@ function RuleSheet({
 
         <div className="flex flex-col gap-2.5">
           <SectionLabel>Post to</SectionLabel>
-          {destinations.length === 0 ? (
+          {destinations.length === 0 && !chosen ? (
             <p className="text-base text-muted">
               No messaging connection yet.{' '}
               <Link
@@ -2057,6 +2092,7 @@ function RuleSheet({
                 target="Your direct messages"
               />
               <MessagingConnectionSelect
+                connectionsLoaded={connectionsLoaded}
                 connections={destinations}
                 connectionId={chosen}
                 disabled={pending}
@@ -2068,6 +2104,7 @@ function RuleSheet({
               >
                 <button
                   type="button"
+                  disabled={pending}
                   onClick={() => set({ dmMe: false })}
                   className="self-start text-cell text-accent-text"
                 >
@@ -2077,6 +2114,7 @@ function RuleSheet({
             </>
           ) : (
             <SlackTargetPicker
+              connectionsLoaded={connectionsLoaded}
               connections={destinations}
               connectionId={chosen}
               onConnectionChange={(connectionId) => {
@@ -2125,6 +2163,7 @@ function RuleSheet({
             <Field label="No reply after" hint="Hours without a reply, 1 to 168.">
               <TextInput
                 aria-label="No reply after hours"
+                disabled={pending}
                 type="number"
                 min={1}
                 max={168}
@@ -2156,9 +2195,7 @@ function RuleSheet({
 
         {triggerless && (
           <p id="routing-trigger-hint" className="sr-only">
-            {isSegment
-              ? 'Choose a segment to watch.'
-              : 'With any source, a rule needs a member or a segment. Choose a source, or add a Member condition.'}
+            {triggerHint}
           </p>
         )}
         {destinationChanged && (
@@ -2166,6 +2203,28 @@ function RuleSheet({
             Save destination changes before sending a test.
           </p>
         )}
+        <EditConflicts
+          conflicts={state.form.conflicts}
+          labels={{
+            name: 'Rule name',
+            trigger: 'Trigger',
+            source: 'Source',
+            segment: 'Segment',
+            member: 'Person',
+            tone: 'Tone',
+            dmMe: 'Message me',
+            eventTypes: 'Event types',
+            activityTag: 'Activity tag',
+            actorTag: 'Person tag',
+            organisationTags: 'Organization tags',
+            notTeam: 'Exclude team',
+            replyHours: 'No reply after hours',
+            destination: 'Post to',
+          }}
+          disabled={pending}
+          reset={state.form.resetConflicts}
+          subject="This rule"
+        />
         <ErrorLine id="routing-failure">{failure}</ErrorLine>
       </form>
       <SheetFooter
@@ -2184,17 +2243,19 @@ function RuleSheet({
               ? 'Connect Slack or Teams to post a test card.'
               : incompatible
                 ? 'Remove the conditions marked in red before sending a test.'
-                : unverified && !destinationChanged
-                  ? 'Verify the messaging connection before sending a test.'
-                  : unavailable
-                    ? memberMissing
-                      ? 'Choose a member for the condition.'
-                      : 'Choose a channel or colleague.'
-                    : destinationChanged
-                      ? 'Save destination changes before sending a test.'
-                      : blocked
-                        ? 'Grant posting permission before sending a test.'
-                        : 'Posts one preview card to this destination.'
+                : triggerless
+                  ? triggerHint
+                  : unverified && !destinationChanged
+                    ? 'Verify the messaging connection before sending a test.'
+                    : unavailable
+                      ? memberMissing
+                        ? 'Choose a member for the condition.'
+                        : 'Choose a channel or colleague.'
+                      : destinationChanged
+                        ? 'Save destination changes before sending a test.'
+                        : blocked
+                          ? 'Grant posting permission before sending a test.'
+                          : 'Posts one preview card to this destination.'
           }
           docsHref={docsUrl('routing', 'configure')}
           disabledReason={
@@ -2203,8 +2264,7 @@ function RuleSheet({
             unverified ||
             destinationChanged ||
             blocked ||
-            triggerless ||
-            incompatible
+            invalidTrigger
           }
         >
           <Control
@@ -2212,8 +2272,7 @@ function RuleSheet({
               noDestination ||
               pending ||
               test.isPending ||
-              incompatible ||
-              triggerless ||
+              invalidTrigger ||
               unavailable ||
               unverified ||
               destinationChanged ||
@@ -2236,19 +2295,23 @@ function RuleSheet({
                 : incompatible
                   ? `Remove the conditions marked in red before saving: a segment rule takes only Person tag.`
                   : triggerless
-                    ? isSegment
-                      ? 'Choose a segment to watch.'
-                      : 'Choose a source, or add a member, segment or organization tag.'
+                    ? triggerHint
                     : 'Saves this rule. New rules start switched off.'
           }
           docsHref={docsUrl('routing', 'configure')}
-          disabledReason={noDestination || unavailable || incompatible || triggerless}
+          disabledReason={noDestination || unavailable || invalidTrigger}
         >
           <Control
             variant="solid"
             type="submit"
             form="routing-rule"
-            disabled={noDestination || unavailable || pending || incompatible || triggerless}
+            disabled={
+              noDestination ||
+              unavailable ||
+              pending ||
+              invalidTrigger ||
+              state.form.conflicts.length > 0
+            }
             aria-describedby={triggerless ? 'routing-trigger-hint' : undefined}
           >
             {pending
@@ -2340,6 +2403,7 @@ function TagConditions({
           // Values can repeat and are editable; position keeps focus while typing.
           // biome-ignore lint/suspicious/noArrayIndexKey: these fields have no persisted identity.
           key={index}
+          disabled={disabled}
           label={CONDITIONS[kind].label}
           aria={CONDITIONS[kind].aria}
           conflict={conflict}
@@ -2371,12 +2435,14 @@ function TagConditions({
 }
 
 function ConditionChip({
+  disabled,
   label,
   aria,
   conflict = false,
   onRemove,
   children,
 }: {
+  disabled: boolean;
   label: string;
   aria?: string;
   conflict?: boolean;
@@ -2395,6 +2461,7 @@ function ConditionChip({
       <button
         type="button"
         onClick={onRemove}
+        disabled={disabled}
         aria-label={`Remove condition: ${aria ?? label}`}
         className="text-muted hover:text-ink"
       >

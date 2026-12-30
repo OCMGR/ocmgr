@@ -15,6 +15,8 @@ import { resolveEgressConfig } from '../runtime-env.js';
 import { validateToolFlags } from '../tool-flags.js';
 
 export interface GlobalOptions {
+  /** Parsed against the matching tool before dispatch by validateToolFlags. */
+  expectedFields?: Record<string, unknown>;
   idempotencyKey?: string;
   eventId?: string;
   actor?: string;

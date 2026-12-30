@@ -1,5 +1,9 @@
 import { setupVerificationMessage } from '@ocmgr/core';
-import { ApiError, api, unwrap } from './client.js';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { ApiError, api, type Json200, unwrap } from './client.js';
+import { isConflict, saveConnectionSettings } from './edit.js';
+import { useSessionScope } from './screen-request.js';
 import type { Verification } from './sources.js';
 
 export function hasFileDiagnostics(kind: string) {
@@ -45,4 +49,51 @@ export async function verifyConnection(id: string, kind: string): Promise<Verifi
       setupVerificationMessage(kind, error instanceof ApiError ? error.message : undefined, {}),
     );
   }
+}
+
+/** A failed verification can follow a successful save. Only a successful PATCH releases edits. */
+export function useSaveAndVerify({
+  connectionId,
+  kind,
+  config,
+  onStored,
+}: {
+  connectionId: string;
+  kind: 'discord' | 'stackoverflow' | 'piece:typeform';
+  config: Record<string, unknown>;
+  onStored: () => void;
+}) {
+  const client = useQueryClient();
+  const currentSession = useSessionScope();
+  const [stored, setStored] = useState(false);
+  const save = useMutation({
+    mutationFn: async (patch: Record<string, unknown>) => {
+      setStored(false);
+      const queryKey = ['connection', connectionId];
+      const result = await saveConnectionSettings(
+        client,
+        connectionId,
+        config,
+        patch,
+        kind === 'piece:typeform' && Object.keys(patch).length
+          ? { dependencies: ['form_mode'] }
+          : {},
+      );
+      if (!currentSession()) return;
+      client.setQueryData<Json200<'get_connection'>>(queryKey, (current) =>
+        current?.config === config ? { ...current, config: result.config } : current,
+      );
+      onStored();
+      setStored(true);
+      await client.invalidateQueries({ queryKey });
+      if (currentSession()) return verifyConnection(connectionId, kind);
+    },
+    onSettled: (_, error) => {
+      if (!currentSession() || isConflict(error)) return;
+      // Verification can restore authorization and rewrite the stored config.
+      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
+      void client.invalidateQueries({ queryKey: ['connections'] });
+    },
+  });
+  return { save, stored };
 }

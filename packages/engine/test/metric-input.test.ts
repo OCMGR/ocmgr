@@ -215,7 +215,7 @@ it('uses window candidates and the earlier-start probe for every responsiveness 
     const { query } = metricQuery({ name: 'responsiveness', period, ...(grain ? { grain } : {}) });
     expect(query.sql).toContain('from analytics.thread_firsts');
     expect(query.sql).toContain(
-      'first_at >= $1::timestamptz group by thread_id having min(first_at) < $2::timestamptz',
+      'first_post_at >= $1::timestamptz group by thread_id having min(first_post_at) < $2::timestamptz',
     );
     expect(query.sql).toContain('left join earlier e on e.thread_id = c.thread_id');
     expect(query.sql).toContain('p.thread_id = any(array(select c.thread_id from candidates c))');

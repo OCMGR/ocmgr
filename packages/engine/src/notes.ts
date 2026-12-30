@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { type Actor, CalendarDay, instantMillis } from '@ocmgr/core';
+import { type Actor, CalendarDay, checkExpected, expectedFields, instantMillis } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
@@ -610,13 +610,16 @@ async function notifyNoteMentions(
 
 export { NoteConflictError, NoteMentionError } from './errors.js';
 
-export const UpdateNoteInput = z.strictObject({
+const UpdateNoteInputFields = z.strictObject({
   note_id: z.uuid().describe('UUID of the note to edit, from list_notes.'),
   body: AddNoteInput.shape.body,
   dry_run: z
     .boolean()
     .default(false)
     .describe('Check permission and return the proposed result without changing the note.'),
+});
+export const UpdateNoteInput = UpdateNoteInputFields.extend({
+  expected: expectedFields(UpdateNoteInputFields.shape, 'body'),
 });
 export const DeleteNoteInput = z.strictObject({
   note_id: z.uuid().describe('UUID of the note to delete, from list_notes.'),
@@ -655,6 +658,7 @@ export async function updateNote(
   await lockWorkspace(tx, 'exclusive', 'notes.update');
   const before = await authoredNote(tx, input.note_id, actor);
   if (before.deletedAt) throw new NoteConflictError('A deleted note cannot be edited.');
+  checkExpected(input.expected, before);
   const ids = [...new Set(mentions)].sort();
   if (before.body === input.body && JSON.stringify(before.mentionUserIds) === JSON.stringify(ids))
     return view(before);

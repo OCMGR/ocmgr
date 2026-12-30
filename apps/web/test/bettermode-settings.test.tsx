@@ -57,6 +57,7 @@ it('saves only a normalized scope and restarts separately with a null cursor', a
   await user.click(screen.getByRole('button', { name: 'Save scope' }));
   await screen.findByText(/Space scope saved/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { spaceIds: ['space-a'] } },
     config: { spaceIds: ['space-a', 'space-b'] },
   });
   expect(recorded.some((r) => r.method === 'POST')).toBe(false);
@@ -86,7 +87,10 @@ it('clears the scope to all readable spaces without replacing credentials or net
   await user.clear(await screen.findByLabelText('Space IDs'));
   await user.click(screen.getByRole('button', { name: 'Save scope' }));
   await screen.findByText(/Space scope saved/);
-  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({ config: { spaceIds: [] } });
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { spaceIds: ['space-a'] } },
+    config: { spaceIds: [] },
+  });
 });
 
 it('refuses malformed and oversized scope lists locally', async () => {
@@ -162,4 +166,23 @@ it('does not expose scope settings to non-owners', async () => {
   await screen.findByRole('heading', { name: 'Bettermode', level: 2 });
   expect(screen.queryByLabelText('Space IDs')).toBeNull();
   expect(recorded.some((r) => r.path === '/v1/connections/c1' || r.method === 'PATCH')).toBe(false);
+});
+
+it('keeps equivalent space lists clean and restart available', async () => {
+  server.use(
+    http.get('/v1/connections/:id', () =>
+      HttpResponse.json({
+        id: 'c1',
+        config: { networkId: 'test', spaceIds: ['space-a', 'space-b'] },
+      }),
+    ),
+  );
+  const { user } = mountAt('/sources/c1?tab=settings');
+  const input = await screen.findByLabelText('Space IDs');
+  await user.clear(input);
+  await user.paste(' space-b\nspace-a\nspace-b\n');
+  expect(screen.getByRole('button', { name: 'Save scope' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Restart import' })).toBeEnabled();
+  await user.click(screen.getByRole('link', { name: 'Overview' }));
+  await waitFor(() => expect(screen.queryByLabelText('Space IDs')).toBeNull());
 });

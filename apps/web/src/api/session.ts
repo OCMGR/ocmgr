@@ -34,6 +34,7 @@ import {
 } from './auth.js';
 import { browserSessionChanged, notifySessionChange } from './browser-session.js';
 import { api, unwrap } from './client.js';
+import { useSessionScope } from './screen-request.js';
 import { useSecretRequest } from './secret-request.js';
 import { clearSessionData, SESSION_KEY } from './session-cache.js';
 
@@ -102,13 +103,23 @@ export function useSwitchWorkspace() {
  * the header avatar and the Account page redraw from the same answer.
  */
 export function useProfile() {
+  const current = useSessionScope();
   const client = useQueryClient();
   const refresh = () => client.refetchQueries({ queryKey: SESSION_KEY });
   return {
     upload: useMutation({ mutationFn: uploadPhoto, onSuccess: refresh }),
     initials: useMutation({ mutationFn: chooseInitials, onSuccess: refresh }),
     remove: useMutation({ mutationFn: removePhoto, onSuccess: refresh }),
-    rename: useMutation({ mutationFn: updateName, onSuccess: refresh }),
+    rename: useMutation({
+      mutationFn: updateName,
+      onSuccess: (_, name) => {
+        if (!current()) return;
+        client.setQueryData<AuthContext>(SESSION_KEY, (context) =>
+          context?.user ? { ...context, user: { ...context.user, name } } : context,
+        );
+        void refresh();
+      },
+    }),
   };
 }
 

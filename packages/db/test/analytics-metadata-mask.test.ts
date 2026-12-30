@@ -185,21 +185,21 @@ describe.skipIf(databaseUrl() === null).each(['pre-mask', 'pre-registration', 'f
       expect(result.rows).toEqual([{ is_team: true }]);
     });
 
-    it('preserves existing view signatures and security, appending only the registration boolean', async () => {
+    it('preserves existing view signatures and security, appending the registration and conversation booleans', async () => {
       const lastActivity = before.filter((column) => column.relname === 'activity').at(-1);
       if (!lastActivity) throw new Error('activity view missing');
       const expected = before.flatMap((column) =>
         start !== 'fresh' && column === lastActivity
           ? [
               column,
-              {
+              ...['is_event_registration', 'is_thread_post'].map((attname, offset) => ({
                 ...column,
-                attnum: column.attnum + 1,
-                attname: 'is_event_registration',
+                attnum: column.attnum + 1 + offset,
+                attname,
                 atttypid: 16, // PostgreSQL boolean
                 atttypmod: -1,
                 attcollation: 0,
-              },
+              })),
             ]
           : [column],
       );

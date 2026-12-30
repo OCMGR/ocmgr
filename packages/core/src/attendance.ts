@@ -30,6 +30,7 @@ const AttendanceFilters = z.strictObject({
     .string()
     .min(1)
     .max(128)
+    .refine((id) => id.trim() !== '', 'Provide a non-blank event ID.')
     .optional()
     .describe('Provider event ID within the selected connection.'),
 });

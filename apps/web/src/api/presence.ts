@@ -6,7 +6,8 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { workspaceDownloadHref } from './browser-session.js';
-import { api, BASE_URL, unwrap } from './client.js';
+import { api, BASE_URL, type Json200, unwrap } from './client.js';
+import { useSessionScope } from './screen-request.js';
 
 export type PresenceSummary = Awaited<ReturnType<typeof readPresenceSummary>>;
 export type PresenceCohortData = PresenceSummary['cohorts'][keyof PresenceSummary['cohorts']];
@@ -96,6 +97,36 @@ export function useSavePresenceCohort() {
     },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['segments'] });
+    },
+  });
+}
+
+export function useSavePresence(
+  connectionId: string,
+  host: string,
+  enabled: boolean,
+  onStored: () => void,
+) {
+  const client = useQueryClient();
+  const current = useSessionScope();
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.POST('/v1/presence/sources', {
+          body: { connectionId, enabled, ...(host ? { host } : {}) },
+        }),
+      ),
+    onSuccess: (source) => {
+      if (!current()) return;
+      client.setQueryData<Json200<'list_presence'>>(['presence', 'sources'], (data) => {
+        if (!data) return;
+        const sources = data.sources.some((s) => s.connectionId === source.connectionId)
+          ? data.sources.map((s) => (s.connectionId === source.connectionId ? source : s))
+          : [...data.sources, source];
+        return { ...data, sources };
+      });
+      onStored();
+      void client.invalidateQueries({ queryKey: ['presence'] });
     },
   });
 }

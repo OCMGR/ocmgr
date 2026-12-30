@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDestinations, useSendableSubscriptions } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { routineLabel } from '../../lib/claude-routine.js';
@@ -7,11 +7,13 @@ import { docsUrl } from '../../lib/docs.js';
 import { agentSessionHref } from '../../lib/href.js';
 import { messagingLabel } from '../../lib/messaging.js';
 import { Field, Select, TextInput } from '../../ui/Field.js';
+import { HeldOption } from '../../ui/HeldOption.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
 import type { ToastSpec } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
+import { CardNote } from './card-note.js';
 import { useSendCard } from './use-send-card.js';
 
 /** What is being sent: one person, one of their activities, or one organisation. */
@@ -124,6 +126,7 @@ export function SendCard({
 }) {
   const {
     postable,
+    connectionsLoaded,
     setConnectionId,
     chosen,
     kind,
@@ -131,12 +134,14 @@ export function SendCard({
     destination,
     setDestination,
     note,
+    noteProblem,
     setNote,
     failure,
     setFailure,
     targets,
     options,
   } = useSendCard();
+  const agentDraft = useAgentDraft();
   const [target, setTarget] = useState<'slack' | 'agent'>('slack');
   // Sending to an agent is admin-only on the server; a member would only ever
   // meet its 403, so the choice is not offered.
@@ -163,7 +168,13 @@ export function SendCard({
         />
       )}
       {target === 'agent' ? (
-        <AgentPane subject={subject} busy={agentBusy} onClose={onClose} onSend={onSendToAgent} />
+        <AgentPane
+          draft={agentDraft}
+          subject={subject}
+          busy={agentBusy}
+          onClose={onClose}
+          onSend={onSendToAgent}
+        />
       ) : (
         <>
           {postable.length === 0 ? (
@@ -190,6 +201,7 @@ export function SendCard({
             <>
               <SlackTargetPicker
                 connections={postable}
+                connectionsLoaded={connectionsLoaded}
                 connectionId={chosen}
                 onConnectionChange={(id) => {
                   setConnectionId(id);
@@ -207,14 +219,14 @@ export function SendCard({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <Field label="A line of your own (optional)">
-                <TextInput
-                  disabled={busy}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="worth a reply"
-                />
-              </Field>
+              <CardNote
+                label="A line of your own (optional)"
+                placeholder="worth a reply"
+                disabled={busy}
+                value={note}
+                problem={noteProblem}
+                onChange={setNote}
+              />
             </>
           )}
 
@@ -223,7 +235,12 @@ export function SendCard({
           <div className="flex items-center gap-2">
             <Control
               variant="solid"
-              disabled={busy || chosen === undefined || !options.some((o) => o.id === destination)}
+              disabled={
+                busy ||
+                !!noteProblem ||
+                chosen === undefined ||
+                !options.some((o) => o.id === destination)
+              }
               onClick={() => {
                 setFailure(null);
                 if (chosen === undefined) return;
@@ -277,17 +294,26 @@ export function SendTargetTabs({
   );
 }
 
+/** Keep the choice and note for this dialog even while the messaging tab is open. */
+export function useAgentDraft() {
+  const [chosen, setChosen] = useState('');
+  const [note, setNote] = useState('');
+  return { chosen, setChosen, note, setNote };
+}
+
 /**
  * The agent half of a send: a Claude routine, or one of the caller's own
  * subscriptions to the subject's trigger. Shared by the member page, the
  * activity feed and the organisation page.
  */
 export function AgentPane({
+  draft,
   subject = 'member',
   busy,
   onClose,
   onSend,
 }: {
+  draft: ReturnType<typeof useAgentDraft>;
   subject?: SendSubject;
   busy: boolean;
   onClose: () => void;
@@ -303,9 +329,15 @@ export function AgentPane({
   const subscriptions = useSendableSubscriptions(event);
   const agents = subscriptions.isError ? [] : subscriptions.sendable;
   const loading = destinations.isPending || (subscriptions.isPending && !subscriptions.isError);
-  const [chosen, setChosen] = useState('');
-  const destinationId = chosen === '' ? (routines[0]?.id ?? agents[0]?.id ?? '') : chosen;
-  const [note, setNote] = useState('');
+  const { chosen, setChosen, note, setNote } = draft;
+  // Remember the initial default too. A refetch can reorder or remove options.
+  const first = routines[0]?.id ?? agents[0]?.id ?? '';
+  useEffect(() => {
+    if (!loading && !destinations.isError && !chosen && first) setChosen(first);
+  }, [loading, destinations.isError, chosen, first, setChosen]);
+  const choice = chosen || first;
+  const available = routines.some((r) => r.id === choice) || agents.some((a) => a.id === choice);
+  const destinationId = available ? choice : '';
   const [failure, setFailure] = useState<string | null>(null);
 
   return (
@@ -336,6 +368,15 @@ export function AgentPane({
               onChange={(e) => setChosen(e.target.value)}
             >
               {loading && <option value="">Loading agents…</option>}
+              {!loading && (
+                <HeldOption
+                  value={choice}
+                  choices={[...routines, ...agents].map((a) => a.id)}
+                  loaded={!subscriptions.isError || choice.startsWith('cr_')}
+                  requireReselection
+                  unavailable="Agent unavailable. Choose another agent."
+                />
+              )}
               {routines.length > 0 && (
                 <optgroup label="Claude routines">
                   {routines.map((r) => (
@@ -373,7 +414,7 @@ export function AgentPane({
       <div className="flex items-center gap-2">
         <Control
           variant="solid"
-          disabled={busy || destinationId === ''}
+          disabled={busy || loading || destinations.isError || destinationId === ''}
           onClick={() => {
             setFailure(null);
             onSend({

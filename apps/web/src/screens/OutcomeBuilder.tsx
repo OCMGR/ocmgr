@@ -1,15 +1,20 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { cloneElement, type ReactNode, useEffect, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
+import { useSessionScope } from '../api/screen-request.js';
 import { useSession } from '../api/session.js';
 import { counted, people } from '../lib/counted.js';
+import { isEnter } from '../lib/enter.js';
 import { sourceName } from '../lib/language.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { wording } from '../lib/workflow-labels.js';
 import { Card } from '../ui/Card.js';
 import { Checkbox } from '../ui/Checkbox.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { inputClass, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Segmented } from '../ui/LogTable.js';
 import {
   ActivityIcon,
@@ -266,6 +271,9 @@ function Estimate({
     </div>
   );
 }
+
+type DefinitionChange = Partial<Definition> | ((current: Definition) => Partial<Definition>);
+
 function Audience({
   d,
   o,
@@ -273,7 +281,7 @@ function Audience({
 }: {
   d: Definition;
   o: Options;
-  update: (change: Partial<Definition>) => void;
+  update: (change: DefinitionChange) => void;
 }) {
   const filters = [
     ...o.segments.map((v) => ({ ...v, type: 'segment' as const })),
@@ -315,7 +323,9 @@ function Audience({
             </div>
             {d.audience.map((a, i) => {
               const change = (v: Partial<typeof a>) =>
-                update({ audience: d.audience.map((c) => (c === a ? { ...c, ...v } : c)) });
+                update(({ audience }) => ({
+                  audience: audience.map((c) => (c.id === a.id ? { ...c, ...v } : c)),
+                }));
               return (
                 <div className="flex items-center gap-2" key={a.id}>
                   <Select
@@ -361,9 +371,11 @@ function Audience({
                     value={a.id}
                     onChange={(e) => change({ id: e.target.value })}
                   >
-                    {!filters.some((f) => f.id === a.id) && (
-                      <option value={a.id}>Unavailable</option>
-                    )}
+                    <HeldOption
+                      value={a.id}
+                      choices={filters.filter((f) => f.type === a.type).map((f) => f.id)}
+                      unavailable="Unavailable"
+                    />
                     {filters
                       .filter(
                         (f) =>
@@ -380,7 +392,11 @@ function Audience({
                     label={`Remove condition ${i + 1}`}
                     icon={<CrossIcon />}
                     variant="ghost"
-                    onClick={() => update({ audience: d.audience.filter((c) => c !== a) })}
+                    onClick={() =>
+                      update(({ audience }) => ({
+                        audience: audience.filter((c) => c.id !== a.id),
+                      }))
+                    }
                   />
                 </div>
               );
@@ -393,9 +409,9 @@ function Audience({
                 onChange={(e) => {
                   const f = filters.find((v) => v.id === e.target.value);
                   if (f)
-                    update({
-                      audience: [...d.audience, { id: f.id, type: f.type, exclude: false }],
-                    });
+                    update(({ audience }) => ({
+                      audience: [...audience, { id: f.id, type: f.type, exclude: false }],
+                    }));
                 }}
               >
                 <option value="">+ Add condition</option>
@@ -454,16 +470,23 @@ export function Builder({
   back: () => void;
 }) {
   const phone = usePhone();
-  const [name, rename] = useState(plan?.name ?? examples.find((e) => e[0] === template)?.[4] ?? '');
-  const [editing] = useState(plan && { id: plan.id, revision: plan.revision });
+  const [seed] = useState(() => preset(template, o));
+  const editor = useEditForm(plan?.id ?? template, {
+    name: plan?.name ?? examples.find((e) => e[0] === template)?.[4] ?? '',
+    definition: plan?.definition ?? seed,
+  });
+  const { value: name, setValue: rename } = editor.field('name');
+  const { value: base, setValue: set } = editor.field('definition');
+  // A retry must never silently advance the revision that guards this write.
+  const [editing, setEditing] = useState(plan && { id: plan.id, revision: plan.revision });
   const [naming, setNaming] = useState(!name);
-  const [base, set] = useState<Definition>(() => plan?.definition ?? preset(template, o));
-  const [draft, stage] = useState<Definition>();
+  const [draft, stage] = useState(false);
+  const audienceEdit = useEditForm(plan?.id ?? template, { definition: base });
   const [chosen, choose] = useState(template !== 'custom'),
     [target, aim] = useState(template !== 'custom');
   const [custom, customize] = useState(![24, 168, 336, 720].includes(base.hours));
   const [part, open] = useState<number>();
-  const d = draft ?? base,
+  const d = draft ? audienceEdit.values.definition : base,
     workspace = useSession().data?.activeWorkspaceId;
   const sameMilestone =
     d.start === 'milestone' &&
@@ -495,21 +518,30 @@ export function Builder({
   const test = isTest(d);
   // The size of change to look for does not change who would have qualified.
   const { change: _change, people: _people, ...matching } = d;
+  // Include the saved change so the preview can offer it alongside the presets.
+  // Switching among these estimates requires no new audience query.
+  const previewDefinition =
+    test && plan?.definition.change ? { ...matching, change: plan.definition.change } : matching;
   const [settled, settle] = useState<Definition>();
   useEffect(() => {
     const timer = setTimeout(() => settle(d), 450);
     return () => clearTimeout(timer);
   }, [d]);
   const preview = useQuery({
-    queryKey: ['outcome-preview', workspace, matching],
+    queryKey: ['outcome-preview', workspace, previewDefinition],
     enabled: ready && settled === d,
     staleTime: 60000,
     retry: false,
     queryFn: async ({ signal }) =>
-      unwrap(await api.POST('/v1/outcomes/preview', { signal, body: { definition: matching } })),
+      unwrap(
+        await api.POST('/v1/outcomes/preview', { signal, body: { definition: previewDefinition } }),
+      ),
   });
   const forecast = test ? preview.data?.forecast : undefined;
-  const people = forecast?.sizes.find((s) => s.change === (d.change ?? usualChange))?.people;
+  const people =
+    d.people ?? forecast?.sizes.find((s) => s.change === (d.change ?? usualChange))?.people;
+  const client = useQueryClient();
+  const current = useSessionScope();
   const save = useMutation({
     mutationFn: async (state: Plan['state']) =>
       unwrap(
@@ -525,13 +557,31 @@ export function Builder({
           },
         }),
       ),
-    onSuccess: (r) => done(r.id),
+    onSuccess: (result) => {
+      if (!current()) return;
+      if (plan)
+        client.setQueriesData<Options>(
+          { queryKey: ['outcomes', workspace] },
+          (data) =>
+            data && {
+              ...data,
+              plans: data.plans.map((p) => (p.id === result.id ? { ...p, ...result } : p)),
+            },
+        );
+      return done(result.id);
+    },
   });
-  function update(change: Partial<Definition>, drop: (keyof Definition)[] = []) {
-    const next = { ...d, ...change };
-    for (const k of drop) delete next[k];
-    if (draft) stage(next);
-    else set(next);
+  function update(change: DefinitionChange, drop: (keyof Definition)[] = []) {
+    if (save.isPending) return;
+    const apply = (current: Definition) => {
+      const next = { ...current, ...(typeof change === 'function' ? change(current) : change) };
+      // Keep the saved sample on a rename or unchanged save. Recompute it for a new design.
+      delete next.people;
+      for (const k of drop) delete next[k];
+      return next;
+    };
+    if (draft) audienceEdit.change('definition', apply);
+    else set(apply);
     save.reset();
   }
   function pick(
@@ -566,13 +616,15 @@ export function Builder({
         }
       >
         <option value="">{empty}</option>
-        {d[key] && !list.some((a) => a.id === d[key]) && (
-          <option value={d[key]} disabled>
-            {key === 'source' || key === 'startSource'
-              ? `${sourceName(d[key])} (unavailable)`
-              : 'Unavailable'}
-          </option>
-        )}
+        <HeldOption
+          value={d[key] ?? ''}
+          choices={list.map((v) => v.id)}
+          unavailable={
+            key === 'source' || key === 'startSource'
+              ? `${sourceName(d[key] ?? '')} (unavailable)`
+              : 'Unavailable'
+          }
+        />
         {list.map((v) => (
           <option key={v.id} value={v.id}>
             {v.name}
@@ -628,7 +680,7 @@ export function Builder({
     );
   }
 
-  const review = () => stage(base);
+  const review = () => stage(true);
   function incompleteRule() {
     if (sameMilestone) return 'Choose a different milestone for the goal.';
     if (conflict) return 'Choose different start, audience and target segments.';
@@ -896,21 +948,26 @@ export function Builder({
     <TextInput
       autoFocus={naming}
       aria-label="Name"
+      disabled={save.isPending}
       className="w-full md:w-[280px]"
       value={name}
       placeholder="Outcome name"
       maxLength={160}
       onChange={(e) => rename(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && name.trim()) setNaming(false);
+        if (isEnter(e) && name.trim()) setNaming(false);
       }}
     />
   );
-  const exit = () => (draft ? stage(undefined) : part !== undefined ? open(undefined) : cancel());
+  const discardAudience = () => {
+    audienceEdit.reset();
+    stage(false);
+  };
+  const exit = () => (draft ? discardAudience() : part !== undefined ? open(undefined) : cancel());
   const apply = () => {
     if (draft) {
-      set(draft);
-      stage(undefined);
+      set(d);
+      discardAudience();
     }
     open(undefined);
   };
@@ -977,110 +1034,122 @@ export function Builder({
           </button>
         </Toolbar>
       )}
+      <EditConflicts
+        conflicts={[...new Set([...editor.conflicts, ...audienceEdit.conflicts])]}
+        labels={{ name: 'Name', definition: 'Tracking conditions' }}
+        disabled={save.isPending}
+        reset={() => {
+          if (plan) setEditing({ id: plan.id, revision: plan.revision });
+          editor.resetConflicts();
+          audienceEdit.resetConflicts();
+        }}
+      />
       <ScrollPage key={draft ? 'audience' : phone ? String(part) : 'editor'}>
-        {draft ? (
-          <div className={split}>
-            <Audience d={d} o={o} update={update} />
-            <Card
-              heading={<SectionHeading level="card" as="h2" title="Audience preview" />}
-              footer="Tracking starts with new matches. Nobody in this preview will be contacted."
-            >
-              {previewPanel}
-            </Card>
-          </div>
-        ) : phone && part === undefined ? (
-          <div className="flex flex-col gap-4 px-4 py-5">
-            {naming ? (
-              nameField
-            ) : (
-              <button type="button" className="text-left" onClick={() => setNaming(true)}>
-                <h1 className="text-hero font-semibold text-ink">{name}</h1>
-              </button>
-            )}
-            <p className="text-base text-muted wrap-anywhere">{summary}</p>
-            <div>
-              {compact.map((v, i) => (
-                <button
-                  className="flex min-h-row w-full items-center justify-between gap-3 border-b border-rule py-2 text-left"
-                  key={v}
-                  type="button"
-                  onClick={() => (i === 1 ? review() : open(i))}
-                >
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-fine text-muted">{v}</span>
-                    <span className="truncate text-row text-ink">{values[i]}</span>
-                  </span>
-                  <span aria-hidden="true" className="text-muted">
-                    ›
-                  </span>
-                </button>
-              ))}
-            </div>
-            <Card label="Recent matches">{previewPanel}</Card>
-          </div>
-        ) : (
-          <div className={split}>
-            <ol className="flex min-w-0 max-w-[720px] flex-col gap-7">
-              {titles.map((title, i) =>
-                phone && i !== part ? null : (
-                  <li key={title} className="flex gap-3">
-                    <span
-                      aria-hidden="true"
-                      className="flex size-6 shrink-0 items-center justify-center rounded-full border border-faint text-fine font-semibold text-ink max-md:hidden"
-                    >
-                      {i + 1}
-                    </span>
-                    <div className="flex min-w-0 grow flex-col gap-3">
-                      <SectionHeading title={title} />
-                      {form[i]}
-                    </div>
-                  </li>
-                ),
-              )}
-            </ol>
-            {!phone && (
+        <fieldset disabled={save.isPending} className="contents">
+          {draft ? (
+            <div className={split}>
+              <Audience d={d} o={o} update={update} />
               <Card
-                className="xl:sticky xl:top-8"
-                heading={<SectionHeading level="card" as="h2" title="Your question" />}
-                footer={previewPanel}
+                heading={<SectionHeading level="card" as="h2" title="Audience preview" />}
+                footer="Tracking starts with new matches. Nobody in this preview will be contacted."
               >
-                <div className="flex flex-col gap-3 pb-1">
-                  <p className="text-fact font-semibold text-ink wrap-anywhere">{summary}</p>
-                  <p className="text-base text-muted">
-                    {d.audience.length
-                      ? `${audience(d, o)} at the start.`
-                      : 'Everyone who matches the starting event qualifies.'}
-                  </p>
-                  {example && (
-                    <>
-                      <dl
-                        aria-label="Example"
-                        className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-base"
-                      >
-                        {example.map(([when, what]) => (
-                          <div key={when} className="contents">
-                            <dt className="text-muted">{when}</dt>
-                            <dd className="text-ink">{what}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                      <p className="text-fine text-muted">
-                        {d.goal === 'segment'
-                          ? (d.manual
-                              ? 'Manual additions count.'
-                              : 'Adding someone by hand wouldn’t count.') +
-                            ' People already in this segment are excluded.'
-                          : d.goal === 'reply'
-                            ? 'A new post or a reply to your own question wouldn’t count.'
-                            : 'The starting event itself cannot count as success.'}
-                      </p>
-                    </>
-                  )}
-                </div>
+                {previewPanel}
               </Card>
-            )}
-          </div>
-        )}
+            </div>
+          ) : phone && part === undefined ? (
+            <div className="flex flex-col gap-4 px-4 py-5">
+              {naming ? (
+                nameField
+              ) : (
+                <button type="button" className="text-left" onClick={() => setNaming(true)}>
+                  <h1 className="text-hero font-semibold text-ink">{name}</h1>
+                </button>
+              )}
+              <p className="text-base text-muted wrap-anywhere">{summary}</p>
+              <div>
+                {compact.map((v, i) => (
+                  <button
+                    className="flex min-h-row w-full items-center justify-between gap-3 border-b border-rule py-2 text-left"
+                    key={v}
+                    type="button"
+                    onClick={() => (i === 1 ? review() : open(i))}
+                  >
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-fine text-muted">{v}</span>
+                      <span className="truncate text-row text-ink">{values[i]}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-muted">
+                      ›
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <Card label="Recent matches">{previewPanel}</Card>
+            </div>
+          ) : (
+            <div className={split}>
+              <ol className="flex min-w-0 max-w-[720px] flex-col gap-7">
+                {titles.map((title, i) =>
+                  phone && i !== part ? null : (
+                    <li key={title} className="flex gap-3">
+                      <span
+                        aria-hidden="true"
+                        className="flex size-6 shrink-0 items-center justify-center rounded-full border border-faint text-fine font-semibold text-ink max-md:hidden"
+                      >
+                        {i + 1}
+                      </span>
+                      <div className="flex min-w-0 grow flex-col gap-3">
+                        <SectionHeading title={title} />
+                        {form[i]}
+                      </div>
+                    </li>
+                  ),
+                )}
+              </ol>
+              {!phone && (
+                <Card
+                  className="xl:sticky xl:top-8"
+                  heading={<SectionHeading level="card" as="h2" title="Your question" />}
+                  footer={previewPanel}
+                >
+                  <div className="flex flex-col gap-3 pb-1">
+                    <p className="text-fact font-semibold text-ink wrap-anywhere">{summary}</p>
+                    <p className="text-base text-muted">
+                      {d.audience.length
+                        ? `${audience(d, o)} at the start.`
+                        : 'Everyone who matches the starting event qualifies.'}
+                    </p>
+                    {example && (
+                      <>
+                        <dl
+                          aria-label="Example"
+                          className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-base"
+                        >
+                          {example.map(([when, what]) => (
+                            <div key={when} className="contents">
+                              <dt className="text-muted">{when}</dt>
+                              <dd className="text-ink">{what}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                        <p className="text-fine text-muted">
+                          {d.goal === 'segment'
+                            ? (d.manual
+                                ? 'Manual additions count.'
+                                : 'Adding someone by hand wouldn’t count.') +
+                              ' People already in this segment are excluded.'
+                            : d.goal === 'reply'
+                              ? 'A new post or a reply to your own question wouldn’t count.'
+                              : 'The starting event itself cannot count as success.'}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </Card>
+              )}
+            </div>
+          )}
+        </fieldset>
         {missingAudience && !d.audience.length && (
           <p role="status" className="px-4 pb-6 text-base text-muted md:px-6">
             This workspace has no Newcomers segment. This example includes all first-time

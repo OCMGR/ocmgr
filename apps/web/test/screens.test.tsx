@@ -587,6 +587,7 @@ describe('Settings → Routing', () => {
     expect(within(sheet).getByLabelText('Source')).toBeDisabled();
     await user.clear(within(sheet).getByLabelText('Name'));
     await user.type(within(sheet).getByLabelText('Name'), 'Issues');
+    await user.type(within(sheet).getByLabelText('No reply after hours'), '24');
     await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
       expect(
@@ -595,13 +596,19 @@ describe('Settings → Routing', () => {
     );
     const body = requestsTo('/v1/routing-rules/rule-1').find((r) => r.method === 'PATCH')
       ?.body as Record<string, unknown>;
-    expect(body).toMatchObject({
+    // The event types and the destination did not change, so they are not re-sent.
+    expect(body).toEqual({
+      expected: {
+        name: 'New issues → #support',
+        filter: { not_team: true, first_time_contributor: false },
+      },
       name: 'Issues',
-      event_types: ['issue_opened'],
-      filter: { not_team: true, first_time_contributor: false },
+      filter: {
+        not_team: true,
+        first_time_contributor: false,
+        needs_reply: { after_hours: 24 },
+      },
     });
-    // The destination did not move, so it is not re-sent.
-    expect(body).not.toHaveProperty('destination_channel_id');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit rule' })).toBeNull());
   });
 

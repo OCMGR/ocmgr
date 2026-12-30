@@ -1,18 +1,20 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { saveConnectionSettings } from '../api/edit.js';
+import { useRecordConnectionSettings } from '../api/queries/connections.js';
 import { docsUrl } from '../lib/docs.js';
+import { useEditForm } from '../lib/use-edit-form.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
-const fields = [
-  { key: 'schema', label: 'Schema' },
-  { key: 'table', label: 'Members table' },
-  { key: 'organisations_table', label: 'Organizations table' },
-] as const;
-type Tables = Record<(typeof fields)[number]['key'], string>;
+const labels = {
+  schema: 'Schema',
+  table: 'Members table',
+  organisations_table: 'Organizations table',
+};
+type Tables = Record<keyof typeof labels, string>;
 
 /** Table destinations can be repaired without copying or replacing a service token. */
 export function SnowflakeSettings({
@@ -23,45 +25,33 @@ export function SnowflakeSettings({
   config: Record<string, unknown>;
 }) {
   const client = useQueryClient();
-  const [saved, setSaved] = useState<Tables>(() => {
-    const table = typeof config.table === 'string' ? config.table : 'OCMGR_MEMBERS';
-    return {
-      schema: typeof config.schema === 'string' ? config.schema : 'PUBLIC',
-      table,
-      // Match warehouseSinkProps' legacy organisation-only fallback. Do not
-      // display the default when production currently writes a custom table.
-      organisations_table:
-        typeof config.organisations_table === 'string'
-          ? config.organisations_table
-          : table.toUpperCase() === 'OCMGR_MEMBERS'
-            ? 'OCMGR_ORGANISATIONS'
-            : table,
-    };
-  });
-  const [explicitOrganisationTable, setExplicitOrganisationTable] = useState(
-    typeof config.organisations_table === 'string',
-  );
-  const [selection, setSelection] = useState(saved);
-  const dirty = fields.some(({ key }) => selection[key] !== saved[key]);
+  const record = useRecordConnectionSettings();
+  const table = typeof config.table === 'string' ? config.table : 'OCMGR_MEMBERS';
+  const saved: Tables = {
+    schema: typeof config.schema === 'string' ? config.schema : 'PUBLIC',
+    table,
+    // Match warehouseSinkProps' legacy organisation-only fallback.
+    organisations_table:
+      typeof config.organisations_table === 'string'
+        ? config.organisations_table
+        : table.toUpperCase() === 'OCMGR_MEMBERS'
+          ? 'OCMGR_ORGANISATIONS'
+          : table,
+  };
+  const form = useEditForm(connectionId, saved);
+  const { values: selection, dirty, change: set, conflicts } = form;
   const save = useMutation({
     mutationFn: async () => {
-      const patch: Partial<Tables> = {};
-      for (const { key } of fields) if (selection[key] !== saved[key]) patch[key] = selection[key];
+      const patch = { ...form.patch };
       // Changing the members table would otherwise silently move the legacy
       // organisation fallback too. Keep the displayed organisation target.
-      if (patch.table !== undefined && !explicitOrganisationTable)
+      if (patch.table !== undefined && typeof config.organisations_table !== 'string')
         patch.organisations_table = selection.organisations_table;
-      await unwrap(
-        await api.PATCH('/v1/connections/{id}', {
-          params: { path: { id: connectionId } },
-          body: { config: patch },
-        }),
-      );
-      if (patch.organisations_table !== undefined) setExplicitOrganisationTable(true);
-      setSaved(selection);
+      const updated = await saveConnectionSettings(client, connectionId, config, patch);
+      record(updated, connectionId);
+      form.clearSubmitted();
     },
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['connection', connectionId] });
       void client.invalidateQueries({ queryKey: ['connections'] });
       void client.invalidateQueries({ queryKey: ['sinks'] });
     },
@@ -82,11 +72,11 @@ export function SnowflakeSettings({
         className="flex flex-col items-start gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (dirty && !save.isPending) save.mutate();
+          if (dirty && !save.isPending && !conflicts.length) save.mutate();
         }}
       >
-        {fields.map(({ key, label }) => (
-          <Field key={key} label={label} className="w-full">
+        {(Object.keys(labels) as (keyof Tables)[]).map((key) => (
+          <Field key={key} label={labels[key]} className="w-full">
             <TextInput
               value={selection[key]}
               required
@@ -95,13 +85,19 @@ export function SnowflakeSettings({
               autoComplete="off"
               spellCheck={false}
               onChange={(event) => {
-                setSelection((previous) => ({ ...previous, [key]: event.target.value }));
+                set(key, event.target.value);
                 save.reset();
               }}
             />
           </Field>
         ))}
-        <Control type="submit" disabled={!dirty || save.isPending}>
+        <EditConflicts
+          conflicts={form.conflicts}
+          labels={labels}
+          disabled={save.isPending}
+          reset={form.resetConflicts}
+        />
+        <Control type="submit" disabled={!dirty || save.isPending || conflicts.length > 0}>
           {save.isPending ? 'Saving…' : 'Save table settings'}
         </Control>
         <ErrorLine>{save.error?.message}</ErrorLine>

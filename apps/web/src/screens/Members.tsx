@@ -1,6 +1,15 @@
 import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ApiError } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useMemberExport } from '../api/queries/member-export.js';
@@ -20,10 +29,11 @@ import {
 } from '../api/queries.js';
 import { useSegmentFields, useSegmentStatus, useSegments } from '../api/segments.js';
 import { docsUrl } from '../lib/docs.js';
+import { isEnter } from '../lib/enter.js';
 import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
 import { sourceDisplayName, sourceName } from '../lib/language.js';
 import { chipsToFilter, isOrganisationId } from '../lib/member-filter.js';
-import { memberTotalAsOf, memberTotalLabel } from '../lib/member-total.js';
+import { memberTotalAsOf, memberTotalInText, memberTotalLabel } from '../lib/member-total.js';
 import {
   MEMBER_FILTER_KEYS,
   MEMBER_VIEWS,
@@ -75,7 +85,6 @@ export function Members() {
   const raw = useSearch({ from: '/members' });
   const navigate = useNavigate();
   const stats = useStats();
-  const download = useMemberExport();
   const toast = useToast();
   const [selecting, setSelecting] = useState(false);
   const [phoneFilters, setPhoneFilters] = useState(false);
@@ -171,12 +180,14 @@ export function Members() {
 
   const [building, setBuilding] = useState(false);
 
-  const narrowed =
-    search.team === 'only' || MEMBER_FILTER_KEYS.some((key) => search[key] !== undefined);
+  const hasFilters =
+    search.team === 'only' ||
+    MEMBER_FILTER_KEYS.some((key) => key !== 'q' && search[key] !== undefined);
+  const narrowed = hasFilters || search.q !== undefined;
   const people = counts[0]?.data;
   const noun = (people?.estimatedTotal ?? people?.total) === 1 ? 'person' : 'people';
   const [picker, setPicker] = useState<'Source' | 'Tag' | 'Organization' | null>(null);
-  const saveAsSegment = async () => {
+  const saveAsSegment = async (q: string) => {
     // The key, not the id, goes into what is saved.
     const organisation =
       search.organisation !== undefined && isOrganisationId(search.organisation)
@@ -185,7 +196,7 @@ export function Members() {
         : search.organisation;
     const combined = chipsToFilter(
       {
-        q: search.q,
+        q,
         source: search.source,
         tag: search.tag,
         organisation,
@@ -214,422 +225,399 @@ export function Members() {
   };
 
   return (
-    <div
-      className={cx(
-        'daily-members relative flex min-h-0 grow flex-col',
-        phoneFilters && 'daily-member-filters-open',
-      )}
-    >
-      <PageHeader
-        title="Members"
-        summary={
-          stats.data === undefined ||
-          stats.isError ||
-          staffCount.data === undefined ||
-          counts[0]?.isError ||
-          counts[0]?.data === undefined ? undefined : (
-            <>
-              <span className="md:hidden">
-                {people === undefined ? '–' : memberTotalLabel(people, true, false)}{' '}
-                {scope === 'community'
-                  ? 'in the community · team left out'
-                  : scope === 'team'
-                    ? 'on the team'
-                    : `${noun} · including team`}
-              </span>
-              <span className="hidden md:inline">
-                {people === undefined ? '–' : memberTotalLabel(people, true, false)} {noun} ·{' '}
-                {people !== undefined && memberTotalAsOf(people) !== undefined
-                  ? `${memberTotalAsOf(people)} · `
-                  : ''}
-                <ScopeStatus
-                  value={scope}
-                  teamExcluded={staffCount.data.total}
-                  teamExcludedLabel={memberTotalLabel(staffCount.data)}
-                />
-                {' · '}
-                {grouped(stats.data.identities.accounts)} linked{' '}
-                {stats.data.identities.accounts === 1 ? 'account' : 'accounts'} in workspace
-              </span>
-            </>
-          )
-        }
-        actions={
-          <div className="hidden md:contents">
-            <WriteAccess>
-              <Control onClick={() => void navigate({ to: '/import' })}>Import CSV</Control>
-              {/* Keep the download address shareable; show a refusal on this page. */}
-              <a
-                href={membersExportHref(filter)}
-                aria-disabled={download.isPending}
-                onClick={(event) => {
-                  event.preventDefault();
-                  if (!download.isPending)
-                    download.mutate(event.currentTarget.href, {
-                      onError: (error) => toast({ message: error.message }),
-                    });
-                }}
-                className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
-              >
-                Export
-              </a>
-            </WriteAccess>
-          </div>
-        }
-      />
+    <MemberSearch value={search.q} onChange={(q) => set({ q: q || undefined })}>
+      <div
+        className={cx(
+          'daily-members relative flex min-h-0 grow flex-col',
+          phoneFilters && 'daily-member-filters-open',
+        )}
+      >
+        <PageHeader
+          title="Members"
+          summary={
+            stats.data === undefined ||
+            stats.isError ||
+            staffCount.data === undefined ||
+            counts[0]?.isError ||
+            counts[0]?.data === undefined ? undefined : (
+              <>
+                <span className="md:hidden">
+                  {people === undefined ? '–' : memberTotalLabel(people, true, false)}{' '}
+                  {scope === 'community'
+                    ? 'in the community · team left out'
+                    : scope === 'team'
+                      ? 'on the team'
+                      : `${noun} · including team`}
+                </span>
+                <span className="hidden md:inline">
+                  {people === undefined ? '–' : memberTotalLabel(people, true, false)} {noun} ·{' '}
+                  {people !== undefined && memberTotalAsOf(people) !== undefined
+                    ? `${memberTotalAsOf(people)} · `
+                    : ''}
+                  <ScopeStatus
+                    value={scope}
+                    teamExcluded={staffCount.data.total}
+                    teamExcludedLabel={memberTotalLabel(staffCount.data)}
+                  />
+                  {' · '}
+                  {grouped(stats.data.identities.accounts)} linked{' '}
+                  {stats.data.identities.accounts === 1 ? 'account' : 'accounts'} in workspace
+                </span>
+              </>
+            )
+          }
+          actions={
+            <div className="hidden md:contents">
+              <WriteAccess>
+                <Control onClick={() => void navigate({ to: '/import' })}>Import CSV</Control>
+                <ExportLink filter={filter} />
+              </WriteAccess>
+            </div>
+          }
+        />
 
-      <div className="daily-member-views shrink-0 overflow-x-auto px-4 pt-3.5 pb-2 max-md:[scrollbar-width:none] md:px-6">
-        <ViewChips
-          phone
-          views={MEMBER_VIEWS.flatMap((view, index) =>
-            view.id === 'champions' && !champions
-              ? []
-              : [
-                  {
-                    ...view,
-                    count: counts[index]?.isError
-                      ? null
-                      : counts[index]?.data
-                        ? memberTotalLabel(counts[index].data)
-                        : null,
-                  },
-                ],
-          )}
-          selected={selected}
-          onChange={(id) => {
-            const view = MEMBER_VIEWS.find((v) => v.id === id);
-            if (view) applyView(view.search);
-          }}
-          trailing={
+        <div className="daily-member-views shrink-0 overflow-x-auto px-4 pt-3.5 pb-2 max-md:[scrollbar-width:none] md:px-6">
+          <ViewChips
+            phone
+            views={MEMBER_VIEWS.flatMap((view, index) =>
+              view.id === 'champions' && !champions
+                ? []
+                : [
+                    {
+                      ...view,
+                      count: counts[index]?.isError
+                        ? null
+                        : counts[index]?.data
+                          ? memberTotalLabel(counts[index].data)
+                          : null,
+                    },
+                  ],
+            )}
+            selected={selected}
+            onChange={(id) => {
+              const view = MEMBER_VIEWS.find((v) => v.id === id);
+              if (view) applyView(view.search);
+            }}
+            trailing={
+              <Menu
+                label={
+                  segmentList.data?.segments.find((s) => s.id === search.segment)?.name ??
+                  'Saved segments'
+                }
+                align="left"
+                triggerClassName={`pressable inline-flex items-center gap-1.5 rounded-control px-2.5 py-[5px] text-base ${search.segment ? 'bg-accent-wash font-semibold text-accent-text' : 'text-ink hover:bg-wash'}`}
+              >
+                {(close) => (
+                  <>
+                    {segmentList.isPending ? (
+                      <p className="px-3 py-2 text-base text-muted">Loading…</p>
+                    ) : segmentList.isError ? (
+                      <p className="px-3 py-2 text-base text-ink">{segmentList.error.message}</p>
+                    ) : (
+                      <>
+                        {(segmentList.data?.segments ?? []).length === 0 && (
+                          <p className="px-3 py-2 text-base text-muted">No saved segments yet.</p>
+                        )}
+                        {[...(segmentList.data?.segments ?? [])]
+                          .sort(
+                            (a, b) =>
+                              Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name),
+                          )
+                          .map((s) => (
+                            <MenuItem
+                              key={s.id}
+                              selected={search.segment === s.id}
+                              onClick={() => {
+                                applyView({ segment: s.id });
+                                close();
+                              }}
+                              trailing={
+                                <span className="font-mono text-cap">
+                                  {s.evaluatedAt ? grouped(s.memberCount) : 'not yet counted'}
+                                </span>
+                              }
+                            >
+                              {s.name}
+                            </MenuItem>
+                          ))}
+                        <Link
+                          to="/segments"
+                          role="menuitem"
+                          search={{ open: 'new' }}
+                          className="block px-3 py-[7px] text-base text-ink hover:bg-wash"
+                          onClick={close}
+                        >
+                          New segment
+                        </Link>
+                      </>
+                    )}
+                  </>
+                )}
+              </Menu>
+            }
+          />
+        </div>
+        <div className="daily-member-filters flex min-h-toolbar shrink-0 flex-wrap items-start justify-between gap-2 border-b border-rule px-4 py-2.5 md:px-6">
+          <div className="daily-member-search flex min-w-0 flex-wrap items-center gap-2">
+            <SearchBox />
+            <Scope value={scope} onChange={(value) => set({ team: scopeSearch(value) })} />
             <Menu
               label={
-                segmentList.data?.segments.find((s) => s.id === search.segment)?.name ??
-                'Saved segments'
+                <>
+                  <FilterIcon />
+                  Filter
+                </>
               }
               align="left"
-              triggerClassName={`pressable inline-flex items-center gap-1.5 rounded-control px-2.5 py-[5px] text-base ${search.segment ? 'bg-accent-wash font-semibold text-accent-text' : 'text-ink hover:bg-wash'}`}
+              triggerClassName="pressable inline-flex items-center gap-1.5 rounded-control px-2 py-1.5 text-base text-ink hover:bg-wash"
             >
               {(close) => (
                 <>
-                  {segmentList.isPending ? (
-                    <p className="px-3 py-2 text-base text-muted">Loading…</p>
-                  ) : segmentList.isError ? (
-                    <p className="px-3 py-2 text-base text-ink">{segmentList.error.message}</p>
-                  ) : (
-                    <>
-                      {(segmentList.data?.segments ?? []).length === 0 && (
-                        <p className="px-3 py-2 text-base text-muted">No saved segments yet.</p>
-                      )}
-                      {[...(segmentList.data?.segments ?? [])]
-                        .sort(
-                          (a, b) =>
-                            Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name),
-                        )
-                        .map((s) => (
-                          <MenuItem
-                            key={s.id}
-                            selected={search.segment === s.id}
-                            onClick={() => {
-                              applyView({ segment: s.id });
-                              close();
-                            }}
-                            trailing={
-                              <span className="font-mono text-cap">
-                                {s.evaluatedAt ? grouped(s.memberCount) : 'not yet counted'}
-                              </span>
-                            }
-                          >
-                            {s.name}
-                          </MenuItem>
-                        ))}
-                      <Link
-                        to="/segments"
-                        role="menuitem"
-                        search={{ open: 'new' }}
-                        className="block px-3 py-[7px] text-base text-ink hover:bg-wash"
-                        onClick={close}
-                      >
-                        New segment
-                      </Link>
-                    </>
-                  )}
-                </>
-              )}
-            </Menu>
-          }
-        />
-      </div>
-      <div className="daily-member-filters flex min-h-toolbar shrink-0 flex-wrap items-start justify-between gap-2 border-b border-rule px-4 py-2.5 md:px-6">
-        <div className="daily-member-search flex min-w-0 flex-wrap items-center gap-2">
-          <SearchBox value={search.q} onChange={(q) => set({ q: q === '' ? undefined : q })} />
-          <Scope value={scope} onChange={(value) => set({ team: scopeSearch(value) })} />
-          <Menu
-            label={
-              <>
-                <FilterIcon />
-                Filter
-              </>
-            }
-            align="left"
-            triggerClassName="pressable inline-flex items-center gap-1.5 rounded-control px-2 py-1.5 text-base text-ink hover:bg-wash"
-          >
-            {(close) => (
-              <>
-                {(['Source', 'Tag', 'Organization'] as const).map((label) => (
+                  {(['Source', 'Tag', 'Organization'] as const).map((label) => (
+                    <MenuItem
+                      key={label}
+                      onClick={() => {
+                        setPicker(label);
+                        close();
+                      }}
+                    >
+                      {label}
+                    </MenuItem>
+                  ))}
                   <MenuItem
-                    key={label}
                     onClick={() => {
-                      setPicker(label);
+                      setBuilding(true);
                       close();
                     }}
                   >
-                    {label}
+                    Advanced filter…
                   </MenuItem>
-                ))}
-                <MenuItem
-                  onClick={() => {
-                    setBuilding(true);
-                    close();
-                  }}
-                >
-                  Advanced filter…
-                </MenuItem>
-              </>
+                </>
+              )}
+            </Menu>
+            {(search.source !== undefined ||
+              search.connection !== undefined ||
+              picker === 'Source') && (
+              <SourcePicker
+                scope={scope}
+                value={
+                  search.connection !== undefined
+                    ? `connection:${search.connection}`
+                    : search.source
+                }
+                onChange={(picked) => {
+                  // A kind or one connection of it, never both.
+                  const connection = picked?.startsWith('connection:')
+                    ? picked.slice('connection:'.length)
+                    : undefined;
+                  set({ source: connection === undefined ? picked : undefined, connection });
+                  setPicker(null);
+                }}
+              />
             )}
-          </Menu>
-          {(search.source !== undefined ||
-            search.connection !== undefined ||
-            picker === 'Source') && (
-            <SourcePicker
-              scope={scope}
-              value={
-                search.connection !== undefined ? `connection:${search.connection}` : search.source
+            {(search.tag !== undefined || picker === 'Tag') && (
+              <TagPicker
+                value={search.tag}
+                onChange={(tag) => {
+                  set({ tag });
+                  setPicker(null);
+                }}
+              />
+            )}
+            {(search.organisation !== undefined || picker === 'Organization') && (
+              <OrganisationPicker
+                value={search.organisation}
+                scope={scope}
+                onChange={(organisation) => {
+                  set({ organisation });
+                  setPicker(null);
+                }}
+              />
+            )}
+            {(search.seen !== undefined || search.active !== undefined) && (
+              <FilterChip
+                label={`Last seen within ${search.active ?? search.seen} days`}
+                onRemove={() => set({ seen: undefined, active: undefined })}
+              />
+            )}
+            {search.segment !== undefined && (
+              <SegmentChip id={search.segment} onRemove={() => set({ segment: undefined })} />
+            )}
+            {tree !== undefined && !building && (
+              <TreeChip
+                tree={tree}
+                onEdit={() => setBuilding(true)}
+                onRemove={() => set({ filter: undefined })}
+              />
+            )}
+            {/*
+             * A segment's language names source kinds, not connections, so a
+             * list narrowed to one connection is not one a segment can save.
+             */}
+            {search.connection === undefined && (
+              <SaveAsSegment hasFilters={hasFilters} onSave={(q) => void saveAsSegment(q)} />
+            )}
+          </div>
+          <div className="daily-member-sort flex shrink-0 items-center gap-3">
+            <span className="font-mono text-cap text-muted">
+              {query.data?.pages[0] ? memberTotalLabel(query.data.pages[0], true, false) : '–'}{' '}
+              {(query.data?.pages[0]?.estimatedTotal ?? total) === 1 ? 'person' : 'people'}
+            </span>
+            <Menu
+              label={
+                <>
+                  {phone && 'Sorted by '}
+                  {SORTS.find((s) => s.value === (search.sort ?? 'most_active'))?.label ?? 'Sort'}
+                </>
               }
-              onChange={(picked) => {
-                // A kind or one connection of it, never both.
-                const connection = picked?.startsWith('connection:')
-                  ? picked.slice('connection:'.length)
-                  : undefined;
-                set({ source: connection === undefined ? picked : undefined, connection });
-                setPicker(null);
-              }}
-            />
-          )}
-          {(search.tag !== undefined || picker === 'Tag') && (
-            <TagPicker
-              value={search.tag}
-              onChange={(tag) => {
-                set({ tag });
-                setPicker(null);
-              }}
-            />
-          )}
-          {(search.organisation !== undefined || picker === 'Organization') && (
-            <OrganisationPicker
-              value={search.organisation}
-              scope={scope}
-              onChange={(organisation) => {
-                set({ organisation });
-                setPicker(null);
-              }}
-            />
-          )}
-          {(search.seen !== undefined || search.active !== undefined) && (
-            <FilterChip
-              label={`Last seen within ${search.active ?? search.seen} days`}
-              onRemove={() => set({ seen: undefined, active: undefined })}
-            />
-          )}
-          {search.segment !== undefined && (
-            <SegmentChip id={search.segment} onRemove={() => set({ segment: undefined })} />
-          )}
-          {tree !== undefined && !building && (
-            <TreeChip
-              tree={tree}
-              onEdit={() => setBuilding(true)}
-              onRemove={() => set({ filter: undefined })}
-            />
-          )}
-          {/*
-           * A segment's language names source kinds, not connections, so a
-           * list narrowed to one connection is not one a segment can save.
-           */}
-          {narrowed && search.connection === undefined && (
-            <WriteAccess>
-              <Tooltip
-                content="Saves everything on screen as a segment you can preview first."
-                docsHref={docsUrl('members', 'save-a-list-as-a-segment')}
-              >
-                <button
-                  type="button"
-                  className="px-1 text-base font-semibold text-accent-text"
-                  onClick={() => void saveAsSegment()}
-                >
-                  Save as segment
-                </button>
-              </Tooltip>
-            </WriteAccess>
-          )}
-        </div>
-        <div className="daily-member-sort flex shrink-0 items-center gap-3">
-          <span className="font-mono text-cap text-muted">
-            {query.data?.pages[0] ? memberTotalLabel(query.data.pages[0]) : '–'}{' '}
-            {(query.data?.pages[0]?.estimatedTotal ?? total) === 1 ? 'person' : 'people'}
-          </span>
-          <Menu
-            label={
-              <>
-                {phone && 'Sorted by '}
-                {SORTS.find((s) => s.value === (search.sort ?? 'most_active'))?.label ?? 'Sort'}
-              </>
-            }
-          >
-            {(close) =>
-              SORTS.map((s) => (
-                <MenuItem
-                  key={s.value}
-                  selected={(search.sort ?? 'most_active') === s.value}
-                  onClick={() => {
-                    set({ sort: s.value });
-                    close();
-                  }}
-                >
-                  {s.label}
-                </MenuItem>
-              ))
-            }
-          </Menu>
-          <Menu
-            label={
-              <>
-                <span aria-hidden="true">▥</span>
-                <span className="sr-only">Columns</span>
-              </>
-            }
-            triggerClassName="pressable rounded-control p-1.5 text-base text-muted hover:bg-wash"
-          >
-            {() => (
-              <>
-                {MEMBERS_COLUMNS.map((c) => (
+            >
+              {(close) =>
+                SORTS.map((s) => (
                   <MenuItem
-                    key={c.key}
-                    multiple
-                    selected={columns.shown(c.key)}
-                    onClick={() => columns.toggle(c.key)}
+                    key={s.value}
+                    selected={(search.sort ?? 'most_active') === s.value}
+                    onClick={() => {
+                      set({ sort: s.value });
+                      close();
+                    }}
                   >
-                    {c.label}
+                    {s.label}
                   </MenuItem>
-                ))}
-                {(customFields.data?.fields ?? []).map((f) => (
-                  <MenuItem
-                    key={f.key}
-                    multiple
-                    selected={customColumns.shown(f.key)}
-                    onClick={() => customColumns.toggle(f.key)}
-                  >
-                    {f.name}
-                  </MenuItem>
-                ))}
-              </>
-            )}
-          </Menu>
-          <button
-            type="button"
-            aria-label="Show member filters"
-            aria-expanded={phoneFilters}
-            className="text-fine text-muted md:hidden"
-            onClick={() => setPhoneFilters(!phoneFilters)}
-          >
-            Filters
-          </button>
-          {canWrite && (
+                ))
+              }
+            </Menu>
+            <Menu
+              label={
+                <>
+                  <span aria-hidden="true">▥</span>
+                  <span className="sr-only">Columns</span>
+                </>
+              }
+              triggerClassName="pressable rounded-control p-1.5 text-base text-muted hover:bg-wash"
+            >
+              {() => (
+                <>
+                  {MEMBERS_COLUMNS.map((c) => (
+                    <MenuItem
+                      key={c.key}
+                      multiple
+                      selected={columns.shown(c.key)}
+                      onClick={() => columns.toggle(c.key)}
+                    >
+                      {c.label}
+                    </MenuItem>
+                  ))}
+                  {(customFields.data?.fields ?? []).map((f) => (
+                    <MenuItem
+                      key={f.key}
+                      multiple
+                      selected={customColumns.shown(f.key)}
+                      onClick={() => customColumns.toggle(f.key)}
+                    >
+                      {f.name}
+                    </MenuItem>
+                  ))}
+                </>
+              )}
+            </Menu>
             <button
               type="button"
-              className="ml-auto text-base text-accent-text md:hidden"
-              onClick={() => {
-                selection.clear();
-                setSelecting(!(selecting || selection.ids.size > 0));
-              }}
+              aria-label="Show member filters"
+              aria-expanded={phoneFilters}
+              className="text-fine text-muted md:hidden"
+              onClick={() => setPhoneFilters(!phoneFilters)}
             >
-              {selecting || selection.ids.size > 0 ? 'Done' : 'Select'}
+              Filters
             </button>
-          )}
+            {canWrite && (
+              <button
+                type="button"
+                className="ml-auto text-base text-accent-text md:hidden"
+                onClick={() => {
+                  selection.clear();
+                  setSelecting(!(selecting || selection.ids.size > 0));
+                }}
+              >
+                {selecting || selection.ids.size > 0 ? 'Done' : 'Select'}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {raw.filter && !tree && <InvalidFilterNotice onRemove={() => set({ filter: undefined })} />}
-      {building && (
-        <FilterPanel
-          initial={tree}
-          error={query.error?.message}
-          onApply={(next) => {
-            setBuilding(false);
-            set({ filter: next === null ? undefined : encodeFilter(next) });
-          }}
-          onCancel={() => setBuilding(false)}
+        {raw.filter && !tree && <InvalidFilterNotice onRemove={() => set({ filter: undefined })} />}
+        {building && (
+          <FilterPanel
+            initial={tree}
+            error={query.error?.message}
+            onApply={(next) => {
+              setBuilding(false);
+              set({ filter: next === null ? undefined : encodeFilter(next) });
+            }}
+            onCancel={() => setBuilding(false)}
+          />
+        )}
+
+        <MembersTable
+          members={members}
+          columns={columns}
+          segmentIds={segmentIds}
+          pending={query.isPending}
+          error={building || query.isFetchNextPageError ? null : query.error}
+          onRetry={() => void query.refetch()}
+          onEdit={() => setBuilding(true)}
+          onClear={() => applyView({})}
+          notFound={
+            search.segment !== undefined
+              ? {
+                  message: "This segment isn't in this workspace. It may have been deleted.",
+                  clearLabel: 'Clear segment filter',
+                  onClear: () => set({ segment: undefined }),
+                }
+              : undefined
+          }
+          caption="Members, with their organization, source accounts, tags, twelve-week activity and when they were last seen."
+          sort={search.sort ?? 'most_active'}
+          onSort={(sort) => set({ sort })}
+          selection={canWrite ? selection : undefined}
+          phoneSelecting={selecting || selection.ids.size > 0}
+          extra={customShown.map(customFieldColumn)}
+          empty={
+            /*
+             * Distinguish an empty workspace from an empty filtered list. "Take a
+             * filter off" is useful when any filter is on, not just the team
+             * toggle.
+             */
+            narrowed
+              ? 'Nobody matches these filters. Take one off, or search for a name.'
+              : 'No members yet. Connect a source or import a CSV.'
+          }
         />
-      )}
 
-      <MembersTable
-        members={members}
-        columns={columns}
-        segmentIds={segmentIds}
-        pending={query.isPending}
-        error={building || query.isFetchNextPageError ? null : query.error}
-        onRetry={() => void query.refetch()}
-        onEdit={() => setBuilding(true)}
-        onClear={() => applyView({})}
-        notFound={
-          search.segment !== undefined
-            ? {
-                message: "This segment isn't in this workspace. It may have been deleted.",
-                clearLabel: 'Clear segment filter',
-                onClear: () => set({ segment: undefined }),
-              }
-            : undefined
-        }
-        caption="Members, with their organization, source accounts, tags, twelve-week activity and when they were last seen."
-        sort={search.sort ?? 'most_active'}
-        onSort={(sort) => set({ sort })}
-        selection={canWrite ? selection : undefined}
-        phoneSelecting={selecting || selection.ids.size > 0}
-        extra={customShown.map(customFieldColumn)}
-        empty={
-          /*
-           * Distinguish an empty workspace from an empty filtered list. "Take a
-           * filter off" is useful when any filter is on, not just the team
-           * toggle.
-           */
-          narrowed
-            ? 'Nobody matches these filters. Take one off, or search for a name.'
-            : 'No members yet. Connect a source or import a CSV.'
-        }
-      />
-
-      {/* A footer that summarises (DESIGN.md rule 6): the list says how much
+        {/* A footer that summarises (DESIGN.md rule 6): the list says how much
           of it you are looking at however long it gets. */}
-      {members.length > 0 && (
-        <div className="flex h-footer shrink-0 items-center gap-3 border-t border-rule bg-panel px-4 md:px-6">
-          {query.hasNextPage && (
-            <Control onClick={() => void query.fetchNextPage()} disabled={query.isFetching}>
-              {query.isFetching ? 'Loading…' : query.isFetchNextPageError ? 'Retry' : 'Show more'}
-            </Control>
-          )}
-          <span className="text-fine text-muted">
-            {grouped(members.length)} of{' '}
-            {pages[0] ? memberTotalLabel(pages[0]) : grouped(members.length)} loaded
-          </span>
-        </div>
-      )}
+        {members.length > 0 && (
+          <div className="flex h-footer shrink-0 items-center gap-3 border-t border-rule bg-panel px-4 md:px-6">
+            {query.hasNextPage && (
+              <Control onClick={() => void query.fetchNextPage()} disabled={query.isFetching}>
+                {query.isFetching ? 'Loading…' : query.isFetchNextPageError ? 'Retry' : 'Show more'}
+              </Control>
+            )}
+            <span className="text-fine text-muted">
+              {grouped(members.length)} of{' '}
+              {pages[0] ? memberTotalInText(pages[0]) : grouped(members.length)} loaded
+            </span>
+          </div>
+        )}
 
-      <MembersBulk
-        selection={selection}
-        filter={filter}
-        total={total}
-        totalCapped={pages[0]?.totalCapped ?? false}
-        pageIds={members.map((m) => m.memberId)}
-      />
-    </div>
+        <MembersBulk
+          selection={selection}
+          filter={filter}
+          total={total}
+          totalCapped={pages[0]?.totalCapped ?? false}
+          pageIds={members.map((m) => m.memberId)}
+        />
+      </div>
+    </MemberSearch>
   );
 }
 
@@ -637,21 +625,32 @@ export function Members() {
 // The filter bar's controls
 // ---------------------------------------------------------------------------
 
+/** What the search box shows now, which `?q=` reaches a moment later. */
+const SearchDraft = createContext<{
+  draft: string;
+  setDraft: (value: string) => void;
+  commit: () => void;
+}>({ draft: '', setDraft: () => {}, commit: () => {} });
+
 /**
- * The search box, bound to `?q=`.
+ * The search draft, bound to `?q=`. The box, Export and Save as segment read it
+ * from context: held in `Members`, each key would redraw every row of the table.
  *
  * It writes the URL a moment after typing stops rather than on every key: a
  * keystroke is not a question, and "Priya" typed at speed would otherwise be
  * five requests about four people who do not exist. Enter commits at once.
  * When the URL changes under it — a preset, the back button — the box follows.
  */
-function SearchBox({
+function MemberSearch({
   value,
   onChange,
+  children,
 }: {
   value: string | undefined;
   onChange: (value: string) => void;
+  children: ReactNode;
 }) {
+  const commit = useEffectEvent(onChange);
   const [draft, setDraft] = useState(value ?? '');
   // Follow the URL only when it differs from the box: copying the trimmed
   // debounced value over the draft would remove a trailing space while typing a
@@ -662,9 +661,18 @@ function SearchBox({
   );
   useEffect(() => {
     if (draft.trim() === (value ?? '')) return;
-    const timer = setTimeout(() => onChange(draft.trim()), 350);
+    const timer = setTimeout(() => commit(draft.trim()), 350);
     return () => clearTimeout(timer);
-  }, [draft, value, onChange]);
+  }, [draft, value]);
+  return (
+    <SearchDraft value={{ draft, setDraft, commit: () => onChange(draft.trim()) }}>
+      {children}
+    </SearchDraft>
+  );
+}
+
+function SearchBox() {
+  const { draft, setDraft, commit } = useContext(SearchDraft);
   return (
     <SearchInput
       label="Search members"
@@ -672,11 +680,61 @@ function SearchBox({
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onChange(draft.trim());
+        if (isEnter(e)) commit();
       }}
       phone
       className="w-full md:w-[220px]"
     />
+  );
+}
+
+/** Keep the download address shareable; show a refusal on this page. */
+function ExportLink({ filter }: { filter: MembersFilter }) {
+  const query = useContext(SearchDraft).draft.trim();
+  const download = useMemberExport();
+  const toast = useToast();
+  return (
+    <a
+      href={membersExportHref({ ...filter, query })}
+      aria-disabled={download.isPending}
+      onClick={(event) => {
+        event.preventDefault();
+        if (!download.isPending)
+          download.mutate(event.currentTarget.href, {
+            onError: (error) => toast({ message: error.message }),
+          });
+      }}
+      className="pressable inline-flex items-center rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash"
+    >
+      Export
+    </a>
+  );
+}
+
+function SaveAsSegment({
+  hasFilters,
+  onSave,
+}: {
+  hasFilters: boolean;
+  onSave: (query: string) => void;
+}) {
+  const query = useContext(SearchDraft).draft.trim();
+  if (!hasFilters && query === '') return null;
+  return (
+    <WriteAccess>
+      <Tooltip
+        content="Saves everything on screen as a segment you can preview first."
+        docsHref={docsUrl('members', 'save-a-list-as-a-segment')}
+      >
+        <button
+          type="button"
+          className="px-1 text-base font-semibold text-accent-text"
+          onClick={() => onSave(query)}
+        >
+          Save as segment
+        </button>
+      </Tooltip>
+    </WriteAccess>
   );
 }
 

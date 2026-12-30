@@ -1,8 +1,13 @@
-import type { Actor } from '@ocmgr/core';
+import type { Actor, Expected } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { CustomFieldSubjectError, OrganisationNotFoundError } from './errors.js';
-import { assertCustomFieldWrite, assertCustomValue, defineCustomField } from './labels.js';
+import {
+  assertCustomFieldWrite,
+  assertCustomValue,
+  checkCustomValue,
+  defineCustomField,
+} from './labels.js';
 import { resolveOrganisationKey } from './organisation-alias-resolution.js';
 import { organisationReadySql } from './organisation-erasure.js';
 import { recordOrganisationEvents } from './organisation-privacy.js';
@@ -26,6 +31,8 @@ export async function organisationCustomFields(tx: TenantTx, organisationId: str
 export async function setOrganisationCustomField(
   tx: TenantTx,
   input: {
+    expected?: Expected | undefined;
+    agentChannel?: boolean;
     organisation: string;
     field: string;
     value: string | null;
@@ -44,6 +51,7 @@ export async function setOrganisationCustomField(
       and(eq(schema.organisations.key, key), organisationReadySql(sql`${schema.organisations.id}`)),
     );
   if (!org) throw new OrganisationNotFoundError(input.organisation);
+  await checkCustomValue(tx, input, { organisationId: org.id });
   await assertCustomFieldWrite(tx, input.field, input.value);
   const field = await defineCustomField(tx, {
     key: input.field,

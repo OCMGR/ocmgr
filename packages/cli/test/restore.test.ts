@@ -37,7 +37,12 @@ import {
   runRestoreTest,
   verifyRestore,
 } from '../src/commands/restore.js';
-import { backupTools, hasPostQuantumAge } from './backup-tools.js';
+import {
+  backupSigningKey,
+  backupTools,
+  backupVerifyKey,
+  hasPostQuantumAge,
+} from './backup-tools.js';
 import { dockerAvailable, type Minio, startMinio } from './minio.js';
 
 const tools = backupTools();
@@ -355,22 +360,42 @@ describe.skipIf(!dockerAvailable() || databaseUrl() === null || !tools.all)(
 
     it('finds the newest dump in the bucket and proves it restores', async () => {
       const { recipient, identity } = ageKeypair();
-      const backup = await runBackup(url, { dir, recipient, s3: minio.target });
+      const env = { ...minio.env, OCMGR_BACKUP_DIR: '/nonexistent' };
+      const trusting = { ...env, OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey };
+
+      // An instance with no signing key keeps its backups and can restore them.
+      const before = await runBackup(url, { dir, recipient, s3: minio.target }, env);
+      expect(before.manifest).toMatchObject({ version: 2, remote: { verified: true } });
+      expect(before.manifest.signature).toBeUndefined();
+      expect(await runRestoreTest(url, { privkey: identity }, env)).toMatchObject({
+        ok: true,
+        authenticated: false,
+      });
+      await expect(runRestoreTest(url, { privkey: identity }, trusting)).rejects.toThrow(
+        'This backup is not signed',
+      );
+
+      const backup = await runBackup(
+        url,
+        { dir, recipient, s3: minio.target },
+        { ...env, OCMGR_BACKUP_SIGNING_KEY: backupSigningKey },
+      );
       expect(backup.manifest.remote?.verified).toBe(true);
 
-      const result = await runRestoreTest(
-        url,
-        { privkey: identity },
-        { ...minio.env, OCMGR_BACKUP_DIR: '/nonexistent' },
-      );
+      const result = await runRestoreTest(url, { privkey: identity }, trusting);
       expect(result.dump).toBe(`s3://${minio.target.bucket}/${backup.manifest.remote?.key}`);
-      expect(result.ok).toBe(true);
+      expect(result).toMatchObject({ ok: true, authenticated: true });
+      expect(backup.manifest.remote?.bucket).toBe(minio.target.bucket);
     }, 300_000);
 
     it('says so when the key is not the one the dump was encrypted to', async () => {
       const other = ageKeypair();
       await expect(
-        runRestoreTest(url, { privkey: other.identity }, { ...minio.env }),
+        runRestoreTest(
+          url,
+          { privkey: other.identity },
+          { ...minio.env, OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey },
+        ),
       ).rejects.toThrow(/could not decrypt/);
     }, 300_000);
   },

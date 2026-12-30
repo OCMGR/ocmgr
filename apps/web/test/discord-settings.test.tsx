@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
@@ -45,6 +45,7 @@ it('shows disabled collection options and saves changes without replacing server
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { messages: false, enabled: false } },
     config: { messages: true, enabled: true },
   });
   expect(recorded.filter((r) => r.path === '/v1/connections/c1/verify')).toHaveLength(1);
@@ -68,7 +69,8 @@ it('uses connector defaults for older configs and can turn collection off', asyn
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
-    config: { messages: false, enabled: false },
+    expected: { config: { messages: null } },
+    config: { messages: false },
   });
 });
 
@@ -117,4 +119,104 @@ it('does not expose collection controls to non-owners', async () => {
     expect(screen.queryByRole('region', { name: 'Discord collection' })).toBeNull(),
   );
   expect(recorded.some((r) => r.method === 'PATCH')).toBe(false);
+});
+
+it('keeps a refreshed collection option when saving only sync', async () => {
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  const activity = await screen.findByRole('checkbox', { name: 'Read message activity' });
+  const sync = screen.getByRole('checkbox', { name: 'Sync automatically every 15 minutes' });
+  await user.click(sync);
+  const config = { messages: true, enabled: false };
+  server.use(http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })));
+  await act(async () => queryClient.refetchQueries({ queryKey: ['connection', 'c1'] }));
+  await waitFor(() => expect(activity).toBeChecked());
+  expect(sync).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText(/Settings saved and access verified/);
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({
+    config: { enabled: true },
+  });
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).not.toHaveProperty('config.messages');
+});
+it('clears verification feedback on the next checkbox edit', async () => {
+  const { user } = mountAt('/sources/c1?tab=settings');
+  const activity = await screen.findByRole('checkbox', { name: 'Read message activity' });
+  await user.click(activity);
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText(/Settings saved and access verified/);
+  await user.click(screen.getByRole('checkbox', { name: 'Sync automatically every 15 minutes' }));
+  expect(screen.queryByText(/Settings saved and access verified/)).toBeNull();
+});
+
+it('refreshes a rejected configuration before retrying without losing the sync edit', async () => {
+  const { user } = mountAt('/sources/c1?tab=settings');
+  const messages = await screen.findByRole('checkbox', { name: 'Read message activity' });
+  const sync = screen.getByRole('checkbox', { name: 'Sync automatically every 15 minutes' });
+  await user.click(sync);
+  const latest = { messages: true, enabled: false, guildId: '1565705540858810518' };
+  const attempts: unknown[] = [];
+  server.use(
+    http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config: latest })),
+    http.patch('/v1/connections/:id', async ({ request }) => {
+      attempts.push(await request.json());
+      if (attempts.length === 1)
+        return HttpResponse.json(
+          { error: { code: 'CONFLICT', message: 'Settings changed.' } },
+          { status: 409 },
+        );
+      return HttpResponse.json({ id: 'c1', config: { ...latest, enabled: true } });
+    }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText('Settings changed.');
+  expect(messages).toBeChecked();
+  expect(sync).toBeChecked();
+  expect(recorded.some((r) => r.path.endsWith('/verify'))).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText(/Settings saved and access verified/);
+  expect(attempts[1]).toEqual({
+    expected: { config: { enabled: false } },
+    config: { enabled: true },
+  });
+});
+
+it('saves again after a verify restores the authorization and rewrites the stored config', async () => {
+  let config: Record<string, unknown> = {
+    messages: false,
+    enabled: false,
+    _reauthPriorStatus: 'active',
+  };
+  const expected: unknown[] = [];
+  server.use(
+    http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })),
+    http.patch('/v1/connections/:id', async ({ request }) => {
+      const body = (await request.json()) as Record<'config' | 'expected', object>;
+      expected.push(body.expected);
+      config = { ...config, ...body.config };
+      return HttpResponse.json({ id: 'c1', config });
+    }),
+    http.post('/v1/connections/:id/verify', () => {
+      const { _reauthPriorStatus: _, ...rest } = config;
+      config = rest;
+      return HttpResponse.json({ ok: true, message: 'Connected.' });
+    }),
+  );
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  await user.click(await screen.findByRole('checkbox', { name: 'Read message activity' }));
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText(/Settings saved and access verified/);
+  await waitFor(() =>
+    expect(queryClient.getQueryData(['connection', 'c1'])).toMatchObject({
+      config: { messages: true, enabled: false },
+    }),
+  );
+  await waitFor(() =>
+    expect(queryClient.getQueryData(['connection', 'c1'])).not.toHaveProperty(
+      'config._reauthPriorStatus',
+    ),
+  );
+  await user.click(screen.getByRole('checkbox', { name: 'Sync automatically every 15 minutes' }));
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await waitFor(() => expect(expected).toHaveLength(2));
+  expect(expected).toEqual([{ config: { messages: false } }, { config: { enabled: false } }]);
 });

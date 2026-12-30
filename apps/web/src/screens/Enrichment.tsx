@@ -1,8 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { api, unwrap, type WorkspaceSettings } from '../api/client.js';
 import { useSetWorkspaceSettings, useWorkspaceSettings } from '../api/queries.js';
+import { useSessionScope } from '../api/screen-request.js';
+import { useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
+import { useEditForm } from '../lib/use-edit-form.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
@@ -57,12 +61,16 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
   const settings = useWorkspaceSettings(),
     save = useSetWorkspaceSettings(),
     client = useQueryClient();
-  const [draft, setDraft] = useState<{ pdl: number; apollo: number; mcp: number } | null>(null);
+  const currentSession = useSessionScope();
+  const savedCaps = settings.data?.enrichmentCaps ?? { pdl: 0, apollo: 0, mcp: 0 };
+  const form = useEditForm(useSession().data?.activeWorkspaceId ?? '', savedCaps, {
+    pending: save.isPending,
+  });
+  const { values: caps, dirty, change: set, conflicts } = form;
   const [error, setError] = useState<string | null>(null);
-  const caps = draft ?? settings.data?.enrichmentCaps ?? { pdl: 0, apollo: 0, mcp: 0 };
   return (
     <section className="flex flex-col gap-5">
-      <SettingsLeaveGuard dirty={draft !== null} pending={save.isPending} />
+      <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <SettingsHeading
         title="Enrichment"
         description="Manage your providers and monthly usage limits."
@@ -125,9 +133,7 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
                   }
                   title={provider.hasKey ? undefined : 'Connect a key before setting a cap'}
                   value={caps[provider.provider]}
-                  onChange={(e) =>
-                    setDraft({ ...caps, [provider.provider]: Number(e.target.value) })
-                  }
+                  onChange={(e) => set(provider.provider, Number(e.target.value))}
                   className="w-24"
                 />
               </label>
@@ -143,13 +149,24 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
         .
       </p>
       {!isOwner && <p className="text-fine text-muted">Only a workspace owner can change caps.</p>}
+      <EditConflicts
+        conflicts={form.conflicts}
+        labels={{
+          pdl: 'People Data Labs monthly cap',
+          apollo: 'Apollo monthly cap',
+          mcp: 'MCP provider monthly cap',
+        }}
+        disabled={save.isPending}
+        reset={form.resetConflicts}
+      />
       {error && <ErrorLine>{error}</ErrorLine>}
       {isOwner && (
         <Control
           variant="accent"
           className="self-end"
           disabled={
-            !draft ||
+            !dirty ||
+            conflicts.length > 0 ||
             // `enrichment_caps` replaces all three, so a draft built on the
             // zeros shown before (or instead of) the stored caps would switch
             // every other provider off.
@@ -160,10 +177,18 @@ export function Enrichment({ isOwner }: { isOwner: boolean }) {
           onClick={() => {
             setError(null);
             save.mutate(
-              { enrichmentCaps: caps },
               {
-                onSuccess: () => {
-                  setDraft(null);
+                enrichmentCaps: caps,
+                expected: { enrichment_caps: savedCaps },
+              },
+              {
+                onSuccess: (updated) => {
+                  if (!currentSession()) return;
+                  client.setQueryData<WorkspaceSettings>(
+                    ['workspace-settings'],
+                    (current) => current && { ...current, enrichmentCaps: updated.enrichmentCaps },
+                  );
+                  form.clearSubmitted();
                   void client.invalidateQueries({ queryKey: ['enrichment-usage'] });
                 },
                 onError: (e) => setError(e.message),

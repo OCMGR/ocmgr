@@ -7,6 +7,7 @@ import {
   type ReactNode,
   Suspense,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -44,6 +45,7 @@ import { eventVerb, typeOptions, workspaceSources } from '../lib/activity-types.
 import { importRouteChunk } from '../lib/chunk-reload.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
+import { isEnter } from '../lib/enter.js';
 import { activityHref } from '../lib/href.js';
 import { sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
@@ -54,7 +56,7 @@ import { ago, dayKey, localDate, localMidnight } from '../lib/since.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
-import { Field, SearchInput, Select, TextInput } from '../ui/Field.js';
+import { SearchInput, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { ReportedTag, ViaTag } from '../ui/LinkVia.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -83,10 +85,12 @@ import { ToneSummary } from '../ui/ToneSummary.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { WriteAccess } from '../ui/WriteAccess.js';
 import type { ActionChoices } from './Actions.js';
+import { CardNote } from './member/card-note.js';
 import {
   AgentPane,
   agentSendToast,
   SendTargetTabs,
+  useAgentDraft,
   useCanSendToAgent,
 } from './member/send-card.js';
 import { useSendCard } from './member/use-send-card.js';
@@ -513,6 +517,7 @@ function ActivityList({
             ),
           ),
         });
+  const [filtersCleared, setFiltersCleared] = useState(0);
   const [phoneFilters, setPhoneFilters] = useState(false);
   const [presenceSummary, setPresenceSummary] = useState<string>();
   const [presenceExport, setPresenceExport] = useState<string>();
@@ -688,16 +693,13 @@ function ActivityList({
               options={typeOptions(search.source ? [search.source] : workspaceSources(stats.data))}
               onChange={(type) => set({ type })}
             />
-            <Menu
-              label={
-                <span className="flex items-center gap-2">
-                  <FilterIcon />
-                  Filter{extraCount ? ` · ${extraCount}` : ''}
-                </span>
-              }
-              align="left"
+            <FilterMenu
+              key={filtersCleared}
+              count={extraCount}
+              title={search.title}
+              onTitle={(title) => set({ title })}
             >
-              {() => (
+              {(titleBox) => (
                 <div className="flex w-64 flex-col gap-3 p-3">
                   <ChoiceMenu
                     label="Tone"
@@ -718,7 +720,7 @@ function ActivityList({
                     value={search.tag}
                     onChange={(tag) => set({ tag })}
                   />
-                  <TitleBox value={search.title} onChange={(title) => set({ title })} />
+                  {titleBox}
                   <FilterToggle
                     label="Started by the member"
                     on={initiatedByMember === true}
@@ -726,7 +728,7 @@ function ActivityList({
                   />
                 </div>
               )}
-            </Menu>
+            </FilterMenu>
             <div className="grow" />
             <span className="text-fine text-muted">
               {view === 'reply' ? (
@@ -816,7 +818,9 @@ function ActivityList({
           replyHours={hours}
           olderTotal={range.since && range.since >= olderThan ? 0 : older.data?.total}
           noSources={stats.isSuccess && Object.keys(stats.data.identities.bySource).length === 0}
-          clear={() =>
+          clear={() => {
+            // A new menu drops a title search still waiting to apply.
+            setFiltersCleared((n) => n + 1);
             set({
               source: undefined,
               type: undefined,
@@ -835,8 +839,8 @@ function ActivityList({
               reply: undefined,
               team: undefined,
               ...(!scoped ? { segment: undefined } : {}),
-            })
-          }
+            });
+          }}
         />
       )}
     </>
@@ -1013,32 +1017,60 @@ function ChoiceMenu({
   );
 }
 
-function TitleBox({
-  value,
-  onChange,
+/**
+ * The popover's contents unmount when it closes, so the title being typed is
+ * kept here: the last keystroke still applies, with any filter chosen since.
+ * Not in the list above it, which would redraw every row on every keystroke.
+ */
+function FilterMenu({
+  count,
+  title,
+  onTitle,
+  children,
 }: {
-  value: string | undefined;
-  onChange: (value: string | undefined) => void;
+  count: number;
+  title: string | undefined;
+  onTitle: (title: string | undefined) => void;
+  children: (titleBox: ReactNode) => ReactNode;
 }) {
-  const [draft, setDraft] = useState(value ?? '');
-  useEffect(() => setDraft(value ?? ''), [value]);
+  const [draft, setDraft] = useState(title ?? '');
+  useEffect(() => setDraft(title ?? ''), [title]);
+  const next = draft.trim() || undefined;
+  function apply() {
+    if (next !== title) onTitle(next);
+  }
+  const afterPause = useEffectEvent(apply);
   useEffect(() => {
-    if (draft.trim() === (value ?? '')) return;
-    const timer = setTimeout(() => onChange(draft.trim() === '' ? undefined : draft.trim()), 350);
+    if (next === title) return;
+    const timer = setTimeout(() => afterPause(), 350);
     return () => clearTimeout(timer);
-  }, [draft, value, onChange]);
+  }, [next, title]);
   return (
-    <SearchInput
-      label="Title contains"
-      placeholder="Search titles"
-      title="Searches thread titles only, not message text."
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onChange(draft.trim() === '' ? undefined : draft.trim());
-      }}
-      className="w-[220px]"
-    />
+    <Menu
+      label={
+        <span className="flex items-center gap-2">
+          <FilterIcon />
+          Filter{count ? ` · ${count}` : ''}
+        </span>
+      }
+      align="left"
+    >
+      {() =>
+        children(
+          <SearchInput
+            label="Title contains"
+            placeholder="Search titles"
+            title="Searches thread titles only, not message text."
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (isEnter(e)) apply();
+            }}
+            className="w-[220px]"
+          />,
+        )
+      }
+    </Menu>
   );
 }
 
@@ -1659,6 +1691,7 @@ function RouteActivity({
   const phone = usePhone();
   const [targetSearch, setTargetSearch] = useState('');
   const picker = useSendCard();
+  const agentDraft = useAgentDraft();
   const connections = useConnections();
   const toast = useToast();
   // Slack, or (owners only, as on the server) an agent: the member and one
@@ -1806,6 +1839,7 @@ function RouteActivity({
       )}
       {target === 'agent' ? (
         <AgentPane
+          draft={agentDraft}
           subject="activity"
           busy={sendToAgent.isPending}
           onClose={onClose}
@@ -1861,6 +1895,7 @@ function RouteActivity({
               </div>
               <SlackTargetPicker
                 connections={picker.postable}
+                connectionsLoaded={picker.connectionsLoaded}
                 connectionId={picker.chosen}
                 onConnectionChange={(id) => {
                   picker.setConnectionId(id);
@@ -1879,13 +1914,13 @@ function RouteActivity({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <Field label="Note (optional)">
-                <TextInput
-                  disabled={send.isPending}
-                  value={picker.note}
-                  onChange={(e) => picker.setNote(e.target.value)}
-                />
-              </Field>
+              <CardNote
+                label="Note (optional)"
+                disabled={send.isPending}
+                value={picker.note}
+                problem={picker.noteProblem}
+                onChange={picker.setNote}
+              />
             </>
           )}
           {(send.isPending || progress > 0) && (
@@ -1909,7 +1944,7 @@ function RouteActivity({
             </Control>
             <Control
               className="max-md:w-full max-md:bg-accent max-md:text-on-accent"
-              disabled={send.isPending || !destination}
+              disabled={send.isPending || !!picker.noteProblem || !destination}
               onClick={() => send.mutate()}
             >
               {send.isPending

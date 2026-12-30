@@ -527,7 +527,7 @@ export async function fetchStream(
                 version: 1,
                 contentKey: key,
                 response: {
-                  kind: c.replyTo?.id ? 'reply' : 'root_response',
+                  kind: target ? 'reply' : 'root_response',
                   targetContentKey: target
                     ? `discussion_comment:${repoFullName}:${target}`
                     : `discussion:${repoFullName}#${number}`,

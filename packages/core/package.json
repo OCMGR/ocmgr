@@ -20,6 +20,10 @@
       "types": "./dist/segment-filter.d.ts",
       "default": "./dist/segment-filter.js"
     },
+    "./text": {
+      "types": "./dist/text.d.ts",
+      "default": "./dist/text.js"
+    },
     "./tone-confidence": {
       "types": "./dist/tone-confidence.d.ts",
       "default": "./dist/tone-confidence.js"

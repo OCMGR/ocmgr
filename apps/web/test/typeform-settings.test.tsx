@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
@@ -70,6 +70,14 @@ it('changes a saved form with discovery, clears old identity fields and preserve
     recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/connections/c1')?.body,
   ).toEqual({
     config: { form_id: 'NewForm2', email_field_ref: 'new_email', identity_field: null },
+    expected: {
+      config: {
+        form_id: 'OldForm1',
+        email_field_ref: 'old_email',
+        identity_field: 'member_id',
+        form_mode: null,
+      },
+    },
   });
   expect(recorded.filter((r) => r.path === '/v1/connections/c1/verify')).toHaveLength(1);
 });
@@ -82,6 +90,14 @@ it('can remove a saved email question without leaving the old reference stored',
   await screen.findByText(/Selection saved and access verified/);
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
     config: { form_id: 'OldForm1', email_field_ref: null, identity_field: 'member_id' },
+    expected: {
+      config: {
+        form_id: 'OldForm1',
+        email_field_ref: 'old_email',
+        identity_field: 'member_id',
+        form_mode: null,
+      },
+    },
   });
 });
 
@@ -165,10 +181,15 @@ it('edits all-mode choices per form and clears references without switching the 
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText('Choices saved and form discovery verified.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: {
+      config: {
+        form_mode: 'all',
+        form_overrides: { OldForm1: { email_field_ref: 'old_email', identity_field: 'member_id' } },
+      },
+    },
     config: {
       form_overrides: {
         OldForm1: { email_field_ref: null, identity_field: null },
-        NewForm2: { email_field_ref: 'new_email' },
       },
     },
   });
@@ -192,6 +213,99 @@ it('saves a first all-forms email override without null placeholders', async () 
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText('Choices saved and form discovery verified.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { form_mode: 'all', form_overrides: null } },
     config: { form_overrides: { NewForm2: { email_field_ref: 'new_email' } } },
   });
+});
+
+it('saves only the edited Typeform property across form refreshes', async () => {
+  const config = {
+    form_mode: 'all',
+    form_overrides: {
+      OldForm1: { email_field_ref: 'old_email' },
+      NewForm2: { identity_field: 'before' },
+    },
+  };
+  server.use(http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })));
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  await user.selectOptions(
+    await screen.findByLabelText('Form'),
+    await screen.findByRole('option', { name: 'Previous survey' }),
+  );
+  await user.type(screen.getByLabelText('Hidden member ID field'), 'mine');
+  config.form_overrides.NewForm2.identity_field = 'latest';
+  await act(async () => queryClient.refetchQueries({ queryKey: ['connection', 'c1'] }));
+  await user.selectOptions(screen.getByLabelText('Form'), 'NewForm2');
+  await waitFor(() =>
+    expect(screen.getByLabelText('Hidden member ID field')).toHaveValue('latest'),
+  );
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText('Choices saved and form discovery verified.');
+  const body = recorded.find((r) => r.method === 'PATCH')?.body;
+  expect(body).toHaveProperty('expected.config', {
+    form_mode: 'all',
+    form_overrides: { OldForm1: { identity_field: null } },
+  });
+  expect(body).toHaveProperty('config', {
+    form_overrides: { OldForm1: { identity_field: 'mine' } },
+  });
+});
+it('saves an unsaved override without a conflict after switching forms', async () => {
+  const config = { form_mode: 'all', form_overrides: {} };
+  server.use(http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })));
+  const { user } = mountAt('/sources/c1?tab=settings');
+  await screen.findByRole('option', { name: 'Previous survey' });
+  await user.selectOptions(screen.getByLabelText('Form'), 'OldForm1');
+  await user.type(screen.getByLabelText('Hidden member ID field'), 'mine');
+  await user.selectOptions(screen.getByLabelText('Form'), 'NewForm2');
+  expect(screen.queryByText('Reset conflicting edits')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Save and verify' }));
+  await screen.findByText('Choices saved and form discovery verified.');
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { form_mode: 'all', form_overrides: { OldForm1: null } } },
+    config: { form_overrides: { OldForm1: { identity_field: 'mine' } } },
+  });
+});
+
+it('reports removal of a saved override while another form is selected', async () => {
+  const config = {
+    form_mode: 'all',
+    form_overrides: { OldForm1: { identity_field: 'before' } } as Record<
+      string,
+      { identity_field: string }
+    >,
+  };
+  server.use(http.get('/v1/connections/:id', () => HttpResponse.json({ id: 'c1', config })));
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  await screen.findByRole('option', { name: 'Previous survey' });
+  await user.selectOptions(screen.getByLabelText('Form'), 'OldForm1');
+  await user.type(screen.getByLabelText('Hidden member ID field'), '_mine');
+  await user.selectOptions(screen.getByLabelText('Form'), 'NewForm2');
+  config.form_overrides = {};
+  await act(async () => queryClient.refetchQueries({ queryKey: ['connection', 'c1'] }));
+  expect(
+    await screen.findByText(/changed while you were editing OldForm1 Hidden member ID field/),
+  ).toBeVisible();
+  await user.click(screen.getByText('Reset conflicting edits'));
+  await user.selectOptions(screen.getByLabelText('Form'), 'OldForm1');
+  expect(screen.getByLabelText('Hidden member ID field')).toHaveValue('');
+});
+
+it('leaves without a warning after undoing the first Typeform override', async () => {
+  server.use(
+    http.get('/v1/connections/:id', () =>
+      HttpResponse.json({ id: 'c1', config: { form_mode: 'all' } }),
+    ),
+  );
+  const { user } = mountAt('/sources/c1?tab=settings');
+  await user.selectOptions(
+    await screen.findByLabelText('Form'),
+    await screen.findByRole('option', { name: 'Previous survey' }),
+  );
+  const field = screen.getByLabelText('Hidden member ID field');
+  await user.type(field, 'member');
+  await user.clear(field);
+  await user.click(screen.getByRole('link', { name: 'Overview' }));
+  await waitFor(() => expect(screen.queryByLabelText('Form')).toBeNull());
+  expect(screen.queryByRole('dialog', { name: 'Unsaved changes' })).toBeNull();
 });

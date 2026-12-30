@@ -1050,7 +1050,11 @@ describe('custom fields, note authors and the quick wins (decision 10)', () => {
     const patches = () =>
       recorded.filter((r) => r.method === 'PATCH' && r.path === '/v1/tags/tag-2');
     await waitFor(() => expect(patches()).toHaveLength(1));
-    expect(bodyOf(patches()[0])).toEqual({ name: 'speakers', description: 'Gave a talk' });
+    expect(bodyOf(patches()[0])).toEqual({
+      name: 'speakers',
+      description: 'Gave a talk',
+      expected: { name: 'speaker', description: null },
+    });
   });
 
   it('says every tag is archived rather than showing the first-run page', async () => {

@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { decodeFilter } from '../src/lib/filter-url.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { recorded, reset, SINKS, server, setAuth } from './server.js';
 
 const companies = ['Acme', 'Beta'].map((name, i) => ({
@@ -273,9 +273,131 @@ it('previews the sink target and requires confirmation before any queued write; 
   expect(writes.at(-1)).toMatchObject({
     confirm: true,
     dry_run: false,
-    organisation_ids: ['domain:acme.com'],
+    organisation_ids: ['org-0'],
     idempotency_key: writes[0]?.idempotency_key,
   });
+});
+
+const accountSink = {
+  ...SINKS.find((s) => s.id === 'sink-3'),
+  id: 'sink-3',
+  name: 'Accounts → HubSpot',
+};
+const backupSink = { ...accountSink, id: 'sink-b', name: 'Other accounts' };
+
+async function reviewCompanies() {
+  const view = mountAt('/organisations');
+  for (const o of companies)
+    await view.user.click(await screen.findByRole('checkbox', { name: `Select ${o.name}` }));
+  const open = screen.getByRole('button', { name: 'Send to CRM' });
+  await waitFor(() => expect(open).toBeEnabled());
+  await view.user.click(open);
+  await view.user.click(screen.getByRole('button', { name: 'Review send' }));
+  await screen.findByRole('button', { name: 'Send 1' });
+  return view;
+}
+
+function preview(sink = accountSink) {
+  return HttpResponse.json({
+    sink: sink.id,
+    queued: 0,
+    deliveryIds: [],
+    skipped: [{ id: 'org-1', reason: 'Outside the filter' }],
+    plan: { name: sink.name, subject: 'organisation', count: 1, ids: ['org-0'] },
+  });
+}
+
+it('confirms only the companies in the preview, even if skipped companies become eligible', async () => {
+  const requests: unknown[] = [];
+  server.use(
+    http.post('/v1/sinks/:id/send', async ({ request }) => {
+      const body = (await request.json()) as { confirm: boolean };
+      requests.push(body);
+      return body.confirm
+        ? HttpResponse.json({ sink: accountSink.id, queued: 1, skipped: [], deliveryIds: ['d1'] })
+        : preview();
+    }),
+  );
+  const { user } = await reviewCompanies();
+  await user.click(screen.getByRole('button', { name: 'Send 1' }));
+  await screen.findByText('Queued 1 for Accounts → HubSpot');
+  expect(requests).toMatchObject([
+    { confirm: false, organisation_ids: ['domain:acme.com', 'domain:beta.com'] },
+    { confirm: true, organisation_ids: ['org-0'] },
+  ]);
+});
+
+it.each(['rename', 'remove'])('discards the CRM plan on destination %s', async (mode) => {
+  let sinks = [accountSink, backupSink];
+  server.use(
+    http.get('/v1/sinks', () => HttpResponse.json({ sinks, total: sinks.length, limit: 200 })),
+    http.post('/v1/sinks/:id/send', () => preview()),
+  );
+  const { user, queryClient } = await reviewCompanies();
+  sinks = mode === 'rename' ? [{ ...accountSink, name: 'Renamed' }, backupSink] : [backupSink];
+  await act(() => queryClient.refetchQueries({ queryKey: ['sinks'] }));
+  const review = await screen.findByRole('button', { name: 'Review send' });
+  expect(screen.queryByText(/^Write 1 company/)).toBeNull();
+  if (mode === 'remove') {
+    expect(screen.getByLabelText('Destination')).toHaveValue('');
+    expect(review).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText('Destination'), backupSink.id);
+  }
+  expect(review).toBeEnabled();
+});
+
+it('reads the destinations again when the preview names one renamed elsewhere', async () => {
+  const renamed = { ...accountSink, name: 'Renamed' };
+  let reads = 0;
+  server.use(
+    http.get('/v1/sinks', () => {
+      reads += 1;
+      return HttpResponse.json({
+        sinks: [reads === 1 ? accountSink : renamed],
+        total: 1,
+        limit: 200,
+      });
+    }),
+    http.post('/v1/sinks/:id/send', () => preview(renamed)),
+  );
+  const { user } = mountAt('/organisations');
+  for (const o of companies)
+    await user.click(await screen.findByRole('checkbox', { name: `Select ${o.name}` }));
+  const open = screen.getByRole('button', { name: 'Send to CRM' });
+  await waitFor(() => expect(open).toBeEnabled());
+  await user.click(open);
+  await user.click(screen.getByRole('button', { name: 'Review send' }));
+  await screen.findByRole('option', { name: /^Renamed/ });
+  await user.click(screen.getByRole('button', { name: 'Review send' }));
+  expect(await screen.findByText(/^Write 1 company to Renamed/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Send 1' })).toBeEnabled();
+});
+
+it('tracks lost confirmations independently across destinations', async () => {
+  const confirmations: string[] = [];
+  server.use(
+    http.get('/v1/sinks', () =>
+      HttpResponse.json({ sinks: [accountSink, backupSink], total: 2, limit: 200 }),
+    ),
+    http.post('/v1/sinks/:id/send', async ({ params, request }) => {
+      const body = (await request.json()) as { confirm: boolean; idempotency_key: string };
+      if (!body.confirm) return preview(params.id === accountSink.id ? accountSink : backupSink);
+      confirmations.push(body.idempotency_key);
+      return HttpResponse.error();
+    }),
+  );
+  const { user } = await reviewCompanies();
+  for (const sink of [accountSink, backupSink, accountSink, backupSink]) {
+    if (confirmations.length) {
+      await user.selectOptions(screen.getByLabelText('Destination'), sink.id);
+      await user.click(screen.getByRole('button', { name: 'Review send' }));
+    }
+    await user.click(await screen.findByRole('button', { name: 'Send 1' }));
+    await screen.findByText(/^Couldn't reach Datum/);
+  }
+  expect(confirmations).toHaveLength(4);
+  expect(confirmations[0]).not.toBe(confirmations[1]);
+  expect(confirmations.slice(2)).toEqual(confirmations.slice(0, 2));
 });
 
 it.each(['before', 'after'] as const)(
@@ -351,7 +473,12 @@ it('repeats the request of a confirmed send that may have arrived', async () => 
           queued: 0,
           skipped: [],
           deliveryIds: [],
-          plan: { name: 'Accounts → HubSpot', subject: 'organisation', count: 2, ids: [] },
+          plan: {
+            name: 'Accounts → HubSpot',
+            subject: 'organisation',
+            count: 2,
+            ids: ['org-0', 'org-1'],
+          },
         });
       if (writes.filter((w) => w.confirm).length === 1) {
         await held;
@@ -416,7 +543,12 @@ it('starts the CRM review again when one of the previewed companies leaves', asy
         queued: 0,
         skipped: [],
         deliveryIds: [],
-        plan: { name: 'Accounts → HubSpot', subject: 'organisation', count: 2, ids: [] },
+        plan: {
+          name: 'Accounts → HubSpot',
+          subject: 'organisation',
+          count: 2,
+          ids: ['org-0', 'org-1'],
+        },
       }),
     ),
   );
@@ -434,6 +566,47 @@ it('starts the CRM review again when one of the previewed companies leaves', asy
   expect(await screen.findByRole('button', { name: 'Review send' })).toBeVisible();
   expect(screen.queryByRole('button', { name: /^Send \d/ })).toBeNull();
 });
+
+it.each([false, true])(
+  'only offers Undo for aliases actually added (mixed batch %s)',
+  async (mixed) => {
+    const rows = mixed
+      ? [...companies, { ...companies[1], name: 'Gamma', id: 'org-2', key: 'domain:gamma.com' }]
+      : companies;
+    const removed: string[] = [];
+    server.use(
+      http.get('/v1/organisations', () =>
+        HttpResponse.json({ ...list, organisations: rows, total: rows.length }),
+      ),
+      http.post('/v1/organisations/aliases', async ({ request }) => {
+        const body = (await request.json()) as { alias: string };
+        return HttpResponse.json({ ...body, changed: body.alias === 'domain:gamma.com' });
+      }),
+      http.post('/v1/organisations/aliases/remove', async ({ request }) => {
+        const body = (await request.json()) as { alias: string };
+        removed.push(body.alias);
+        return HttpResponse.json({ ...body, changed: true });
+      }),
+    );
+    const { user } = mountAt('/organisations');
+    for (const o of rows)
+      await user.click(await screen.findByRole('checkbox', { name: `Select ${o.name}` }));
+    await user.click(screen.getByRole('button', { name: /Alias…/ }));
+    await user.click(
+      screen.getByRole('button', { name: mixed ? 'Alias 2 companies' : 'Alias 1 company' }),
+    );
+    if (!mixed) {
+      await screen.findByText('These companies were already aliased.');
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      return;
+    }
+    await screen.findByText('Aliased 1 company');
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo aliases' }));
+    await screen.findByText('Aliases removed');
+    expect(removed).toEqual(['domain:gamma.com']);
+  },
+);
 
 it('aliases selected company keys to the chosen canonical company and supports Undo', async () => {
   const writes: unknown[] = [];
@@ -622,3 +795,106 @@ it.each(['/organisations', '/organisations/domain:acme.com'])(
     expect(screen.getByRole('radio', { name: /Gone quiet/ })).toBeVisible();
   },
 );
+
+it.each(['Tag', 'Alias…'])(
+  'keeps the %s draft on reload and drops it on a new selection',
+  async (action) => {
+    const { user, queryClient } = mountAt('/organisations');
+    await user.click(await screen.findByRole('checkbox', { name: 'Select loaded organizations' }));
+    const open = () =>
+      user.click(
+        within(screen.getByRole('toolbar')).getByRole('button', {
+          name: action === 'Tag' ? 'Tag' : /Alias…/,
+        }),
+      );
+    const tag = () => screen.getByLabelText('Organization tag name');
+    const beta = () => screen.getByRole('radio', { name: 'Beta' });
+    await open();
+    if (action === 'Tag') await user.type(tag(), 'customer');
+    else await user.click(beta());
+    const gamma = { ...companies[0], name: 'Gamma', id: 'org-2', key: 'domain:gamma.com' };
+    server.use(
+      http.get('/v1/organisations', () =>
+        HttpResponse.json({
+          ...list,
+          organisations: [gamma, ...companies.slice().reverse()],
+          total: 3,
+        }),
+      ),
+    );
+    await act(() => queryClient.refetchQueries({ queryKey: ['organisations'] }));
+    const tick = await screen.findByRole('checkbox', { name: 'Select Gamma' });
+    if (action === 'Tag') expect(tag()).toHaveValue('customer');
+    else expect(beta()).toBeChecked();
+    await user.click(tick);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await open();
+    if (action === 'Tag') expect(tag()).toHaveValue('');
+    else expect(beta()).not.toBeChecked();
+  },
+);
+
+it.each([
+  ['Tag', 'Cancel'],
+  ['Tag', 'Escape'],
+  ['Alias', 'Cancel'],
+  ['Alias', 'Escape'],
+])('clears the company %s draft on %s even for the same companies', async (action, close) => {
+  const { user } = mountAt('/organisations');
+  await user.click(await screen.findByRole('checkbox', { name: 'Select loaded organizations' }));
+  const open = () =>
+    user.click(
+      within(screen.getByRole('toolbar')).getByRole('button', {
+        name: action === 'Tag' ? 'Tag' : /Alias…/,
+      }),
+    );
+  await open();
+  if (action === 'Tag') await user.type(screen.getByLabelText('Organization tag name'), 'customer');
+  else await user.click(screen.getByRole('radio', { name: 'Beta' }));
+  if (close === 'Cancel') await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  else await user.keyboard('{Escape}');
+  await open();
+  if (action === 'Tag') expect(screen.getByLabelText('Organization tag name')).toHaveValue('');
+  else expect(screen.getByRole('radio', { name: 'Acme' })).toBeChecked();
+});
+
+it('keeps the reviewed send across reordered companies and unchanged sink reads', async () => {
+  server.use(http.post('/v1/sinks/:id/send', () => preview()));
+  const { queryClient } = await reviewCompanies();
+  server.use(
+    http.get('/v1/organisations', () =>
+      HttpResponse.json({ ...list, organisations: companies.slice().reverse() }),
+    ),
+  );
+  await act(() => queryClient.refetchQueries({ queryKey: ['organisations'] }));
+  await act(() => queryClient.refetchQueries({ queryKey: ['sinks'] }));
+  expect(screen.getByRole('button', { name: 'Send 1' })).toBeEnabled();
+});
+
+it('reports a pending tag failure once and keeps it out of the next selection', async () => {
+  const held = deferredResponse();
+  server.use(
+    http.post('/v1/organisations/tags', async () => {
+      await held.promise;
+      return HttpResponse.json(
+        { error: { code: 'CONFLICT', message: 'Tag changed elsewhere' } },
+        { status: 409 },
+      );
+    }),
+  );
+  const { user } = mountAt('/organisations');
+  await user.click(await screen.findByRole('checkbox', { name: 'Select Acme' }));
+  const open = () =>
+    user.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'Tag' }));
+  await open();
+  await user.type(screen.getByLabelText('Organization tag name'), 'customer');
+  await user.click(screen.getByRole('button', { name: 'Apply' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Select Beta' }));
+  held.resolve();
+  await screen.findByText(/Tag changed elsewhere/);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await open();
+  const dialog = within(screen.getByRole('dialog', { name: 'Tag companies' }));
+  expect(dialog.getByLabelText('Organization tag name')).toHaveValue('');
+  expect(dialog.queryByRole('alert')).toBeNull();
+});

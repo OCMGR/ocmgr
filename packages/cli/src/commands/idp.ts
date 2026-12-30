@@ -21,6 +21,8 @@ export function registerIdp(program: Command): void {
   };
   for (const [name, tool] of Object.entries(definitions)) {
     const command = trust.command(name).description(tool.title);
+    if (name === 'update')
+      command.option('--expected <json>', 'Require these fields to still match before saving');
     if (!['list', 'add'].includes(name)) command.argument('<id>', 'Trust row ID');
     if (name === 'add' || name === 'update')
       command
@@ -61,13 +63,13 @@ export function registerIdp(program: Command): void {
                     enabled: opts.enable === true,
                   }
                 : name === 'update'
-                  ? { id, ...policy }
+                  ? { id, ...policy, expected: opts.expectedFields, dry_run: opts.dryRun }
                   : name === 'remove'
                     ? { id }
                     : { id, enabled: name === 'enable' },
           );
           // Match SSO's terminal preview: validate input without opening pools or doing discovery.
-          if (opts.dryRun && tool.write) {
+          if (opts.dryRun && tool.write && !opts.expectedFields) {
             out.result({ dryRun: true, tool: tool.name });
             return;
           }
@@ -114,6 +116,8 @@ function registerClients(idp: Command): void {
   };
   for (const [name, tool] of Object.entries(definitions)) {
     const command = client.command(name).description(tool.title);
+    if (name === 'update')
+      command.option('--expected <json>', 'Require these fields to still match before saving');
     if (!['list', 'add'].includes(name)) command.argument('<id>', 'Registration ID');
     if (name === 'list') command.option('--id <id>', 'Read one registration');
     if (name === 'add' || name === 'update')
@@ -153,13 +157,13 @@ function registerClients(idp: Command): void {
               : name === 'add'
                 ? { ...config, authMethod: opts.authMethod, enabled: opts.enable === true }
                 : name === 'update'
-                  ? { id, ...config }
+                  ? { id, ...config, expected: opts.expectedFields, dry_run: opts.dryRun }
                   : name === 'enable' || name === 'disable'
                     ? { id, enabled: name === 'enable' }
                     : { id },
           );
           // Like idp trust, terminal previews validate without opening pools or fetching keys.
-          if (opts.dryRun && tool.write) {
+          if (opts.dryRun && tool.write && !opts.expectedFields) {
             out.result({ dryRun: true, tool: tool.name });
             return;
           }

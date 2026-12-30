@@ -16,6 +16,7 @@ import {
   CheckLinkSlugInput,
   type CheckLinkSlugOutput,
   CreateTrackedLinkInput,
+  checkExpected,
   customSlugProblem,
   GetTrackedLinkInput,
   GetTrackedLinkQrInput,
@@ -32,6 +33,7 @@ import {
   RANDOM_SLUG_LENGTH,
   setQueryValue,
   slugSuggestionCandidates,
+  stripTrailingCharacters,
   TakedownTrackedLinkInput,
   TrackedLinkIdInput,
   type TrackedLinkView,
@@ -290,25 +292,48 @@ export function finalUrl(link: {
     ['utm_term', link.utmTerm],
   ];
   for (const [key, value] of pairs) {
-    if (value === null) continue;
-    if (link.utmPolicy === 'override' || !url.searchParams.has(key)) setQueryValue(url, key, value);
+    // Campaigns can be explicitly cleared. A term, by contrast, is optional
+    // at creation and an omitted term leaves the destination's own one intact.
+    if (value === null && key !== 'utm_campaign') continue;
+    if (link.utmPolicy === 'override' || (value !== null && !url.searchParams.has(key)))
+      setQueryValue(url, key, value);
   }
   return url.href;
 }
 
 /** The target without query, fragment or trailing slash, as event URLs are compared. */
-function bareUrl(href: string): string {
-  const url = new URL(href);
-  let bare = `${url.origin}${url.pathname}`;
-  while (bare.endsWith('/')) bare = bare.slice(0, -1);
-  return bare;
+function bareUrl(href: string): string | null {
+  const url = URL.parse(href);
+  if (!url || url.username || url.password || !['http:', 'https:'].includes(url.protocol))
+    return null;
+  return url.origin + stripTrailingCharacters(url.pathname, '/');
 }
 
 async function deriveEvent(tx: TenantTx, target: string): Promise<string | null> {
-  const rows = await tx.execute<{ id: string }>(sql`select id from community_events
-    where url is not null and rtrim(regexp_replace(url, '[?#].*$', ''), '/') = ${bareUrl(target)}
-    order by starts_at desc limit 1`);
-  return rows.rows[0]?.id ?? null;
+  const wanted = bareUrl(target);
+  if (!wanted) return null;
+  // Exclude ordinary nonmatches in SQL. Provider URLs with ports, host case,
+  // Unicode or other noncanonical spellings need the same parser as the target.
+  // Read newest first in bounded batches, including events imported before this code.
+  await tx.execute(sql`declare event_urls no scroll cursor for
+    select id, url from (
+      select id, url, starts_at, rtrim(split_part(split_part(url, '?', 1), '#', 1), '/') as bare
+      from community_events where url is not null
+    ) e
+    where bare = ${wanted} or bare collate "C" !~ '^https?://[a-z0-9.-]*[a-z](/[A-Za-z0-9_~/-]*)?$'
+    order by starts_at desc, id`);
+  // An error aborts the transaction, which closes the cursor. Closing it here
+  // too would fail and hide that error.
+  let found: string | null = null;
+  for (;;) {
+    const { rows } = await tx.execute<{ id: string; url: string }>(
+      sql`fetch forward 256 from event_urls`,
+    );
+    found = rows.find((row) => bareUrl(row.url) === wanted)?.id ?? null;
+    if (found !== null || rows.length < 256) break;
+  }
+  await tx.execute(sql`close event_urls`);
+  return found;
 }
 
 async function requireEvent(tx: TenantTx, id: string): Promise<void> {
@@ -744,6 +769,17 @@ export async function updateTrackedLink(
   return writeThenView(db, workspaceId, settings, dryRun, async (tx) => {
     if (!dryRun) await lockWorkspace(tx, 'exclusive', 'links.update');
     const link = await loadLink(tx, input.id);
+    checkExpected(
+      input.expected,
+      {
+        ...link,
+        utm_policy: link.utmPolicy,
+        pass_click_token: link.passClickToken,
+        event_id: link.communityEventId,
+      },
+      [],
+      (key, v) => (key === 'slug' && typeof v === 'string' ? normaliseSlug(v) : v),
+    );
     if (link.takenDownAt !== null)
       throw new RequestRefusedError(
         'CONFLICT',

@@ -4,7 +4,9 @@
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
+import { unwrapEdit } from './edit.js';
 import type { operations } from './schema.js';
+import { useSessionScope } from './screen-request.js';
 import { useSecretRequest } from './secret-request.js';
 
 export type GatewayList = Json200<'list_gateway_servers'>;
@@ -42,29 +44,56 @@ export function useCreateGateway() {
   );
 }
 
+function useStoreGateway() {
+  const client = useQueryClient();
+  const current = useSessionScope();
+  return (updated: Gateway) => {
+    if (current())
+      client.setQueryData<GatewayList>(
+        GATEWAYS,
+        (data) =>
+          data && {
+            ...data,
+            servers: data.servers.map((server) => (server.id === updated.id ? updated : server)),
+          },
+      );
+    return updated;
+  };
+}
+
 export function useUpdateGateway(id: string) {
   const client = useQueryClient();
+  const store = useStoreGateway();
   return useSecretRequest<GatewayUpdate, Gateway>(
     async (body) =>
-      unwrap(
-        await api.PATCH('/v1/gateway-servers/{id}', {
-          params: { path: { id } },
-          body,
-        }),
+      store(
+        await unwrapEdit(
+          client,
+          GATEWAYS,
+          await api.PATCH('/v1/gateway-servers/{id}', {
+            params: { path: { id } },
+            body,
+          }),
+        ),
       ),
     { onSettled: () => client.invalidateQueries({ queryKey: GATEWAYS }) },
   );
 }
 
-export function useSetGatewayPolicy(id: string) {
+export function useSetGatewayPolicy(id: string, saved: GatewayPolicy) {
   const client = useQueryClient();
+  const store = useStoreGateway();
   return useMutation<Gateway, Error, GatewayPolicy>({
     mutationFn: async (policy) =>
-      unwrap(
-        await api.PUT('/v1/gateway-servers/{id}/policy', {
-          params: { path: { id } },
-          body: { policy },
-        }),
+      store(
+        await unwrapEdit(
+          client,
+          GATEWAYS,
+          await api.PUT('/v1/gateway-servers/{id}/policy', {
+            params: { path: { id } },
+            body: { policy, expected: { policy: saved } },
+          }),
+        ),
       ),
     onSettled: () => client.invalidateQueries({ queryKey: GATEWAYS }),
   });

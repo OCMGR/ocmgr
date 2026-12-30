@@ -1,5 +1,6 @@
 import { chartConfig } from '@ocmgr/chart-theme';
 import type { Actor } from '@ocmgr/core';
+import { checkExpected, expectedFields } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -58,7 +59,7 @@ export const CreateReportInput = z.strictObject({
   pinned: z.boolean().default(false),
 });
 export const ReportId = z.strictObject({ id: z.uuid() });
-export const UpdateReportInput = z.strictObject({
+const UpdateReportInputFields = z.strictObject({
   id: z.uuid(),
   name: CreateReportInput.shape.name.optional(),
   description: z.string().max(1000).nullable().optional(),
@@ -81,6 +82,19 @@ export const UpdateReportInput = z.strictObject({
     .optional()
     .describe('Set the caller’s personal star without changing Home pins.'),
   pinned: z.boolean().optional(),
+});
+export const UpdateReportInput = UpdateReportInputFields.extend({
+  expected: expectedFields(
+    UpdateReportInputFields.shape,
+    'name',
+    'description',
+    'sql',
+    'params',
+    'chart',
+    'tags',
+    'starred',
+    'pinned',
+  ),
 });
 export const ReportOutput = z.object({
   id: z.uuid(),
@@ -365,6 +379,7 @@ export async function updateReport(
   const {
     id,
     starred,
+    expected,
     tags: replacement,
     add_tags,
     remove_tags,
@@ -376,6 +391,7 @@ export async function updateReport(
     );
   await lockWorkspace(tx, 'exclusive', 'reports.update');
   const before = await getReport(tx, id, actor);
+  checkExpected(expected, before, ['tags']);
   if (starred !== undefined) {
     if (!actor.id) throw new AnalyticsQueryError('A personal star needs an identified caller');
     const owner = `${actor.type}:${actor.id}`;
@@ -460,8 +476,22 @@ export async function deleteReport(
   }
   return { id, deleted: true };
 }
-export function resultCsv(result: z.infer<typeof QueryResult>): string {
-  return `${[result.columns.map((c) => csvCell(c.name)).join(','), ...result.rows.map((r) => result.columns.map((c) => csvCell(r[c.name])).join(','))].join('\n')}\n`;
+// PostgreSQL returns bigint and numeric as strings to preserve precision.
+// Only pass through decimal literals from those columns. Text still uses csvCell.
+function reportCell(type: string, value: unknown): string {
+  if (
+    typeof value === 'string' &&
+    (type === 'bigint' || type === 'numeric') &&
+    /^-?\d+(?:\.\d+)?$/.test(value)
+  )
+    return value;
+  return csvCell(value);
+}
+
+export function resultCsv({ columns, rows }: z.infer<typeof QueryResult>): string {
+  const header = columns.map((c) => csvCell(c.name)).join(',');
+  const lines = rows.map((row) => columns.map((c) => reportCell(c.type, row[c.name])).join(','));
+  return `${[header, ...lines].join('\n')}\n`;
 }
 // Built-in outcome reports use the same visibility checks and aggregation as
 // get_outcome_report. Never expose case records or extend the analyst SQL role.

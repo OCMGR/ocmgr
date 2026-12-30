@@ -11,6 +11,7 @@ import {
   rasterFonts,
   themedSpec,
 } from '@ocmgr/chart-theme';
+import { textPrefix } from '@ocmgr/core';
 import { Ajv, type ValidateFunction } from 'ajv';
 import sharp from 'sharp';
 import { z } from 'zod';
@@ -197,7 +198,7 @@ export function wrapDescription(text: string, width = 100, lines = 2): string[] 
   let i = 0;
   for (; i < words.length && out.length < lines; i++) {
     // A single word wider than a line is cut; nothing else ever is.
-    const word = (words[i] as string).slice(0, width);
+    const word = textPrefix(words[i] as string, width);
     if (line === '') line = word;
     else if (line.length + 1 + word.length <= width) line = `${line} ${word}`;
     else {
@@ -213,7 +214,7 @@ export function wrapDescription(text: string, width = 100, lines = 2): string[] 
   const last = (out.pop() ?? '').split(' ');
   while (last.length > 1 && last.join(' ').length + 1 > width) last.pop();
   const kept = last.join(' ').replace(/[\s,;:.]+$/, '');
-  out.push(kept.length + 1 > width ? `${kept.slice(0, width - 1)}…` : `${kept}…`);
+  out.push(kept.length + 1 > width ? `${textPrefix(kept, width - 1)}…` : `${kept}…`);
   return out;
 }
 export async function renderChart(input: {
@@ -333,7 +334,7 @@ export async function renderChart(input: {
    * (14px tile + 7px gap + roughly 40px of 12px semibold text with .48px tracking).
    */
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${FRAME.width}" height="${FRAME.height}" viewBox="0 0 ${FRAME.width} ${FRAME.height}"><rect x="0.5" y="0.5" width="${FRAME.width - 1}" height="${FRAME.height - 1}" rx="${appRadii.panel}" fill="${t.background}" stroke="${c.rule}"/><g font-family="${xmlEscape(appFonts.sans)}"><text x="${x}" y="44" fill="${t.text}" font-size="${appText.title}" font-weight="600">${xmlEscape(input.name.slice(0, 80))}</text>${wrapDescription(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${FRAME.width}" height="${FRAME.height}" viewBox="0 0 ${FRAME.width} ${FRAME.height}"><rect x="0.5" y="0.5" width="${FRAME.width - 1}" height="${FRAME.height - 1}" rx="${appRadii.panel}" fill="${t.background}" stroke="${c.rule}"/><g font-family="${xmlEscape(appFonts.sans)}"><text x="${x}" y="44" fill="${t.text}" font-size="${appText.title}" font-weight="600">${xmlEscape(textPrefix(input.name, 80))}</text>${wrapDescription(
       (input.description ?? '').replace(/UTC (day|week|month)/g, '$1'),
       110,
     )

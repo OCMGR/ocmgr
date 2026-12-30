@@ -26,9 +26,9 @@ sink:
       - {name: regulationType, label: Deletion scope, kind: string, required: false, options: [DELETE_ONLY, DELETE_INTERNAL]}
     humanSteps:
       - human_url: https://app.segment.com
-        what_to_say: "Choose the project region and store the write key in the vault. Add a Public API token if Datum should delete people from Segment when you erase them; without one, those erasures wait. With a Public API token, read the workspace regulations list. This verifies the token only; the write key cannot be verified without sending data."
+        what_to_say: "Choose the project region and store the write key in the vault. Add a Public API token if Datum should delete people from Segment when you erase them; without one, those erasures wait."
     verify:
-      description: "With a Public API token, read the workspace regulations list. This verifies the token only; the write key cannot be verified without sending data."
+      description: Checks the Public API token, if there is one. The write key is not checked.
   key_property_check:
     action: segment
     transport: http

@@ -1,8 +1,26 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isManualSource } from '../../lib/source-catalogue.js';
-import { api, type Connection, type ConnectionList, unwrap } from '../client.js';
+import { api, type Connection, type ConnectionList, type Json200, unwrap } from '../client.js';
+import { useSessionScope } from '../screen-request.js';
 import { activeWorkspace, useSession } from '../session.js';
 import { safeVerification } from '../verification.js';
+
+// The PATCH response includes the parsed configuration. Keep the confirmed
+// values visible even if the subsequent connection read fails.
+export function useRecordConnectionSettings() {
+  const client = useQueryClient();
+  const currentSession = useSessionScope();
+  return (updated: Json200<'update_connection'>, connectionId: string) => {
+    if (!currentSession()) return;
+    const queryKey = ['connection', updated.id ?? connectionId];
+    if (updated.config)
+      client.setQueryData<Json200<'get_connection'>>(
+        queryKey,
+        (current) => current && { ...current, config: updated.config },
+      );
+    void client.invalidateQueries({ queryKey });
+  };
+}
 
 export function useConnections() {
   return useQuery<ConnectionList, Error>({

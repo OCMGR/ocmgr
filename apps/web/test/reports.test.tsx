@@ -82,7 +82,15 @@ it('runs bound parameters, pins, edits metadata and confirms deletion', async ()
   expect(calls.at(-1)).toMatchObject({ params: { 1: 8 } });
   await user.click(screen.getByRole('button', { name: 'Report actions' }));
   await user.click(screen.getByRole('menuitem', { name: 'Edit report' }));
+  await user.type(screen.getByLabelText('Name'), ' discarded');
+  await user.type(screen.getByLabelText('Definition'), ' discarded');
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  await user.click(screen.getByRole('button', { name: 'Report actions' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit report' }));
   const name = screen.getByRole('textbox', { name: 'Name' });
+  expect(name).toHaveValue('Active members');
+  expect(screen.getByLabelText('Definition')).toHaveValue('Not team · selected period');
+  expect(input).toHaveValue(8);
   await user.clear(name);
   await user.type(name, 'Returning members');
   await user.clear(screen.getByRole('textbox', { name: 'Definition' }));
@@ -435,6 +443,8 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
       const report = reports.find((r) => r.id === params.id);
       if (!report) throw new Error('Unknown report');
       const patch = (await request.json()) as { remove_tags?: string[]; add_tags?: string[] };
+      // A colleague tags the second report while the first request is in flight.
+      if (!calls.length) reports[1]?.tags.push('Board');
       calls.push(patch);
       report.tags = [
         ...report.tags.filter((t) => !patch.remove_tags?.includes(t)),
@@ -463,6 +473,7 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
   await user.click(screen.getByRole('button', { name: 'Save tags' }));
   await screen.findByText('Report tags saved.');
   expect(calls[2]).toEqual({ remove_tags: ['Weekly'] });
+  expect(reports[1]?.tags).toEqual(['Board']);
   expect(reports[0]?.tags).toEqual(['Growth', 'Weekly']);
 });
 

@@ -14,6 +14,7 @@ import { useSession } from '../../api/session.js';
 import { isMessagingConnection } from '../../lib/messaging.js';
 import type { routingDraftSearch } from '../../lib/routing-draft.js';
 import { defaultRoutingSource } from '../../lib/routing-sources.js';
+import { useEditForm } from '../../lib/use-edit-form.js';
 import { useToast } from '../../ui/Toast.js';
 
 export const isSegmentEvent = (type: string) =>
@@ -132,6 +133,39 @@ export const list = (value: string): string[] =>
     .map((v) => v.trim())
     .filter((v) => v !== '');
 
+function draftFilter(draft: Draft): RoutingRule['filter'] {
+  return {
+    not_team: draft.notTeam,
+    ...(draft.organisationTags.length
+      ? { organisation_tags: draft.organisationTags.filter((tag) => tag.trim() !== '') }
+      : {}),
+    ...(draft.replyHours ? { needs_reply: { after_hours: Number(draft.replyHours) } } : {}),
+    ...(list(draft.tone).length > 0
+      ? { tone: list(draft.tone) as NonNullable<RoutingRule['filter']['tone']> }
+      : {}),
+    ...(draft.activityTag.some((tag) => tag !== '')
+      ? { activity_tags: draft.activityTag.filter((tag) => tag !== '') }
+      : {}),
+    ...(draft.actorTag.some((tag) => tag !== '')
+      ? { tags: draft.actorTag.filter((tag) => tag !== '') }
+      : {}),
+    ...(draft.member ? { member: draft.member } : {}),
+    ...(draft.trigger === 'segment' && draft.segment ? { segment: draft.segment } : {}),
+  };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const types = (value: string | string[]) => (typeof value === 'string' ? list(value) : value);
+
+// Connection, target kind and target id must move together.
+function fields({ connectionId, destinationKind, channel, eventTypes, ...rest }: Draft) {
+  return {
+    ...rest,
+    eventTypes: eventTypes as string[] | string,
+    destination: { connectionId, destinationKind, channel },
+  };
+}
+
 export function useRoutingSettings({
   isOwner,
   connections,
@@ -150,7 +184,23 @@ export function useRoutingSettings({
   const toast = useToast();
   // `?rule=new` is the hand-off: the sheet arrives open, already filled in.
   const [sheet, setSheet] = useState<Sheet>(search.rule === 'new' ? { mode: 'create' } : null);
-  const [draft, setDraft] = useState<Draft>(() => fromSearch(search));
+  const [creating, setCreating] = useState<Draft>(() => fromSearch(search));
+  const original = sheet?.mode === 'edit' ? sheet.rule : undefined;
+  const latest = original && rules.data?.rules.find((rule) => rule.id === original.id);
+  const saved = original ? fromRule(latest ?? original) : blank();
+  const form = useEditForm(original?.id ?? '', fields(saved), {
+    pending: update.isPending,
+    equal: {
+      eventTypes: (a, b) => same(types(a), types(b)),
+      name: (a, b) => a.trim() === b.trim(),
+      replyHours: (a, b) => a === b || (!!a && !!b && Number(a) === Number(b)),
+    },
+  });
+  const { destination, ...values } = form.values;
+  const draft: Draft = original
+    ? { ...values, eventTypes: types(values.eventTypes), ...destination }
+    : creating;
+
   // A clause added from "+ Add condition" shows before it holds a value.
   const [added, setAdded] = useState<ConditionKey[]>(() => conditionsIn(fromSearch(search)));
   // Only the first sheet carries the hand-off; a later "New rule" starts blank.
@@ -176,16 +226,32 @@ export function useRoutingSettings({
 
   useEffect(() => {
     if (!sourceDefaulted || connections.length === 0) return;
-    setDraft((d) =>
+    // Resolve the placeholder once. Later changes in volume must not retarget a draft.
+    setSourceDefaulted(false);
+    setCreating((d) =>
       d.trigger === 'activity' && d.source !== defaultSource ? { ...d, source: defaultSource } : d,
     );
   }, [sourceDefaulted, connections.length, defaultSource]);
 
   const set = (patch: Partial<Draft>) => {
-    if (patch.source !== undefined) setSourceDefaulted(false);
-    setDraft((d) => ({
+    if (patch.source !== undefined || patch.eventTypes !== undefined) setSourceDefaulted(false);
+    if (original) {
+      const { channel, connectionId, destinationKind, ...clauses } = patch;
+      for (const key of Object.keys(clauses) as (keyof typeof clauses)[]) {
+        const value = clauses[key];
+        if (value !== undefined) form.change(key, value);
+      }
+      if (channel !== undefined || connectionId !== undefined || destinationKind !== undefined)
+        form.change('destination', (current) => ({
+          channel: channel ?? current.channel,
+          connectionId: connectionId ?? current.connectionId,
+          destinationKind: destinationKind ?? current.destinationKind,
+        }));
+      return;
+    }
+    setCreating((d) => ({
       ...d,
-      ...(patch.channel !== undefined ? { dmMe: false } : {}),
+      ...(patch.channel !== undefined ? { dmMe: false, connectionId: chosen ?? '' } : {}),
       ...patch,
       ...(patch.trigger === 'segment' ? { organisationTags: [], replyHours: '' } : {}),
     }));
@@ -193,18 +259,16 @@ export function useRoutingSettings({
 
   const openCreate = (preset: Partial<Draft> = {}) => {
     const next = { ...blank(), source: defaultSource, ...preset };
-    setSourceDefaulted(preset.source === undefined);
-    setDraft(next);
+    setSourceDefaulted(preset.source === undefined && connections.length === 0);
+    setCreating(next);
     setAdded([]);
     setFailure(null);
     setHandedOff(false);
     setSheet({ mode: 'create' });
   };
   const openEdit = (rule: RoutingRule) => {
-    const next = fromRule(rule);
     setSourceDefaulted(false);
-    setDraft(next);
-    setAdded(conditionsIn(next));
+    setAdded(conditionsIn(fromRule(rule)));
     setFailure(null);
     setHandedOff(false);
     setSheet({ mode: 'edit', rule });
@@ -213,7 +277,7 @@ export function useRoutingSettings({
     setSheet(null);
     setFailure(null);
     setHandedOff(false);
-    setDraft(blank());
+    setCreating(blank());
     setAdded([]);
     if (isOwner && handedOff && search.rule === 'new') setSpent(true);
   };
@@ -286,58 +350,44 @@ export function useRoutingSettings({
         draft.organisationTags.some((tag) => tag.trim() !== '') ||
         draft.replyHours,
     );
-  // "Any source" is a member rule or a segment rule; with neither, the server
-  // refuses the rule (RoutingTriggerError), so the form says so first.
+  // A reply delay narrows a trigger. It cannot select a source on its own.
   const triggerless = isSegment
     ? draft.segment === ''
-    : !draft.source &&
-      !draft.member &&
-      !draft.organisationTags.some((tag) => tag.trim() !== '') &&
-      !draft.replyHours;
+    : !draft.source && !draft.member && !draft.organisationTags.some((tag) => tag.trim() !== '');
 
-  const filter = (): NonNullable<RoutingRule['filter']> => {
-    // An edit replaces the filter whole, so the clauses this form does not
-    // show (repositories, channels, categories, first-timers) are carried over.
-    const kept =
-      sheet?.mode === 'edit'
-        ? (({
-            tone,
-            activity_tags,
-            tags,
-            member,
-            segment,
-            not_team,
-            organisation_tags,
-            needs_reply,
-            ...rest
-          }) => rest)(sheet.rule.filter)
-        : {};
-    return {
-      ...kept,
-      not_team: draft.notTeam,
-      ...(draft.organisationTags.length
-        ? { organisation_tags: draft.organisationTags.filter((tag) => tag.trim() !== '') }
-        : {}),
-      ...(draft.replyHours ? { needs_reply: { after_hours: Number(draft.replyHours) } } : {}),
-      ...(list(draft.tone).length > 0
-        ? { tone: list(draft.tone) as NonNullable<RoutingRule['filter']['tone']> }
-        : {}),
-      ...(draft.activityTag.some((tag) => tag !== '')
-        ? { activity_tags: draft.activityTag.filter((tag) => tag !== '') }
-        : {}),
-      ...(draft.actorTag.some((tag) => tag !== '')
-        ? { tags: draft.actorTag.filter((tag) => tag !== '') }
-        : {}),
-      ...(draft.member ? { member: draft.member } : {}),
-      ...(isSegment && draft.segment ? { segment: draft.segment } : {}),
-    };
-  };
   const eventTypes = (): string[] =>
     isSegment && draft.eventTypes.length === 0
       ? ['segment.entered', 'segment.left']
       : draft.eventTypes;
 
+  // PATCH replaces the filter. Keep undisplayed clauses and the wire
+  // representation of any untouched defaults.
+  function changes(name: string) {
+    const current = draftFilter(saved);
+    const next = draftFilter(draft);
+    const filter = {
+      ...latest?.filter,
+      ...(latest?.segment ? { segment: latest.segment.id } : {}),
+    };
+    let changed = false;
+    for (const key of Object.keys({ ...current, ...next }) as (keyof typeof next)[]) {
+      if (same(current[key], next[key])) continue;
+      if (next[key] === undefined) delete filter[key];
+      else Object.assign(filter, { [key]: next[key] });
+      changed = true;
+    }
+    return {
+      ...(form.patch.name !== undefined && name !== saved.name ? { name } : {}),
+      ...(form.patch.eventTypes ? { eventTypes: draft.eventTypes } : {}),
+      ...(changed ? { filter } : {}),
+    };
+  }
   return {
+    latest,
+    changes,
+    form,
+    eventText:
+      typeof values.eventTypes === 'string' ? values.eventTypes : values.eventTypes.join(','),
     search,
     session,
     connections,
@@ -372,11 +422,12 @@ export function useRoutingSettings({
     targets,
     options,
     chosenOption,
+    segmentsLoaded: segments.isSuccess,
     segmentList,
     segmentName,
     incompatible,
     triggerless,
-    filter,
+    filter: () => draftFilter(draft),
     eventTypes,
   };
 }

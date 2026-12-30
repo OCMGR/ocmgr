@@ -19,7 +19,15 @@ import {
 } from './config.js';
 import { GRADUAL_EVENTS, parseGradualEvent, UNVERIFIED_EVENTS } from './events.js';
 import { forumActor, forumPage } from './forum.js';
-import { accountId, activity, profile, type Row, string, time } from './parse.js';
+import {
+  accountId,
+  activity,
+  profile,
+  type Row,
+  resourceDisplayName,
+  string,
+  time,
+} from './parse.js';
 import { verifyGradualWebhook } from './webhook.js';
 
 export * from './client.js';
@@ -219,7 +227,7 @@ export function createGradualConnector(
       return {
         ok,
         message: ok
-          ? 'Gradual API feeds reachable; competitive parity still requires tenant validation.'
+          ? 'Gradual API feeds are reachable. Full coverage was not checked.'
           : verificationFailure('gradual', failure),
         details: {
           feeds,
@@ -493,7 +501,7 @@ export function parseFeedRow(ctx: ConnectorContext<GradualConfig>, feed: Feed, r
           userId,
           updatedAt: row.updatedAt,
           userEmail: row.attendeeEmail ?? row.enrolleeEmail ?? row.recipientEmail,
-          displayName: row.attendeeDisplayName ?? row.enrolleeDisplayName ?? row.recipientName,
+          displayName: resourceDisplayName(row),
         };
   const fragments = profile(ctx, normalized);
   // A sparse resource still establishes its source account, without inventing a display name or URL.

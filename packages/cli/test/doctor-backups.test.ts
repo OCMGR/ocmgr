@@ -10,6 +10,7 @@
  * here is the *sentence* — the status, and whether the hint is the fix.
  */
 import { execFileSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -26,7 +27,13 @@ import {
   restoreReadyCheck,
   rlsCheck,
 } from '../src/doctor/checks.js';
-import { ensureBackupToolsOnPath, hasPostQuantumAge, pqRecipient } from './backup-tools.js';
+import {
+  backupSigningKey,
+  backupVerifyKey,
+  ensureBackupToolsOnPath,
+  hasPostQuantumAge,
+  pqRecipient,
+} from './backup-tools.js';
 
 const tempDirs: string[] = [];
 afterAll(() => {
@@ -126,6 +133,7 @@ describe('the bucket, asked with the credentials the nightly job will use', () =
     OCMGR_BACKUP_S3_URL: 's3://dumps/ocmgr',
     OCMGR_BACKUP_S3_ENDPOINT: `http://127.0.0.1:${port}`,
     OCMGR_BACKUP_S3_REGION: 'auto',
+    OCMGR_BACKUP_SIGNING_KEY: backupSigningKey,
     AWS_ACCESS_KEY_ID: 'k',
     AWS_SECRET_ACCESS_KEY: 's',
     ...extra,
@@ -140,6 +148,22 @@ describe('the bucket, asked with the credentials the nightly job will use', () =
     // failure — nothing has ever backed up — not a bucket problem.
     expect(r.detail).not.toMatch(/did not answer/);
     expect(r.detail).toMatch(/No completed full backup/);
+  });
+
+  it('fails on signing keys that are set and cannot work', async () => {
+    if (!hasPostQuantumAge() || !(await toolsPresent())) return;
+    const other = generateKeyPairSync('ed25519')
+      .publicKey.export({ format: 'der', type: 'spki' })
+      .toString('base64');
+    for (const [extra, detail] of [
+      [{ OCMGR_BACKUP_SIGNING_KEY: 'nope' }, 'OCMGR_BACKUP_SIGNING_KEY'],
+      [{ OCMGR_BACKUP_VERIFY_KEYS: 'nope' }, 'OCMGR_BACKUP_VERIFY_KEYS'],
+      [{ OCMGR_BACKUP_VERIFY_KEYS: other }, 'does not include'],
+    ] as const)
+      expect(await backupTargetCheck(env(extra))).toMatchObject({
+        status: 'failed',
+        detail: expect.stringContaining(detail),
+      });
   });
 
   it('requires upload evidence before describing a local file as an off-machine backup', async () => {
@@ -272,6 +296,7 @@ describe.skipIf(databaseUrl() === null)('what the backup history says', () => {
           OCMGR_BACKUP_PUBKEY: pqRecipient,
           OCMGR_BACKUP_S3_URL: 's3://dumps/original',
           OCMGR_BACKUP_S3_ENDPOINT: endpoint,
+          OCMGR_BACKUP_SIGNING_KEY: backupSigningKey,
           AWS_ACCESS_KEY_ID: 'k',
           AWS_SECRET_ACCESS_KEY: 's',
         };
@@ -322,6 +347,7 @@ describe.skipIf(databaseUrl() === null)('what the backup history says', () => {
         OCMGR_BACKUP_PUBKEY: pqRecipient,
         OCMGR_BACKUP_S3_URL: 's3://dumps/x',
         OCMGR_BACKUP_S3_ENDPOINT: 'http://127.0.0.1:1',
+        OCMGR_BACKUP_SIGNING_KEY: backupSigningKey,
         AWS_ACCESS_KEY_ID: 'k',
         AWS_SECRET_ACCESS_KEY: 's',
       },
@@ -446,7 +472,11 @@ describe('whether a restore could be proved here', () => {
   it('checks a configured identity file without printing its path or contents', async () => {
     if (!(await toolsPresent())) return;
     const path = join(dir(), 'private-key-fixture');
-    const env = { OCMGR_BACKUP_S3_URL: 's3://dumps/x', OCMGR_BACKUP_PRIVKEY: path };
+    const env = {
+      OCMGR_BACKUP_S3_URL: 's3://dumps/x',
+      OCMGR_BACKUP_PRIVKEY: path,
+      OCMGR_BACKUP_VERIFY_KEYS: backupVerifyKey,
+    };
     for (const contents of [
       null,
       'private-content-fixture',
@@ -475,6 +505,23 @@ describe('whether a restore could be proved here', () => {
     const other = join(dir(), 'other');
     execFileSync('age-keygen', ['-o', other], { stdio: 'ignore' });
     const checked = { ...env, OCMGR_BACKUP_PUBKEY: recipient };
+    expect(
+      await restoreReadyCheck({
+        ...checked,
+        OCMGR_BACKUP_PRIVKEY: generated,
+        OCMGR_BACKUP_VERIFY_KEYS: '',
+      }),
+    ).toMatchObject({ status: 'ok', detail: expect.stringContaining('not checked') });
+    expect(
+      await restoreReadyCheck({
+        ...checked,
+        OCMGR_BACKUP_PRIVKEY: generated,
+        OCMGR_BACKUP_VERIFY_KEYS: 'nope',
+      }),
+    ).toMatchObject({
+      status: 'failed',
+      detail: expect.stringContaining('OCMGR_BACKUP_VERIFY_KEYS'),
+    });
     expect((await restoreReadyCheck({ ...checked, OCMGR_BACKUP_PRIVKEY: generated })).status).toBe(
       'ok',
     );

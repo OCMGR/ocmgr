@@ -436,6 +436,10 @@ describe('trusted identity providers', () => {
         body: {
           allowedGrants: ['jwt_bearer'],
           acceptedAudiences: ['https://new.test', 'https://second.test'],
+          expected: {
+            acceptedAudiences: okta.acceptedAudiences,
+            allowedGrants: okta.allowedGrants,
+          },
         },
       },
     ]);

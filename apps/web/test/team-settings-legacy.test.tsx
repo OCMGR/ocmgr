@@ -28,7 +28,11 @@ it('keeps a legacy oversized window while PATCHing only edited fields', async ()
   await waitFor(() => expect(hours).toHaveValue('9000'));
   fireEvent.change(domains, { target: { value: 'example.com' } });
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
-  await waitFor(() => expect(patches).toEqual([{ team_domains: ['example.com'] }]));
+  await waitFor(() =>
+    expect(patches).toEqual([
+      { expected: { team_domains: ['acme.io'] }, team_domains: ['example.com'] },
+    ]),
+  );
   expect(hours).toHaveValue('9000');
   expect(screen.getByText(/Existing window exceeds/)).toHaveTextContent('8,760');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled());
@@ -39,7 +43,10 @@ it('keeps a legacy oversized window while PATCHing only edited fields', async ()
   fireEvent.change(hours, { target: { value: '8760' } });
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
-    expect(patches).toEqual([{ team_domains: ['example.com'] }, { reply_sla_hours: 8760 }]),
+    expect(patches).toEqual([
+      { team_domains: ['example.com'], expected: { team_domains: ['acme.io'] } },
+      { reply_sla_hours: 8760, expected: { reply_sla_hours: 9000 } },
+    ]),
   );
   expect(screen.queryByText(/Existing window exceeds/)).toBeNull();
 });

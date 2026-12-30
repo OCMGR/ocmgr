@@ -1063,3 +1063,21 @@ export function segmentFilterConditions(filter: SegmentFilter): SegmentCondition
   visit(filter);
   return out;
 }
+
+/** Both the segment list and archive operation resolve legacy names to IDs first. */
+export function segmentReferencesTag(value: unknown, tagId: string): boolean {
+  function references(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(references);
+    if (!value || typeof value !== 'object') return false;
+    const node = value as Record<string, unknown>;
+    if (
+      ['contact.tags', 'organisation.tags'].includes(String(node.field)) &&
+      Array.isArray(node.value) &&
+      node.value.includes(tagId)
+    )
+      return true;
+    if (Array.isArray(node.tags) && node.tags.includes(tagId)) return true;
+    return Object.values(node).some(references);
+  }
+  return references(value);
+}

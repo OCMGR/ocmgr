@@ -5,7 +5,7 @@ import type {
   IdentityFragment,
   ObservationField,
 } from '@ocmgr/core';
-import { transientBody, urlKey } from '@ocmgr/core';
+import { gradualQueryEventKey, transientBody, urlKey } from '@ocmgr/core';
 import type { GradualConfig } from './config.js';
 
 export type Row = Record<string, unknown>;
@@ -30,6 +30,15 @@ export function time(row: Row, key: string): string | undefined {
 }
 export function accountId(ctx: ConnectorContext<GradualConfig>, id: string): string {
   return `${new URL(ctx.config.baseUrl).host}:${id}`;
+}
+/** Event and course records use role-specific names for the same user. */
+export function resourceDisplayName(row: Row): string | undefined {
+  return (
+    string(row, 'displayName') ??
+    string(row, 'attendeeDisplayName') ??
+    string(row, 'enrolleeDisplayName') ??
+    string(row, 'recipientName')
+  );
 }
 export function profile(ctx: ConnectorContext<GradualConfig>, row: Row): IdentityFragment[] {
   const id = string(row, 'userId');
@@ -107,12 +116,12 @@ export function metadata(row: Row): Row {
  * obtain one so that a poll and a webhook produce the same `externalId` for one
  * registration. A raw-string hash would differ when the two sides disagree
  * about a trailing slash or a `?utm_source=` tail.
- * `urlKey` is core's canonicaliser and the same one every blocking key uses; a
- * string it cannot read is hashed as written, which is what an opaque id needs.
+ * Keep existing path keys and opaque IDs. An event named in the query
+ * needs its selector as well as the path.
  */
-export function resourceKey(resource: string): string {
+export function resourceKey(resource: string, event = false): string {
   if (!/^https?:\/\//i.test(resource)) return resource;
-  return urlKey(resource) ?? resource;
+  return (event ? gradualQueryEventKey(resource) : null) ?? urlKey(resource) ?? resource;
 }
 
 /** A URL observation is stored only when it is one: `javascript:…` is not. */
@@ -137,8 +146,9 @@ export function activity(
   row: Row,
 ): ActivityEvent {
   // Same resource + actor + occurrence has the same key in polls, retries and webhooks.
+  const key = resourceKey(resource, type.startsWith('event_'));
   const externalId = createHash('sha256')
-    .update(JSON.stringify([type, accountId(ctx, userId), resourceKey(resource), occurredAt]))
+    .update(JSON.stringify([type, accountId(ctx, userId), key, occurredAt]))
     .digest('hex');
   const ref = ['eventUrl', 'courseUrl', 'forumPostUrl']
     .map((key) => safeUrl(string(row, key)))

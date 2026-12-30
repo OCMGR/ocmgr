@@ -248,6 +248,20 @@ From [REST API](https://ocmgr.com/docs/agents/rest).
 - Repeating a fragment writes nothing: `observationsWritten: 0`.
 - `ocmgr ingest` resumes from its stored cursor.
 
+## Conditional edits
+
+From [REST API](https://ocmgr.com/docs/agents/rest).
+
+When an edit accepts `expected`, copy the fields you want to guard from the last read. Use the edit tool's field names. A field can be checked even if the edit leaves it alone. For example, to change a tag's description only while its name is still “Mentors”, send `{"description":"Active mentors","expected":{"name":"Mentors"}}` to `PATCH /v1/tags/{id}`. The CLI equivalent is `ocmgr tags update <id> --description 'Active mentors' --expected '{"name":"Mentors"}' --json`.
+
+A mismatch returns `CONFLICT` (HTTP 409, CLI exit 6) with the changed field names. Read the record again and review the changes before retrying. A preview checks the same fields. Omit `expected` to skip this check. Empty objects, credentials and fields hidden from the caller cannot be used as preconditions.
+
+On a connection, `expected.config` checks just the supplied settings. The separate `expectedConfig` / `--expected-config` still checks the entire saved configuration. Use it to replace or clear an inline mapping that includes samples, because `expected.config` refuses samples that contain token values. Conditional destination edits are available for locally stored routines and automations only.
+
+Compact MCP lists show a short description of `expected`. In `explore`, use `await ocmgr.help("update_tag")` or substitute the edit tool's name to see which fields it accepts. The full tool list also includes the field schemas.
+
+An empty string, null and an absent value compare equally for a top-level text field. Nested values keep their usual comparison rules. When a web form saves a group of settings together, it checks the saved values of the whole group. After a conflict the form refreshes the record and keeps your edits for review. It never retries the save automatically.
+
 ## Read and administration boundaries
 
 From [REST API](https://ocmgr.com/docs/agents/rest).
@@ -1826,9 +1840,12 @@ connection trust and newer sightings. The pinned New vs returning
 report still uses first seen; it is not yet aligned with digest's first contribution.
 
 Digest-only aggregates: `median_first_reply` applies the responsiveness report's
-SQL definition (first non-team event to first later team reply before period end),
-returns median seconds rounded to the nearest integer, and reports answered/known
-thread coverage. Unanswered threads do not enter the median. `last_event_at` is
+SQL definition. It measures the time from the first non-team post to the first
+later team reply before the period ends. Reactions, signups and attendance
+do not start or answer a conversation. Opening a Discord thread on a post
+does not answer it. The digest reports the median in whole
+seconds and the number of answered and known threads. Unanswered threads do
+not enter the median. `last_event_at` is
 the latest community activity for stale-data explanations. Newcomers'
 `at_known_organisations` counts distinct people at a derived organisation with
 another community member with pre-period relationship evidence (a non-enrichment
@@ -3007,7 +3024,7 @@ The catalogue has 283 MCP tools. Each one is also a CLI command and a REST route
 | `get_connection` | `ocmgr connection show` | `GET /v1/connections/{id}` | admin. Admin: config, credential names and OAuth scope/expiry/status. Never tokens. |
 | `rotate_workspace_key` | `ocmgr keys rotate-workspace` | `POST /v1/admin/keys/rotate-workspace` | admin. Admin: atomically replace the workspace DEK and re-encrypt vault values, including pending OAuth state. |
 | `search_members` | `ocmgr members search` | `GET /v1/members` | read. Search matches complete email addresses regardless of case or surrounding spaces. It matches parts of names and handles, and whole words in company names. Use `contact.email_domain` for domains. Results include names, handles, sources, first and last observations, account counts and link counts. They omit email addresses and profile URLs. Datum caps totals at 10,000 and sets `totalCapped: true` for larger results. For unfiltered searches above the limit, Datum can also return `estimatedTotal` and `estimatedAt`. The `sort` options are `last_seen` (default), `most_active`, `name`, `first_seen` and `impact`. Use `first_seen` to show the newest members first. Use `impact` to rank members by weighted contributions over 90 days. The `filters` object accepts `source`, `connection`, `company`, `seen_since`, `contributed_since`, `tags`, `organisation`, `has_notes` and `team`. Use `include` to request `activity` (a twelve-week histogram), `accounts`, `organisation`, `tags`, `segments`, `review`, `title`, `status` or `custom`. The `status` column requires `segment`. |
-| `get_member` | `ocmgr members show` | `GET /v1/members/{id}` | read. Datum follows merges and returns the member summary, identities, organisations, activity and contribution counts and tags. `tagAssignments` follows the order of `tags` and includes `name`, `addedAt` and `addedBy.type` (`user`, `api_key` or `system`). Imports use `system`. Datum omits `addedBy.name` when no display name exists. It never uses an actor ID as a display name. `fields` accepts `emails` (write scope), `emails_masked`, `masked_emails`, `urls`, `profile`, `custom`, `provenance`, `enrichment`, `gamification` and `quizResults`. While `OCMGR_LINKS=on`, `firstCameVia` describes the member's earliest conversion with a known origin: the tracked `link`, or what the source `reported` when no link explains it. |
+| `get_member` | `ocmgr members show` | `GET /v1/members/{id}` | read. Datum follows merges and returns the member summary, identities, organisations, activity and contribution counts and tags. `tagAssignments` follows the order of `tags` and includes `name`, `addedAt` and `addedBy.type` (`user`, `api_key`, `operator` or `system`). Imports use `system`, and the terminal uses `operator`. `addedBy.name` is the display name of the workspace user who added the tag. Datum omits it when no display name exists, when the user has left the workspace, in the CLI and for a pseudonymous agent. Viewers see only their own name. Datum never uses an actor ID or an address as a display name. `fields` accepts `emails` (write scope), `emails_masked`, `masked_emails`, `urls`, `profile`, `custom`, `provenance`, `enrichment`, `gamification` and `quizResults`. While `OCMGR_LINKS=on`, `firstCameVia` describes the member's earliest conversion with a known origin: the tracked `link`, or what the source `reported` when no link explains it. |
 | `list_member_review` | `ocmgr members review` | `GET /v1/members/{id}/review` | read. The matcher's open proposals with one foot in this person, far side named. What the "+1 to review" chip counts. |
 | `list_busy_threads` | `ocmgr activity threads` | `GET /v1/activity/threads` | read. Reply and participant counts per observed thread, its title and answered state, activity filters, staff excluded by default; no text. |
 | `get_activity_summary` | `ocmgr activity summary` | `GET /v1/activity/summary` | read. Complete per-source totals for one `member_id`, oldest first. `days` is 1–366 (default 90), `until` defaults to now. `granularity=week` (default) returns rolling seven-day buckets with a possibly shorter first week. `granularity=day` counts UTC dates through the inclusive end time. Includes staff and passive events by default, accepts `is_contribution`, follows merges and excludes erased activity. No event cap or message text. |

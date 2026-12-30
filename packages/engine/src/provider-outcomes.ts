@@ -86,6 +86,22 @@ export async function writeProviderOutcomes(
  insert into community_action_subjects(action_id,member_id,role,occurred_at)
  select distinct on (id) id,member,case when kind='slack_workflow' then 'execution' else 'subject' end,occurred_at
  from fresh join page on operation=operation_key order by id,at`);
+  // The overlap window can deliver a start after the result. Keep the earliest
+  // time across pages, including replays, without reopening terminal runs.
+  if (connector === 'slack-workflows')
+    await tx.execute(sql`with first_seen as (
+      select operation,min(at) as began
+      from jsonb_to_recordset(${encoded}::jsonb) as f(operation text,at timestamptz)
+      group by operation
+    ), moved as (
+      update community_actions a set occurred_at=f.began from first_seen f
+      where a.workspace_id=${tx.workspaceId}::uuid and a.principal='workspace'
+        and a.client_id=${connection} and a.operation_key=f.operation and a.kind='slack_workflow'
+        and a.occurred_at>f.began
+      returning a.id,a.occurred_at
+    )
+    update community_action_subjects s set occurred_at=m.occurred_at
+    from moved m where s.action_id=m.id`);
   const inserted = await tx.execute<{
     id: string;
   }>(sql`insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state,created_at,member_id)

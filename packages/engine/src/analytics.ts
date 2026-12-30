@@ -255,6 +255,10 @@ const viewDefinitions: Partial<Record<(typeof ANALYTICS_VIEWS)[number], Record<s
     first_seen: 'Earliest first-seen time among members of this organisation.',
     last_seen: 'Latest last-seen time among members of this organisation.',
   },
+  event_attendance: {
+    thread_id:
+      'Confirmed Circle attendance, one row per member and event. Join to analytics.events.thread_id. Coverage depends on the configured workflow.',
+  },
   event_rsvps: {
     thread_id:
       'Opaque Circle event identifier scoped to the connection. Join to analytics.events.thread_id.',
@@ -289,6 +293,8 @@ const definitions: Record<string, string> = {
   thread_id: 'Opaque conversation hash scoped to connection; null if unknown.',
   is_contribution:
     'False for channel-membership and account events (a join, an activation); active, posted and contributor metrics count only true.',
+  is_thread_post:
+    'A contribution to a known conversation. Excludes reactions, membership changes, event signups and attendance.',
   is_event_registration:
     'True for event_registered or a Circle event_rsvp explicitly reporting yes; no, maybe and unknown RSVPs are excluded. Describes this row only: analytics.event_rsvps says whether the member is still registered.',
   is_registered:
@@ -318,6 +324,8 @@ const definitions: Record<string, string> = {
   day: 'UTC day: an activity day (an hourly snapshot in daily_activity, current in contribution_days), or a day presence was observed.',
   contributions:
     'Contributions (is_contribution activity) by one account of this member on this UTC day, not people.',
+  first_post_at:
+    'Earliest conversation post on this account in this thread. Null for activity such as reactions or event registrations alone.',
   first_at:
     "Earliest event this row covers: the account's first contribution that day, or its first event of any type in the thread.",
   last_at: 'Latest contribution by this account on this UTC day.',

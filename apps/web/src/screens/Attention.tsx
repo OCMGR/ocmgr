@@ -13,6 +13,7 @@ import { stamp, wording } from '../lib/workflow-labels.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -243,6 +244,15 @@ export function Attention() {
           <option value="">Assignee</option>
           <option value="me">Me</option>
           <option value="unassigned">Unassigned</option>
+          <HeldOption
+            value={filter.assignee ?? ''}
+            choices={[
+              'me',
+              'unassigned',
+              ...(users.data?.users ?? []).map((u) => `user:${u.userId}`),
+            ]}
+            loaded={users.isSuccess}
+          />
           {users.data?.users.map((u) => (
             <option key={u.userId} value={`user:${u.userId}`}>
               {u.name}
@@ -426,9 +436,11 @@ function Issue({
   const toast = useToast();
   const client = useQueryClient(),
     users = useWorkspaceUsers(owner);
+  const assignees = (users.data?.users ?? []).filter((u) => u.role !== 'viewer');
+  const ids = assignees.map((u) => `user:${u.userId}`);
   const workspace = useSession().data?.activeWorkspaceId;
-  const [mention, notify] = useState('');
-  const [comment, setComment] = useState('');
+  const [draft, setDraft] = useState({ comment: '', mention: '' });
+  const { comment, mention } = draft;
   const q = useQuery({
     queryKey: ['attention', workspace, 'item', id],
     queryFn: async () => unwrap(await api.GET('/v1/attention/{id}', { params: { path: { id } } })),
@@ -439,10 +451,12 @@ function Issue({
       action,
       assignee,
       occurrence,
+      note,
     }: {
       action: operations['triage_issue']['requestBody']['content']['application/json']['action'];
       assignee?: string;
       occurrence?: string;
+      note?: typeof draft;
     }) =>
       unwrap(
         await api.POST('/v1/attention/issues/{id}', {
@@ -451,22 +465,19 @@ function Issue({
             version: item?.version ?? 0,
             key: crypto.randomUUID(),
             action,
-            ...(action === 'comment' && mention ? { mention } : {}),
+            ...(action === 'comment' && note?.mention ? { mention: note.mention } : {}),
             ...(occurrence ? { occurrence } : {}),
             ...(assignee ? { assignee } : {}),
-            ...(comment.trim() && ['comment', 'review', 'resolve'].includes(action)
-              ? { comment: comment.trim() }
-              : {}),
+            ...(note?.comment.trim() ? { comment: note.comment.trim() } : {}),
           },
         }),
       ),
-    onSuccess: async (_, { action }) => {
+    onSuccess: async (_, { action, note }) => {
       // These three leave nothing on the panel that shows they worked.
       if (action === 'follow') toast({ message: 'You follow this issue.' });
       if (action === 'unfollow') toast({ message: 'You no longer follow this issue.' });
       if (action === 'mute') toast({ message: 'Muted for 24 hours.' });
-      setComment('');
-      notify('');
+      if (note) setDraft((current) => (current === note ? { comment: '', mention: '' } : current));
       await client.invalidateQueries({ queryKey: ['attention'] });
       await client.invalidateQueries({ queryKey: ['outbox'] });
       if (item?.connection_id) await client.invalidateQueries({ queryKey: ['connections'] });
@@ -492,7 +503,7 @@ function Issue({
         {o.state === 'open' && item.kind === 'issue' && (!item.connection_id || owner) && (
           <Control
             disabled={!comment.trim() || save.isPending}
-            onClick={() => save.mutate({ action: 'review', occurrence: o.id })}
+            onClick={() => save.mutate({ action: 'review', note: draft, occurrence: o.id })}
           >
             Mark checked
           </Control>
@@ -592,13 +603,16 @@ function Issue({
                         <option disabled value="">
                           Assign…
                         </option>
-                        {users.data?.users
-                          .filter((u) => u.role !== 'viewer')
-                          .map((u) => (
-                            <option key={u.userId} value={`user:${u.userId}`}>
-                              {u.name}
-                            </option>
-                          ))}
+                        <HeldOption
+                          value={item.assignee ?? ''}
+                          choices={ids}
+                          loaded={users.isSuccess}
+                        />
+                        {assignees.map((u) => (
+                          <option key={u.userId} value={`user:${u.userId}`}>
+                            {u.name}
+                          </option>
+                        ))}
                       </Select>
                     )}
                     <Control onClick={() => save.mutate({ action: 'follow' })}>Follow</Control>
@@ -639,15 +653,17 @@ function Issue({
                 <>
                   {owner && item.shared && (
                     <Field label="Notify with comment">
-                      <Select value={mention} onChange={(e) => notify(e.target.value)}>
+                      <Select
+                        value={mention}
+                        onChange={(e) => setDraft({ ...draft, mention: e.target.value })}
+                      >
                         <option value="">No one else</option>
-                        {users.data?.users
-                          .filter((u) => u.role !== 'viewer')
-                          .map((u) => (
-                            <option key={u.userId} value={`user:${u.userId}`}>
-                              {u.name}
-                            </option>
-                          ))}
+                        <HeldOption value={mention} choices={ids} loaded={users.isSuccess} />
+                        {assignees.map((u) => (
+                          <option key={u.userId} value={`user:${u.userId}`}>
+                            {u.name}
+                          </option>
+                        ))}
                       </Select>
                     </Field>
                   )}
@@ -657,12 +673,12 @@ function Issue({
                     aria-label="Comment"
                     maxLength={1000}
                     value={comment}
-                    onChange={(e) => setComment(e.target.value)}
+                    onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
                   />
                   <div className="flex gap-2">
                     <Control
                       disabled={!comment.trim() || save.isPending}
-                      onClick={() => save.mutate({ action: 'comment' })}
+                      onClick={() => save.mutate({ action: 'comment', note: draft })}
                     >
                       Comment
                     </Control>
@@ -670,7 +686,7 @@ function Issue({
                       disabled={
                         (!!item.connection_id && !owner) || !comment.trim() || save.isPending
                       }
-                      onClick={() => save.mutate({ action: 'resolve' })}
+                      onClick={() => save.mutate({ action: 'resolve', note: draft })}
                     >
                       Resolve with note
                     </Control>

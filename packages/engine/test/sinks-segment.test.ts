@@ -89,7 +89,10 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
         const path = new URL(String(input)).pathname;
         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         calls.push({ path, body });
-        return Response.json(path === '/regulations' ? { data: { regulateId: 'reg-123' } } : {});
+        if (path !== '/regulations') return Response.json({});
+        return Response.json({
+          data: init?.method === 'GET' ? { regulations: [] } : { regulateId: 'reg-123' },
+        });
       },
     };
     return { ws, connection, sink, ...person, calls, runtime };
@@ -304,7 +307,9 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
     const beforeVerify = await f.read();
     expect(await verifySink(t.db, f.ws, f.sink.id, f.runtime)).toMatchObject({
       ok: true,
-      message: expect.stringContaining('Without a Public API token'),
+      message: expect.stringContaining(
+        'cannot delete a person from Segment until you add a Public API token',
+      ),
     });
     expect(await f.read()).toEqual(beforeVerify);
     expect(await f.deliver()).toEqual({ ...tokenHold, reason: 'not_due' });

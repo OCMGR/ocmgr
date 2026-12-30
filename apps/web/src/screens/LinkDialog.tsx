@@ -11,6 +11,7 @@
  */
 import { customSlugProblem, normaliseSlug } from '@ocmgr/core';
 import { useEffect, useState } from 'react';
+import { expectedFor } from '../api/edit.js';
 import {
   bare,
   CHANNELS,
@@ -23,7 +24,10 @@ import {
   useSlugCheck,
   useUpdateTrackedLink,
 } from '../api/links.js';
+import { missingChoice, useEditForm } from '../lib/use-edit-form.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, QrIcon, ShuffleIcon, TickIcon } from '../ui/primitives.js';
 import { QrCode } from '../ui/QrCode.js';
@@ -80,6 +84,7 @@ const linkProblem = (message: string) =>
 export function LinkDialog({
   hosts,
   link,
+  source,
   from,
   onClose,
   onSaved,
@@ -87,6 +92,7 @@ export function LinkDialog({
   hosts: LinkHost[];
   /** Present when editing. */
   link?: TrackedLink;
+  source?: 'list' | 'detail';
   /** Present when duplicating: a new link starting from this one's values, with a fresh slug. */
   from?: TrackedLink;
   onClose: () => void;
@@ -97,22 +103,28 @@ export function LinkDialog({
   const startHost =
     link?.host ?? (from && ordered.some((h) => h.host === from.host) ? from.host : undefined);
   const create = useCreateTrackedLink();
-  const update = useUpdateTrackedLink();
+  const update = useUpdateTrackedLink(source);
   const busy = create.isPending || update.isPending;
-  const [target, setTarget] = useState(start?.targetUrl ?? '');
-  const [host, setHost] = useState(startHost ?? ordered[0]?.host ?? '');
-  const [slug, setSlug] = useState(link?.slug ?? '');
-  const [channel, setChannel] = useState<LinkChannel>(start?.channel ?? 'newsletter');
-  const [campaign, setCampaign] = useState(start?.campaign ?? '');
-  const [note, setNote] = useState(start?.note ?? '');
-  const [failure, setFailure] = useState<string | null>(null);
-  // Opened from a link (`/links?new=true`), the dialog can mount before the
-  // hosts arrive; take the default as soon as they do.
-  const first = ordered[0]?.host;
+  const form = useEditForm(
+    link?.id ?? `new:${from?.id ?? ''}`,
+    {
+      target: start?.targetUrl ?? '',
+      host: link?.host ?? '',
+      slug: link?.slug ?? '',
+      channel: (start?.channel ?? 'newsletter') as LinkChannel,
+      campaign: start?.campaign ?? '',
+      note: start?.note ?? '',
+    },
+    { pending: busy },
+  );
+  const { target, host, slug, channel, campaign, note } = form.values;
+  const { setValue: setSlug } = form.field('slug');
+  const initialHost = startHost ?? ordered[0]?.host;
+  const chooseHost = form.field('host').setValue;
   useEffect(() => {
-    if (host === '' && first !== undefined) setHost(first);
-  }, [host, first]);
-
+    if (!host && initialHost) chooseHost(initialHost);
+  }, [host, initialHost, chooseHost]);
+  const [failure, setFailure] = useState<string | null>(null);
   const kind = link?.hostKind ?? ordered.find((h) => h.host === host)?.kind ?? 'instance';
   const customisable = kind !== 'instance';
   const wanted = normaliseSlug(slug);
@@ -124,11 +136,18 @@ export function LinkDialog({
   const check = useSlugCheck(askedHost, askedSlug, link?.id);
   const settled = asked === `${host} ${wanted}` && check.data !== undefined && !check.isFetching;
   const answer = custom && problem !== 'invalid' && settled ? check.data : undefined;
+  const missingHost =
+    !link &&
+    missingChoice(
+      host,
+      ordered.map((item) => item.host),
+    );
   const blocked =
-    custom &&
-    (problem === 'invalid' ||
-      answer === undefined ||
-      !['available', 'yours'].includes(answer.answer));
+    missingHost ||
+    (custom &&
+      (problem === 'invalid' ||
+        answer === undefined ||
+        !['available', 'yours'].includes(answer.answer)));
 
   const shortText = customisable
     ? `${host}/${custom ? wanted : (link?.slug ?? '')}`
@@ -162,20 +181,18 @@ export function LinkDialog({
       return;
     }
     const body: UpdateLinkBody = {
-      ...(custom ? { slug: wanted } : {}),
-      ...(channel !== link.channel ? { channel } : {}),
-      ...(campaign.trim() !== (link.campaign ?? '')
+      ...(form.patch.slug !== undefined && custom ? { slug: wanted } : {}),
+      ...(form.patch.channel !== undefined ? { channel } : {}),
+      ...(form.patch.campaign !== undefined && campaign.trim() !== (link.campaign ?? '')
         ? { campaign: campaign.trim() === '' ? null : campaign.trim() }
         : {}),
-      ...(note.trim() !== (link.note ?? '')
-        ? { note: note.trim() === '' ? null : note.trim() }
-        : {}),
+      ...(form.patch.note !== undefined ? { note: note.trim() === '' ? null : note } : {}),
     };
     if (Object.keys(body).length === 0) {
       onClose();
       return;
     }
-    update.mutate({ id: link.id, body }, done);
+    update.mutate({ id: link.id, body: { ...body, ...expectedFor(body, link) } }, done);
   };
 
   return (
@@ -198,7 +215,7 @@ export function LinkDialog({
             <Field label="Destination URL">
               <TextInput
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
+                onChange={(e) => form.change('target', e.target.value)}
                 disabled={busy || link !== undefined}
                 placeholder="https://"
                 inputMode="url"
@@ -219,12 +236,16 @@ export function LinkDialog({
                   value={host}
                   disabled={busy || link !== undefined}
                   onChange={(e) => {
-                    setHost(e.target.value);
+                    form.change('host', e.target.value);
                     const next = ordered.find((h) => h.host === e.target.value);
                     if (next?.kind === 'instance') setSlug('');
                   }}
                   className="max-w-[46%] shrink-0 truncate rounded-l-control border-r border-input-rule bg-panel py-2 pr-1 pl-3 text-base text-ink outline-none disabled:text-muted"
                 >
+                  <HeldOption
+                    value={missingHost ? host : ''}
+                    choices={ordered.map((h) => h.host)}
+                  />
                   {(link !== undefined ? [{ host: link.host, kind: link.hostKind }] : ordered).map(
                     (h) => (
                       <option key={h.host} value={h.host}>
@@ -277,7 +298,7 @@ export function LinkDialog({
                 <Select
                   value={channel}
                   disabled={busy}
-                  onChange={(e) => setChannel(e.target.value as LinkChannel)}
+                  onChange={(e) => form.change('channel', e.target.value as LinkChannel)}
                 >
                   {CHANNELS.map((c) => (
                     <option key={c.value} value={c.value}>
@@ -290,7 +311,7 @@ export function LinkDialog({
                 <TextInput
                   value={campaign}
                   disabled={busy}
-                  onChange={(e) => setCampaign(e.target.value)}
+                  onChange={(e) => form.change('campaign', e.target.value)}
                   placeholder="Optional"
                   maxLength={100}
                 />
@@ -301,7 +322,7 @@ export function LinkDialog({
               <Textarea
                 value={note}
                 disabled={busy}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => form.change('note', e.target.value)}
                 placeholder="Optional, for your team"
                 maxLength={2000}
                 rows={2}
@@ -338,6 +359,22 @@ export function LinkDialog({
           </div>
         </div>
 
+        {link && (
+          <EditConflicts
+            conflicts={form.conflicts}
+            labels={{
+              target: 'Destination URL',
+              host: 'Domain',
+              slug: 'Slug',
+              channel: 'Channel',
+              campaign: 'Campaign',
+              note: 'Note',
+            }}
+            disabled={busy}
+            reset={form.resetConflicts}
+            overwrite
+          />
+        )}
         {failure !== null && <p className="text-base text-ink">{failure}</p>}
         <div className="flex items-center justify-end gap-2">
           <Control variant="ghost" disabled={busy} onClick={onClose}>

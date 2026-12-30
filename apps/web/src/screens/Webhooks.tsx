@@ -10,6 +10,7 @@ import { Card } from '../ui/Card.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { DoneLine, ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Control, controlClass } from '../ui/primitives.js';
@@ -164,6 +165,16 @@ export function Webhooks() {
   if (!owner) return <p className="p-6">Only workspace owners can manage webhooks.</p>;
   const list = query.data;
   const filters = options.data;
+  const activities = filters && named(filters).activities;
+  const missing = (value: string, choices: readonly { id: string }[] | undefined) =>
+    value !== '' && !choices?.some((choice) => choice.id === value);
+  // A select without the selected option displays its first option ("All").
+  // Keep the selection visible until the owner explicitly changes or clears it.
+  const missingFilter =
+    !ops &&
+    (missing(segment, filters?.segments) ||
+      missing(workflow, filters?.workflows) ||
+      missing(activity, activities));
   const pick = (
     name: string,
     all: string,
@@ -172,8 +183,14 @@ export function Webhooks() {
     choices: readonly { id: string; name: string }[] | undefined,
   ) => (
     <Field label={name}>
-      <Select value={value} onChange={(e) => change(e.target.value)}>
+      <Select value={value} disabled={create.isPending} onChange={(e) => change(e.target.value)}>
         <option value="">{all}</option>
+        <HeldOption
+          value={value}
+          choices={choices?.map((v) => v.id) ?? []}
+          loaded={options.isSuccess}
+          unavailable="Selection unavailable"
+        />
         {choices?.map((v) => (
           <option key={v.id} value={v.id}>
             {v.name}
@@ -261,6 +278,7 @@ export function Webhooks() {
               />
               <Segmented
                 label="Kind of event"
+                disabled={create.isPending}
                 value={ops ? 'issues' : 'analytics'}
                 onChange={(v) => {
                   void navigate({
@@ -279,6 +297,7 @@ export function Webhooks() {
               <Field label="Name">
                 <TextInput
                   value={name}
+                  disabled={create.isPending}
                   placeholder={ops ? 'Support desk' : 'Community analytics'}
                   onChange={(e) => rename(e.target.value)}
                 />
@@ -287,6 +306,7 @@ export function Webhooks() {
                 <TextInput
                   type="url"
                   value={url}
+                  disabled={create.isPending}
                   placeholder="https://"
                   onChange={(e) => endpoint(e.target.value)}
                 />
@@ -311,6 +331,7 @@ export function Webhooks() {
                       label={label(t)}
                       description={<code className="font-mono wrap-anywhere">{t}</code>}
                       checked={topics.some((v) => v === t)}
+                      disabled={create.isPending}
                       onChange={(e) =>
                         choose(
                           e.target.checked
@@ -335,6 +356,7 @@ export function Webhooks() {
                     <TextInput
                       placeholder="All services"
                       value={service}
+                      disabled={create.isPending}
                       onChange={(e) => scope(e.target.value)}
                     />
                   </Field>
@@ -350,13 +372,7 @@ export function Webhooks() {
                     track,
                     filters?.workflows,
                   )}
-                  {pick(
-                    'Activity events',
-                    'All activities',
-                    activity,
-                    type,
-                    filters && named(filters).activities,
-                  )}
+                  {pick('Activity events', 'All activities', activity, type, activities)}
                   <ErrorLine onRetry={() => void options.refetch()}>
                     {options.isError && `Couldn’t load the choices. ${options.error.message}`}
                   </ErrorLine>
@@ -373,11 +389,21 @@ export function Webhooks() {
                   action={<Control onClick={() => create.reset()}>Dismiss</Control>}
                 />
               )}
+              <ErrorLine>
+                {missingFilter &&
+                  options.isSuccess &&
+                  'Choose a replacement for each unavailable filter or select the option for all events in that group.'}
+              </ErrorLine>
               <ErrorLine>{create.error?.message}</ErrorLine>
               <Control
                 variant="accent"
                 disabled={
-                  !name.trim() || !url || !topics.length || create.isPending || create.isSuccess
+                  !name.trim() ||
+                  !url ||
+                  !topics.length ||
+                  missingFilter ||
+                  create.isPending ||
+                  create.isSuccess
                 }
                 onClick={() => create.mutate()}
               >
@@ -584,6 +610,7 @@ export function WebhookHistory() {
           }}
         >
           <option value="">All webhooks</option>
+          <HeldOption value={hook} choices={hooks.map((h) => h.id)} loaded={query.isSuccess} />
           {hooks.map((h) => (
             <option value={h.id} key={h.id}>
               {h.name}

@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
@@ -65,6 +65,7 @@ it('updates only changed table settings and preserves credentials and SQL contex
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));
   await screen.findByText('Table settings saved. Verify each destination before sending records.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { table: 'TEST_MEMBERS' } },
     config: { table: 'TEST_MEMBERS_REPAIRED' },
   });
   expect(recorded.some((r) => r.path.endsWith('/verify'))).toBe(false);
@@ -85,6 +86,7 @@ it('preserves the effective organisation target when changing an implicit member
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));
   await screen.findByText('Table settings saved. Verify each destination before sending records.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { organisations_table: null, table: 'ocmgr_members' } },
     config: {
       table: 'NEW_MEMBERS',
       organisations_table: 'OCMGR_ORGANISATIONS',
@@ -102,6 +104,7 @@ it('shows a legacy organisation-only table accurately without changing it when e
   await user.click(screen.getByRole('button', { name: 'Save table settings' }));
   await screen.findByText('Table settings saved. Verify each destination before sending records.');
   expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { schema: null } },
     config: { schema: 'NEW_SCHEMA' },
   });
 });
@@ -137,7 +140,10 @@ it('keeps unsaved values after a server rejection and permits a corrected retry'
             },
             { status: 400 },
           )
-        : HttpResponse.json({ id: 'c1' });
+        : HttpResponse.json({
+            id: 'c1',
+            config: { table: 'TEST_MEMBERS', organisations_table: 'CORRECT_ORGS' },
+          });
     }),
   );
   const { user } = mountAt('/sources/c1?tab=settings');
@@ -170,4 +176,41 @@ it('does not expose table configuration to non-owners', async () => {
     expect(screen.queryByRole('region', { name: 'Snowflake tables' })).toBeNull(),
   );
   expect(recorded.some((r) => r.method === 'PATCH')).toBe(false);
+});
+
+it('preserves an explicit organizations table added while editing the members table', async () => {
+  settings({ table: 'OCMGR_MEMBERS' });
+  const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  const members = await screen.findByLabelText('Members table');
+  await user.type(members, '_V2');
+  settings({ table: 'OCMGR_MEMBERS', organisations_table: 'CRM_ORGS' });
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['connection', 'c1'] });
+  });
+  await waitFor(() => expect(screen.getByLabelText('Organizations table')).toHaveValue('CRM_ORGS'));
+  expect(members).toHaveValue('OCMGR_MEMBERS_V2');
+  await user.click(screen.getByRole('button', { name: 'Save table settings' }));
+  await screen.findByText(/Table settings saved/);
+  expect(recorded.find((r) => r.method === 'PATCH')?.body).toEqual({
+    expected: { config: { table: 'OCMGR_MEMBERS' } },
+    config: { table: 'OCMGR_MEMBERS_V2' },
+  });
+});
+
+it('keeps the accepted table name when the follow-up read fails', async () => {
+  const { user } = mountAt('/sources/c1?tab=settings');
+  const members = await screen.findByLabelText('Members table');
+  await user.type(members, '_V2');
+  let reread = false;
+  server.use(
+    http.get('/v1/connections/:id', () => {
+      reread = true;
+      return new HttpResponse(null, { status: 503 });
+    }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Save table settings' }));
+  await screen.findByText(/Table settings saved/);
+  await waitFor(() => expect(reread).toBe(true));
+  expect(members).toHaveValue('TEST_MEMBERS_V2');
+  expect(screen.getByRole('button', { name: 'Save table settings' })).toBeDisabled();
 });

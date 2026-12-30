@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type NetworkFilter,
   type NetworkView,
@@ -15,6 +15,7 @@ import { networkLabels, networkLayout } from '../lib/network-layout.js';
 import { dayKey, localDayMonth } from '../lib/since.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Select } from '../ui/Field.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Control, cx, Panel } from '../ui/primitives.js';
 import { Page, PageHeader, usePhone } from '../ui/Shell.js';
 
@@ -59,6 +60,19 @@ export function Network() {
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const connections = useConnections();
   const session = useSession();
+  // When the selected source leaves the list, the picker falls back to All
+  // sources. Reset the query and any drill-down from the previous graph too.
+  useLayoutEffect(() => {
+    if (
+      connection &&
+      connections.isSuccess &&
+      !connections.data.connections.some((c) => c.id === connection)
+    ) {
+      setConnection('');
+      setSelected(undefined);
+      setPeer(undefined);
+    }
+  }, [connection, connections.isSuccess, connections.data]);
   const filter = useMemo<NetworkFilter>(() => {
     const until = new Date();
     return {
@@ -76,6 +90,10 @@ export function Network() {
   const repliesWithoutConnections =
     data !== undefined && data.coverage.responses > 0 && data.totalEdges === 0;
   const coverageOpen = coverage ?? data?.nodes.length === 0;
+  const peers =
+    data?.edges
+      .filter((edge) => edge.source === selected || edge.target === selected)
+      .map((edge) => (edge.source === selected ? edge.target : edge.source)) ?? [];
   const selectedNode = data?.nodes.find((node) => node.memberId === selected);
   const name = (id: string) =>
     data?.nodes.find((node) => node.memberId === id)?.name ?? `Member ${id.slice(0, 8)}`;
@@ -272,6 +290,11 @@ export function Network() {
               }}
             >
               <option value="">All sources</option>
+              <HeldOption
+                value={connection}
+                choices={connections.data?.connections.map((c) => c.id) ?? []}
+                loaded={connections.isSuccess}
+              />
               {connections.data?.connections.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -555,14 +578,12 @@ export function Network() {
                       onChange={(e) => setPeer(e.target.value || undefined)}
                     >
                       <option value="">All connected members</option>
-                      {data.edges
-                        .filter((edge) => edge.source === selected || edge.target === selected)
-                        .map((edge) => (edge.source === selected ? edge.target : edge.source))
-                        .map((id) => (
-                          <option key={id} value={id}>
-                            {name(id)}
-                          </option>
-                        ))}
+                      <HeldOption value={peer ?? ''} choices={peers} loaded={network.isSuccess} />
+                      {peers.map((id) => (
+                        <option key={id} value={id}>
+                          {name(id)}
+                        </option>
+                      ))}
                     </Select>
                     <h3 className="text-base font-semibold">Recent replies</h3>
                     {evidence.isPending && (

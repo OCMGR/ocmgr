@@ -1,3 +1,4 @@
+import { RequestRefusedError } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   AttemptId,
@@ -378,6 +379,13 @@ export const update_destination = defineTool({
       const { id, ...patch } = input;
       return ctx.run((tx) => updateRoutine(tx, id, patch, ctx.actor));
     }
+    // Outpost owns this row and has no conditional PATCH. A GET followed by
+    // PATCH would race other writers, including the delivery portal.
+    if (input.expected)
+      throw new RequestRefusedError(
+        'USAGE',
+        'This delivery service does not support conditional edits.',
+      );
     const client = ctx.eventsClient?.() ?? null;
     if (!client) throw new OutpostNotConfiguredError();
     const { id, ...patch } = input;

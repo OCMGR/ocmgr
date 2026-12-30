@@ -1,3 +1,4 @@
+import { expectedFields } from '@ocmgr/core';
 /** Public destination contracts. Configuration uses the provider schema's field names. */
 import { z } from 'zod';
 import { TOPICS } from './catalogue.js';
@@ -116,7 +117,15 @@ export const DestinationCreateInput = DestinationFields.refine(
   },
 );
 // Updates resolve the destination type before applying its topic requirements.
-export const DestinationPatch = DestinationFields.omit({ type: true }).partial();
+const DestinationPatchFields = DestinationFields.omit({ type: true }).partial();
+export const DestinationPatch = DestinationPatchFields.extend({
+  expected: expectedFields(
+    { ...DestinationPatchFields.shape, topics: DestinationTopics.or(z.tuple([z.literal('*')])) },
+    'topics',
+    'filters',
+    'config',
+  ),
+});
 export const DestinationField = z.object({
   key: z.string().describe('Exact key to use in config or credentials.'),
   label: z.string().describe('Human-readable field label.'),

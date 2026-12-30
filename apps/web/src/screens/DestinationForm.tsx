@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ApiError, api, unwrap } from '../api/client.js';
 import {
@@ -9,17 +9,21 @@ import {
   useDestinationTypes,
   useEventTopics,
 } from '../api/destinations.js';
+import { isConflict } from '../api/edit.js';
 import { useAllTags } from '../api/queries/tags.js';
 import type { operations } from '../api/schema.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { useSegments } from '../api/segments.js';
 import { counted } from '../lib/counted.js';
 import { docsUrl } from '../lib/docs.js';
+import { useEditForm } from '../lib/use-edit-form.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Disclosure } from '../ui/Disclosure.js';
+import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
+import { HeldOption } from '../ui/HeldOption.js';
 import { Control, Panel, Pill } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { Tooltip } from '../ui/Tooltip.js';
@@ -112,6 +116,12 @@ function RoutineTagControl({ topic, field, value, busy, onChange }: RoutineFilte
       onChange={(e) => onChange(e.target.value)}
     >
       <option value="">Any tag</option>
+      <HeldOption
+        value={value}
+        choices={(tags.data ?? []).map((tag) => (field === 'tag' ? tag.name : tag.id))}
+        loaded={tags.isSuccess}
+        unavailable="Saved tag unavailable"
+      />
       {tags.data?.map((tag) => (
         <option key={tag.id} value={field === 'tag' ? tag.name : tag.id}>
           {tag.name}
@@ -131,6 +141,12 @@ function RoutineSegmentControl({ topic, field, value, busy, onChange }: RoutineF
       onChange={(e) => onChange(e.target.value)}
     >
       <option value="">Any segment</option>
+      <HeldOption
+        value={value}
+        choices={(segments.data?.segments ?? []).map((s) => s.id)}
+        loaded={segments.isSuccess}
+        unavailable="Saved segment unavailable"
+      />
       {segments.data?.segments.map((segment) => (
         <option key={segment.id} value={segment.id}>
           {segment.name}
@@ -138,6 +154,16 @@ function RoutineSegmentControl({ topic, field, value, busy, onChange }: RoutineF
       ))}
     </Select>
   );
+}
+
+// Topic order and empty filter groups are not edits.
+const topicsKey = (topics: string[]) => hashKey([...topics].sort());
+function filtersKey(filters: DestinationDetail['filters']) {
+  return hashKey([
+    Object.fromEntries(
+      Object.entries(filters ?? {}).filter(([, fields]) => Object.keys(fields).length),
+    ),
+  ]);
 }
 
 export function DestinationForm({
@@ -153,28 +179,54 @@ export function DestinationForm({
   onSaved: (secret?: string) => void;
 }) {
   const currentScreen = useScreenScope();
+  const client = useQueryClient();
   const types = useDestinationTypes();
   const topics = useEventTopics();
   const kind = existing?.type ?? type ?? 'webhook';
   const routine = kind === 'claude_routine';
   const automation = Object.hasOwn(automationNames, kind);
   const native = automation || routine;
-  const [filters, setFilters] = useState<Record<string, Record<string, string>>>(
-    existing?.filters ?? {},
+  const [busy, setBusy] = useState(false);
+  const schema = types.data?.types.find((t) => t.type === kind);
+  const id = existing?.id ?? `new:${kind}`;
+  const defaults = Object.fromEntries(
+    (schema?.configFields ?? []).map((field) => [
+      field.key,
+      field.type === 'checkbox' ? 'false' : '',
+    ]),
   );
+  const settings = useEditForm<Record<string, string>>(
+    id,
+    { ...defaults, ...existing?.config },
+    { pending: busy },
+  );
+  const config = settings.values;
+  const secrets = useEditForm<Record<string, string>>(id, {}, { pending: busy });
+  const credentials = secrets.values;
   const triggers = useQuery({
     queryKey: ['event-triggers'],
     enabled: native,
     queryFn: async () => unwrap(await api.GET('/v1/events/subscriptions/triggers', {})),
   });
-  const [config, setConfig] = useState<Record<string, string>>(existing?.config ?? {});
-  const [credentials, setCredentials] = useState<Record<string, string>>({});
   // A new Claude routine starts on demand only: pre-selecting `member.created`
   // would spend the owner's plan on every new member without an explicit
   // choice. A webhook keeps the two common topics.
-  const [selected, setSelected] = useState<string[]>(
-    existing?.topics ?? (native ? [] : ['member.created', 'activity.created']),
+  const form = useEditForm(
+    id,
+    {
+      topics: existing?.topics ?? (native ? [] : ['member.created', 'activity.created']),
+      filters: existing?.filters ?? {},
+    },
+    {
+      pending: busy,
+      equal: {
+        topics: (a, b) => topicsKey(a) === topicsKey(b),
+        filters: (a, b) => filtersKey(a) === filtersKey(b),
+      },
+    },
   );
+  const { topics: selected, filters } = form.values;
+  const setSelected = form.field('topics').setValue;
   const needsTopic = !routine && !(automation && existing) && !selected.length;
   const selection = {
     topics: (selected.includes('*')
@@ -187,26 +239,24 @@ export function DestinationForm({
     enabled: native && selected.length > 0,
     queryFn: async () => unwrap(await api.POST('/v1/destinations/volume', { body: selection })),
   });
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const schema = types.data?.types.find((t) => t.type === kind);
+  const conflicts = [...form.conflicts, ...settings.conflicts];
+  const dirty =
+    form.dirty || settings.dirty || Object.values(credentials).some((value) => value !== '');
   const urlProblem = routine ? fireUrlProblem(config.url) : null;
   const fields = (group: 'config' | 'credentials', definitions: DestinationType['configFields']) =>
     definitions.map((field) => {
       const fieldId = `destination-${group}-${field.key}`;
       const values = group === 'config' ? config : credentials;
-      const set = group === 'config' ? setConfig : setCredentials;
-      const change = (value: string) => {
-        setDirty(true);
-        set((v) => ({ ...v, [field.key]: value }));
-      };
+      const change = (value: string) =>
+        (group === 'config' ? settings : secrets).change(field.key, value);
       if (automation && field.key === 'reporter_key')
         return (
           <Reporter
             key={field.key}
             optional={!field.required}
+            disabled={busy}
             value={values[field.key] ?? ''}
             change={change}
           />
@@ -258,6 +308,12 @@ export function DestinationForm({
               required={field.required && !existing}
             >
               <option value="">Choose…</option>
+              <HeldOption
+                value={values[field.key] ?? ''}
+                choices={field.options?.map((o) => o.value) ?? []}
+                loaded={true}
+                unavailable="Saved option unavailable"
+              />
               {field.options?.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -315,38 +371,63 @@ export function DestinationForm({
         onSubmit={(e) => {
           e.preventDefault();
           if (busy || !schema || needsTopic || urlProblem !== null) return;
+          if (conflicts.length) return;
           setBusy(true);
           setError(null);
           const nonEmptyCredentials = Object.fromEntries(
             Object.entries(credentials).filter(([, value]) => value !== ''),
           );
-          const input: DestinationRequest = {
-            type: schema.type,
-            ...(native ? { filters } : {}),
-            topics: selected.includes('*')
-              ? '*'
-              : (selected as Exclude<DestinationRequest['topics'], '*'>),
+          const topics: DestinationRequest['topics'] = selected.includes('*')
+            ? '*'
+            : (selected as Exclude<DestinationRequest['topics'], '*'>);
+          const input = {
             config: Object.fromEntries(
               Object.entries(config).filter(
                 ([k, v]) =>
+                  Object.hasOwn(settings.patch, k) &&
                   (v !== '' ||
                     (routine && k === 'instructions') ||
                     (automation &&
                       !!existing &&
-                      ['steps', 'reporter_key', 'instructions'].includes(k))) &&
-                  (!existing || v !== existing.config[k]),
+                      ['steps', 'reporter_key', 'instructions'].includes(k))),
               ),
             ),
             ...(Object.keys(nonEmptyCredentials).length
               ? { credentials: nonEmptyCredentials }
               : {}),
           };
-          void saveDestination(input, existing?.id)
+          const expected =
+            existing && native
+              ? {
+                  ...(Object.keys(input.config).length ? { config: existing.config } : {}),
+                  ...(form.patch.topics ? { topics: existing.topics as typeof topics } : {}),
+                  ...(form.patch.filters ? { filters: existing.filters ?? {} } : {}),
+                }
+              : {};
+          void saveDestination(
+            client,
+            existing
+              ? {
+                  id: existing.id,
+                  ...input,
+                  ...(Object.keys(expected).length ? { expected } : {}),
+                  ...(form.patch.topics ? { topics } : {}),
+                  ...(native && form.patch.filters ? { filters } : {}),
+                }
+              : { type: schema.type, ...input, topics, ...(native ? { filters } : {}) },
+          )
             .then((result) => {
               if (!currentScreen()) return;
-              setConfig({});
-              setCredentials({});
-              setDirty(false);
+              if (existing) {
+                const { config, topics, filters = {} } = result.destination;
+                client.setQueryData<DestinationDetail>(
+                  ['destination', existing.id],
+                  (data) => data && { ...data, config, topics, filters },
+                );
+              }
+              settings.clearSubmitted();
+              form.clearSubmitted();
+              secrets.clearSubmitted();
               onSaved('signingSecret' in result ? result.signingSecret : undefined);
             })
             .catch((err) => {
@@ -354,7 +435,7 @@ export function DestinationForm({
               const sensitive =
                 input.credentials ||
                 schema.configFields.some((field) => field.sensitive && input.config[field.key]);
-              if (!sensitive) setError(message(err));
+              if (!sensitive || isConflict(err)) setError(message(err));
               else if (
                 routine &&
                 err instanceof ApiError &&
@@ -401,7 +482,6 @@ export function DestinationForm({
               disabled={busy}
               checked={selected.length === 0}
               onChange={(e) => {
-                setDirty(true);
                 setSelected(e.target.checked ? [] : ['member.created']);
               }}
             />
@@ -411,7 +491,6 @@ export function DestinationForm({
             disabled={busy}
             checked={selected.includes('*')}
             onChange={(e) => {
-              setDirty(true);
               setSelected(e.target.checked ? ['*'] : []);
             }}
           />
@@ -425,10 +504,9 @@ export function DestinationForm({
                     description={routine ? undefined : t.description}
                     disabled={busy || selected.includes('*')}
                     checked={selected.includes('*') || selected.includes(t.topic)}
-                    onChange={(e) => {
-                      setDirty(true);
-                      setSelected((v) =>
-                        e.target.checked ? [...v, t.topic] : v.filter((x) => x !== t.topic),
+                    onChange={({ target: { checked } }) => {
+                      setSelected((current) =>
+                        checked ? [...current, t.topic] : current.filter((x) => x !== t.topic),
                       );
                     }}
                   />
@@ -462,12 +540,11 @@ export function DestinationForm({
                             busy={busy}
                             value={filters[t.topic]?.[key] ?? ''}
                             onChange={(value) => {
-                              setDirty(true);
-                              setFilters((previous) => ({
-                                ...previous,
+                              form.change('filters', (current) => ({
+                                ...current,
                                 [t.topic]: Object.fromEntries(
                                   Object.entries({
-                                    ...previous[t.topic],
+                                    ...current[t.topic],
                                     [key]: value,
                                   }).filter(([, value]) => value !== ''),
                                 ),
@@ -500,6 +577,22 @@ export function DestinationForm({
             )}
           </div>
         )}
+        <EditConflicts
+          subject="This destination"
+          conflicts={conflicts}
+          labels={
+            {
+              topics: 'Topics',
+              filters: 'Filters',
+              ...Object.fromEntries((schema?.configFields ?? []).map((f) => [f.key, f.label])),
+            } satisfies Record<keyof typeof form.values, string>
+          }
+          disabled={busy}
+          reset={() => {
+            form.resetConflicts();
+            settings.resetConflicts();
+          }}
+        />
         {error && <ErrorLine>{error}</ErrorLine>}
         <div className="flex justify-end gap-2">
           <Control
@@ -513,7 +606,14 @@ export function DestinationForm({
           <Control
             type="submit"
             variant="accent"
-            disabled={busy || !schema || needsTopic || !topics.data || urlProblem !== null}
+            disabled={
+              busy ||
+              conflicts.length > 0 ||
+              !schema ||
+              needsTopic ||
+              !topics.data ||
+              urlProblem !== null
+            }
           >
             {busy
               ? 'Saving…'

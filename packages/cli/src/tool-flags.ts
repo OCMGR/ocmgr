@@ -8,6 +8,7 @@ import { acceptsActivityOption } from './activity-options.js';
 import { parseJsonFlag } from './context.js';
 import { isoDate } from './date-flag.js';
 import { CliError } from './errors.js';
+import { isIntegerFlag } from './number-flag.js';
 
 // Some options use the exact empty string to clear a value or override a default.
 const emptyOptions: Record<string, string[]> = {
@@ -97,6 +98,13 @@ export async function validateToolFlags(command: Command, options: object): Prom
     names.unshift(current.name());
   const path = names.join(' ');
   refuseBlankValues(command, path);
+  for (const [value, flag] of [
+    [flags.limit, '--limit'],
+    [flags.minMembers, '--min-members'],
+  ] as const) {
+    if (typeof value === 'string' && !isIntegerFlag(value))
+      throw new CliError('USAGE', `${flag}: expected a whole number.`);
+  }
   const explicit = (key: string) => command.getOptionValueSource(key) === 'cli';
   if (
     path === 'events destination create' &&
@@ -131,6 +139,7 @@ export async function validateToolFlags(command: Command, options: object): Prom
   if (typeof flags.reason === 'string' && flags.reason.trim() === '')
     throw new CliError('USAGE', '--reason must contain text.');
   const fields = [
+    'expected',
     'limit',
     'reason',
     'filter',
@@ -156,6 +165,17 @@ export async function validateToolFlags(command: Command, options: object): Prom
       if (nested instanceof z.ZodObject) schema = nested.shape.source;
     }
     if (value === undefined || schema === undefined) continue;
+    if (field === 'expected' && tool.name !== 'submit_feedback') {
+      try {
+        flags.expectedFields = schema.parse(JSON.parse(String(value)));
+      } catch {
+        throw new CliError(
+          'USAGE',
+          '--expected needs a non-empty JSON object with valid readable fields.',
+        );
+      }
+      continue;
+    }
     if (
       field === 'source' &&
       tool.name === 'create_routing_rule' &&

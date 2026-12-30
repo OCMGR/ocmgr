@@ -198,6 +198,7 @@ export function registerReports(program: Command) {
     if (action === 'update')
       cmd
         .option('--name <name>')
+        .option('--expected <json>', 'Require these fields to still match before saving')
         .option('--add-tags <json>', 'Append shared tags from a JSON array or @file')
         .option('--remove-tags <json>', 'Remove shared tags from a JSON array or @file')
         .option('--star', 'Star for this operator')
@@ -213,7 +214,11 @@ export function registerReports(program: Command) {
           await transaction(opts, true, (tx) =>
             action === 'create'
               ? createReport(tx, CreateReportInput.parse({ ...values, name: ref }), terminalActor())
-              : updateReport(tx, UpdateReportInput.parse({ ...values, id: ref }), terminalActor()),
+              : updateReport(
+                  tx,
+                  UpdateReportInput.parse({ ...values, id: ref, expected: opts.expectedFields }),
+                  terminalActor(),
+                ),
           ),
         );
       }),

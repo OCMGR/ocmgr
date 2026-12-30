@@ -218,7 +218,12 @@ it.each([{ topics: [] }, { topics: ['member.created'] }])(
     await waitFor(() => expect(screen.queryByLabelText('Instructions')).toBeNull());
     expect(screen.getAllByText('Manual briefing').length).toBeGreaterThan(0);
     expect(screen.getAllByText('On demand only')[0]).toBeVisible();
-    expect(patch).toMatchObject({ topics: [], config: { instructions: 'Manual briefing' } });
+    // Topics are sent only when this edit changed them.
+    expect(patch).toEqual({
+      ...(topics.length ? { topics: [] } : {}),
+      expected: { config: routine.config, ...(topics.length ? { topics } : {}) },
+      config: { instructions: 'Manual briefing' },
+    });
   },
 );
 
@@ -366,9 +371,8 @@ it('saves instructions without changing topics or filters', async () => {
   await waitFor(() => expect(screen.queryByLabelText('Instructions')).toBeNull());
   expect(screen.getAllByText('Prepare a briefing')[0]).toBeVisible();
   expect(patch).toEqual({
-    topics: routine.topics,
-    filters: routine.filters,
     config: { instructions: 'Prepare a briefing' },
+    expected: { config: routine.config },
   });
 });
 
