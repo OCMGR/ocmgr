@@ -46,6 +46,7 @@ import { buildRoutingMessage } from '../src/routing-message.js';
 import { segmentJobs, singleWorkspaceSegmentRuntime } from '../src/segment-jobs.js';
 import { createSink, type SinkRuntime, updateSink, verifySink } from '../src/sinks.js';
 import { sinkJobs } from '../src/sinks-jobs.js';
+import { LinkDesk, type Signup } from './concurrency-links.js';
 import { FarAnalytics } from './far-analytics.js';
 import { FarCrm } from './far-crm.js';
 import { FarSlack } from './far-slack.js';
@@ -90,8 +91,15 @@ const WEIGHTS = {
   refilter: 1,
   'delete vip': 1,
   'create vip': 1,
+  // These need tracked links.
+  click: 14,
+  'sign up': 14,
+  link: 5,
+  trust: 4,
+  credit: 4,
 };
 export type Kind = keyof typeof WEIGHTS;
+export const LINK_KINDS: readonly Kind[] = ['click', 'sign up', 'link', 'trust', 'credit'];
 export const KINDS = Object.keys(WEIGHTS) as Kind[];
 
 /** One account. Two with one token are the same account read by two connections. */
@@ -108,6 +116,8 @@ interface Person {
   accepted: Set<string>;
   /** Activities from before Datum was connected, which only an import brings. */
   history: string[];
+  /** Those of them that are sign-ups, with what the source said about each. */
+  signups: Map<string, Signup>;
   /** Everything a connector could have written: also what a stopped request sent. */
   sent: Set<string>;
 }
@@ -175,6 +185,7 @@ export class World {
   private readonly running = new Set<string>();
   /** A customer's members table, when this world has one. */
   private warehouse: string | undefined;
+  private links: LinkDesk | undefined;
   private sinks: ReturnType<typeof sinkJobs> | undefined;
   /** Every start a Claude routine accepted, by the event it was for. */
   private runs: Map<string, { answered: boolean }[]> | undefined;
@@ -342,6 +353,7 @@ export class World {
       occurredAt: this.began,
       ref: `https://x.example/${externalId}`,
       payload: { title: `Title ${person.token}`, url: `https://x.example/${person.token}` },
+      ...person.signups.get(externalId),
     };
   }
 
@@ -356,6 +368,7 @@ export class World {
       crm?: boolean;
       slack?: boolean;
       routine?: boolean;
+      links?: boolean;
     } = {},
   ): Promise<World> {
     const ws = await seedWorkspaceWithPersonalData(t.system);
@@ -382,6 +395,7 @@ export class World {
         externalId: `ext-${tag}-${n}`,
         profile: [],
         accepted: new Set(),
+        signups: new Map(),
         // Nothing imports a file again but the person who has it.
         history:
           at === 3
@@ -426,6 +440,12 @@ export class World {
     for (const person of world.people)
       if (world.random() < 0.8) await world.deliver(person, world.below(3)).run();
     await world.settle();
+    if (options.links) {
+      world.links = new LinkDesk(i.db as TenantDb, t.superuser, ws, tag, random);
+      await world.links.open(connections);
+      for (let n = 0; n < 6; n++) await (n % 2 ? await world.signUp() : world.links.click()).run();
+      await world.settle();
+    }
     return world;
   }
 
@@ -616,7 +636,7 @@ export class World {
     for (const person of this.people)
       if (!gone.has(person.externalId))
         for (const id of person.accepted)
-          if (!deliveries.some(({ activity }) => activity === id))
+          if (!person.signups.has(id) && !deliveries.some(({ activity }) => activity === id))
             bad('RO-1 no rule looked at an activity', id);
   }
 
@@ -1095,6 +1115,10 @@ export class World {
     if (this.random() < 0.3) await this.drain();
     await this.resume();
     await this.drain();
+    if (this.links) {
+      await this.links.sweep();
+      await this.links.age();
+    }
   }
 
   private async drain(): Promise<void> {
@@ -1178,8 +1202,23 @@ export class World {
 
   // -- operations -----------------------------------------------------------
 
+  /** Somebody signs up for an event or sends a form, and the source says so. */
+  private async signUp(): Promise<Op> {
+    const links = this.links as LinkDesk;
+    const opened = this.random() < 0.7 ? await links.clickers() : [];
+    const chosen = this.people.filter((p) => opened.includes(p.externalId));
+    const some = chosen.length ? chosen : this.people;
+    const near = some.filter((p) => links.leadsTo(p.connection));
+    const person = this.pick(near.length && this.random() < 0.7 ? near : some);
+    const signup = await links.signup(person.connection);
+    const id = `sign-${this.tag}-${person.n}-${this.serial++}`;
+    person.signups.set(id, signup);
+    const said = Object.keys(signup.attribution ?? {}).slice(1);
+    return this.deliver(person, 0, id, `sign up ${person.n} ${signup.type} ${said}`);
+  }
+
   /** A webhook: stored, then processed by whichever worker gets there first. */
-  private deliver(person: Person, count: number): Op {
+  private deliver(person: Person, count: number, signup?: string, name?: string): Op {
     const at = new Date(
       Date.now() - (this.below(9) * 30 + 1 + this.below(27)) * 86_400_000,
     ).toISOString();
@@ -1205,13 +1244,14 @@ export class World {
     const activities = Array.from({ length: count }, () =>
       this.activity(person, `act-${this.tag}-${person.n}-${this.serial++}`),
     );
+    if (signup !== undefined) activities.push(this.activity(person, signup));
     const raw = Buffer.from(
       // GitHub deliveries that name no repository are housekeeping and are not kept.
       JSON.stringify({ repository: { name: 'app' }, fragments, activities }),
     );
     const eventId = `delivery-${this.tag}-${this.serial++}`;
     return {
-      name: `deliver ${person.n} (${count})`,
+      name: name ?? `deliver ${person.n} (${count})`,
       run: async () => {
         person.profile = fragments;
         for (const activity of activities) person.sent.add(activity.externalId);
@@ -1341,6 +1381,8 @@ export class World {
       run: async () => this.changed(await this.tenant(fn)),
     });
     const label = (id: string) => known.findIndex((k) => k.member_id === id);
+    const trust = await this.links?.trust();
+    const signups = this.links ? await Promise.all([this.signUp(), this.signUp()]) : [];
     /** Undefined when there is nothing here for it to act on. */
     const build = (kind: Kind): Op | undefined => {
       if (kind === 'deliver') return this.deliver(this.pick(this.people), 1 + this.below(2));
@@ -1358,6 +1400,17 @@ export class World {
               ...cursor,
             }),
         };
+      }
+      if (kind === 'click') return this.links?.click();
+      if (kind === 'link') return this.links?.desk();
+      if (kind === 'trust') return trust;
+      if (kind === 'sign up') return signups.pop();
+      if (kind === 'credit') {
+        const { links } = this;
+        if (links === undefined) return undefined;
+        return this.random() < 0.7
+          ? { name: 'credit sweep', run: () => links.sweep() }
+          : { name: 'credit rebuild', run: () => links.rebuild() };
       }
       if (kind === 'configure') {
         const person = this.pick(this.people);
@@ -1553,6 +1606,7 @@ export class World {
               await this.tenant((tx) =>
                 E.recomputeProfiles(tx, 'all', { membershipChanged: true }),
               );
+              await this.links?.rebuild();
             },
           };
         case 'rebuild profiles':
@@ -1780,6 +1834,11 @@ export class World {
     await this.checkCrm([...erased]);
     await this.checkSlack(new Set(gone.map((p) => p.externalId)));
     await this.checkRoutine();
+    if (this.links) {
+      for (const [basis, n] of Object.entries(await this.links.credited()))
+        this.log.push(`credited by ${basis}: ${n}`);
+      await this.links.check(bad);
+    }
     if (gone.length) await this.scan(gone.map((p) => p.token));
     await this.checkFacts();
     await this.checkBystanders(erased, new Set(gone.map((p) => p.externalId)));

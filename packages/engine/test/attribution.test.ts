@@ -1693,6 +1693,85 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       expect((await storedFor(ws, inferred))?.basis).toBe('member_time');
     });
 
+    it('credits somebody else’s older conversion again when the clicker is erased', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const { link, open } = await tokenFixture(ws, identityId, 'erased-clicker');
+      const other = await t.db.tenant(ws, (tx) => seedIdentity(tx, connectionId));
+      const token = randomBytes(12).toString('base64url');
+      await open('home', token);
+      const [labelled, bare, own] = await t.db.tenant(
+        ws,
+        async (tx) =>
+          [
+            await conversion(tx, connectionId, other.id, {
+              type: 'form_submitted',
+              at: new Date(),
+              reported: { ...utmsOf(link.finalUrl), clickToken: token },
+            }),
+            await conversion(tx, connectionId, other.id, {
+              type: 'form_submitted',
+              at: new Date(),
+              reported: { clickToken: token },
+            }),
+            await conversion(tx, connectionId, identityId, {
+              type: 'form_submitted',
+              at: new Date(),
+            }),
+          ] as const,
+      );
+      await sweep(ws);
+      expect((await storedFor(ws, labelled))?.basis).toBe('click_token');
+      expect((await storedFor(ws, bare))?.basis).toBe('click_token');
+      expect((await storedFor(ws, own))?.basis).toBe('member_time');
+      const memberId = await t.db.tenant(ws, (tx) => memberOf(tx, identityId));
+      await redactMember(t.db, ws, { memberId, reason: 'request', actor: user });
+      // The labels the form reported still name the link; nothing names the click.
+      expect(await storedFor(ws, labelled)).toMatchObject({
+        linkId: link.id,
+        basis: 'utm_link',
+        clickId: null,
+      });
+      expect(await storedFor(ws, bare)).toBeNull();
+      expect(await storedFor(ws, own)).toBeNull();
+    });
+
+    it('settles registrations when a link is moved to another event', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const [berlin, paris] = await t.db.tenant(
+        ws,
+        async (tx) =>
+          [
+            await communityEvent(tx, connectionId, `berlin-${randomUUID()}`),
+            await communityEvent(tx, connectionId, `paris-${randomUUID()}`),
+          ] as const,
+      );
+      const link = await createTrackedLink(
+        t.db,
+        ws,
+        { target_url: 'https://events.example/all', channel: 'newsletter', event_id: berlin.id },
+        user,
+        on,
+      );
+      const [toBerlin, toParis] = await t.db.tenant(ws, async (tx) => {
+        await personalClick(tx, link.id, identityId, new Date(Date.now() - HOUR));
+        const register = (threadRef: string) =>
+          conversion(tx, connectionId, identityId, { at: new Date(), threadRef });
+        return [await register(berlin.threadRef), await register(paris.threadRef)] as const;
+      });
+      await sweep(ws);
+      const credited = async () => [
+        (await storedFor(ws, toBerlin))?.linkId ?? null,
+        (await storedFor(ws, toParis))?.linkId ?? null,
+      ];
+      expect(await credited()).toEqual([link.id, null]);
+      await updateTrackedLink(t.db, ws, { id: link.id, event_id: paris.id }, user, on);
+      expect(await credited()).toEqual([null, link.id]);
+      await updateTrackedLink(t.db, ws, { id: link.id, event_id: null }, user, on);
+      expect(await credited()).toEqual([null, null]);
+      // The same as deciding everything afresh.
+      expect((await rebuildAttribution(t.db, ws, {}, on.settings)).removed).toBe(0);
+    });
+
     it('counts concurrent network arrivals on one recipient token', async () => {
       const { ws, identityId } = await fixture();
       const { click, open } = await tokenFixture(ws, identityId, 'concurrent-networks');

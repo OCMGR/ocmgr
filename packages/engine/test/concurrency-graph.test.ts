@@ -15,7 +15,7 @@ import { appendFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
-import { KINDS, type Kind, World } from './concurrency-world.js';
+import { KINDS, type Kind, LINK_KINDS, World } from './concurrency-world.js';
 
 const range = process.env.CONCURRENCY_SEEDS?.split('-').map(Number);
 const SEEDS =
@@ -42,6 +42,8 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
   };
   beforeAll(async () => {
     vi.stubEnv('OCMGR_MASTER_KEYS', `orders:${randomBytes(32).toString('base64')}`);
+    // Sign-ups are credited, and who made them looked at again, only while links are on.
+    vi.stubEnv('OCMGR_LINKS', 'on');
     await open();
   });
   afterAll(async () => {
@@ -73,6 +75,10 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
         routine: process.env.CONCURRENCY_ROUTINE ? true : seed % 4 === 2,
         // The rest write their CRM.
         crm: process.env.CONCURRENCY_CRM ? true : seed % 3 === 2,
+        links:
+          process.env.CONCURRENCY_LINKS || (sure && LINK_KINDS.includes(sure))
+            ? true
+            : seed % 4 >= 2,
       });
       const bursts = 2 + Math.floor(random() * 2);
       const traces: string[][] = [];
@@ -109,6 +115,8 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
         if (kind) ended.set(`${kind}: ${how}`, (ended.get(`${kind}: ${how}`) ?? 0) + 1);
       }
       await world.check();
+      for (const line of world.log.filter((line) => line.startsWith('credited by')))
+        ended.set(line.slice(0, -3), (ended.get(line.slice(0, -3)) ?? 0) + Number(line.slice(-1)));
       if (world.problems.length) {
         const failure = { seed, sure, problems: world.problems.slice(0, 6), log: world.log };
         failures.push(failure);

@@ -85,6 +85,7 @@ import { and, eq, inArray, isNotNull, isNull, notInArray, or, type SQL, sql } fr
 import { eraseActivityAttributions, eraseLinkIdentities } from './activity-attributions.js';
 import { eraseActivityContexts } from './activity-contexts.js';
 import { VOCABULARY_ACTIVITY_TYPES } from './activity-types.js';
+import { reresolveActivities } from './attribution.js';
 import { chunk } from './chunk.js';
 import { eraseEnrichment, eraseEnrichmentKeysOf } from './enrichment-state.js';
 import {
@@ -791,10 +792,13 @@ export async function redactMember(
           ),
         );
     // Tracked links (ADR 0046): recipient tokens and personal clicks lose the
-    // identity, source-reported attribution loses every field, and conversions
-    // derived from either are dropped. Their rows remain, stamped.
+    // identity, source-reported attribution loses every field, and the credit
+    // for their own conversions is dropped. Their rows remain, stamped.
+    // Somebody else's credited to one of their clicks is decided again at the
+    // end, by the app role.
+    let citedConversions: string[] = [];
     if (identityIds.length) {
-      await eraseLinkIdentities(tx, identityIds, now);
+      citedConversions = (await eraseLinkIdentities(tx, identityIds, now)).cited;
       await eraseActivityAttributions(tx, identityIds, now);
     }
     if (identityIds.length)
@@ -1315,6 +1319,7 @@ export async function redactMember(
       twinMembers,
       windowedProvenance,
       tombstoned,
+      citedConversions,
       announced: [...ownIds, ...twinIds],
     };
   };
@@ -1442,6 +1447,8 @@ export async function redactMember(
     });
     // Looks at every segment for these members itself.
     if (rebuild.length > 0) await recomputeProfiles(tx, rebuild, { membershipChanged: true });
+    // Also with links switched off: an answer may not go on citing these clicks.
+    await reresolveActivities(tx, result.citedConversions);
     await evaluateSegmentsFor(
       tx,
       held.filter((id) => !rebuild.includes(id)),
