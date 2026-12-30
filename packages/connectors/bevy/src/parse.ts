@@ -4,7 +4,7 @@ import type {
   IdentityFragment,
   LabelAssertion,
 } from '@ocmgr/core';
-import { profileRefFromUrl, ssoReference } from '@ocmgr/core';
+import { parseUrl, preciseIsoTimestamp, profileRefFromUrl, ssoReference } from '@ocmgr/core';
 import { z } from 'zod';
 import type { BevyConfig } from './config.js';
 
@@ -32,8 +32,8 @@ export function id(value: unknown): string | undefined {
   const raw = value.trim();
   if (ID_PLACEHOLDERS.has(raw.toLowerCase())) return undefined;
   if (!/^[A-Za-z0-9_-]+$/.test(raw)) return undefined;
-  // A wholly numeric string is the same ID the numeric branch would see.
-  if (/^\d+$/.test(raw)) return Number(raw) > 0 ? String(Number(raw)) : undefined;
+  // Strip padding without rounding long decimal IDs through a JS number.
+  if (/^\d+$/.test(raw)) return raw.replace(/^0+/, '') || undefined;
   return raw;
 }
 export function requiredId(value: unknown): string {
@@ -159,7 +159,11 @@ function profile(ctx: Ctx, out: Parsed, row: Row, externalId = requiredId(row.id
   // same LinkedIn address a `url:` on one side and `xref: linkedin:…` on the
   // other, preventing the deterministic xref rule from matching the accounts.
   for (const value of [row.profile_url, row.website, row.linkedin, row.facebook]) {
-    const absolute = url(value, ctx.config.baseUrl);
+    const raw = text(value);
+    if (!raw) continue;
+    // A bare profile host is external. Keep relative paths on the community.
+    const external = /^[^/.:?#]+\./.test(raw) ? parseUrl(raw) : null;
+    const absolute = external?.href ?? url(raw, ctx.config.baseUrl);
     if (!absolute) continue;
     const ref = profileRefFromUrl(absolute);
     if (ref === null) continue;
@@ -198,8 +202,8 @@ function emit(
   payload: Row,
   ref?: string,
 ): void {
-  const occurredAt = date(at);
-  if (!occurredAt) {
+  const millis = date(at);
+  if (!millis || typeof at !== 'string') {
     if (at !== null && at !== undefined)
       out.warnings.push(`Bevy ${type} has an invalid timestamp; no activity invented.`);
     return;
@@ -211,7 +215,8 @@ function emit(
     identityExternalId: actor,
     externalId: key,
     type,
-    occurredAt,
+    // Keep date()'s millisecond spelling in historical external IDs for replay.
+    occurredAt: preciseIsoTimestamp(at, millis),
     payload,
     ...(ref ? { ref } : {}),
   });

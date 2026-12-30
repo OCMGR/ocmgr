@@ -1186,8 +1186,14 @@ export async function activityDaily(
   const bounded = await underestimatedActivityRelations(tx);
   const clock = asOf === undefined ? sql`now()` : sql`${asOf.toISOString()}::timestamptz`;
   const today = sql`(${clock} at time zone ${tz})::date`;
-  const window = sql`a.occurred_at >= ((${today} - ${days - 1}::int)::timestamp at time zone ${tz})
-    and a.occurred_at < ((${today} + 1)::timestamp at time zone ${tz})`;
+  // A repeated local midnight resolves to the later instant. Also consider
+  // midnight using the preceding day's offset. The date join drops any
+  // earlier rows, and on ordinary days the indexed range stays unchanged.
+  const first = sql`(${today} - ${days - 1}::int)`;
+  const window = sql`a.occurred_at >= least(
+      ${first}::timestamp at time zone ${tz},
+      ((${first} - 1)::timestamp at time zone ${tz}) + interval '24 hours'
+    ) and a.occurred_at < ((${today} + 1)::timestamp at time zone ${tz})`;
   return (
     await tx.execute<{ date: string; count: number }>(sql`
     with counts as (

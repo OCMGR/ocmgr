@@ -6526,7 +6526,7 @@ export interface operations {
                 term: string | null;
               };
               /**
-               * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.
+               * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.
                * @enum {string}
                */
               utmPolicy: 'append' | 'override' | 'off';
@@ -6625,7 +6625,7 @@ export interface operations {
           /** @description Private team note (2,000 characters): where the link is used or who asked for it. Never leaves Datum. */
           note?: string;
           /**
-           * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.
+           * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.
            * @enum {string}
            */
           utm_policy?: 'append' | 'override' | 'off';
@@ -6701,7 +6701,7 @@ export interface operations {
               term: string | null;
             };
             /**
-             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.
+             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.
              * @enum {string}
              */
             utmPolicy: 'append' | 'override' | 'off';
@@ -6828,7 +6828,7 @@ export interface operations {
               term: string | null;
             };
             /**
-             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.
+             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.
              * @enum {string}
              */
             utmPolicy: 'append' | 'override' | 'off';
@@ -6921,7 +6921,7 @@ export interface operations {
           campaign?: string | null;
           content?: string | null;
           /**
-           * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.
+           * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.
            * @enum {string}
            */
           utm_policy?: 'append' | 'override' | 'off';
@@ -6990,7 +6990,7 @@ export interface operations {
               term: string | null;
             };
             /**
-             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.
+             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.
              * @enum {string}
              */
             utmPolicy: 'append' | 'override' | 'off';
@@ -7118,7 +7118,7 @@ export interface operations {
               term: string | null;
             };
             /**
-             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.
+             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.
              * @enum {string}
              */
             utmPolicy: 'append' | 'override' | 'off';
@@ -7251,7 +7251,7 @@ export interface operations {
               term: string | null;
             };
             /**
-             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none.
+             * @description `append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none.
              * @enum {string}
              */
             utmPolicy: 'append' | 'override' | 'off';

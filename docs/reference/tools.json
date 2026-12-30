@@ -4045,7 +4045,7 @@
             "override",
             "off"
           ],
-          "description": "`append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none."
+          "description": "`append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none."
         },
         "utm_medium": {
           "description": "Override utm_medium (defaults to the channel).",
@@ -4237,7 +4237,7 @@
             "override",
             "off"
           ],
-          "description": "`append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own; `off` adds none."
+          "description": "`append` (default) adds each generated utm_* the target lacks; `override` replaces the target’s own, and removes its utm_campaign when the link has none; `off` adds none."
         },
         "pass_click_token": {
           "type": "boolean"

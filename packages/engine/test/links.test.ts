@@ -172,6 +172,72 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
     }
   });
 
+  it('matches imported URLs using the same serialization as the target, newest match first', async () => {
+    const ws = await seedWorkspace(t.system);
+    const events = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'luma');
+      return tx
+        .insert(schema.communityEvents)
+        .values(
+          [
+            'https://events.test/Meet-Caf%C3%A9',
+            'https://EVENTS.test:443/Meet-Café/?from=home#agenda',
+            'https://events.test/meet-Caf%C3%A9',
+            'not a URL',
+            // Make the newest matching event fall beyond the first cursor batch.
+            ...Array.from({ length: 256 }, (_, n) => `https://EVENTS.test/unrelated-${n}`),
+          ].map((url, i) => ({
+            connectionId,
+            externalId: String(i),
+            threadRef: `luma:event:${i}`,
+            title: 'Meet',
+            venue: 'online' as const,
+            status: 'scheduled' as const,
+            startsAt: new Date(Date.UTC(2026, 0, i + 1)),
+            url,
+          })),
+        )
+        .returning({ id: schema.communityEvents.id });
+    });
+    const link = await createTrackedLink(
+      t.db,
+      ws,
+      { channel: 'email', target_url: 'https://events.test/Meet-Caf%C3%A9?ref=mail' },
+      user,
+      on,
+    );
+    expect(link.communityEventId).toBe(events[1]?.id);
+    const updated = await updateTrackedLink(t.db, ws, { id: link.id, event_id: null }, user, on);
+    expect(updated.communityEventId).toBe(events[1]?.id);
+  });
+
+  it.each(['append', 'override', 'off'] as const)(
+    'clears a campaign under %s without changing unrelated query fields',
+    async (utm_policy) => {
+      const ws = await seedWorkspace(t.system);
+      const link = await createTrackedLink(
+        t.db,
+        ws,
+        {
+          channel: 'email',
+          target_url:
+            'https://events.test/t?ref=x%20y&utm_term=stage&utm_campaign=old&utm_campaign=older#agenda',
+          utm_policy,
+          campaign: 'spring',
+        },
+        user,
+        on,
+      );
+      const updated = await updateTrackedLink(t.db, ws, { id: link.id, campaign: null }, user, on);
+      expect(updated.utm.campaign).toBeNull();
+      expect(new URL(updated.finalUrl).searchParams.getAll('utm_campaign')).toEqual(
+        utm_policy === 'override' ? [] : ['old', 'older'],
+      );
+      expect(updated.finalUrl).toContain('ref=x%20y&utm_term=stage');
+      expect(updated.finalUrl).toMatch(/#agenda$/);
+    },
+  );
+
   it('creates a link with a random slug on the first pool host and UTMs naming it', async () => {
     const link = await createTrackedLink(
       t.db,
