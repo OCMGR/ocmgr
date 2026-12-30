@@ -36,9 +36,23 @@ export interface UndoneMergeField {
   mark?: string;
 }
 
+/** What a delivery records of the undone merges behind it. */
+export interface DealtWith {
+  /** The removed links that need no other look. */
+  links: readonly string[];
+  /** Since when a removed link still counts, if some do need one. */
+  since?: string;
+}
+
 export interface UndoneMerge {
-  /** The removed links this delivery deals with, and those an earlier one did. */
+  /** Every removed link this delivery knows of. */
   links: string[];
+  /** Once every field has been looked at. */
+  done: DealtWith;
+  /** When the contact could not be read, or not every field may be looked at. */
+  undecided: DealtWith;
+  /** Something Datum sent may not be sent now, so it cannot be put right yet. */
+  withheld: boolean;
   /** The members who hold the accounts that left. */
   departed: string[];
   /** The fields to look at. */
@@ -57,6 +71,9 @@ const SENT_MARKS = '~sent';
 
 /** And the ids of the removed links that a delivery has dealt with. */
 export const HANDLED_LINKS = '~undone';
+
+/** And since when the others count, when a delivery had to leave some for later. */
+const OPEN_SINCE = '~since';
 
 /** `sent_fields` as a person may see it: the properties, and none of the above. */
 export function shownSentFields(
@@ -80,8 +97,8 @@ const isCrmContact = (mapping: SinkMapping) =>
  * Per member of `t(id)`: since when a removed link counts, and until when a
  * merge must have been made for this contact to have been sent with it. An
  * activity refresh writes the activity fields alone, so only a full delivery
- * moves the start, and with none on record (the first export can be a refresh)
- * there is none. Before the first export, every link just removed counts: that
+ * moves the start (unless it had to leave a link for later), and with none on
+ * record (the first export can be a refresh) there is none. Before the first export, every link just removed counts: that
  * delivery is made without them.
  */
 const contactHistory = (sinkId: string) => sql`
@@ -91,24 +108,24 @@ const contactHistory = (sinkId: string) => sql`
     order by d.sequence desc limit 1
   ) sent on true
   left join lateral (
-    select d.sequence, d.created_at from sink_deliveries d
+    select d.sequence, least(d.created_at - ${MARGIN},
+      (d.sent_fields ->> ${OPEN_SINCE}::text)::timestamptz) as since
+    from sink_deliveries d
     where d.sink_id = ${sinkId}::uuid and d.member_id = t.id and d.status = 'sent'
       and d.action = 'upsert' and not d.activity_refresh
     order by d.sequence desc limit 1
   ) whole on true
   cross join lateral (select
     case when sent.sequence is null then now() - ${MARGIN}
-      else coalesce(whole.created_at - ${MARGIN}, '-infinity') end as since,
+      else coalesce(whole.since, '-infinity') end as since,
     coalesce(sent.sent_at + ${SKEW_MS} * interval '1 millisecond', 'infinity') as through offset 0
   ) span`;
 
+type RemovedLinks = { since: string; handled: string[]; fresh: string[]; departed: string[] };
+
 /** The removed links that took accounts from this member since, and who holds those. */
-async function removedLinks(
-  tx: TenantTx,
-  sinkId: string,
-  memberId: string,
-): Promise<{ handled: string[]; fresh: string[]; departed: string[] }> {
-  const { rows } = await tx.execute<{ handled: string[]; fresh: string[]; departed: string[] }>(sql`
+async function removedLinks(tx: TenantTx, sinkId: string, memberId: string): Promise<RemovedLinks> {
+  const { rows } = await tx.execute<RemovedLinks>(sql`
     with recursive history as materialized (
       select span.since, span.through, coalesce((
         select array_agg(distinct h.id::uuid) from sink_deliveries d
@@ -118,10 +135,10 @@ async function removedLinks(
           and d.sequence >= coalesce(whole.sequence, 0)
       ), '{}'::uuid[]) as handled
       from (select ${memberId}::uuid as id) t ${contactHistory(sinkId)}
-    ), reach(id, link) as (
-      select id, null::uuid from identities where member_id = ${memberId}::uuid
+    ), reach(id) as (
+      select id from identities where member_id = ${memberId}::uuid
       union
-      select case when l.a_identity_id = r.id then l.b_identity_id else l.a_identity_id end, l.id
+      select case when l.a_identity_id = r.id then l.b_identity_id else l.a_identity_id end
       from reach r
       cross join lateral (
         select id, a_identity_id, b_identity_id, created_at, removed_at
@@ -133,14 +150,17 @@ async function removedLinks(
       join history h on l.removed_at >= h.since and l.created_at <= h.through
         and l.id <> all(h.handled)
     )
-    select
+    select (select since::text from history) as since,
       array(select l.id::text from history h join links l on l.id = any(h.handled)
         where l.removed_at >= h.since) as handled,
-      array(select distinct link::text from reach where link is not null) as fresh,
+      array(select l.id::text from history h cross join reach r
+        join links l on l.a_identity_id = r.id
+        where l.removed_at >= h.since and l.created_at <= h.through
+          and l.id <> all(h.handled)) as fresh,
       array(select distinct i.member_id::text from reach r join identities i on i.id = r.id
         where i.member_id <> ${memberId}::uuid) as departed
   `);
-  return rows[0] ?? { handled: [], fresh: [], departed: [] };
+  return rows[0] as RemovedLinks;
 }
 
 /**
@@ -159,12 +179,21 @@ export async function undoneMerge(
   leaving: boolean,
 ): Promise<UndoneMerge | undefined> {
   if (!isCrmContact(loaded.mapping)) return undefined;
-  const { handled, fresh, departed } = await removedLinks(tx, loaded.sink.id, memberId);
+  const { since, handled, fresh, departed } = await removedLinks(tx, loaded.sink.id, memberId);
   const links = [...handled, ...fresh];
-  // Nothing was ever sent, so nothing over there is ours.
-  if (departed.length === 0 || previous === undefined) return { links, departed, fields: [] };
-  const marks = object(previous[SENT_MARKS]);
   const fields: UndoneMergeField[] = [];
+  const merge = {
+    links,
+    done: { links },
+    undecided: { links: handled, since },
+    withheld: false,
+    departed,
+    fields,
+  };
+  // Nothing was ever sent, so nothing over there is ours.
+  if (departed.length === 0 || previous === undefined) return merge;
+  const marks = object(previous[SENT_MARKS]);
+  let digest: Digest | undefined;
   for (const field of loaded.mapping.fields) {
     const kind = kindOf(field.from);
     const sent = previous[field.to];
@@ -176,13 +205,20 @@ export async function undoneMerge(
       // Salesforce refuses a Contact without a LastName; its erasure writes a
       // placeholder, which is no use here.
       if (clear === '' || clear === null) fields.push({ to: field.to, write: clear, kind, ...was });
-    } else if (leaving && Object.hasOwn(rendered.properties, field.to)) {
+    } else if (!Object.hasOwn(rendered.properties, field.to)) {
+      // Personal data was switched off, or the sink's list of fields narrowed.
+      merge.withheld = true;
+    } else if (leaving) {
       const write = rendered.properties[field.to];
-      const same = was.sent !== undefined && comparable(kind, was.sent) === held(kind, write);
+      if (was.mark !== undefined) digest ??= await digester(tx, loaded, memberId);
+      const same =
+        was.mark !== undefined
+          ? digest?.(field.to, held(kind, write)) === was.mark
+          : comparable(kind, was.sent) === held(kind, write);
       if (!same) fields.push({ to: field.to, write, kind, ...was });
     }
   }
-  return { links, departed, fields };
+  return merge;
 }
 
 /**
@@ -257,7 +293,7 @@ export async function privateSentFields(
   memberId: string,
   previous: Readonly<Record<string, unknown>> | undefined,
   properties: Readonly<Record<string, unknown>>,
-  handled: readonly string[],
+  dealtWith: DealtWith | undefined,
 ): Promise<Record<string, unknown>> {
   if (!isCrmContact(loaded.mapping)) return {};
   const vocabulary = sinkSubjectFields(loaded.mapping.subject, loaded.mapping.sink.kind);
@@ -277,7 +313,8 @@ export async function privateSentFields(
   }
   return {
     ...(Object.keys(marks).length > 0 ? { [SENT_MARKS]: marks } : {}),
-    ...(handled.length > 0 ? { [HANDLED_LINKS]: [...handled] } : {}),
+    ...(dealtWith?.links.length ? { [HANDLED_LINKS]: [...dealtWith.links] } : {}),
+    ...(dealtWith?.since === undefined ? {} : { [OPEN_SINCE]: dealtWith.since }),
   };
 }
 

@@ -1514,7 +1514,7 @@ export async function deliverSink(
   let { properties, previous } = claim;
   let preservedHubspotEmail = false;
   // What the row remembers of the undone merges this delivery has dealt with.
-  let handled = claim.undone?.links ?? [];
+  let dealtWith = claim.undone?.withheld ? claim.undone.undecided : claim.undone?.done;
   const snowflake = loaded.mapping.sink.piece === '@activepieces/piece-snowflake';
 
   let outcome: SinkOutcome;
@@ -1616,7 +1616,7 @@ export async function deliverSink(
     // anything, and leaves the undone merge for a later one. A passing failure
     // is this attempt's failure: the upsert would settle the delivery and
     // nobody would look again.
-    if (contact?.status === 'skipped' && contact.code !== 404) handled = [];
+    if (contact?.status === 'skipped' && contact.code !== 404) dealtWith = claim.undone?.undecided;
     const seen =
       contact?.status === 'ok'
         ? await db.tenant(workspaceId, (tx) =>
@@ -1967,7 +1967,7 @@ export async function deliverSink(
       const remembered =
         contactOf === null
           ? {}
-          : await privateSentFields(tx, loaded, contactOf, previous, properties, handled);
+          : await privateSentFields(tx, loaded, contactOf, previous, properties, dealtWith);
       if ((row.action === 'redact' || permanentlyErased) && row.memberId !== null)
         await tx
           .update(sinkDeliveries)
@@ -2182,8 +2182,8 @@ export async function deliverSink(
         reason,
         now(),
         row,
-        // A permission given later gets another look.
-        claim.leaving && outcome.code !== 401 && outcome.code !== 403 ? handled : [],
+        // Nothing left to put right. Whatever the CRM refused gets another look.
+        claim.leaving && outcome.code === 404 ? dealtWith?.links : [],
       ),
     );
     if (!changed) return superseded();

@@ -587,6 +587,78 @@ describe.skipIf(databaseUrl() === null)('a CRM record after an undone merge', ()
     },
   );
 
+  it('looks again when the permission to read comes hours after the undo', async () => {
+    const f = await merged('hubspot');
+    /** Links only ever change by being removed, so their times are set by hand. */
+    const byHand = async (...statements: string[]) => {
+      const c = await t.superuser.connect();
+      try {
+        await c.query('set session_replication_role = replica');
+        for (const statement of statements) await c.query(statement);
+      } finally {
+        await c.query('set session_replication_role = default');
+        c.release();
+      }
+    };
+    await byHand(
+      `update links set created_at = now() - interval '6 hours'`,
+      `update sink_deliveries set created_at = now() - interval '5 hours',
+        sent_at = now() - interval '5 hours'`,
+    );
+    await f.undo();
+    await byHand(`update links set removed_at = now() - interval '3 hours'
+      where removed_at is not null`);
+    f.far.refuse(403, 1);
+    await f.touch(f.kept.memberId);
+    await f.deliver({ newest: true });
+    expect(f.record()).toMatchObject({ ocmgr_name: 'Ada', jobtitle: 'Rear Admiral' });
+    await f.touch(f.kept.memberId);
+    await f.deliver();
+    expect(f.record()).toMatchObject({ jobtitle: '', email: '', city: '' });
+  });
+
+  it('looks again after HubSpot refused the clean-up of somebody outside the audience', async () => {
+    const f = await merged('hubspot', { filter: ADMIRALS, kept: { email: 'ada@example.com' } });
+    f.far.keepAddressesUnique();
+    // Datum had put the other person's address there, so Ada's own is new to it.
+    f.far.records.set('someone-else', { email: 'ada@example.com' });
+    f.record().email = 'grace@navy.example';
+    await f.undo();
+    await f.deliver();
+    const refused = (await f.receipts()).some((row) => row.status === 'skipped');
+    expect(refused).toBe(true);
+    expect(f.record()).toMatchObject({ jobtitle: 'Rear Admiral' });
+    f.far.records.delete('someone-else');
+    await f.touch(f.kept.memberId);
+    await f.deliver();
+    expect(f.record()).toMatchObject({ ocmgr_name: 'Ada', jobtitle: '', city: '' });
+  });
+
+  it.each([{ filter: null }, { filter: ADMIRALS }])(
+    'waits for a field that may not be sent for now ($filter)',
+    async ({ filter }) => {
+      const f = await merged('hubspot', { filter });
+      const personal = (on: boolean) =>
+        t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, on));
+      await personal(false);
+      await f.undo();
+      await f.deliver();
+      expect(f.record()).toMatchObject({ jobtitle: '', city: 'Arlington' });
+      f.record().jobtitle = 'Rear Admiral';
+      await f.touch(f.kept.memberId);
+      await f.deliver();
+      expect(f.far.reads, 'nothing it may look at is left').toHaveLength(1);
+      await personal(true);
+      await f.touch(f.kept.memberId);
+      await f.deliver();
+      expect(f.record()).toMatchObject({ email: '', city: '', jobtitle: 'Rear Admiral' });
+      const reads = f.far.reads.length;
+      await f.touch(f.kept.memberId);
+      await f.deliver();
+      expect(f.far.reads).toHaveLength(reads);
+    },
+  );
+
   it('settles without waiting for the vault, which an erasure takes first', async () => {
     const f = await merged('hubspot');
     let release = () => {};
