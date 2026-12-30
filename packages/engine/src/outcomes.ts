@@ -798,7 +798,7 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
 // Evaluate once at the deadline. Recheck missing evidence after one and
 // seven days, so the cost does not scale with the observation window.
 export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
-  // Nobody is merged, split off or erased between here and the results.
+  // An erasure waits for these results, and finds those that rest on the person.
   await lockWorkspace(tx, 'shared');
   const { rows } = await tx.execute<{ id: string }>(
     sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
