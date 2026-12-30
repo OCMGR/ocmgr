@@ -61,6 +61,8 @@ export const inboundEvents = pgTable(
       touchedIdentityIds?: string[];
       /** True while dropped records await cleanup. False after the transport has been scrubbed. */
       erasedRecords?: boolean;
+      /** The dropped records came from the generic `{users, activities}` shape. */
+      erasedFromStandardPush?: boolean;
       /** Digest of the selection checked with Slack before committing this receipt. */
       slackChannelSelection?: string;
     }>(),

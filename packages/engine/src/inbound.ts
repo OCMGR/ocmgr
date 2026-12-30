@@ -89,6 +89,7 @@ import {
   InboundNotFoundError,
   InboundPayloadError,
   MemberErasedError,
+  pgError,
   transientDatabaseError,
 } from './errors.js';
 import { credentialBearingInspectionBody } from './inbound-inspection.js';
@@ -1759,29 +1760,109 @@ async function addReplayFamily(tx: TenantTx, deliveryIds: Set<string>): Promise<
   }
 }
 
-async function eraseDroppedPayload(tx: TenantTx, id: string, now: Date): Promise<void> {
+/** Whether a delivery is read as the generic `{users, activities}` shape. */
+function isStandardPush(
+  connection: { kind: string; config: Record<string, unknown> },
+  adapter: string,
+): boolean {
+  return (
+    connection.kind === 'generic' &&
+    (connection.config.mapping ?? 'generic-users-activities') === 'generic-users-activities' &&
+    connection.config.manual !== true &&
+    ['connector', 'push', 'usage-deferred'].includes(adapter)
+  );
+}
+
+/**
+ * The deliveries of the replay family that hold the same bytes as `id`, `id`
+ * included, all locked. The delivery a person replayed from is usually a
+ * failed one, which names nobody. A relative with other content is not one of
+ * them: a provider can use a delivery id again after the 14-day sweep.
+ */
+async function lockSameBytes(
+  tx: TenantTx,
+  id: string,
+  sameRaw: ReadonlySet<string>,
+): Promise<string[]> {
+  const family = new Set([id]);
+  const locked = new Set<string>();
+  /*
+   * A replay locks the delivery it copies, so one accepted before this lock is
+   * committed and listed by the next look, and none is accepted after it.
+   */
+  for (;;) {
+    await addReplayFamily(tx, family);
+    const added = [...family].filter((member) => !locked.has(member)).sort();
+    if (!added.length) break;
+    for (const batch of chunk(added))
+      await tx
+        .select({ id: e.id })
+        .from(e)
+        .where(inArray(e.id, batch))
+        .orderBy(asc(e.id))
+        .for('update');
+    for (const member of added) locked.add(member);
+  }
+  const same = new Set([id]);
+  for (const batch of chunk([...locked])) {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      select r.id from inbound_events r join inbound_events d on d.id = ${id}::uuid
+      where r.id = any(${sql.param(batch)}::uuid[]) and r.connection_id = d.connection_id
+        and r.adapter = d.adapter
+        and (r.payload = d.payload
+          or (d.payload is null and r.payload is null and r.redacted_at is null
+            and (r.id = any(${sql.param([...sameRaw])}::uuid[])
+              or r.replayed_from = any(${sql.param([...sameRaw])}::uuid[]))))`);
+    for (const row of rows) same.add(row.id);
+  }
+  return [...same];
+}
+
+/**
+ * The family's deliveries whose body is not storable JSON and is the same as
+ * `id`'s. The redactor cannot read raw bytes, so the tenant role compares them
+ * before the clean-up. They never change, and a replay accepted in between
+ * names the delivery it was copied from.
+ */
+async function sameRawBodies(tx: TenantTx, id: string): Promise<Set<string>> {
+  const [own] = await tx
+    .select({ raw: sql<boolean>`${e.payload} is null and ${e.rawPayload} is not null` })
+    .from(e)
+    .where(eq(e.id, id));
+  const same = new Set<string>();
+  if (!own?.raw) return same;
+  const family = new Set([id]);
+  await addReplayFamily(tx, family);
+  for (const batch of chunk([...family])) {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      select r.id from inbound_events r join inbound_events d on d.id = ${id}::uuid
+      where r.id = any(${sql.param(batch)}::uuid[]) and r.raw_payload = d.raw_payload`);
+    for (const row of rows) same.add(row.id);
+  }
+  return same;
+}
+
+async function eraseDroppedPayload(
+  tx: TenantTx,
+  id: string,
+  sameRaw: ReadonlySet<string>,
+  now: Date,
+): Promise<void> {
+  const same = await lockSameBytes(tx, id, sameRaw);
   const [row] = await tx
     .select({
       payload: e.payload,
       redactedAt: e.redactedAt,
       connectionId: e.connectionId,
-      adapter: e.adapter,
+      effects: e.effects,
     })
     .from(e)
-    .where(eq(e.id, id))
-    .for('update');
+    .where(eq(e.id, id));
   if (!row) return;
-  const [connection] = await tx
-    .select({ kind: schema.connections.kind, config: schema.connections.config })
-    .from(schema.connections)
-    .where(eq(schema.connections.id, row.connectionId));
-  const standard =
-    connection?.kind === 'generic' &&
-    (connection.config.mapping ?? 'generic-users-activities') === 'generic-users-activities' &&
-    connection.config.manual !== true &&
-    ['connector', 'push', 'usage-deferred'].includes(row.adapter);
   let payload: unknown = null;
-  if (standard) {
+  // How the delivery was read when its records were dropped. The connection's
+  // mapping may have changed since.
+  if (row.effects?.erasedFromStandardPush) {
     const externalIds = new Set<string>();
     for (const keys of chunk(standardPushAccountKeys(row.payload))) {
       const accounts = await tx
@@ -1797,26 +1878,39 @@ async function eraseDroppedPayload(tx: TenantTx, id: string, now: Date): Promise
       for (const account of accounts) externalIds.add(account.externalId);
     }
     // Recovery may find a batch already cleaned by erasure or an earlier attempt.
-    if (externalIds.size || row.redactedAt !== null)
-      payload = redactStandardPush(row.payload, externalIds);
+    // What is left names nobody erased, here and in every delivery like it.
+    if (!externalIds.size && row.redactedAt !== null) return;
+    if (externalIds.size) payload = redactStandardPush(row.payload, externalIds);
   }
-  await tx
-    .update(e)
-    .set({ payload, rawPayload: null, redactedAt: sql`coalesce(${e.redactedAt}, ${now})` })
-    .where(eq(e.id, id));
+  for (const batch of chunk(same))
+    await tx
+      .update(e)
+      .set({ payload, rawPayload: null, redactedAt: sql`coalesce(${e.redactedAt}, ${now})` })
+      .where(inArray(e.id, batch));
 }
+
+/** The clean-up a delivery owes once it dropped records of an erased account. */
+const droppedRecords = (standard: boolean) => ({
+  erasedRecords: true,
+  ...(standard ? { erasedFromStandardPush: true } : {}),
+});
 
 /** Complete durable erasure cleanup before returning effects for dispatch. */
 async function eraseDroppedInbound(db: TenantDb, workspaceId: string, id: string, now: Date) {
-  await db.redactor(workspaceId, async (tx) => {
-    // Match erasure's graph-before-receipt order and re-read the current payload.
-    await lockGraph(tx, 'shared', 'inbound.commit');
-    // The whole replay family holds the same bytes. The delivery a person
-    // replayed from is usually a failed one, which names nobody.
-    const family = new Set([id]);
-    await addReplayFamily(tx, family);
-    for (const member of [...family].sort()) await eraseDroppedPayload(tx, member, now);
-  });
+  const sameRaw = await db.tenant(workspaceId, (tx) => sameRawBodies(tx, id));
+  for (let retries = 2; ; retries -= 1) {
+    try {
+      await db.redactor(workspaceId, async (tx) => {
+        // Match erasure's graph-before-receipt order and re-read the current payload.
+        await lockGraph(tx, 'shared', 'inbound.commit');
+        await eraseDroppedPayload(tx, id, sameRaw, now);
+      });
+      break;
+    } catch (error) {
+      // The 14-day sweep locks an original and its replays in its own order.
+      if (retries <= 0 || pgError(error)?.code !== '40P01') throw error;
+    }
+  }
   // A crash between these commits leaves the obligation visible. Inspection
   // and replay stay closed until recovery repeats the idempotent cleanup.
   await db.tenant(workspaceId, (tx) =>
@@ -2196,6 +2290,8 @@ export interface InboundEffects {
   touchedIdentityIds?: string[];
   /** True until cleanup commits. False marks a cleaned receipt with recoverable effects. */
   erasedRecords?: boolean;
+  /** The dropped records came from the generic `{users, activities}` shape. */
+  erasedFromStandardPush?: boolean;
   slackChannelSelection?: string;
   dispatchInspection?: { derivedDirty: boolean; routes: boolean };
   successConnectionId?: string;
@@ -2340,12 +2436,12 @@ export const processInbound: typeof processInboundOnce = (
 };
 
 /**
- * A byte-only mixed receipt has no replayable body after cleanup, even when
- * ingest committed work for other people. Recover that work only while all
+ * A cleared receipt has no replayable body, even when ingest committed work
+ * for other people: it dropped an erased person's records itself, or holds the
+ * same bytes as a delivery that did. Recover that work only while all
  * the accounts it concerned still survive. A later erasure takes precedence.
  */
 async function canRecoverClearedEffects(tx: TenantTx, effects: InboundEffects) {
-  if (effects.erasedRecords === undefined) return false;
   const { activityIds, identityIds, rematchIdentityIds = [], touchedIdentityIds = [] } = effects;
   if (!activityIds.length && !identityIds.length && !rematchIdentityIds.length) return false;
   const ids = [...new Set([...identityIds, ...rematchIdentityIds, ...touchedIdentityIds])];
@@ -2901,7 +2997,9 @@ async function processInboundOnce(
         }
       }
       const effects = {
-        ...(applied.erasedDropped + manualDropped > 0 ? { erasedRecords: true } : {}),
+        ...(applied.erasedDropped + manualDropped > 0
+          ? droppedRecords(isStandardPush(current, row.adapter))
+          : {}),
         activityIds: applied.activityEventIds,
         identityIds: applied.createdIdentityIds,
         rematchIdentityIds: applied.rematchIdentityIds,
@@ -3509,7 +3607,9 @@ export async function mergeInboundFetch(
                   identityIds: own.identityIds,
                   rematchIdentityIds: own.rematchIdentityIds,
                   touchedIdentityIds: own.touchedIdentityIds,
-                  ...(own.erasedDropped ? { erasedRecords: true } : {}),
+                  ...(own.erasedDropped
+                    ? droppedRecords(isStandardPush(current, p.row.adapter))
+                    : {}),
                 };
                 await tx
                   .update(e)

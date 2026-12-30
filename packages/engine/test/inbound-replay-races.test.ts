@@ -21,6 +21,7 @@ import { createConnection, prepareConnectionCreate } from '../src/connections.js
 import { processInbound, recordInbound, replayInbound } from '../src/inbound.js';
 import { PieceStateConflictError, readPieceStore } from '../src/piece-store.js';
 import { redactMember } from '../src/redact.js';
+import { whileErasing } from './helpers/erasure.js';
 
 const OLD = '2026-11-01T10:00:00.000Z';
 const NEW = '2026-11-02T10:00:00.000Z';
@@ -91,6 +92,35 @@ function connector(pages: (ctx: ConnectorContext, cursor: unknown) => Promise<Ba
     backfill: pages,
   } as unknown as Connector;
 }
+
+/** A mapping that reads people from `records`, by `key` and `label`. */
+const custom = (records: string) => ({
+  samples: [
+    {
+      name: 'one',
+      stream: 'users',
+      json: { key: '1', label: 'Sample' },
+      expect: { fragments: [{ externalId: 'id:1', field: 'name', value: 'Sample' }] },
+    },
+  ],
+  id: 'people',
+  format: 'json',
+  version: 1,
+  title: 'People',
+  description: 'Fixture',
+  source_kind: 'generic',
+  streams: {
+    users: {
+      records,
+      external_id: { from: ['id'], fallback: 'drop' },
+      unknown_columns: 'ignore',
+      columns: {
+        id: { aliases: ['id'], pointer: '/key', skip: true },
+        name: { aliases: ['name'], pointer: '/label', field: 'name', transform: 'text' },
+      },
+    },
+  },
+});
 
 /** One imported page about `ids`, newer than the webhook. */
 function importPage(
@@ -185,9 +215,17 @@ describe.skipIf(databaseUrl() === null)('a replayed webhook races', () => {
       redactMember(db, ws, { memberId, reason: 'race' });
     const importAll = (db: TenantDb = t.db, options: Parameters<typeof runBackfill>[5] = {}) =>
       runBackfill(db, ws, connection.id, c, {}, { now: () => new Date(NEW), ...options });
+    const map = (mapping?: unknown) =>
+      run((tx) =>
+        tx
+          .update(schema.connections)
+          .set({ config: mapping ? { mapping } : {} })
+          .where(eq(schema.connections.id, connection.id)),
+      );
     return {
       ws,
       run,
+      map,
       connectionId: connection.id,
       receive,
       identity,
@@ -318,28 +356,23 @@ describe.skipIf(databaseUrl() === null)('a replayed webhook races', () => {
       await onlyBystander(s);
     });
 
-    it('the replay arrives between the two transactions of the erasure', async () => {
+    it('the replay arrives while the erasure runs', async () => {
       const s = await known();
       const waiting = await s.replay(t.db, s.original);
-      let between = false;
-      const db: TenantDb = {
-        ...t.db,
-        redactor: async (ws, run) => {
-          const result = await t.db.redactor(ws, run);
-          between = true;
-          return result;
-        },
-        tenant: async (ws, run) => {
-          if (between) {
-            between = false;
-            await s.process(t.db, waiting);
-            const copy = await s.replay(t.db, s.original).catch(() => null);
-            if (copy) await s.process(t.db, copy);
-          }
-          return t.db.tenant(ws, run);
-        },
-      };
-      await s.erase(db, s.memberId);
+      let replays: Promise<unknown> | undefined;
+      await s.erase(
+        whileErasing(t.db, {
+          after: () => {
+            replays = (async () => {
+              await s.process(t.db, waiting);
+              const copy = await s.replay(t.db, s.original).catch(() => null);
+              if (copy) await s.process(t.db, copy);
+            })();
+          },
+        }),
+        s.memberId,
+      );
+      await replays;
       await onlyBystander(s);
     });
   });
@@ -355,45 +388,11 @@ describe.skipIf(databaseUrl() === null)('a replayed webhook races', () => {
     const target = await s.identity('p');
     if (!target) throw new Error('Missing person');
     // The mapping read the wrong key when the delivery arrived.
-    const set = (mapping: unknown) =>
-      s.run((tx) =>
-        tx
-          .update(schema.connections)
-          .set({ config: { mapping } })
-          .where(eq(schema.connections.id, s.connectionId)),
-      );
-    const custom = (records: string) => ({
-      samples: [
-        {
-          name: 'one',
-          stream: 'users',
-          json: { key: '1', label: 'Sample' },
-          expect: { fragments: [{ externalId: 'id:1', field: 'name', value: 'Sample' }] },
-        },
-      ],
-      id: 'people',
-      format: 'json',
-      version: 1,
-      title: 'People',
-      description: 'Fixture',
-      source_kind: 'generic',
-      streams: {
-        users: {
-          records,
-          external_id: { from: ['id'], fallback: 'drop' },
-          unknown_columns: 'ignore',
-          columns: {
-            id: { aliases: ['id'], pointer: '/key', skip: true },
-            name: { aliases: ['name'], pointer: '/label', field: 'name', transform: 'text' },
-          },
-        },
-      },
-    });
-    await set(custom('/persons'));
+    await s.map(custom('/persons'));
     const original = await s.receive({ people: [{ key: person.id, label: person.name }] });
     await s.process(t.db, original).catch(() => undefined);
     expect((await s.receipt(original))?.status).not.toBe('processed');
-    await set(custom('/people'));
+    await s.map(custom('/people'));
     const copy = await s.replay(t.db, original);
     await s.erase(t.db, target.memberId);
     await s.process(t.db, copy);
@@ -401,6 +400,151 @@ describe.skipIf(databaseUrl() === null)('a replayed webhook races', () => {
       JSON.stringify((await s.receipt(id))?.payload ?? null).includes(PRIVATE);
     expect(await kept(copy)).toBe(false);
     expect(await kept(original)).toBe(false);
+  });
+
+  /** Deliveries that arrive, or are replayed, after the person was erased. */
+  describe('a delivery about an erased person', () => {
+    const named = { key: person.id, label: person.name };
+    const other = { key: bystander.id, label: bystander.name };
+    async function erased() {
+      const s = await setup();
+      await s.importAll();
+      const target = await s.identity('p');
+      if (!target) throw new Error('Missing person');
+      await s.erase(t.db, target.memberId);
+      const body = async (id: string) => (await s.receipt(id))?.payload;
+      return { ...s, body };
+    }
+    /** A worker that stops after the first `done` transactions of its clean-up. */
+    const stopping = (done: number): TenantDb => {
+      let ran = 0;
+      let cleaning = false;
+      const stop = () => {
+        throw new Error('stopped');
+      };
+      return {
+        ...t.db,
+        redactor: async (ws, fn) => {
+          cleaning = true;
+          if (ran++ >= done) stop();
+          return t.db.redactor(ws, fn);
+        },
+        tenant: (async (...args: Parameters<TenantDb['tenant']>) =>
+          cleaning ? stop() : t.db.tenant(...args)) as TenantDb['tenant'],
+      };
+    };
+
+    it('leaves a later delivery that uses the same id again', async () => {
+      const s = await erased();
+      const first = await s.receive(
+        { users: [person], activities: [post('one', 'p')] },
+        { providerEventId: 'K' },
+      );
+      const copy = await s.replay(t.db, first);
+      // The 14-day sweep removes the first delivery, so its id is free again.
+      await t.superuser.query('delete from inbound_events where id = $1', [first]);
+      const second = await s.receive(
+        { users: [bystander], activities: [post('two', 'b')] },
+        { providerEventId: 'K' },
+      );
+      const secondCopy = await s.replay(t.db, second);
+      const before = [await s.receipt(second), await s.receipt(secondCopy)];
+      await s.process(t.db, copy);
+      expect(await traces(s.ws)).toEqual([]);
+      expect([await s.receipt(second), await s.receipt(secondCopy)]).toEqual(before);
+      await s.process(t.db, second);
+      expect(await s.names()).toEqual(['Bystander']);
+    });
+
+    it('reaches the other replays of a delivery the sweep removed', async () => {
+      const s = await erased();
+      const first = await s.receive({ users: [person, bystander] }, { providerEventId: 'K' });
+      const copies = [await s.replay(t.db, first), await s.replay(t.db, first)];
+      await t.superuser.query('delete from inbound_events where id = $1', [first]);
+      await s.process(t.db, copies[0] as string);
+      expect(await traces(s.ws)).toEqual([]);
+      for (const copy of copies) expect(await s.body(copy)).toEqual({ users: [bystander] });
+    });
+
+    it('reaches every copy of a body that is not storable JSON, and no other', async () => {
+      const s = await erased();
+      const unstorable = (value: object) =>
+        s.receive({ users: [{ ...value, bio: '\u0000' }] }, { providerEventId: 'K' });
+      const first = await unstorable(person);
+      const copies = [await s.replay(t.db, first), await s.replay(t.db, first)];
+      await t.superuser.query('delete from inbound_events where id = $1', [first]);
+      const second = await unstorable(bystander);
+      await s.process(t.db, copies[0] as string);
+      expect(await traces(s.ws)).toEqual([]);
+      expect((await s.receipt(second))?.rawPayload).not.toBeNull();
+    });
+
+    it('is cleaned with a replay that is accepted at the same moment', async () => {
+      const s = await erased();
+      const original = await s.receive({ users: [person, bystander] });
+      const copy = await s.replay(t.db, original);
+      const held = heldAt(t.pool, /^insert into "inbound_events"/, COMMIT);
+      const replaying = s.replay(held.db, original);
+      const pid = await held.entered;
+      const processing = s.process(t.db, copy);
+      await waitedOn(pid).finally(held.release);
+      const late = await replaying;
+      await processing;
+      expect(await traces(s.ws)).toEqual([]);
+      for (const id of [original, copy, late])
+        expect(await s.body(id)).toEqual({ users: [bystander] });
+      await s.process(t.db, late);
+      expect(await s.names()).toEqual(['Bystander']);
+    });
+
+    it('does not empty a later replay when its clean-up runs again', async () => {
+      const s = await erased();
+      const original = await s.receive({
+        users: [person, bystander],
+        activities: [post('two', 'b')],
+      });
+      const copy = await s.replay(t.db, original);
+      await expect(s.process(stopping(1), copy)).rejects.toThrow('stopped');
+      const late = await s.replay(t.db, original);
+      const before = await s.receipt(late);
+      expect(before?.payload).toEqual({ users: [bystander], activities: [post('two', 'b')] });
+      await s.process(t.db, copy);
+      expect(await s.receipt(late)).toEqual(before);
+      expect(await traces(s.ws)).toEqual([]);
+    });
+
+    it('keeps the work a cleared original saved for somebody else', async () => {
+      const s = await erased();
+      await s.map(custom('/customers'));
+      const original = await s.receive({ people: [named], customers: [other] });
+      const saved = await s.process(t.db, original);
+      expect(saved?.identityIds).toHaveLength(1);
+      await s.map(custom('/people'));
+      const copy = await s.replay(t.db, original);
+      await s.process(t.db, copy);
+      expect(await traces(s.ws)).toEqual([]);
+      // The original was saved but not dispatched, so the queue runs it again.
+      const after = await s.process(t.db, original);
+      expect(after?.identityIds).toEqual(saved?.identityIds);
+      expect((await s.receipt(original))?.status).toBe('processed');
+    });
+
+    it('is cleaned as it was read, whatever the mapping says by then', async () => {
+      const s = await erased();
+      await s.map(custom('/users'));
+      // Read by `key` the first record is the person's; read by `id`, the second.
+      const copy = await s.receive({
+        users: [
+          { ...named, id: 'z' },
+          { ...other, id: person.id },
+        ],
+      });
+      await expect(s.process(stopping(0), copy)).rejects.toThrow('stopped');
+      await s.map();
+      await s.process(t.db, copy);
+      expect(await traces(s.ws)).toEqual([]);
+      expect(await s.body(copy)).toBeNull();
+    });
   });
 
   describe('an import', () => {
@@ -585,6 +729,12 @@ describe.skipIf(databaseUrl() === null)('a replayed webhook races', () => {
           await s
             .process(t.db, copy, () => new Date(Date.now() + 3_600_000))
             .catch(() => undefined);
+      // Every replay ended, and keeps what is the bystander's.
+      for (const copy of copies)
+        expect(await s.receipt(copy), `round ${round}`).toMatchObject({
+          status: 'processed',
+          payload: { users: [bystander], activities: [post('two', 'b')] },
+        });
       expect(await traces(s.ws), `round ${round}`).toEqual([]);
       expect(await s.names(), `round ${round}`).toEqual(['Bystander']);
     }
