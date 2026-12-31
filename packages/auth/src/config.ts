@@ -67,7 +67,7 @@ import { type AssertionRefusalLogger, enterpriseOAuth } from './enterprise-oauth
 import { createFormCsrf } from './form-csrf.js';
 import { requireConsentAccess, requireInviterOwner } from './live-access.js';
 import { authLogger } from './logger.js';
-import { createMailer, type LogFn, type MagicLink } from './mailer.js';
+import { createMailer, type LogFn, MAGIC_LINK_EXPIRY_SECONDS, type MagicLink } from './mailer.js';
 import {
   AS_SCOPES,
   defaultLoopbackApplicationType,
@@ -127,8 +127,6 @@ export const OAUTH_CONSENT_PATH = '/consent';
 
 /** Fixed lifetime. Reading the session must never extend a browser credential. */
 const SESSION_EXPIRY_SECONDS = 60 * 60 * 24 * 30;
-/** A magic link is a credential in an inbox; it should not be one for long. */
-const MAGIC_LINK_EXPIRY_SECONDS = 60 * 15;
 /**
  * How many sign-in emails this instance will send in a minute, in total.
  *

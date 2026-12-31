@@ -134,6 +134,27 @@ it('logs one note mention when SMTP is absent, without copying the note body', a
   await mailer.close();
 });
 
+it('identifies the configured workspace and sends a single direct sign-in link', async () => {
+  using send = vi.spyOn(Mail.prototype, 'sendMail').mockResolvedValue(undefined);
+  const url = 'https://team.example.org/auth/verify?token=sample&callbackURL=%2Fhome';
+  const mailer = createMailer({
+    publicUrl: 'https://team.example.org/',
+    smtpUrl: 'smtp://127.0.0.1:1',
+  });
+  try {
+    await mailer.sendMagicLink({ email: LINK.email, url });
+    const message = send.mock.calls[0]?.[0];
+    expect(message?.subject).toBe('Sign in to Datum at team.example.org');
+    expect(message?.html).toBeUndefined();
+    expect(String(message?.text).match(/https?:\/\/\S+/g)).toEqual([url]);
+    expect(message?.text).toContain('team.example.org');
+    expect(message?.text).toContain('works once and expires in 15 minutes');
+    expect(message?.text).toContain('ignore this email');
+  } finally {
+    await mailer.close();
+  }
+});
+
 it('sends a credential-free SSO invitation with an escaped Continue button', async () => {
   const send = vi.spyOn(Mail.prototype, 'sendMail').mockResolvedValueOnce(undefined);
   const onLink = vi.fn();
