@@ -225,12 +225,29 @@ export async function adoptMemberLabels(
         ? originOf(column, { from, origin: account })
         : sql`(select anchor_identity_id from members where id = ${to}::uuid)`;
     recorded.push(move);
+    // A status that waits behind the account of `from`, where `from` was not in
+    // the segment, waits behind nobody there: the filter has not looked yet. It
+    // has to come apart from `to`.
+    const further =
+      only === undefined
+        ? sql`with further as (
+          update ${segmentMemberships} sm
+          set waits_behind = (select anchor_identity_id from members where id = ${to}::uuid)
+          where sm.member_id in (select id from members where merged_into = ${from}::uuid)
+            and sm.follow_up is not null
+            and sm.waits_behind = (select anchor_identity_id from members where id = ${from}::uuid)
+            and not exists (select 1 from ${segmentMemberships} own
+              where own.member_id = ${from}::uuid and own.segment_id = sm.segment_id
+                and own.entered_at <= sm.left_at and (own.left_at is null or own.left_at >= sm.left_at))
+        )`
+        : sql``;
     // Both endpoints matter: the survivor may need its explicit membership
     // mirror repaired even when the loser has no labels. Keep this under the
     // existing locks and reread per move: an earlier move can populate either
     // endpoint, and ownership must never be cached across savepoint rollbacks.
     const [presence] = (
       await tx.execute<{ present: boolean }>(sql`
+        ${further}
         select exists(select 1 from ${notes} where member_id in (${from}::uuid, ${to}::uuid))
           or exists(select 1 from ${memberTags} where member_id in (${from}::uuid, ${to}::uuid))
           or exists(select 1 from ${segmentMembers} where member_id in (${from}::uuid, ${to}::uuid))

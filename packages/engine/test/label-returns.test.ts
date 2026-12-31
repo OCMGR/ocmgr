@@ -1214,6 +1214,25 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     expect((await seen(p, 0)).status).toBe('person 1');
   });
 
+  it('gives a status back when one pass joined three people', async () => {
+    const p = await matched(3);
+    await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
+    const theirs = await seen(p, 2);
+    // As the matcher does: the filter looks at the end.
+    const linkId = await p.run(async (tx) => {
+      const [a, b, c] = p.accounts.map((x) => x.id) as [string, string, string];
+      await link(tx, b, c, linkMeta());
+      const last = await link(tx, a, b, linkMeta());
+      await recomputeProfiles(tx, [p.id(0)], { membershipChanged: true });
+      return last.linkId;
+    });
+    expect((await seen(p, 0)).status).toBe('person 0');
+    await p.undo(linkId);
+    expect(await p.holder(1)).toBe(await p.holder(2));
+    expect(await seen(p, 2)).toEqual(theirs);
+    expect((await seen(p, 0)).status).toBe('person 0');
+  });
+
   it('a change by an older release makes the status about the member that has it', async () => {
     const p = await matched(3);
     await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
