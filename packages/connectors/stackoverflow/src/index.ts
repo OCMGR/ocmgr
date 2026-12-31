@@ -401,18 +401,25 @@ export function createStackoverflowConnector(
         const parents = ctx.config.comments
           ? await commentParents(ctx, api, pending.postIds, c.stream)
           : new Map<number, number>();
-        if (!parents.size)
+        if (!parents.size) {
+          // Re-enabling comments later cannot restore coverage of this batch.
+          const next =
+            !ctx.config.comments && pending.resume
+              ? { ...pending.resume, collectComments: false }
+              : pending.resume;
           return {
             activities: [],
             fragments: [],
             stats: {},
-            nextCursor: pending.resume,
-            pieceStore: stateFor(pending.resume),
+            nextCursor: next,
+            pieceStore: stateFor(next),
           };
+        }
+        // Changing the ID list after a tag edit would shift the offsets of later pages.
         const result = parseList(
           commentList,
           await api.request(
-            `/posts/${[...parents.keys()].join(';')}/comments`,
+            `/posts/${pending.postIds.join(';')}/comments`,
             {
               ...params(ctx),
               filter: COMMENT_FILTER,
@@ -427,9 +434,9 @@ export function createStackoverflowConnector(
         );
         if (result.has_more && !result.items.length)
           throw new Error('Stack Overflow returned an empty comment page with has_more=true.');
-        if (result.items.some((row) => !parents.has(row.post_id)))
+        if (result.items.some((row) => !pending.postIds.includes(row.post_id)))
           throw new Error('Stack Overflow returned a comment from an unrequested post.');
-        const comments = result.items;
+        const comments = result.items.filter((row) => parents.has(row.post_id));
         const identities = comments.flatMap((row) => [
           ...(row.owner ? userFragments(ctx, row.owner) : []),
           ...(row.reply_to_user ? userFragments(ctx, row.reply_to_user) : []),
@@ -439,7 +446,7 @@ export function createStackoverflowConnector(
           let page = pending.page + 1,
             fromdate = pending.fromdate;
           if (pending.page >= KEYLESS_PAGE_LIMIT && !ctx.credentials.key) {
-            const boundary = comments.at(-1)?.creation_date;
+            const boundary = result.items.at(-1)?.creation_date;
             if (boundary === undefined || boundary <= fromdate)
               throw new Error(
                 'Stack Exchange comment paging cannot advance by date; set STACKEXCHANGE_KEY.',
@@ -522,13 +529,10 @@ export function createStackoverflowConnector(
                   : {}),
             }),
       };
+      const questionIds = c.questions.map((q) => q.id);
       const questionTitles =
         c.stream === 'answers'
-          ? await selectedQuestions(
-              ctx,
-              api,
-              c.questions.map((q) => q.id),
-            )
+          ? await selectedQuestions(ctx, api, questionIds)
           : new Map<number, string>();
       if (c.stream === 'answers' && !questionTitles.size) {
         const next = advance(ctx, c);
@@ -541,9 +545,7 @@ export function createStackoverflowConnector(
         };
       }
       const raw = await api.request(
-        c.stream === 'questions'
-          ? '/questions'
-          : `/questions/${[...questionTitles.keys()].join(';')}/answers`,
+        c.stream === 'questions' ? '/questions' : `/questions/${questionIds.join(';')}/answers`,
         {
           ...query,
           filter: 'withbody',
@@ -554,11 +556,17 @@ export function createStackoverflowConnector(
       );
       const result =
         c.stream === 'questions' ? parseList(questionList, raw) : parseList(answerList, raw);
-      const posts: Post[] = result.items;
-      if (c.stream === 'answers' && posts.some((post) => !questionTitles.has(post.question_id)))
+      if (
+        c.stream === 'answers' &&
+        result.items.some((post) => !questionIds.includes(post.question_id))
+      )
         throw new Error('Stack Overflow returned an answer from an unrequested question.');
-      if (result.has_more && !posts.length)
+      if (result.has_more && !result.items.length)
         throw new Error('Stack Overflow returned an empty page with has_more=true.');
+      const posts: Post[] =
+        c.stream === 'answers'
+          ? result.items.filter((post) => questionTitles.has(post.question_id))
+          : result.items;
       const identities = [
         ...posts.flatMap((p) => (p.owner ? userFragments(ctx, p.owner) : [])),
         ...(await enrich(ctx, api, posts)),
@@ -618,7 +626,7 @@ export function createStackoverflowConnector(
         // They are read creation-ascending, so the walk continues
         // from the last answer's second at page 1: that second is read twice
         // (the same `externalId`s), and nothing is skipped.
-        const last = posts.at(-1)?.creation_date;
+        const last = result.items.at(-1)?.creation_date;
         const current = c.answersFrom ?? (c.activitySince === undefined ? c.fromdate : undefined);
         if (last === undefined || (current !== undefined && last <= current))
           throw new Error(
