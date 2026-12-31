@@ -435,6 +435,42 @@ describe('settings', () => {
     await waitFor(() => expect(invitationReads()).toBe(before + 1));
   });
 
+  it('does not keep an invitation read from before its person was removed', async () => {
+    const { server, http, HttpResponse } = await import('./failing.js');
+    const { INVITATIONS } = await import('./server.js');
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    server.use(
+      http.get('/auth/organization/list-invitations', async () => {
+        reads++;
+        if (reads > 1) return HttpResponse.json([]);
+        await held;
+        return HttpResponse.json(INVITATIONS);
+      }),
+    );
+    const { user } = mountAt('/settings?section=members');
+    const colleague = await screen.findByText('grace@lattice.com');
+    await user.click(
+      within(colleague.closest('tr') as HTMLElement).getByRole('button', {
+        name: 'Actions for grace@lattice.com',
+      }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
+    await user.click(
+      within(await screen.findByRole('dialog', { name: 'Remove grace@lattice.com?' })).getByRole(
+        'button',
+        { name: 'Remove' },
+      ),
+    );
+    await waitFor(() => expect(reads).toBe(2));
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText('newcomer@lattice.com')).toBeNull();
+  });
+
   it('tells a member that the credential sections are an owner’s, rather than showing nothing', async () => {
     setAuth({ role: 'member' });
     const { user } = mountAt('/settings?section=members');
