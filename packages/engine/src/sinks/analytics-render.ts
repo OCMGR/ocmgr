@@ -134,7 +134,7 @@ function activityPath(url: URL): boolean {
 /** Only structural locators travel, including when personal data is enabled. */
 export function publicActivityLocator(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 1024 || /[@%\\\s]/.test(value)) return undefined;
-  if (/^https?:\/\//.test(value)) {
+  if (/^https?:\/\//i.test(value)) {
     try {
       const url = new URL(value);
       if (url.username || url.password || url.search || url.hash || !activityPath(url))

@@ -1342,11 +1342,11 @@ function Row({
   const phone = usePhone();
   const name = event.actorName ?? event.actor;
   const href = activityHref(event);
-  const ref = event.ref?.replace(/^https?:\/\//, '') || event.ref;
+  const ref = event.ref?.replace(/^https?:\/\//i, '') || event.ref;
   // A channel or a repository says where. A full address is what Open ↗ is
   // for, unless the row has no title and the address is all that tells two
   // stars apart.
-  const place = ref && (!event.title || !/^https?:\/\//.test(event.ref ?? '')) ? ref : '';
+  const place = ref && (!event.title || !/^https?:\/\//i.test(event.ref ?? '')) ? ref : '';
   const role = [event.actorTitle, event.actorOrganisation].filter(Boolean).join(', ');
   const actorTags = event.actorTags ?? [];
   const session = useSession();

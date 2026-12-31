@@ -45,23 +45,27 @@ export type ActivityRow = {
   ref: string | null;
   connectionId: string;
   connectionName?: string | null;
-  subSource: string | null;
+  subSources: string[] | null;
 };
 
-// A compatibility push can have both a deep link in ref and a channel in
-// metadata. Only read that named field, and only when the client requests it.
-export function activitySubSource(params: ListParams): SQL {
+// Activity from Common Room, pushed or migrated, can have both a deep link in
+// ref and channels in metadata. Only read those named fields, and only when the
+// client requests them.
+export function activitySubSources(params: ListParams): SQL {
   return wants(params, 'subSourceNames')
     ? sql`case when a.payload->>'compat' = 'commonroom'
-        and jsonb_typeof(a.payload->'subSource') = 'string'
-        then a.payload->>'subSource' end`
-    : sql`null::text`;
+          and jsonb_typeof(a.payload->'subSource') = 'string'
+          then jsonb_build_array(a.payload->'subSource')
+        when a.payload->>'ownership' = 'commonroom-contact'
+          and jsonb_typeof(a.payload->'sub_sources') = 'array'
+          then a.payload->'sub_sources' end`
+    : sql`null::jsonb`;
 }
 
 function activityColumns(params: ListParams): SQL {
   return sql`a.id, i.member_id as "memberId", a.type, a.occurred_at::text as "occurredAt",
     a.ref, a.connection_id as "connectionId", c.name as "connectionName",
-    ${activitySubSource(params)} as "subSource"`;
+    ${activitySubSources(params)} as "subSources"`;
 }
 
 /** One activity in their shape. Optional columns follow `cols`, as everywhere. */
@@ -82,8 +86,8 @@ export function activityBody(row: ActivityRow, params: ListParams): ApiActivity 
   const url = activityRefUrl(row.ref);
   if (wants(params, 'url') && url !== undefined) body.url = url;
   if (wants(params, 'subSourceNames')) {
-    const channel = row.subSource ?? (url === undefined ? row.ref : null);
-    body.subSourceNames = channel === null ? [] : [channel];
+    body.subSourceNames =
+      row.subSources ?? (url === undefined && row.ref !== null ? [row.ref] : []);
   }
   return body;
 }

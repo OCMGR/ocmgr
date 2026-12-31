@@ -45,7 +45,7 @@ import { fullFormats } from 'ajv-formats/dist/formats.js';
 import { sql } from 'drizzle-orm';
 import { contactProfileRefs } from '../compat/profile-refs.js';
 import type { ActivityRow, ApiActivity } from './activities.js';
-import { activityBody, activitySubSource, organisationFilter } from './activities.js';
+import { activityBody, activitySubSources, organisationFilter } from './activities.js';
 import { type ListParams, prefixed, wants } from './envelope.js';
 
 const { activityEvents, identities, memberProfiles, members, observations, workspaceSettings } =
@@ -479,7 +479,7 @@ async function render(
     for (const row of (
       await tx.execute<ActivityRow>(sql`
         select p.member_id as "memberId", a.id, a.type, a.occurred_at::text as "occurredAt",
-          a.ref, a.connection_id as "connectionId", a.sub_source as "subSource"
+          a.ref, a.connection_id as "connectionId", a.sub_sources as "subSources"
         from (values ${sql.join(
           memberIds.map((id) => sql`(${id}::uuid)`),
           sql`, `,
@@ -488,7 +488,7 @@ async function render(
           select a.* from ${identities} i
           cross join lateral (
             select a.id, a.type, a.occurred_at, a.ref, a.connection_id,
-              ${activitySubSource(options)} as sub_source
+              ${activitySubSources(options)} as sub_sources
             from ${activityEvents} a
             where a.workspace_id = i.workspace_id and a.identity_id = i.id
               ${erased === undefined ? sql`` : sql`and ${erased}`}

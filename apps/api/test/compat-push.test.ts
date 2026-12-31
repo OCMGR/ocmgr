@@ -92,6 +92,32 @@ it('keeps complete HTTP references from message and title without prose or bare 
   expect(activity.payload).toMatchObject({ references: [article, author] });
 });
 
+it.each([
+  ['Docs:https://example.test/x', 'https://example.test/x'],
+  ['one,https://example.test/x two', 'https://example.test/x'],
+  ['<p>HTTPS://example.test/x</p>', 'HTTPS://example.test/x'],
+  ['資料https://example.test/x', 'https://example.test/x'],
+  ['https://archive.test/web/https://example.test/x', undefined],
+  ['https://example.test/login?next=https://example.test/x', undefined],
+])('keeps a link written against other text (%s)', (value, link) => {
+  const { activity } = mapActivity(
+    { id: 'glued', activityType: 'replied', user: { id: 'author' }, content: { value } },
+    {
+      connection: {
+        id: 'connection',
+        sourceId: 'source',
+        trusted: false,
+        storeText: false,
+        created: false,
+      },
+      ingestRunId: 'run',
+      observedAt: '2026-01-01T00:00:00.000Z',
+    },
+  );
+  // A link inside another link stays part of it.
+  expect(activity.payload.references).toEqual([link ?? value]);
+});
+
 it('maps compatibility words transiently even with legacy storeText enabled', () => {
   const words = randomBytes(40).toString('hex');
   const mapped = mapActivity(
@@ -523,6 +549,36 @@ describe.skipIf(databaseUrl() === null)('pushing an activity', () => {
     }))
       exported.push(...page);
     expect(exported.map((event) => event.url)).toEqual([url]);
+  });
+
+  it('returns every channel stored with migrated Common Room activity', async () => {
+    const { memberId, activityId } = await h.json<Accepted>(
+      ACTIVITY,
+      post({ id: 'migrated', activityType: 'created_post', user: { id: 'migrated-author' } }),
+    );
+    const set = (ref: string | null, channels: string[]) =>
+      h.t.db.tenant(h.workspaceId, (tx) =>
+        tx
+          .update(schema.activityEvents)
+          .set({ ref, payload: { ownership: 'commonroom-contact', sub_sources: channels } })
+          .where(eq(schema.activityEvents.id, activityId as string)),
+      );
+    const cols = 'url,subSourceNames';
+    for (const [ref, channels] of [
+      ['https://example.test/post/2', ['announcements', 'help']],
+      ['https://example.test/post/2', []],
+      [null, ['help']],
+    ] as const) {
+      await set(ref, [...channels]);
+      const { data } = await h.json<{ data: { subSourceNames: string[] } }>(
+        `/api/v2/activities/a_${activityId}?cols=${cols}`,
+      );
+      expect(data.subSourceNames).toEqual(channels);
+      const contact = await h.json<{ data: { recentActivities: unknown[] } }>(
+        `/api/v2/contacts/c_${memberId}?cols=recentActivities,${cols}`,
+      );
+      expect(contact.data.recentActivities).toEqual([data]);
+    }
   });
 
   it('keeps the references in a message and discards the words (ADR 0007)', async () => {

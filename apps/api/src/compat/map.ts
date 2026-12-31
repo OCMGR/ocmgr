@@ -264,6 +264,14 @@ export interface MappedActivity extends MappedUser {
   activity: ActivityEvent;
 }
 
+/**
+ * The start of a link written against other text: `Docs:https://…`,
+ * `**https://…**`. The shared parser skips these, because it reads profiles and
+ * would rather miss one. The words are not stored, so a link missed here is
+ * lost. A link inside another link follows a `/`, `?` or `#`, and stays there.
+ */
+const GLUED_URL = /(?=https?:\/\/)(?<=(?:^|[\s<>"'`()[\]])[^\s<>"'`()[\]/?#]*)(?<![\s<(["'`]|^)/gi;
+
 export function mapActivity(input: ApiActivity, ctx: MapContext): MappedActivity {
   const timestamp = text(input.timestamp);
   const occurredAt = timestamp ? preciseIsoTimestamp(timestamp) : ctx.observedAt;
@@ -292,7 +300,7 @@ export function mapActivity(input: ApiActivity, ctx: MapContext): MappedActivity
       length: body.length,
     };
     // The shared parser also recognises bare profile paths. Only keep explicit HTTP(S) links.
-    for (const url of extractUrls(body)) {
+    for (const url of extractUrls(body.replace(GLUED_URL, ' '))) {
       if (activityRefUrl(url)) references.add(url);
     }
   }
