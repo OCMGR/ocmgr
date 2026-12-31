@@ -137,6 +137,55 @@ describe('Teams routing', () => {
     expect(result.details.team).toBeUndefined();
   });
 
+  it('merges overlapping discovery pages by ID and keeps archived channels unavailable', async () => {
+    request.mockReset();
+    const otherChannel = '19:second@thread.tacv2';
+    const colleague = 'abcdef01-1234-4000-9000-123456789021';
+    const unnamed = 'abcdef01-1234-4000-9000-123456789022';
+    const withheld = 'abcdef01-1234-4000-9000-123456789023';
+    reply({
+      value: [
+        { id: channelId, displayName: 'General', isArchived: false },
+        { id: otherChannel, displayName: null, isArchived: true },
+      ],
+      '@odata.nextLink': `${base}/channels?page=2`,
+    });
+    reply({
+      value: [
+        { id: channelId, displayName: 'General', isArchived: true },
+        { id: otherChannel, displayName: 'Support', isArchived: false },
+      ],
+    });
+    reply({ id: sender });
+    reply({
+      value: [
+        person,
+        { ...person, userId: colleague.toUpperCase() },
+        { ...person, userId: unnamed, displayName: ` ${unnamed.toUpperCase()} ` },
+        { ...person, userId: withheld },
+      ],
+      '@odata.nextLink': `${base}/members?page=2`,
+    });
+    reply({
+      value: [
+        { ...person, userId: colleague },
+        { ...person, userId: withheld },
+      ],
+    });
+    const result = await runDiscover(row, teamsConnector, credentials, {
+      canDirectMessage: async (ids) => {
+        expect(ids).toEqual([userId, colleague, withheld]);
+        return new Set([userId, colleague]);
+      },
+    });
+    expect(result.targets).toMatchObject([
+      { kind: 'user', id: userId, name: 'Ada' },
+      { kind: 'user', id: colleague, name: 'Ada' },
+      { kind: 'channel', id: channelId, name: 'General', selectable: false, note: 'archived' },
+      { kind: 'channel', id: otherChannel, name: 'Support', selectable: false, note: 'archived' },
+    ]);
+    expect(result.details.usersWithheld).toBe(1);
+  });
   it('paginates the roster, excludes guests, and does not expose emails or nonstaff in discovery', async () => {
     request.mockReset();
     const nonStaff = '12345678-1234-4000-9000-000000000016';
