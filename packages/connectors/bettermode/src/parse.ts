@@ -74,7 +74,7 @@ export function profile(ctx: Ctx, input: unknown): IdentityFragment[] | null {
     joined_at: member.createdAt,
   };
   return Object.entries(values).flatMap(([field, value]) =>
-    value
+    value?.trim()
       ? [
           {
             source: 'bettermode' as const,

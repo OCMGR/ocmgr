@@ -481,15 +481,18 @@ function ActivityList({
   const volume = { ...base, isContribution };
   const unit =
     isContribution === undefined ? 'event' : isContribution ? 'contribution' : 'other event';
-  const totalWindow = useActivityCount(
-    { ...volume, since: localMidnight(windowStart) },
-    view !== 'presence',
-  );
   const older = useActivityCount(
     { ...replyFilter, until: range.until && range.until < olderThan ? range.until : olderThan },
     view === 'reply' && (!range.since || range.since < olderThan),
   );
   const daily = useActivityDaily(volume, view !== 'presence');
+  // The strip deliberately ignores excluded tags. Only that filter needs
+  // a separate count for the header, bounded at fetch time.
+  const excluded = useActivityCount(
+    { ...volume, since: localMidnight(windowStart) },
+    view !== 'presence' && !!volume.excludeActivityTags,
+    { throughNow: true },
+  );
   const settings = useWorkspaceSettings();
   const hours = settings.data?.replySlaHours ?? 4;
   const session = useSession();
@@ -574,6 +577,9 @@ function ActivityList({
     </div>
   );
   const days = daily.data?.daily ?? [];
+  const totalWindow = volume.excludeActivityTags
+    ? excluded.data?.total
+    : daily.data?.daily?.reduce((sum, day) => sum + day.count, 0);
   const extraCount = [
     search.tone,
     search.actor_tag,
@@ -617,9 +623,8 @@ function ActivityList({
                   <span className="block md:hidden">Questions past your {hours} h window</span>
                 )}
                 <span className={view === 'reply' ? 'hidden md:inline' : undefined}>
-                  {totalWindow.data?.total === undefined ? '–' : grouped(totalWindow.data.total)}{' '}
-                  {unit}
-                  {totalWindow.data?.total === 1 ? '' : 's'} in the last 30 days
+                  {totalWindow === undefined ? '–' : grouped(totalWindow)} {unit}
+                  {totalWindow === 1 ? '' : 's'} in the last 30 days
                   {teamExcluded > 0 && (
                     <>
                       {' '}

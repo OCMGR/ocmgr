@@ -402,8 +402,10 @@ describe('Activity', () => {
   it('groups by the reader’s own day and counts the whole feed in the header', async () => {
     mountAt('/activity?view=all');
     expect(await screen.findByRole('heading', { name: /Today ·/i })).toBeVisible();
-    expect(screen.getByTestId('page-summary')).toHaveTextContent(
-      '58,504 contributions in the last 30 days',
+    await waitFor(() =>
+      expect(screen.getByTestId('page-summary')).toHaveTextContent(
+        '58,504 contributions in the last 30 days',
+      ),
     );
   });
 

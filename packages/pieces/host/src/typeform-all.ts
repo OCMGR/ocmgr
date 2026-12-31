@@ -3,6 +3,7 @@ import {
   type ConnectorContext,
   ConnectorRateLimitError,
   PieceCredentialError,
+  textPrefix,
 } from '@ocmgr/core';
 import { z } from 'zod';
 import type { PieceMapping } from './catalogue.js';
@@ -487,7 +488,7 @@ export function typeformAllWebhook(mapping: PieceMapping, ctx: Ctx, payload: unk
   return mapTypeformAll(
     mapping,
     ctx,
-    { id, title: String(row(response.definition).title ?? '').slice(0, 1000) },
+    { id, title: textPrefix(String(row(response.definition).title ?? ''), 1000) },
     response,
     'submissions',
   );

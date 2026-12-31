@@ -189,7 +189,7 @@ describe.skipIf(databaseUrl() === null)('organisation contribution metrics', () 
     });
   });
 
-  it('uses half-open 90-day windows, distinct people, contribution types and live erasure', async () => {
+  it('counts distinct live contributors through now and assigns the 90-day cutoff only to the current window', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       const { org, people: p, connection } = await seed(tx, 'Windows', 7);
@@ -219,17 +219,17 @@ describe.skipIf(databaseUrl() === null)('organisation contribution metrics', () 
       });
       const page = await listOrganisations(tx, { team: false });
       expect(page.organisations[0]).toMatchObject({
-        activeMembers90d: 1,
+        activeMembers90d: 2,
         activeMembersPrev90d: 2,
-        engagement: 'quiet',
+        engagement: 'active',
       });
       expect(await getOrganisation(tx, org.id, { team: false })).toMatchObject({
-        activeMembers90d: 1,
+        activeMembers90d: 2,
         activeMembersPrev90d: 2,
         teamExcluded: 0,
       });
       expect(await getOrganisation(tx, org.id)).toMatchObject({
-        activeMembers90d: 1,
+        activeMembers90d: 2,
         activeMembersPrev90d: 2,
         teamExcluded: 0,
       });

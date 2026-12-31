@@ -1,4 +1,5 @@
 import type { ActivityEvent, BackfillPage, ConnectorContext, IdentityFragment } from '@ocmgr/core';
+import { compareInstants } from '@ocmgr/core';
 import { z } from 'zod';
 import { GradualApiError, type GradualClient } from './client.js';
 import type { ForumCursor, GradualConfig, GradualCursor } from './config.js';
@@ -57,7 +58,7 @@ export async function forumPage(
       !id.success ||
       !at ||
       row.status !== 'published' ||
-      (ctx.config.startTime && Date.parse(at) < Date.parse(ctx.config.startTime))
+      (ctx.config.startTime && compareInstants(at.occurredAt, ctx.config.startTime) < 0)
     ) {
       skipped++;
       continue;

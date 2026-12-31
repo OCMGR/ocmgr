@@ -201,6 +201,7 @@ function keepsPlaceholder(
   if (value === 'unknown') return columnId === context?.visibility_from;
   if (value.toUpperCase() !== 'NA') return false;
   return (
+    column.custom_key === 'title' ||
     columnId === context?.content_from ||
     columnId === context?.target_content_from ||
     columnId === context?.target_identity_from ||

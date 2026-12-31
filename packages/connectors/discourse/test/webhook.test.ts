@@ -178,7 +178,9 @@ describe('signature', () => {
  * one, or copies a connection's config.
  */
 describe('instance pinning', () => {
-  const post = { post: { id: 9010, user_id: 12, post_number: 2, topic_id: 101, raw: 'hi' } };
+  const post = {
+    post: { created_at: NOW, id: 9010, user_id: 12, post_number: 2, topic_id: 101, raw: 'hi' },
+  };
 
   it('accepts a delivery from the forum the connection names', async () => {
     const result = await connector().handleWebhook?.(
@@ -628,6 +630,19 @@ describe('events', () => {
         like: { post: { id: 9005, user_id: 12, topic_id: 101 }, user: { id: 13 } },
       });
       expect(result?.activities[0]?.occurredAt).toBe(NOW);
+    },
+  );
+
+  it.each(['post_liked', 'like_created'])(
+    '%s treats null as absent and skips a supplied unusable date',
+    async (event) => {
+      const like = { post: { id: 9005, user_id: 12, topic_id: 101 }, user: { id: 13 } };
+      const result = await handle(event, { like: { ...like, created_at: null } });
+      expect(result?.activities[0]?.occurredAt).toBe(NOW);
+      for (const created_at of ['2026-02-30T09:10:11Z', '', '  ', 42, false, {}]) {
+        const invalid = await handle(event, { like: { ...like, created_at } });
+        expect(invalid?.activities).toEqual([]);
+      }
     },
   );
 

@@ -32,11 +32,14 @@ const event = (id: string, extra = {}) => ({
   ...extra,
 });
 const daily = Array.from({ length: 30 }, (_, i) => ({ date: day(i - 29), count: i + 1 }));
+const oneEvent = daily.map((d, i) => ({ ...d, count: i === 0 ? 1 : 0 }));
+let volume = daily;
 let handled = new Set<string>();
 let calls: { method: string; url: URL; body?: unknown }[] = [];
 let rows = [event('a')];
 beforeEach(() => {
   reset();
+  volume = daily;
   handled = new Set();
   calls = [];
   rows = [event('a')];
@@ -53,7 +56,7 @@ beforeEach(() => {
           : [],
         total: list.length,
         limit: 25,
-        daily,
+        daily: volume,
       });
     }),
     http.post('/v1/activity/:id/tags', async ({ request, params }) => {
@@ -831,13 +834,37 @@ it('says when the feed is narrowed to an organisation, with its thread tone (F-a
   );
   await waitFor(() => expect(router.state.location.search.organisation).toBeUndefined());
 });
+it('counts the same events as the daily strip even when the feed includes future events', async () => {
+  rows = [
+    event('now'),
+    event('later', { occurredAt: new Date(Date.now() + 86400000).toISOString() }),
+  ];
+  volume = oneEvent;
+  mountAt('/activity?view=all');
+  expect(await screen.findByText(/^1 contribution in the last 30 days/)).toBeVisible();
+  expect(await screen.findByText('Question later')).toBeVisible();
+});
+
+it('bounds the header count when an excluded tag is absent from the strip filters', async () => {
+  const start = Date.now();
+  mountAt('/activity?view=all&exclude_activity_tag=hidden');
+  expect(await screen.findByText(/^1 contribution in the last 30 days/)).toBeVisible();
+  const count = calls
+    .map((c) => c.url.searchParams)
+    .find((q) => q.has('since') && q.get('include') === 'totals');
+  expect(count?.get('exclude_activity_tags')).toBe('hidden');
+  expect(count?.get('until')).toMatch(/001Z$/);
+  const end = Date.parse(count?.get('until') ?? '');
+  expect(end).toBeGreaterThanOrEqual(start);
+  expect(end).toBeLessThanOrEqual(Date.now());
+});
+
 it('counts one contribution in the singular (F-activity-3)', async () => {
+  volume = oneEvent;
   mountAt('/activity?view=all');
   expect(await screen.findByText(/^1 contribution in the last 30 days/)).toBeVisible();
   const params = calls.map(({ url }) => url.searchParams);
-  expect(
-    params.find((q) => q.has('since') && q.get('include') === 'totals')?.get('is_contribution'),
-  ).toBe('true');
+  expect(params.some((q) => q.has('since') && q.get('include') === 'totals')).toBe(false);
   expect(params.find((q) => q.get('include')?.includes('actor'))?.has('is_contribution')).toBe(
     false,
   );
@@ -845,6 +872,7 @@ it('counts one contribution in the singular (F-activity-3)', async () => {
 });
 
 it('counts the chosen type, even when it is not a contribution', async () => {
+  volume = oneEvent;
   mountAt('/activity?view=all&type=join');
   await screen.findByText('Question a');
   expect(await screen.findByText(/^1 event in the last 30 days/)).toBeVisible();
@@ -853,6 +881,7 @@ it('counts the chosen type, even when it is not a contribution', async () => {
 });
 
 it('keeps an explicit false contribution filter in a shared view', async () => {
+  volume = oneEvent;
   mountAt('/activity?view=all&is_contribution=false');
   await screen.findByText('Question a');
   expect(await screen.findByText(/^1 other event in the last 30 days/)).toBeVisible();

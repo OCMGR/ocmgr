@@ -11,6 +11,7 @@
  */
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { notErasedActivitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { organisationReadySql } from './organisation-erasure.js';
@@ -33,8 +34,7 @@ export { organisationReadySql } from './organisation-erasure.js';
  */
 export function recentOrganisationActivity(activityErasure?: SQL): SQL {
   return sql`a.type not in ${RECORDED_MILESTONE_SQL}
-    and a.occurred_at >= statement_timestamp() - interval '90 days'
-    and a.occurred_at <= statement_timestamp()
+    and ${activityWindow(sql`interval '90 days'`, sql`statement_timestamp()`).includes(sql`a.occurred_at`)}
     ${activityErasure ? sql`and ${activityErasure}` : sql``}`;
 }
 

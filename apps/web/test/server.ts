@@ -2332,7 +2332,19 @@ export const handlers = [
   }),
   http.get('/v1/activity', async ({ request }) => {
     await record(request);
-    return HttpResponse.json({ events: ACTIVITY, limit: 25, total: 58_504, last28Days: 1841 });
+    // Like the API, send the day strip only when it is asked for.
+    const asked = new URL(request.url).searchParams.get('include')?.split(',').includes('daily');
+    const daily = Array.from({ length: 30 }, (_, i) => ({
+      date: new Date(Date.now() - (29 - i) * 86_400_000).toISOString().slice(0, 10),
+      count: i === 29 ? 58_504 : 0,
+    }));
+    return HttpResponse.json({
+      events: ACTIVITY,
+      limit: 25,
+      total: 58_504,
+      last28Days: 1841,
+      ...(asked ? { daily } : {}),
+    });
   }),
   /*
    * The map's coastlines. They are a fetched asset rather than part of the

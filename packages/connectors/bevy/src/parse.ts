@@ -4,7 +4,14 @@ import type {
   IdentityFragment,
   LabelAssertion,
 } from '@ocmgr/core';
-import { parseUrl, preciseIsoTimestamp, profileRefFromUrl, ssoReference } from '@ocmgr/core';
+import {
+  parseUrl,
+  preciseIsoTimestamp,
+  profileRefFromUrl,
+  providerMilliseconds,
+  ssoReference,
+  providerText as text,
+} from '@ocmgr/core';
 import { z } from 'zod';
 import type { BevyConfig } from './config.js';
 
@@ -14,9 +21,8 @@ export const rowSchema = z.record(z.string(), z.unknown());
 export function object(value: unknown): Row {
   return rowSchema.safeParse(value).data ?? {};
 }
-export function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
+export { text };
+
 /**
  * An immutable Bevy ID, or `undefined` when the value is not one.
  *
@@ -60,13 +66,7 @@ function relatedUser(row: Row, out: Parsed): string | undefined {
   }
   return nested ?? direct;
 }
-function date(value: unknown): string | undefined {
-  return typeof value === 'string' &&
-    /T.*(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
-    Number.isFinite(Date.parse(value))
-    ? new Date(value).toISOString()
-    : undefined;
-}
+const date = (value: unknown) => providerMilliseconds(value, 'zoned');
 function url(value: unknown, base: string): string | undefined {
   const raw = text(value);
   if (!raw) return undefined;

@@ -447,7 +447,7 @@ export async function fetchStream(
               {
                 repo: repoFullName,
                 number: r.number,
-                ...(typeof r.title === 'string' && r.title !== '' ? { title: r.title } : {}),
+                ...(typeof r.title === 'string' && r.title.trim() ? { title: r.title } : {}),
               },
               r.body,
             ),
@@ -663,7 +663,11 @@ export async function fetchStream(
                 'discussion',
                 d.createdAt,
                 d.url,
-                { repo: repoFullName, number: d.number, ...(d.title ? { title: d.title } : {}) },
+                {
+                  repo: repoFullName,
+                  number: d.number,
+                  ...(d.title?.trim() ? { title: d.title } : {}),
+                },
                 d.body,
               ),
             );

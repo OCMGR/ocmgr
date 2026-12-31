@@ -1,6 +1,7 @@
 /** Regional Gainsight Customer Communities User and Community APIs. */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { transientHtmlBody } from '@ocmgr/connector-http';
 import {
   type ActivityEvent,
@@ -152,6 +153,19 @@ function overlapWithPrevious(ids: string[], previous: string[], limit: number): 
   if (ids.length && overlap.size === ids.length && ids.length === previous.length)
     checkPage(ids, previous, limit);
   return overlap;
+}
+// The listing can repeat a user or topic. Never choose between conflicting
+// versions without a reliable order, and never let a repeat hide an oversized page.
+function distinctRows<T>(rows: T[], key: (row: T) => string, limit: number): T[] {
+  if (rows.length > limit) throw new Error('Gainsight exceeded its page size');
+  const byId = new Map<string, T>();
+  for (const row of rows) {
+    const id = key(row);
+    if (byId.has(id) && !isDeepStrictEqual(byId.get(id), row))
+      throw new Error('Gainsight returned conflicting records with the same ID');
+    byId.set(id, row);
+  }
+  return [...byId.values()];
 }
 const shiftedRows = (count: number, stream: string) =>
   `Gainsight moved ${count} ${stream} record(s) onto this page from the previous one (its lists are newest first and changed during the walk); they were not read twice. Records removed during the walk can be missed until the next cycle.`;
@@ -826,9 +840,10 @@ export function createGainsightCcConnector(
         // Validate accounts individually so an anonymised account
         // (`userid: null`) cannot block the users page and every stream after it.
         const parsed = raw.flatMap((row) => User.safeParse(row).data ?? []);
-        const previousIds = parsed.map((u) => u.userid);
+        const unique = distinctRows(parsed, (u) => u.userid, ctx.config.pageSize);
+        const previousIds = unique.map((u) => u.userid);
         const shifted = overlapWithPrevious(previousIds, cur.previousIds, ctx.config.pageSize);
-        const rows = parsed.filter((u) => !shifted.has(u.userid));
+        const rows = unique.filter((u) => !shifted.has(u.userid));
         const ended = raw.length < ctx.config.pageSize;
         const dropped = {
           skipped: raw.length - parsed.length,
@@ -915,9 +930,10 @@ export function createGainsightCcConnector(
           }).data ?? []
         );
       });
-      const previousIds = listed.map((row) => row.publicId);
+      const unique = distinctRows(listed, (row) => row.publicId, ctx.config.pageSize);
+      const previousIds = unique.map((row) => row.publicId);
       const shifted = overlapWithPrevious(previousIds, cur.previousIds, ctx.config.pageSize);
-      const pending = listed.filter((row) => !shifted.has(row.publicId));
+      const pending = unique.filter((row) => !shifted.has(row.publicId));
       const ended = rows.length < ctx.config.pageSize;
       const moreRanges = cur.stream === 'topics' && ended && cur.ranges.length > 1;
       const dropped = {

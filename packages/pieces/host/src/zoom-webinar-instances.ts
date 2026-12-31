@@ -4,7 +4,7 @@ import {
   compareInstants,
   PieceCredentialError,
   preciseIsoTimestamp,
-  textPrefix,
+  providerText,
 } from '@ocmgr/core';
 import { z } from 'zod';
 import { type PieceConfig, PieceHttpError } from './runtime.js';
@@ -124,8 +124,7 @@ const row = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
-const text = (value: unknown, max = 512) =>
-  typeof value === 'string' ? textPrefix(value.trim(), max) : '';
+const text = (value: unknown, max = 512) => providerText(value, max) ?? '';
 const actorId = (value: unknown) =>
   typeof value === 'string' && value.length <= 256 ? value.trim() : '';
 const items = (body: Record<string, unknown>, key: string, max = 300) =>
@@ -341,7 +340,7 @@ export async function zoomWebinarInstancesPage(
           occurredAt: preciseIsoTimestamp(at),
         } as const;
         const payload = {
-          title: webinar.title,
+          ...(webinar.title.trim() ? { title: webinar.title } : {}),
           thread_ref: `zoom:event:${webinar.id}`,
           event_id: webinar.id,
           attendance_basis: 'joined',

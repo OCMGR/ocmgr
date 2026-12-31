@@ -577,7 +577,7 @@ export function createStackoverflowConnector(
             type,
             new Date(p.creation_date * 1000).toISOString(),
             {
-              ...(title ? { title } : {}),
+              ...(title?.trim() ? { title } : {}),
               question_id: p.question_id,
               ...(p.is_accepted !== undefined ? { is_accepted: p.is_accepted } : {}),
               ...(p.score !== undefined ? { score: p.score } : {}),

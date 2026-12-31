@@ -2,6 +2,7 @@ import { ActivityWhere } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { activityWindow } from './activity-window.js';
 import { isContributionSql } from './analytics-contribution.js';
 import { notErasedActivitySql } from './erasedGuard.js';
 import { parseInstantBound } from './instant.js';
@@ -92,8 +93,7 @@ export async function activitySummary(
   // above and no team filter needs workspace settings.
   const erased = await notErasedActivitySql(tx);
   const where = sql`i.member_id = ${memberId}::uuid
-    and a.occurred_at >= ${parseInstantBound('since', since)}::timestamptz
-    and a.occurred_at <= ${bucketEnd}::timestamptz
+    and ${activityWindow({ since: sql`${parseInstantBound('since', since)}::timestamptz` }, sql`${bucketEnd}::timestamptz`).includes(sql`a.occurred_at`)}
     ${input.is_contribution === undefined ? sql.empty() : sql`and ${isContributionSql(sql`a.type`, input.is_contribution)}`}
     ${erased ? sql`and ${erased}` : sql``}`;
   const rows = (

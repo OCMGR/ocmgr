@@ -88,6 +88,16 @@ function webhook(event: string, body: unknown, auth = true): WebhookRequest {
 }
 
 describe('Gainsight CC API contract', () => {
+  it('refuses conflicting topic references with the same public ID', async () => {
+    const t = transport((url) =>
+      url.pathname === '/oauth2/token'
+        ? token
+        : { result: [topic('article', '1'), topic('article', '2')] },
+    );
+    await expect(
+      createGainsightCcConnector({ fetch: t.fetcher }).backfill(context(), cursor()),
+    ).rejects.toThrow('conflicting records');
+  });
   it('uses wall time for retry dates during historical webhook replay and sanitizes stream failures', async () => {
     const t = transport((url) =>
       url.pathname === '/oauth2/token'

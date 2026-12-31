@@ -17,6 +17,7 @@ import type {
 } from '@ocmgr/core';
 import {
   ConnectorCheckpointError,
+  providerTimestamp,
   transientBody,
   verificationFailure,
   verificationGuidance,
@@ -418,27 +419,36 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
     ctx: ConnectorContext<GitHubConfig>,
     commits: readonly RawCommit[],
     repoFullName: string,
-  ): { fragments: IdentityFragment[]; activities: ActivityEvent[] } => {
+  ) => {
     const fragments: IdentityFragment[] = [];
     const activities: ActivityEvent[] = [];
+    let skippedActivityDates = 0;
     for (const c of commits) {
+      // The REST author date is optional. An absent date still permits the
+      // original profile observations, never an undated activity.
+      const occurredAt = providerTimestamp(c.author.date);
+      if (!occurredAt) {
+        skippedActivityDates++;
+        if (c.author.date != null) continue;
+      }
       const externalId = `commit:${c.sha}`;
       const result = commitAuthorFragments(ctx, c.author, externalId);
       if (result === null) continue;
       fragments.push(...result.fragments);
+      if (!occurredAt) continue;
       activities.push({
         source: 'github',
         connectionId: ctx.connectionId,
         externalId,
         identityExternalId: result.externalId,
         type: 'commit',
-        occurredAt: c.author.date,
+        occurredAt,
         ref: c.htmlUrl,
         payload: { repo: repoFullName },
         ingestRunId: ctx.ingestRunId,
       });
     }
-    return { fragments, activities };
+    return { fragments, activities, skippedActivityDates };
   };
 
   return {
@@ -740,7 +750,11 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
         });
       }
       const fragments = [...page.fragments];
-      const activities = [...page.activities];
+      const activities = page.activities.flatMap((activity) => {
+        const occurredAt = providerTimestamp(activity.occurredAt);
+        return occurredAt ? [{ ...activity, occurredAt }] : [];
+      });
+      let skippedActivityDates = page.activities.length - activities.length;
       if (
         repo !== null &&
         (activities.length || page.commits.length || fragments.length || page.users.size)
@@ -760,6 +774,7 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
       }
       if (repo !== null && page.commits.length > 0) {
         const finished = finishCommits(ctx, page.commits, repo);
+        skippedActivityDates += finished.skippedActivityDates;
         fragments.push(...finished.fragments);
         activities.push(...finished.activities);
       }
@@ -809,6 +824,7 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
         nextCursor,
         pieceStore,
         stats: statsOf({
+          skippedActivityDates,
           profileLookups: lookups,
           usersSeen: page.users.size,
           truncatedStreams: page.truncated !== undefined ? 1 : 0,

@@ -2,6 +2,7 @@ import { SourceKind } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { notErasedActivitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { approximatePlace } from './geography.js';
@@ -93,6 +94,7 @@ export async function communityPulse(tx: TenantTx, source?: string): Promise<Pul
   const nowRow = (await tx.execute<{ now: Date | string }>(sql`select now() as now`)).rows[0];
   const now = new Date(nowRow?.now ?? Date.now());
   const asOf = now.toISOString();
+  const clock = sql`${asOf}::timestamptz`;
   // The community, as `workspace_stats.members.community` counts it: not the
   // team, and not a holder an erasure tombstoned with the person.
   // Nor an account an erasure redacted as a twin on a live member: the feed
@@ -102,7 +104,7 @@ export async function communityPulse(tx: TenantTx, source?: string): Promise<Pul
   const erased = await notErasedActivitySql(tx);
   const scope = sql`m.status = 'active' and ${notErasureTombstoneSql(sql`m.id`)} and not ${isOutsideCommunitySetSql(settings)}
     ${erased === undefined ? sql`` : sql`and ${erased}`}
-    and a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at <= ${asOf}::timestamptz
+    and a.type not in ${RECORDED_MILESTONE_SQL}
     ${source === undefined ? sql`` : sql`and i.source_kind = ${source}`}`;
   const joins = sql`from ${schema.activityEvents} a join ${schema.identities} i on i.id = a.identity_id
     join ${schema.members} m on m.id = i.member_id`;
@@ -118,7 +120,7 @@ export async function communityPulse(tx: TenantTx, source?: string): Promise<Pul
     const oldest = (
       await tx.execute<{ occurred_at: Date | string }>(sql`
       select a.occurred_at ${joins} where ${scope}
-      and a.occurred_at >= ${asOf}::timestamptz - interval '28 days'
+      and ${activityWindow(sql`interval '28 days'`, clock).includes(sql`a.occurred_at`)}
       order by a.occurred_at desc nulls last limit 1 offset 49
     `)
     ).rows[0];
@@ -141,7 +143,7 @@ export async function communityPulse(tx: TenantTx, source?: string): Promise<Pul
       }>(sql`
       with recent as materialized (
         select a.id, m.id as member_id, i.source_kind as source, a.occurred_at
-        ${joins} where ${scope} and a.occurred_at >= ${previousSince}::timestamptz
+        ${joins} where ${scope} and ${activityWindow({ since: sql`${previousSince}::timestamptz` }, clock).includes(sql`a.occurred_at`)}
       ), current_events as materialized (
         select * from recent where occurred_at >= ${since}::timestamptz
       ), bucket_counts as (

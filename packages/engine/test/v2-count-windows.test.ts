@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { schema } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { expect, it } from 'vitest';
-import { type ContactPageOptions, contactPage } from '../../../apps/api/src/v2/contacts.js';
+import {
+  type ContactPageOptions,
+  contactPage,
+  oneContact,
+} from '../../../apps/api/src/v2/contacts.js';
 import {
   databaseUrl,
   freshDatabase,
@@ -52,12 +56,12 @@ it.skipIf(databaseUrl() === null)(
         await tx.execute(sql`insert into activity_events(connection_id,identity_id,external_id,type,occurred_at)
           values(${connection}::uuid,${quiet.id}::uuid,'quiet','comment',now()-interval '2 days')`);
         const expected = {
-          activityCount7d: 2,
-          activityCount28d: 4,
-          activityCount8w: 6,
-          activityCount12w: 8,
-          activityCount6m: 10,
-          activityCount1y: 12,
+          activityCount7d: 1,
+          activityCount28d: 3,
+          activityCount8w: 5,
+          activityCount12w: 7,
+          activityCount6m: 9,
+          activityCount1y: 11,
           activityCountAll: 14,
         };
         const absent = randomUUID();
@@ -71,8 +75,8 @@ it.skipIf(databaseUrl() === null)(
           absent,
         ]);
         expect(counts.size).toBe(2);
-        expect(counts.get(richA.memberId)).toEqual(expected);
-        expect(counts.get(richB.memberId)).toEqual(expected);
+        expect.soft(counts.get(richA.memberId)).toEqual(expected);
+        expect.soft(counts.get(richB.memberId)).toEqual(expected);
         const richIds = [richA.memberId, richB.memberId].sort();
         const silentIds = [silentA.memberId, silentB.memberId].sort();
         const allIds = [...richIds, quiet.memberId, ...silentIds];
@@ -88,6 +92,7 @@ it.skipIf(databaseUrl() === null)(
           contactPage(tx, { ...options, ...overrides });
         const ids = (rows: Awaited<ReturnType<typeof page>>) =>
           rows.contacts.map((row) => row.id.slice(2));
+        expect.soft(await oneContact(tx, richA.memberId, options)).toMatchObject(expected);
         const selected = await page();
         expect(ids(selected)).toEqual([...allIds].sort().reverse());
         expect(selected.recordCount).toBe(5);
@@ -98,7 +103,7 @@ it.skipIf(databaseUrl() === null)(
             : Object.fromEntries(
                 Object.keys(expected).map((key) => [key, member === quiet.memberId ? 1 : 0]),
               );
-          expect(row).toMatchObject(expectedCounts);
+          expect.soft(row).toMatchObject(expectedCounts);
         }
         const defaults = await page({ cols: new Set() });
         expect(
@@ -110,9 +115,9 @@ it.skipIf(databaseUrl() === null)(
         expect(ids(descending)).toEqual([...richIds, quiet.memberId, ...silentIds]);
         for (const row of descending.contacts)
           expect(row).toEqual(selected.contacts.find((other) => other.id === row.id));
-        expect(ids(await page({ sort: 'activity_count_28d', direction: 'asc' }))).toEqual(
-          ids(ascending),
-        );
+        const sorted = await page({ sort: 'activity_count_28d', direction: 'asc' });
+        expect(ids(sorted)).toEqual(ids(ascending));
+        expect.soft(sorted.contacts.at(-1)).toMatchObject(expected);
         expect(ids(await page({ sort: 'latest_activity' }))).toEqual([
           ...richIds,
           quiet.memberId,
@@ -137,6 +142,13 @@ it.skipIf(databaseUrl() === null)(
           hasMore: false,
           recordCount: 5,
         });
+        // These rows would put quiet above both rich contacts if ORDER BY
+        // used all events since the cutoff without checking the upper bound.
+        await tx.execute(sql`insert into activity_events(connection_id,identity_id,external_id,type,occurred_at)
+          select ${connection}::uuid,${quiet.id}::uuid,'future-'||n,'comment',now()+interval '1 day'
+          from generate_series(1,5) n`);
+        const ranked = await page({ sort: 'activity_count_28d', limit: 2 });
+        expect(ids(ranked)).toEqual(richIds);
       });
     } finally {
       await t.close();

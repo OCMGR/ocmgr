@@ -8,6 +8,7 @@ import {
   JourneyDefinition,
   JourneyProgress,
   ProviderOutcome,
+  providerTimestamp,
   textPrefix,
 } from '@ocmgr/core';
 import { fetchForKind, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
@@ -367,7 +368,7 @@ async function tightPage(ctx: ConnectorContext<TK>, c: TKCursor | null, probe = 
       key: log.id,
       externalId: id,
       kind,
-      at: log.occurred_at,
+      at: providerTimestamp(log.occurred_at, 'iso'),
     });
     if (!parsed.success) throw bad();
     const created = filterInstant(log.created_at)?.at.getTime();

@@ -196,6 +196,7 @@ export async function openMigrationBundle(
       const files = manifest.files.filter((f) => f.dataset === dataset);
       if (!files.length) throw new MigrationSourceError('contract');
       const records: MigrationRecord[] = [];
+      const columnWarnings = new Set<string>();
       let rejected = 0;
       for (; state.file < files.length; ) {
         const file = files[state.file];
@@ -243,6 +244,7 @@ export async function openMigrationBundle(
                     fallbackId: `bundle:${digest}:${file.name}:${state.row}`,
                     ...(file.segment ? { segment: file.segment } : {}),
                     customColumns: file.customColumns,
+                    columnWarnings,
                   });
             if (record.dataset !== dataset) throw new MigrationSourceError('contract');
             records.push(record);
@@ -273,7 +275,8 @@ export async function openMigrationBundle(
         nextCursor: state.file < files.length ? JSON.stringify(state) : null,
         warnings: manifest.coverage
           .filter((c) => c.dataset === dataset && !c.complete)
-          .map((c) => c.note),
+          .map((c) => c.note)
+          .concat([...columnWarnings]),
       };
     },
   };

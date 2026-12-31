@@ -1,5 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup, IdentityFragment } from '@ocmgr/core';
-import { ConnectorCheckpointError, verificationFailure } from '@ocmgr/core';
+import { ConnectorCheckpointError, providerTimestamp, verificationFailure } from '@ocmgr/core';
 import { ApiClient, ApiError, type ClientOptions } from './client.js';
 import { DevConfig, DevCursor } from './config.js';
 import { activity, fragments, profileUrls } from './parse.js';
@@ -321,40 +321,51 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
         );
         // Article author payloads omit numeric IDs; resolve profiles to the same IDs as the member stream.
         await resolveProfiles(articles.map((a) => a.user));
+        const skipped = articles.filter((a) => userId(profileFor(a.user)) === null).length;
+        let invalidDates = 0;
+        const activities = articles.flatMap((a) => {
+          const id = userId(profileFor(a.user));
+          if (id === null) return [];
+          const at = providerTimestamp(a.published_at);
+          if (!at) {
+            invalidDates++;
+            return [];
+          }
+          const markdown = hasText(a.body_markdown) ? a.body_markdown : undefined;
+          return [
+            activity(
+              ctx,
+              'dev',
+              `article:${a.id}`,
+              id,
+              'article',
+              at,
+              {
+                ...(hasText(a.title) ? { title: a.title } : {}),
+                tags: a.tag_list ?? [],
+                comments_count: a.comments_count ?? 0,
+                public_reactions_count: a.public_reactions_count ?? 0,
+              },
+              a.url,
+              markdown ?? a.body_html,
+              markdown ? 'text' : 'html',
+            ),
+          ];
+        });
         return {
           fragments: fragmentsFor(articles.map((a) => a.user)),
-          activities: articles.flatMap((a) => {
-            const id = userId(profileFor(a.user));
-            if (id === null) return [];
-            const markdown = hasText(a.body_markdown) ? a.body_markdown : undefined;
-            return [
-              activity(
-                ctx,
-                'dev',
-                `article:${a.id}`,
-                id,
-                'article',
-                a.published_at,
-                {
-                  title: a.title,
-                  tags: a.tag_list ?? [],
-                  comments_count: a.comments_count ?? 0,
-                  public_reactions_count: a.public_reactions_count ?? 0,
-                },
-                a.url,
-                markdown ?? a.body_html,
-                markdown ? 'text' : 'html',
-              ),
-            ];
-          }),
+          activities,
           stats: {
             articles: articles.length,
             profileCalls,
             skippedProfileCalls,
-            skippedArticles: articles.filter((a) => userId(profileFor(a.user)) === null).length,
+            skippedArticles: skipped + invalidDates,
           },
           warnings: [
-            ...skippedWarnings(articles.filter((a) => userId(profileFor(a.user)) === null).length),
+            ...skippedWarnings(skipped),
+            ...(invalidDates
+              ? ['DEV articles without a valid publication date were skipped.']
+              : []),
             ...profileWarnings(),
           ],
           nextCursor: articles.length
@@ -430,9 +441,15 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const slice = remaining.slice(0, ctx.config.pageSize).map(({ comment }) => comment);
       await resolveProfiles(slice.flatMap((comment) => (comment.user ? [comment.user] : [])));
+      let invalidDates = 0;
       const activities = slice.flatMap((comment) => {
         const id = userId(comment.user ? profileFor(comment.user) : undefined);
+        const at = providerTimestamp(comment.created_at);
         if (id === null) return [];
+        if (!at) {
+          invalidDates++;
+          return [];
+        }
         return [
           activity(
             ctx,
@@ -440,9 +457,9 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
             `comment:${comment.id_code}`,
             id,
             'comment',
-            comment.created_at,
+            at,
             {
-              title: article.title,
+              ...(hasText(article.title) ? { title: article.title } : {}),
               article_id: article.id,
               ...(parents.has(comment.id_code)
                 ? { parent_comment_id: parents.get(comment.id_code) }
@@ -468,7 +485,11 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
           profileCalls,
           skippedProfileCalls,
         },
-        warnings: [...skippedWarnings(slice.length - activities.length), ...profileWarnings()],
+        warnings: [
+          ...skippedWarnings(slice.length - activities.length - invalidDates),
+          ...(invalidDates ? ['DEV comments without a valid creation date were skipped.'] : []),
+          ...profileWarnings(),
+        ],
       };
     },
   };
