@@ -628,4 +628,14 @@ describe.skipIf(!databaseUrl())('access that ends while a request is in the air'
     );
     expect([status(cancelled), status(again)]).toEqual([200, 409]);
   });
+
+  it('answers somebody who joined another way before they accepted their invitation', async () => {
+    const f = await fixture();
+    const cy = await person(f.workspaceId, 'cy', null);
+    const { id } = (await invite(f, f.ada, cy.email, 'owner')).body as { id: string };
+    // Their company's directory, say, was faster.
+    await h.joinWorkspace(cy.email, f.workspaceId, 'member');
+    expect((await accept(cy, id)).status).toBe(409);
+    expect(await memberRole(h.auth, cy.userId, f.workspaceId)).toBe('member');
+  });
 });
