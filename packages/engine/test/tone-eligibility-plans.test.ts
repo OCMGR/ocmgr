@@ -212,7 +212,7 @@ it.skipIf(databaseUrl() === null)(
           expect(initial.rows).toBe(expected.length);
           if (phase === 'unchanged') captured.push({ role: 'initial', ...initial });
           const alive = measured.statements.find((q) =>
-            q.text.includes('select a.id from activity_events'),
+            q.text.trimStart().startsWith('select a.id from activity_events'),
           );
           if (phase === 'changed' && expected.length) {
             if (!alive) throw new Error('locked eligibility read missing');
@@ -322,7 +322,7 @@ it.skipIf(databaseUrl() === null)(
           expect(erased).toBe(true);
           expect(written).toEqual(expected.filter((id) => id !== erasedId));
           const alive = measured.statements.find((q) =>
-            q.text.includes('select a.id from activity_events'),
+            q.text.trimStart().startsWith('select a.id from activity_events'),
           );
           expect(alive?.text).toContain('join lateral');
           const tombstone = await db.tenant(
