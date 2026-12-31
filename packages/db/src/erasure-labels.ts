@@ -753,7 +753,9 @@ export async function statusHistory(
       a.before, a.after, a.reason, a.created_at
     from audit_events a
     where a.action = 'segment.member_status_changed'
-      and a.subjects ->> 'memberId' = any(${sql.param(members)}::text[])
+      and (a.subjects ->> 'memberId' = any(${sql.param(members)}::text[])
+        -- One on another member can name a status that was written on these.
+        or a.before -> 'statusFrom' ->> 'member' = any(${sql.param(members)}::text[]))
     order by a.created_at, a.id`);
   const quoted: QuotedStatus[] = [];
   /** Edits so far, oldest first, and whether the status that each left is about the person. */

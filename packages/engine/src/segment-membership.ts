@@ -1631,7 +1631,7 @@ export async function openExplicitMemberships(
     // Adding a second reason retains the membership's entry and status.
     await tx.execute(sql`
       update ${schema.segmentMembers} em set status = f.status, set_by_type = f.set_by_type,
-        set_by_id = f.set_by_id, snoozed_until = f.snoozed_until
+        set_by_id = f.set_by_id, snoozed_until = f.snoozed_until, follow_up = f.follow_up
       from ${segmentMemberships} f
       where f.segment_id = ${segmentId}::uuid and f.left_at is null
         and f.member_id = em.member_id and em.segment_id = f.segment_id

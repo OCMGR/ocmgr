@@ -4,7 +4,16 @@
  * `models/Labels.tla` describes the rule. The last test runs orders that a
  * seed decides against the real code: LABEL_SEEDS=1-200 searches for longer.
  */
-import { link, returnMemberLabels, schema, type TenantTx, unlink } from '@ocmgr/db';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  link,
+  MIGRATIONS_FOLDER,
+  returnMemberLabels,
+  schema,
+  type TenantTx,
+  unlink,
+} from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -1711,6 +1720,168 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     },
   );
 
+  // Somebody that nobody has to tag to have in the segment, so no label moves with them.
+  const everybody = { filter: { field: 'contact.identity_count', op: 'gte' as const, value: 1 } };
+  /** The second person has a status and a snooze that were written while the third was with them. */
+  async function aboutBoth() {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta', definition: everybody });
+      await evaluateSegmentsFor(tx, [0, 1, 2].map(p.id));
+    });
+    const first = await mergeNow(p, 1, 2);
+    await p.run((tx) =>
+      setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(1), status: 'about both', snooze_until: later },
+        by,
+      ),
+    );
+    await undoPinned(p, first);
+    await undoPinned(p, await mergeNow(p, 0, 1));
+    expect(await seen(p, 1)).toMatchObject({ status: 'about both', snoozedUntil: later });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const byHand = async () =>
+      p.run(async (tx) => addToSegment(tx, { segment: 'Beta', memberIds: [await p.holder(1)] }));
+    const change = async (status: string) =>
+      p.run(async (tx) =>
+        setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: await p.holder(1), status },
+          { type: 'user', id: 'another' },
+        ),
+      );
+    /** What is left of it after an erasure of the third person. */
+    const left = async () => {
+      await redactMember(t.db, p.ws, {
+        memberId: await p.holder(2),
+        reason: 'asked',
+        actor: { type: 'user', id: 'owner' },
+      });
+      const year = later.slice(0, 4);
+      return (await quotes(p)).filter(
+        (q) =>
+          q.text?.includes('about both') ||
+          (!q.place.startsWith('audit') && q.text?.includes(year)),
+      );
+    };
+    return { ...p, byHand, change, left };
+  }
+
+  it('an erasure takes a status from the edit that replaced it on another member', async () => {
+    const p = await aboutBoth();
+    await p.change('their own');
+    expect(await p.left()).toEqual([]);
+    expect((await seen(p, 1)).status).toBe('their own');
+  });
+
+  it('an erasure takes a snooze whose status somebody else has changed', async () => {
+    const p = await aboutBoth();
+    await p.byHand();
+    await p.change('their own');
+    expect((await seen(p, 1)).snoozedUntil).toBe(later);
+    expect(await p.left()).toEqual([]);
+    expect(await seen(p, 1)).toMatchObject({ status: 'their own', snoozedUntil: null });
+  });
+
+  it.each([false, true])(
+    'an erasure takes a status that somebody took over by hand (in front: %s)',
+    async (front) => {
+      const p = await aboutBoth();
+      await p.byHand();
+      if (front)
+        await p.run((tx) =>
+          setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: 'first' }, by),
+        );
+      const linkId = await mergeNow(p, 0, 1);
+      expect((await seen(p, 0)).status).toBe(front ? 'first' : 'about both');
+      expect(await p.left()).toEqual([]);
+      await undoPinned(p, linkId);
+      expect(await seen(p, 1)).toMatchObject({ member: true, status: null, snoozedUntil: null });
+      expect((await seen(p, 0)).status).toBe(front ? 'first' : null);
+    },
+  );
+
+  it('gives a status back that somebody took over by hand for another member', async () => {
+    for (const removed of [false, true]) {
+      const p = await matched(3);
+      await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
+      await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
+      const theirs = await seen(p, 2);
+      const linkId = await mergeNow(p, 1, 2);
+      await p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] }));
+      if (removed)
+        await p.run((tx) => removeFromSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] }));
+      await mergeNow(p, 0, 1);
+      expect((await seen(p, 0)).status).toBe('person 2');
+      await undoPinned(p, linkId);
+      expect(await seen(p, 2)).toEqual(theirs);
+      expect((await seen(p, 0)).status).toBeNull();
+      const shown = (await quotes(p)).filter(
+        (q) => q.open && !q.waits && q.text?.includes('person 2'),
+      );
+      expect(shown.map((q) => q.member)).toEqual([await p.holder(2)]);
+    }
+  });
+
+  it.each(['as it was', 'changed', 'by hand'])(
+    'gives a status back after a merge that 0.10.0 made (%s)',
+    async (since) => {
+      const p = await matched(3);
+      await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
+      const theirs = await seen(p, 1);
+      await p.run(async (tx) => {
+        await createTag(tx, { name: 'extra' });
+        await updateSegment(tx, {
+          segment: 'Beta',
+          definition: {
+            filter: { field: 'contact.tags', op: 'any_of', value: ['attended', 'extra'] },
+          },
+        });
+      });
+      const linkId = await mergeNow(p, 0, 1);
+      // The first person stays in the segment by themselves.
+      await p.run((tx) => tagMember(tx, { memberId: p.id(0), tag: 'extra', actor: by }));
+      expect((await seen(p, 0)).status).toBe('person 1');
+      const change = () =>
+        p.run((tx) =>
+          setSegmentMemberStatus(
+            tx,
+            { segment: 'Beta', memberId: p.id(0), status: 'of the first' },
+            by,
+          ),
+        );
+      if (since === 'changed') await change();
+      if (since === 'by hand')
+        await p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [p.id(0)] }));
+      // What it left: two ids in the reasons, and none of the columns.
+      await t.system.execute(sql`
+        update segment_memberships src
+        set left_reason = src.left_reason || jsonb_build_object('follow_up_to', dst.id)
+        from segment_memberships dst
+        where src.workspace_id = ${p.ws} and dst.segment_id = src.segment_id
+          and src.member_id = ${p.id(1)} and dst.member_id = ${p.id(0)} and dst.left_at is null`);
+      await t.system.execute(sql`
+        update segment_memberships set follow_up = null, waits_behind = null
+        where workspace_id = ${p.ws}`);
+      await t.system.execute(
+        sql`update segment_members set follow_up = null where workspace_id = ${p.ws}`,
+      );
+      const file = readFileSync(
+        join(MIGRATIONS_FOLDER, '0407_segment_follow_up.sql'),
+        'utf8',
+      ).split('--> statement-breakpoint');
+      // A second run changes nothing: a stop can leave it half done.
+      for (const _ of [1, 2]) await t.system.execute(sql.raw(file.at(-1) as string));
+      await undoPinned(p, linkId);
+      expect(await seen(p, 1)).toEqual(theirs);
+      expect(await seen(p, 0)).toMatchObject({
+        member: true,
+        status: since === 'changed' ? 'of the first' : null,
+      });
+    },
+  );
+
   /** Every place that keeps the text of a status, open or closed, and the audit log. */
   const quotes = (p: Awaited<ReturnType<typeof people>>) =>
     p.run(
@@ -1731,7 +1902,8 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
               concat_ws(' ', status, 'snoozed ' || to_char(snoozed_until at time zone 'UTC', 'YYYY'))
             from segment_members
             union all
-            select 'waiting ' || id, true, member_id::text, true, label ->> 'status' from label_duplicates
+            select 'waiting ' || id, true, member_id::text, true,
+              concat_ws(' ', label ->> 'status', 'snoozed ' || left(label ->> 'snoozed_until', 4)) from label_duplicates
             union all
             select 'audit ' || id, false, subjects ->> 'memberId', false,
               concat_ws(' ', before ->> 'status', after ->> 'status', 'at ' || (after ->> 'snoozedUntil'))
@@ -1756,14 +1928,19 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
             await tagMember(tx, { memberId: p.id(i), tag: 'attended', actor: by });
         await createSegment(tx, {
           name: 'Beta',
-          definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['attended'] } },
+          definition:
+            seed % 2
+              ? { filter: { field: 'contact.tags', op: 'any_of', value: ['attended'] } }
+              : everybody,
         });
+        await evaluateSegmentsFor(tx, all.map(p.id));
       });
       // An erasure takes what was written within a tenth of a second of a move.
       const apart = () => new Promise((resolve) => setTimeout(resolve, 120));
       /** Who was on the member when each status and each snooze was written. */
       const about = new Map<string, number[]>();
       const writes: { memberId: string; on: number[] }[] = [];
+      const added: number[][] = [];
       const log: string[] = [];
       const write = async (memberId: string, on: number[], step: number) => {
         if (!(await seen(p, on[0] as number)).member) return;
@@ -1794,13 +1971,21 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       };
       for (let step = 0; step < 14; step++) {
         const [a, b] = [random(count), random(count)];
-        const op = step < 3 ? 0 : random(6);
+        const op = step < 3 ? 0 : random(7);
         const { memberId, on } = await together(a);
         if (op < 2) await write(memberId, on, step);
         else if (op < 4) {
           if (on.includes(b)) continue;
           await mergeNow(p, a, b);
           log.push(`merge ${a} ${b}`);
+        } else if (op === 6) {
+          const add = random(3) > 0;
+          await p.run(async (tx) => {
+            const input = { segment: 'Beta', memberIds: [memberId] };
+            await (add ? addToSegment(tx, input) : removeFromSegment(tx, input));
+          });
+          if (add) added.push(on);
+          log.push(`${add ? 'add' : 'remove'} ${a}`);
         } else if (on.length > 1) {
           await p.run((tx) =>
             splitMemberIdentity(tx, p.accounts[a]?.id as string, {
@@ -1841,6 +2026,14 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
         // An edit about the person goes from the log as a whole, and takes what
         // the edits before it say on that member along.
         if (edited.has(q.member)) continue;
+        // Somebody added the member by hand while the person was on it: that row
+        // is about them too, and goes with what it took over from the filter's.
+        if (
+          /^(explicit|waiting)/.test(q.place) &&
+          !after.has(q.place) &&
+          added.some((on) => on.some((i) => erased.includes(i)))
+        )
+          continue;
         for (const word of words(q.text))
           if (!touches(word) && !after.get(q.place)?.includes(word))
             wrong.push(`${word} went from ${q.place}`);

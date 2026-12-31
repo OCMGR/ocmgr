@@ -328,18 +328,19 @@ export async function adoptMemberLabels(
         where f.member_id = ${to}::uuid and f.left_at is null and f.kind = 'filter' and ${hasFollowUp}
           and f.segment_id in (select segment_id from ${segmentMembers} where member_id = ${from}::uuid)
       ), made as (
-        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until)
+        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until, follow_up)
         select f.workspace_id, f.segment_id, f.member_id, 'system', ${MADE_BY_MERGE}, ${now}::timestamptz,
-          f.status, f.set_by_type, f.set_by_id, f.snoozed_until
+          f.status, f.set_by_type, f.set_by_id, f.snoozed_until, f.follow_up
         from followed f where ${only === undefined}::boolean
         on conflict do nothing
       ), moved as (
-        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until, origin_identity_id, origin_member_id)
+        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until, follow_up, origin_identity_id, origin_member_id)
         select s.workspace_id, s.segment_id, ${to}::uuid, s.created_by_type, s.created_by_id, s.created_at,
           case when f.id is null then s.status else f.status end,
           case when f.id is null then s.set_by_type else f.set_by_type end,
           case when f.id is null then s.set_by_id else f.set_by_id end,
           case when f.id is null then s.snoozed_until else f.snoozed_until end,
+          case when f.id is null then s.follow_up else f.follow_up end,
           ${origin('s.origin_identity_id')}, ${writtenOn('s.origin_member_id', from)}
         from ${segmentMembers} s
         left join followed f on f.segment_id = s.segment_id
@@ -734,13 +735,15 @@ export async function clearMemberLabels(
   if (labels.statuses.length > 0)
     await tx.execute(sql`
       update segment_members set status = null, set_by_type = null, set_by_id = null
-      where (member_id, segment_id, ${WRITE_STAMP('created_at')})
+      -- One that says itself where it was written is judged by that, below.
+      where not coalesce(follow_up ? 'status', false) and (member_id, segment_id, ${WRITE_STAMP('created_at')})
         in (${decidedKeys(stamped(labels.statuses, (r) => r.segmentId))})`);
   if (labels.duplicateStatuses.length > 0)
     await tx.execute(sql`
       update label_duplicates
       set label = label || '{"status": null, "set_by_type": null, "set_by_id": null}'::jsonb
-      where id = any(${sql.param(labels.duplicateStatuses)}::uuid[])`);
+      where id = any(${sql.param(labels.duplicateStatuses)}::uuid[])
+        and not coalesce(label -> 'follow_up' ? 'status', false)`);
   const { rows: otherTags, shown: tagsShown } = await uncovered(
     'tags',
     'member_tags',

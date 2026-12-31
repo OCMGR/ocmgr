@@ -1,5 +1,5 @@
 {
-  "id": "b39bc35e-893b-4516-9dd4-7a003dde4847",
+  "id": "b3ddf617-0666-48d3-89dd-7adcf5a4c49a",
   "prevId": "0a65e23b-5696-4714-994c-d2c4403928b1",
   "version": "7",
   "dialect": "postgresql",
@@ -27678,6 +27678,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "follow_up": {
+          "name": "follow_up",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -27704,6 +27710,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "segment_members_follow_up_idx": {
+          "name": "segment_members_follow_up_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "member_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "follow_up is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

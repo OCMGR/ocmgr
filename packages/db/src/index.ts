@@ -13,7 +13,12 @@ export {
 export * from './erasure-labels.js';
 export * from './erasure-subjects.js';
 export { type FenceSite, fenceAcquired, fenceFailed, fenceSavepoint } from './fence-telemetry.js';
-export { dropFollowUps, FOLLOW_UP_KINDS, type FollowUpKind } from './follow-ups.js';
+export {
+  dropFollowUps,
+  FOLLOW_UP_KINDS,
+  type FollowUpKind,
+  type FollowUpPlace,
+} from './follow-ups.js';
 export * from './hosting.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
 export * from './job-attempt.js';

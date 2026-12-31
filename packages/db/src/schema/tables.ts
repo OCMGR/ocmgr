@@ -1336,6 +1336,8 @@ export const segmentMembers = pgTable(
     originIdentityId: uuid('origin_identity_id'),
     /** The member that it was written on, when `origin_identity_id` is set. */
     originMemberId: uuid('origin_member_id'),
+    /** As on `segment_memberships`: the status can be older than this row. */
+    followUp: jsonb('follow_up').$type<FollowUp>(),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.segmentId, t.memberId] }),
@@ -1351,6 +1353,10 @@ export const segmentMembers = pgTable(
     }),
     /** "Which segments is this member in", for the contact shapes. */
     index('segment_members_member_idx').on(t.workspaceId, t.memberId, t.segmentId),
+    /** What an erasure asks: which rows have a status that was written on another member. */
+    index('segment_members_follow_up_idx')
+      .on(t.workspaceId, t.memberId)
+      .where(sql`follow_up is not null`),
     tenantPolicy(),
   ],
 );

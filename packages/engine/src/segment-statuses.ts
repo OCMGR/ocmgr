@@ -5,6 +5,7 @@ import {
   type FollowUp,
   type FollowUpKind,
   type FollowUpPart,
+  type FollowUpPlace,
   type MergedSegmentChange,
   schema,
   type TenantTx,
@@ -59,14 +60,16 @@ export function joinFollowUps(first: MergeFollowUps, second: MergeFollowUps): Me
 }
 
 interface FollowUpRow extends FollowUpValues {
-  id: string;
+  place: FollowUpPlace['place'];
+  id: string | null;
   segment_id: string;
   member_id: string;
+  /** Not a closed membership: what it has goes where its person goes. */
   open: boolean;
   waits_behind: string | null;
 }
-const FOLLOW_UP_ROW = sql`sm.id, sm.segment_id, sm.member_id, sm.left_at is null as open,
-  sm.status, sm.set_by_type, sm.set_by_id, to_jsonb(sm.snoozed_until) as snoozed_until,
+const FOLLOW_UP_ROW = sql`'membership' as place, sm.id, sm.segment_id, sm.member_id, sm.left_at is null as open,
+  sm.status, sm.set_by_type::text as set_by_type, sm.set_by_id, to_jsonb(sm.snoozed_until) as snoozed_until,
   sm.follow_up, sm.waits_behind`;
 
 /** The members that these accounts are on now. */
@@ -131,7 +134,7 @@ export async function carryFilterFollowUp(
         where sm.id = any(${sql.param(closed)}::uuid[]) and sm.follow_up is not null
           and sm.left_reason ->> 'by' = 'merged'`)
     ).rows)
-      sources.set(row.id, row);
+      sources.set(row.id as string, row);
   const homes = await homesOf(tx, accountsOf([...sources.values()]));
   const writes: (FollowUpValues & { target: string })[] = [];
   const behind: { id: string; member: string }[] = [];
@@ -150,7 +153,7 @@ export async function carryFilterFollowUp(
     }
     if (Object.keys(follow_up).length === 0) continue;
     writes.push({ ...values(row), follow_up, target });
-    behind.push({ id: row.id, member });
+    behind.push({ id: source, member });
   }
   await writeFollowUps(tx, writes);
   if (behind.length)
@@ -195,7 +198,16 @@ export async function returnFollowUps(
       or (sm.waits_behind is not null and (
         sm.follow_up -> 'status' ->> 'account' in (select id from here)
         or sm.follow_up -> 'snooze' ->> 'account' in (select id from here))))
-    order by sm.id`);
+    union all
+    select 'explicit', null, segment_id, member_id, true, status, set_by_type::text, set_by_id,
+      to_jsonb(snoozed_until), follow_up, null
+    from segment_members where follow_up is not null and member_id = any(${ids})
+    union all
+    select 'waiting', id, segment_id, member_id, true, label ->> 'status', label ->> 'set_by_type',
+      label ->> 'set_by_id', label -> 'snoozed_until', label -> 'follow_up', null
+    from label_duplicates where segment_id is not null and member_id = any(${ids})
+      and jsonb_typeof(label -> 'follow_up') = 'object'
+    order by 1, 2, 3, 4`);
   if (rows.length === 0) return result;
   const homes = await homesOf(tx, [...accountsOf(rows), ...rows.map((r) => r.waits_behind)]);
   const here = new Set(memberIds);
@@ -207,23 +219,30 @@ export async function returnFollowUps(
     home: string;
   }
   const places = new Map<string, Theirs[]>();
-  const away = new Map<string, { id: string; status: boolean; snooze: boolean }>();
-  for (const row of rows)
+  const away: Parameters<typeof dropFollowUps>[1][number][] = [];
+  for (const row of rows) {
+    const gone = { status: false, snooze: false };
     for (const kind of FOLLOW_UP_KINDS) {
       const part = row.follow_up[kind];
       const home = part && homes.get(part.account);
       if (!part || !home || !here.has(home)) continue;
       if (row.open) {
         if (home === row.member_id) continue;
-        const gone = away.get(row.id) ?? { id: row.id, status: false, snooze: false };
         gone[kind] = true;
-        away.set(row.id, gone);
       } else if (!part.waits || home === homes.get(row.waits_behind ?? '')) continue;
       const place = `${row.segment_id}|${home}`;
       places.set(place, [...(places.get(place) ?? []), { row, kind, part, home }]);
     }
+    if (gone.status || gone.snooze)
+      away.push({
+        ...gone,
+        ...(row.place === 'explicit'
+          ? { place: row.place, segment: row.segment_id, member: row.member_id }
+          : { place: row.place, id: row.id as string }),
+      });
+  }
   if (places.size === 0) return result;
-  await dropFollowUps(tx, [...away.values()]);
+  await dropFollowUps(tx, away);
 
   const holders = [...new Set([...places.values()].flatMap((p) => p.map((t) => t.home)))];
   const { rows: held } = await tx.execute<{
@@ -241,10 +260,20 @@ export async function returnFollowUps(
     from members m where m.id = any(${sql.param(holders)}::uuid[])`);
   const members = new Map(held.map((m) => [m.member_id, m]));
 
+  /** The closed memberships by segment and by who they are about. */
+  const closed = new Map<string, Set<FollowUpRow>>();
+  for (const row of rows)
+    for (const kind of row.open ? [] : FOLLOW_UP_KINDS) {
+      const account = row.follow_up[kind]?.account;
+      if (account === undefined) continue;
+      const about = `${row.segment_id}|${account}`;
+      closed.set(about, (closed.get(about) ?? new Set()).add(row));
+    }
+
   const writes: (FollowUpValues & { target: string })[] = [];
-  const changed = new Map<string, FollowUpRow>();
+  const changed = new Set<FollowUpRow>();
   const change = (row: FollowUpRow, to: Partial<FollowUpRow>) => {
-    changed.set(row.id, Object.assign(row, to));
+    changed.add(Object.assign(row, to));
   };
   const written = (t: Theirs) => Date.parse(t.part.at);
   for (const theirs of places.values()) {
@@ -276,8 +305,7 @@ export async function returnFollowUps(
         result.set(first.segment_id, transfers.set(home, got));
       }
       // They have it: nothing of theirs waits in this segment any more.
-      for (const row of rows) {
-        if (row.open || row.segment_id !== first.segment_id) continue;
+      for (const row of closed.get(`${first.segment_id}|${account}`) ?? []) {
         const follow_up = { ...row.follow_up };
         for (const kind of FOLLOW_UP_KINDS)
           if (follow_up[kind]?.account === account)
@@ -294,7 +322,7 @@ export async function returnFollowUps(
   if (changed.size)
     await tx.execute(sql`
       update segment_memberships sm set follow_up = c.follow_up, waits_behind = c.waits_behind
-      from jsonb_to_recordset(${JSON.stringify([...changed.values()].map(({ id, follow_up, waits_behind }) => ({ id, follow_up, waits_behind })))}::jsonb)
+      from jsonb_to_recordset(${JSON.stringify([...changed].map(({ id, follow_up, waits_behind }) => ({ id, follow_up, waits_behind })))}::jsonb)
         as c(id uuid, follow_up jsonb, waits_behind uuid)
       where sm.id = c.id`);
   return result;

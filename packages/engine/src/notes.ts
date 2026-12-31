@@ -430,7 +430,8 @@ export async function setSegmentMemberStatus(
   const readExplicit = async (members: string[]) =>
     (
       await tx.execute<StatusRow>(sql`
-      select member_id,status,set_by_type,set_by_id,snoozed_until from segment_members
+      select member_id,status,set_by_type,set_by_id,snoozed_until,
+        follow_up->'status' as status_from from segment_members
       where segment_id = ${segment.id}::uuid and member_id = any(${sql.param(members)}::uuid[])
     `)
     ).rows;

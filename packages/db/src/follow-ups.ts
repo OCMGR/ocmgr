@@ -1,6 +1,7 @@
 /**
  * Whose the status and the snooze of a segment membership are, once a merge or
- * an undo has touched them (`segment_memberships.follow_up`, ADR 0023).
+ * an undo has touched them (`follow_up`, ADR 0023). A row that somebody added by
+ * hand has the same, when it took them over from the filter's.
  *
  * A status on a filter's membership is on a row that cannot change its member:
  * a merge closes it, and what carries on is a copy on another row. So each part
@@ -14,6 +15,7 @@ import {
   auditEvents,
   type FollowUp,
   type FollowUpPart,
+  segmentMembers,
   segmentMemberships,
 } from './schema/index.js';
 import type { TenantTx } from './tenant.js';
@@ -80,20 +82,41 @@ export function followUpCovered(
 }
 
 /**
+ * A row that has a status and a snooze: a membership by its id, one that somebody
+ * added by hand by its segment and member, or one of those that waits behind
+ * another (`label_duplicates`) by its id.
+ */
+export type FollowUpPlace =
+  | { place: 'membership' | 'waiting'; id: string }
+  | { place: 'explicit'; segment: string; member: string };
+
+/**
  * Clear every status and snooze that was written about the person, on whichever
- * member a merge or an undo has put it. Its text can be on the member's explicit
- * membership as well, when somebody added them by hand since.
+ * member a merge or an undo has put it.
  */
 export async function clearFollowUps(tx: TenantTx, scope: ErasureScope): Promise<void> {
   const members = [
     ...new Set([...scope.windows.map((w) => w.memberId), ...(scope.recorded?.keys() ?? [])]),
   ];
   if (members.length === 0) return;
-  const { rows } = await tx.execute<{ id: string; follow_up: FollowUp }>(sql`
-    select sm.id, sm.follow_up from ${segmentMemberships} sm
-    where sm.follow_up is not null
-      and (sm.follow_up -> 'status' ->> 'member' = any(${sql.param(members)}::text[])
-        or sm.follow_up -> 'snooze' ->> 'member' = any(${sql.param(members)}::text[]))`);
+  const about = (followUp: SQL) => sql`(
+    ${followUp} -> 'status' ->> 'member' = any(${sql.param(members)}::text[])
+    or ${followUp} -> 'snooze' ->> 'member' = any(${sql.param(members)}::text[]))`;
+  const { rows } = await tx.execute<{
+    place: FollowUpPlace['place'];
+    id: string | null;
+    segment: string;
+    member: string;
+    follow_up: FollowUp;
+  }>(sql`
+    select 'membership' as place, id, segment_id as segment, member_id as member, follow_up
+    from ${segmentMemberships} where follow_up is not null and ${about(sql`follow_up`)}
+    union all
+    select 'explicit', null, segment_id, member_id, follow_up
+    from ${segmentMembers} where follow_up is not null and ${about(sql`follow_up`)}
+    union all
+    select 'waiting', id, segment_id, member_id, label -> 'follow_up'
+    from label_duplicates where segment_id is not null and ${about(sql`label -> 'follow_up'`)}`);
   await dropFollowUps(
     tx,
     rows.flatMap((r) => {
@@ -102,33 +125,45 @@ export async function clearFollowUps(tx: TenantTx, scope: ErasureScope): Promise
         return part !== undefined && followUpCovered(scope, part);
       };
       const [status, snooze] = [gone('status'), gone('snooze')];
-      return status || snooze ? [{ id: r.id, status, snooze }] : [];
+      return status || snooze ? [{ ...(r as FollowUpPlace), status, snooze }] : [];
     }),
   );
 }
 
-/** Take the status or the snooze off these memberships, open or closed. */
+/** Take the status or the snooze off these rows. */
 export async function dropFollowUps(
   tx: TenantTx,
-  gone: readonly { id: string; status: boolean; snooze: boolean }[],
+  gone: readonly (FollowUpPlace & { status: boolean; snooze: boolean })[],
 ): Promise<void> {
-  if (gone.length === 0) return;
-  const list = sql`jsonb_to_recordset(${JSON.stringify(gone)}::jsonb) as g(id uuid, status boolean, snooze boolean)`;
-  await tx.execute(sql`
-    update segment_members em set
-      status = case when g.status and em.status is not distinct from sm.status then null else em.status end,
-      set_by_type = case when g.status and em.status is not distinct from sm.status then null else em.set_by_type end,
-      set_by_id = case when g.status and em.status is not distinct from sm.status then null else em.set_by_id end,
-      snoozed_until = case when g.snooze and em.snoozed_until is not distinct from sm.snoozed_until
-        then null else em.snoozed_until end
-    from ${list} join segment_memberships sm on sm.id = g.id
-    where sm.left_at is null and em.segment_id = sm.segment_id and em.member_id = sm.member_id
-      and em.set_by_type is not distinct from sm.set_by_type and em.set_by_id is not distinct from sm.set_by_id`);
-  await tx.execute(sql`
-    update segment_memberships sm set
-      status = case when g.status then null else sm.status end,
-      set_by_type = case when g.status then null else sm.set_by_type end,
-      set_by_id = case when g.status then null else sm.set_by_id end,
-      snoozed_until = case when g.snooze then null else sm.snoozed_until end
-    from ${list} where sm.id = g.id`);
+  const of = (place: FollowUpPlace['place']) => {
+    const rows = gone.filter((g) => g.place === place);
+    return rows.length === 0
+      ? null
+      : sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+          as g(id uuid, segment uuid, member uuid, status boolean, snooze boolean)`;
+  };
+  // The part of `follow_up` goes with it, by the trigger.
+  const cleared = sql.raw(`
+    status = case when g.status then null else t.status end,
+    set_by_type = case when g.status then null else t.set_by_type end,
+    set_by_id = case when g.status then null else t.set_by_id end,
+    snoozed_until = case when g.snooze then null else t.snoozed_until end`);
+  const memberships = of('membership');
+  if (memberships)
+    await tx.execute(sql`
+      update ${segmentMemberships} t set ${cleared} from ${memberships} where t.id = g.id`);
+  const explicit = of('explicit');
+  if (explicit)
+    await tx.execute(sql`
+      update ${segmentMembers} t set ${cleared} from ${explicit}
+      where t.segment_id = g.segment and t.member_id = g.member`);
+  const waiting = of('waiting');
+  if (waiting)
+    await tx.execute(sql`
+      update label_duplicates t set label = t.label
+        || case when g.status then '{"status": null, "set_by_type": null, "set_by_id": null}'::jsonb else '{}'::jsonb end
+        || case when g.snooze then '{"snoozed_until": null}'::jsonb else '{}'::jsonb end
+        || jsonb_build_object('follow_up', (t.label -> 'follow_up')
+          - case when g.status then 'status' else '' end - case when g.snooze then 'snooze' else '' end)
+      from ${waiting} where t.id = g.id`);
 }
