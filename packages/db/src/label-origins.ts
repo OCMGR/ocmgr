@@ -182,13 +182,22 @@ async function withoutLaterRules(
       to: w.to === null ? Number.POSITIVE_INFINITY : w.to.getTime() - SKEW_MS,
     }))
     .sort((a, b) => a.from - b.from);
-  /** The account's latest stay on the member that the row is on. */
-  const stays = new Map(
-    ruled.map((r) => [
-      r,
-      windows.filter((w) => w.identityId === r.origin && w.memberId === r.member).at(-1),
-    ]),
-  );
+  const { rows: anchored } = await tx.execute<{ account: string; member: string }>(sql`
+    select anchor_identity_id as account, id as member from members
+    where anchor_identity_id = any(${sql.param([...new Set(ruled.map((r) => r.origin))])}::uuid[])`);
+  const own = new Set(anchored.map((m) => `${m.account}|${m.member}`));
+  /** Where the account was since it last had a member of its own, up to the row's member. */
+  const away = (r: (typeof ruled)[number]) => {
+    const all = windows.filter((w) => w.identityId === r.origin);
+    const last = all.map((w) => w.memberId).lastIndexOf(r.member);
+    if (last < 0) return [];
+    let first = last;
+    while (first > 0 && !own.has(`${r.origin}|${all[first - 1]?.memberId}`)) first--;
+    // Without a member of its own on record, only the last one is sure.
+    return all.slice(first === 0 ? last : first, last + 1);
+  };
+  const stays = new Map(ruled.map((r) => [r, away(r)]));
+  const on = [...new Set([...stays.values()].flatMap((all) => all.map((w) => w.memberId)))];
   const { rows } = await tx.execute<{
     member: string;
     key: string;
@@ -200,20 +209,17 @@ async function withoutLaterRules(
       a.before ->> 'status' as before, a.after ->> 'status' as after, a.created_at as at
     from audit_events a
     where a.action = 'segment.member_status_changed' and a.actor_type = 'system'
-      and a.subjects ->> 'memberId' = any(${sql.param([...new Set(ruled.map((r) => r.member))])}::text[])
+      and a.subjects ->> 'memberId' = any(${sql.param(on)}::text[])
     order by a.created_at desc, a.id desc`);
-  for (const [r, stay] of stays) {
-    if (stay === undefined) continue;
+  for (const [r, spans] of stays) {
     let status = r.label.status as string | null;
     for (const change of rows) {
       const at = new Date(change.at).getTime();
       if (
-        change.member === r.member &&
         change.key === r.key &&
         change.after === status &&
         status !== null &&
-        at >= stay.from &&
-        at <= stay.to
+        spans.some((w) => w.memberId === change.member && at >= w.from && at <= w.to)
       )
         status = change.before;
     }

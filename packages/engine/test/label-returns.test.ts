@@ -703,6 +703,28 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     expect(await status(1)).toBeNull();
   });
 
+  it.each([false, true])(
+    'takes back a status that a rule set on a member in between, latest merge undone first: %s',
+    async (latest) => {
+      const p = await people(3);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(1), tag: 'gold', actor: by });
+        await createSegment(tx, { name: 'Beta', statuses: [qualified] });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(2)] });
+        await evaluateSegmentsFor(tx, [p.id(1), p.id(2)]);
+      });
+      const first = await p.merge(1, 2);
+      await p.run((tx) => evaluateSegmentsFor(tx, [p.id(1)]));
+      await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'gold' }));
+      const second = await p.merge(0, 1);
+      for (const linkId of latest ? [second, first] : [first, second]) await p.undo(linkId);
+      const memberId = await p.holder(2);
+      expect(
+        await p.run((tx) => getSegmentMemberStatus(tx, { segment: 'Beta', memberId })),
+      ).toMatchObject({ status: null });
+    },
+  );
+
   it('keeps a status that a person got between two merges', async () => {
     const p = await people(2);
     await p.run(async (tx) => {
