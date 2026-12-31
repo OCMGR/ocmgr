@@ -60,11 +60,10 @@ import {
   closeWindowsAt,
   type ErasureScope,
   type ErasureWindow,
+  earlierHolders,
   emptiedFactWindows,
   erasureSubjects,
-  holderAt,
   type LabelRestoration,
-  labelHistory,
   labelRestorations,
   lockWorkspace as lockGraph,
   readFactWindows,
@@ -74,6 +73,7 @@ import {
   scopeOverlaps,
   scopeOverlapsWhere,
   scopeWhere,
+  statusHistory,
   storedFactWindows,
   type TenantDb,
   type TenantTx,
@@ -1484,6 +1484,7 @@ export async function redactMember(
       (id) => !erasedIds.includes(id) && !held.includes(id),
     );
     if (others.length > 0) await evaluateSegmentsFor(tx, others, { by: 'labels.erased' });
+    await announceErasedLabels(tx, labels.others, now);
     for (const id of held) {
       coworkers.delete(id);
       renamedCoworkers.delete(id);
@@ -2041,6 +2042,37 @@ export async function rewriteActivityEventRefs(
 }
 
 /**
+ * Members who lost a tag or a value that was a copy of the person, or who show
+ * another value since, are different for a destination. It says which kind
+ * changed and which field, and never what went.
+ */
+async function announceErasedLabels(
+  tx: TenantTx,
+  others: Awaited<ReturnType<typeof clearMemberLabels>>['others'],
+  now: Date,
+): Promise<void> {
+  const changed = new Map<string, Set<string>>();
+  const deltas = new Map<string, MemberUpdateDeltas>();
+  const kind = (memberId: string, name: string) =>
+    changed.set(memberId, (changed.get(memberId) ?? new Set<string>()).add(name));
+  for (const c of others.tags) kind(c.memberId, 'tags');
+  const keys = new Map<string, string>();
+  for (const ids of chunk([...new Set(others.customFields.map((c) => c.key))]))
+    for (const f of await tx
+      .select({ id: schema.customFields.id, key: schema.customFields.key })
+      .from(schema.customFields)
+      .where(inArray(schema.customFields.id, ids)))
+      keys.set(f.id, f.key);
+  for (const c of others.customFields) {
+    kind(c.memberId, 'custom_fields');
+    addMemberDeltas(deltas, c.memberId, {
+      custom_fields: [keys.get(c.key) ?? ''].filter(Boolean),
+    });
+  }
+  await recordMembersUpdatedByKind(tx, changed, now, deltas);
+}
+
+/**
  * Give back what the redactor found on the erased id written about
  * somebody else (`labelRestorations`): notes with their
  * revisions and authors, tags, explicit memberships and custom values, moved
@@ -2157,7 +2189,7 @@ const LABEL_SNAPSHOT_ACTIONS = sql.raw(
   `('segment.member_status_changed', 'member.labels_adopted', 'member.labels_not_carried')`,
 );
 
-type Move = { from?: unknown; to?: unknown };
+type Move = { from?: unknown; to?: unknown; tracked?: unknown };
 type Payload = (typeof auditEvents.$inferSelect)['after'];
 
 /**
@@ -2183,7 +2215,7 @@ type Payload = (typeof auditEvents.$inferSelect)['after'];
  *
  * A row can also quote what was written earlier: a status edit names the status
  * that it replaced, and an old merge row quotes values that were dropped. Such a
- * quote goes when the earlier write was a copy of the person (`quotedStatuses`).
+ * quote goes when the earlier write was a copy of the person (`statusHistory`).
  */
 async function eraseLabelSnapshots(
   tx: TenantTx,
@@ -2213,8 +2245,13 @@ async function eraseLabelSnapshots(
       and ${auditEvents.subjects} @> any(array(select jsonb_array_elements(${JSON.stringify(probes)}::jsonb)))
       and (${auditEvents.before} is not null or ${auditEvents.after} is not null or ${auditEvents.reason} is not null)`);
   const blank = { before: null, after: null, reason: null };
-  const changes: { id: string; before: Payload; after: Payload; reason: string | null }[] =
-    await quotedStatuses(tx, scope, carried);
+  const changes: { id: string; before: Payload; after: Payload; reason: string | null }[] = (
+    await statusHistory(tx, scope, carried)
+  ).quoted.map((row) => ({
+    ...row,
+    before: row.before as Payload,
+    after: row.after as Payload,
+  }));
   for (const row of rows) {
     const subjects = (row.subjects ?? {}) as Record<string, unknown>;
     const gone = {
@@ -2228,9 +2265,14 @@ async function eraseLabelSnapshots(
     } else {
       const moves = (Array.isArray(subjects.moves) ? subjects.moves : []) as Move[];
       const touches = (m: Move) => gone.has(m.from as string) || gone.has(m.to as string);
-      // What a quote says can be older than the merge.
+      // An older release quoted the values, which can be older than the merge and
+      // than the merges before it.
       const quotes = (m: Move) =>
-        [m.from, m.to].some((id) => scopeOverlaps(scope, id as string, null, row.createdAt));
+        moves.every((move) => move.tracked === true)
+          ? touches(m)
+          : earlierHolders(carried, [m.from as string, m.to as string], row.createdAt).some((id) =>
+              scopeOverlaps(scope, id, null, row.createdAt),
+            );
       next =
         moves.length > 0 && moves.every(touches)
           ? blank
@@ -2273,84 +2315,6 @@ async function eraseLabelSnapshots(
     await tx.execute(sql`with ${sql.join(writes, sql`, `)}
       select (${sql.join(counts, sql` + `)})::int as updated`);
   }
-}
-
-/**
- * Status edits that were not about the person, but that name a status which was.
- * Each edit replaced the latest status before it, on the member that the
- * membership was on then (`labelHistory`). An edit of the snooze alone carries
- * the status on, so the next edit can quote it too.
- */
-async function quotedStatuses(
-  tx: TenantTx,
-  scope: ErasureScope,
-  carried: readonly CarriedMove[],
-): Promise<{ id: string; before: Payload; after: Payload; reason: string | null }[]> {
-  const members = [...new Set([...scope.memberIds, ...carried.flatMap((m) => [m.from, m.to])])];
-  const { rows } = await tx.execute<{
-    id: string;
-    member: string;
-    segment: string;
-    before: { status?: unknown } | null;
-    after: { status?: unknown } | null;
-    reason: string | null;
-    created_at: Date;
-  }>(sql`
-    select a.id, a.subjects ->> 'memberId' as member, a.subjects ->> 'segmentId' as segment,
-      a.before, a.after, a.reason, a.created_at
-    from audit_events a
-    where a.action = 'segment.member_status_changed'
-      and a.subjects ->> 'memberId' = any(${sql.param(members)}::text[])
-    order by a.created_at, a.id`);
-  const changes: { id: string; before: Payload; after: Payload; reason: string | null }[] = [];
-  /** Edits so far, oldest first, and whether the status that each left is about the person. */
-  const edits = new Map<string, { at: number; copy: boolean }[]>();
-  for (const row of rows) {
-    const at = new Date(row.created_at);
-    const place = `${row.member}|${row.segment}`;
-    const own = scopeCovers(scope, row.member, at);
-    const chain = labelHistory(
-      'segments',
-      row.segment,
-      row.member,
-      0,
-      carried.filter((m) => m.at <= at.getTime()),
-    );
-    const last = chain
-      .flatMap(({ member }) =>
-        (edits.get(`${member}|${row.segment}`) ?? []).filter(
-          (e) => holderAt(chain, e.at) === member,
-        ),
-      )
-      .reduce<{ at: number; copy: boolean } | undefined>(
-        (best, e) => (best === undefined || e.at >= best.at ? e : best),
-        undefined,
-      );
-    const quoted = row.before?.status ?? null;
-    // With no earlier edit on record, it can be from any time on these members.
-    const copy =
-      quoted !== null &&
-      (last?.copy ??
-        chain.some((link, i) =>
-          scopeOverlaps(
-            scope,
-            link.member,
-            link.since === null ? null : new Date(link.since),
-            i === 0 ? at : new Date(chain[i - 1]?.since as number),
-          ),
-        ));
-    const kept = copy && row.after?.status === quoted;
-    edits.set(place, [...(edits.get(place) ?? []), { at: at.getTime(), copy: own || kept }]);
-    // One about the person goes as a whole, with the other snapshots.
-    if (own || !copy) continue;
-    changes.push({
-      id: row.id,
-      before: { ...row.before, status: null },
-      after: (kept ? { ...row.after, status: null } : row.after) as Payload,
-      reason: row.reason,
-    });
-  }
-  return changes;
 }
 
 /** A `member.labels_adopted` payload without the erased member's conflict entries. */

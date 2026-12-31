@@ -1,5 +1,5 @@
 {
-  "id": "d491318e-08fb-4dca-a549-f8df4d6bd410",
+  "id": "439d52a2-9b35-45d6-99a2-0624a57fb1b6",
   "prevId": "e6a24047-9d97-4b97-b925-1bc936105482",
   "version": "7",
   "dialect": "postgresql",
@@ -10988,6 +10988,12 @@
         },
         "origin_identity_id": {
           "name": "origin_identity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "origin_member_id": {
+          "name": "origin_member_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -24713,6 +24719,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "origin_member_id": {
+          "name": "origin_member_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -25027,6 +25039,12 @@
         },
         "origin_identity_id": {
           "name": "origin_identity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "origin_member_id": {
+          "name": "origin_member_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -27645,6 +27663,12 @@
         },
         "origin_identity_id": {
           "name": "origin_identity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "origin_member_id": {
+          "name": "origin_member_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false

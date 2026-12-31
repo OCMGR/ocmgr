@@ -424,7 +424,13 @@ describe.skipIf(databaseUrl() === null)('erasure attributes rows by recorded spl
 
     await t.db.tenant(w.ws, async (tx) => {
       const [moved] = await tx.select().from(schema.notes).where(eq(schema.notes.id, note));
-      expect(moved).toEqual({ ...noteBefore.note, memberId: beaNow });
+      // Bea's now, and written on the erased id.
+      expect(moved).toEqual({
+        ...noteBefore.note,
+        memberId: beaNow,
+        originIdentityId: expect.any(String),
+        originMemberId: noteBefore.note?.memberId,
+      });
       expect(
         await tx.select().from(schema.noteRevisions).where(eq(schema.noteRevisions.noteId, note)),
       ).toEqual(noteBefore.revisions);

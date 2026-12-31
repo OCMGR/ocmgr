@@ -3,23 +3,32 @@
  *
  * `erasureSubjects` answers "did this member id hold the person's accounts at
  * that moment". Labels need one more fact, because they move: a merge carries
- * the loser's tags, explicit segment memberships, custom values and notes onto
- * the survivor, and a split carries none of them back (ADR 0023). A tag that
- * came with the loser keeps its `created_at`, so its date alone says when it
- * was written on the *loser*, not when it arrived on the member it is on now.
- *
- * So a label row's history is read back the way an account's is: from the
- * member it is on now, through the `member.labels_adopted` rows that carried
- * it (which name the ids they carried), to the member it was written on.
- * It is a copy of the person when any write in that history is:
+ * them to the survivor, and an undone merge gives them back. A row is a copy of
+ * the person when the member that it was on held the person's accounts at any
+ * time that somebody wrote it:
  *
  * | Row | Writes |
  * |---|---|
- * | `member_tags`, `segment_members` | written on its first member at `created_at`; written onto each member a merge carried it to, at the merge |
- * | `segment_members` with a status | the same, and each `segment.member_status_changed` naming a member it was on, at its time; with none, any moment of its life |
- * | `member_custom_values` | the same as a tag, from `updated_at`: a value holds only its latest content (a merge before `label_duplicates` stamped `updated_at` too; such a value counts from `created_at`) |
- * | `label_duplicates` | the same as the row that it holds, on the member that it was on until the merge |
- * | `notes` (with `note_revisions`) | the same, and each edit — `edited_at`, and every revision's `replaced_at` — against whichever member it was on then |
+ * | `member_tags`, `segment_members` | `created_at` |
+ * | `segment_members` with a status | also each `segment.member_status_changed` of the member that it was on; with none, any moment of its life |
+ * | `member_custom_values` | `updated_at`: a value holds only its latest content |
+ * | `label_duplicates` | the same as the row that it holds |
+ * | `notes` (with `note_revisions`) | `created_at`, `edited_at`, and every revision's `replaced_at` |
+ *
+ * A move is not a write: two people whose accounts were together for a time
+ * keep their own rows when the other one is erased. The row says where it was
+ * written (`origin_member_id`) and whose account it follows
+ * (`origin_identity_id`), so the history of that account says where it was at
+ * each later write (`trail`).
+ *
+ * Releases before those columns moved rows without them, and stamped a value
+ * that they moved. For such a move the `member.labels_adopted` rows that list
+ * the ids say where a row came from (`labelHistory`), and the move counts as a
+ * write. Rows written before they listed ids say that some rows moved, not
+ * which. A row that one of them may have carried onto a member at a moment that
+ * member held the person's accounts cannot be told apart from one written
+ * there; it is left where it is and listed in `unattributable` for the
+ * erasure's audit row.
  *
  * A note goes with all its revisions: one record, some version of which was
  * written while its member held the person's accounts.
@@ -31,17 +40,12 @@
  * person later came to hold is that somebody's. Such a note, and such a
  * label, goes back to the member that holds that somebody's accounts now,
  * when the log can say which one (`labelRestorations`).
- *
- * `member.labels_adopted` rows written before they listed ids say that some
- * rows moved, not which. A row that one of them may have carried onto a
- * member at a moment that member held the person's accounts cannot be told
- * apart from one written there; it is left where it is and listed
- * in `unattributable` for the erasure's audit row.
  */
 import { sql } from 'drizzle-orm';
 import {
   accountsHeldAtMany,
   type ErasureScope,
+  identityWindows,
   SKEW_MS,
   scopeCovers,
   scopeCoversMoved,
@@ -68,7 +72,7 @@ export interface AttributedLabels {
   notes: string[];
   /** Rows that wait behind another member's label (`label_duplicates`), by id. */
   duplicates: string[];
-  /** Every merge and undo that moved a row of these members; see `labelHistory`. */
+  /** Every merge and undo that moved a row of these members. */
   moves: CarriedMove[];
   /** Rows a `labels_adopted` row without listed ids may have carried; see the header. */
   unattributable: { memberId: string; kind: LabelKind; auditId: string }[];
@@ -88,9 +92,8 @@ export interface RetainedLabel {
   key: string;
   /**
    * Every moment the row was written, and the member it was written against
-   * then: its creation on its first member, each carry onto the member that
-   * received it, and each later write (an edit, a status, a rewrite) on
-   * whichever member held it.
+   * then: its creation on its first member, and each later write (an edit, a
+   * status, a move by an older release) on whichever member held it.
    */
   writes: { member: string; at: Date }[];
 }
@@ -103,8 +106,8 @@ export interface CarriedMove {
   /** `undefined` for every kind on a row written before ids were listed. */
   ids: Partial<Record<LabelKind, Set<string>>>;
   legacy: boolean;
-  /** An undone merge gave the rows back. */
-  returned: boolean;
+  /** The rows say themselves where they were written: `labelHistory` is not for them. */
+  tracked: boolean;
 }
 
 /**
@@ -177,36 +180,38 @@ function carriedMove(
     at: new Date(at).getTime(),
     ids,
     legacy,
-    returned: m.returned === true,
+    tracked: m.tracked === true,
   };
 }
 
 /**
- * Where a row was, newest first: `[member, since]` pairs back to its first
- * member. Each move is followed at most once, so the walk ends with the moves
- * (two at one instant can point at each other), not at a fixed depth.
+ * Where a row was before the columns of `label-origins.ts`, newest first:
+ * `[member, since]` pairs back to its first member. `current` is the member
+ * that it was on at the end of that time. Each move is followed at most once,
+ * so the walk ends with the moves (two at one instant can point at each other),
+ * not at a fixed depth.
  */
-export function labelHistory(
+function labelHistory(
   kind: LabelKind,
   key: string,
   current: string,
   createdAt: number,
   moves: readonly CarriedMove[],
-): { member: string; since: number | null; carriedBy?: CarriedMove }[] {
-  const out: { member: string; since: number | null; carriedBy?: CarriedMove }[] = [];
+): { member: string; since: number | null }[] {
+  const out: { member: string; since: number | null }[] = [];
   let holder = current;
   let bound = Number.POSITIVE_INFINITY;
   const used = new Set<CarriedMove>();
   for (;;) {
     let carried: CarriedMove | undefined;
     for (const m of moves) {
-      if (used.has(m) || m.to !== holder || m.at < createdAt || m.at > bound) continue;
+      if (m.tracked || used.has(m) || m.to !== holder || m.at < createdAt || m.at > bound) continue;
       if (!m.ids[kind]?.has(key)) continue;
       if (carried === undefined || m.at > carried.at) carried = m;
     }
     if (carried === undefined) break;
     used.add(carried);
-    out.push({ member: holder, since: carried.at, carriedBy: carried });
+    out.push({ member: holder, since: carried.at });
     holder = carried.from;
     bound = carried.at;
   }
@@ -214,22 +219,8 @@ export function labelHistory(
   return out;
 }
 
-/**
- * The merges that carried the row and still say something about it. One that
- * an undo took back does not: the row left that member with its own person.
- */
-function carries(chain: ReturnType<typeof labelHistory>): { member: string; at: Date }[] {
-  // Newest first: a return ends everything older, and is no copy itself.
-  const back = chain.findIndex((link) => link.carriedBy?.returned === true);
-  return chain
-    .slice(0, back === -1 ? undefined : back)
-    .flatMap(({ member, carriedBy }) =>
-      carriedBy === undefined ? [] : [{ member, at: new Date(carriedBy.at) }],
-    );
-}
-
-/** The member that a row was on at `at`. */
-export function holderAt(chain: ReturnType<typeof labelHistory>, at: number): string {
+/** The member that a row was on at `at`, in the time that `chain` covers. */
+function holderAt(chain: ReturnType<typeof labelHistory>, at: number): string {
   for (const link of chain) if (link.since === null || at >= link.since) return link.member;
   return (chain.at(-1) as { member: string }).member;
 }
@@ -263,38 +254,96 @@ export async function attributedLabels(
   const list = sql`array(select jsonb_array_elements_text(${JSON.stringify(members)}::jsonb))::uuid[]`;
   const whole = new Set(wholesale);
 
-  const movesUntil = (until?: number) =>
-    until === undefined ? moves : moves.filter((m) => m.at <= until);
+  /** What a row says about itself, wherever it is. */
+  interface Row {
+    memberId: string;
+    key: string;
+    /** The account that it follows, and the member that it was written on. */
+    origin: string | null;
+    writtenOn: string | null;
+    /** It waits behind another row of `memberId`. */
+    waits?: true;
+  }
+  /** Where each account that a row follows has been, oldest first. */
+  const spans = new Map<string, { member: string; from: number; to: number }[]>();
+  const follow = async (rows: readonly { origin: string | null }[]) => {
+    const wanted = [
+      ...new Set(rows.flatMap((r) => (r.origin === null || spans.has(r.origin) ? [] : [r.origin]))),
+    ];
+    for (const id of wanted) spans.set(id, []);
+    for (const w of await identityWindows(tx, wanted))
+      spans.get(w.identityId)?.push({
+        member: w.memberId,
+        // Without the margin that the windows of a scope have.
+        from: w.from === null ? Number.NEGATIVE_INFINITY : w.from.getTime() + SKEW_MS,
+        to: w.to === null ? Number.POSITIVE_INFINITY : w.to.getTime() - SKEW_MS,
+      });
+    for (const id of wanted) spans.get(id)?.sort((a, b) => a.from - b.from || a.to - b.to);
+  };
+  /**
+   * Where a row was. It was on the member that it was written on until that
+   * member's accounts went to another one, and with its account from then on.
+   */
+  const trail = (kind: LabelKind, row: Row, createdAt: Date) => {
+    const base = row.writtenOn ?? row.memberId;
+    const chain = labelHistory(kind, row.key, base, createdAt.getTime(), moves);
+    const route = row.origin === null ? [] : (spans.get(row.origin) ?? []);
+    const first = route.findIndex((s) => s.member === base && s.to >= createdAt.getTime());
+    /** When it left `base`; at no time that the log knows of when undefined. */
+    const left = first === -1 ? undefined : (route[first]?.to as number);
+    return {
+      chain,
+      base,
+      left,
+      /** Two members at the instant of a move. */
+      at: (at: number): string[] => {
+        if (row.writtenOn === null) return [holderAt(chain, at)];
+        if (left === undefined) return [...new Set([holderAt(chain, at), row.memberId])];
+        return [
+          ...new Set([
+            ...(at <= left ? [holderAt(chain, at)] : []),
+            ...route
+              .slice(first + 1)
+              .filter((s) => s.from <= at && at <= s.to)
+              .map((s) => s.member),
+          ]),
+        ];
+      },
+    };
+  };
+  type Trail = ReturnType<typeof trail>;
+  /** The moves of older releases, which count as writes. */
+  const carries = ({ chain }: Trail) =>
+    chain.flatMap(({ member, since }) => (since === null ? [] : [{ member, at: new Date(since) }]));
+  // Written on a member it has left since: dated against that member's spans.
+  const covers = (row: Row, member: string, at: Date) =>
+    member === row.memberId && row.waits === undefined
+      ? scopeCovers(scope, member, at)
+      : scopeCoversMoved(scope, member, at);
   const decide = (
     kind: LabelKind,
-    key: string,
-    memberId: string,
+    row: Row,
+    where: Trail,
     createdAt: Date,
-    writes: Date[],
-    /** A row that waits: `memberId` had it until this merge. */
-    until?: number,
+    writes: readonly Date[],
   ): boolean => {
-    const chain = labelHistory(kind, key, memberId, createdAt.getTime(), movesUntil(until));
-    const origin = chain.at(-1)?.member as string;
-    // Written on a member it has left since: dated against that member's spans.
-    const covers = (member: string, at: Date) =>
-      member === memberId && until === undefined
-        ? scopeCovers(scope, member, at)
-        : scopeCoversMoved(scope, member, at);
-    if (covers(origin, createdAt)) return true;
-    for (const carry of carries(chain)) if (covers(carry.member, carry.at)) return true;
-    for (const at of writes) if (covers(holderAt(chain, at.getTime()), at)) return true;
+    const { chain } = where;
+    if (covers(row, chain.at(-1)?.member as string, createdAt)) return true;
+    for (const carry of carries(where)) if (covers(row, carry.member, carry.at)) return true;
+    for (const at of writes)
+      if (where.at(at.getTime()).some((member) => covers(row, member, at))) return true;
     // A pre-listing move onto a member in the chain, after the row was
     // written, that would have made it a copy had it carried this row.
     for (const [i, link] of chain.entries()) {
       // The end of this member's tenure is where the newer link began.
-      const bound = i === 0 ? (until ?? Number.POSITIVE_INFINITY) : (chain[i - 1]?.since as number);
+      const bound =
+        i === 0 ? (where.left ?? Number.POSITIVE_INFINITY) : (chain[i - 1]?.since as number);
       for (const m of moves) {
         if (!m.legacy || m.to !== link.member || m.at < createdAt.getTime() || m.at > bound)
           continue;
         if (!scopeCovers(scope, m.to, new Date(m.at)) && !scopeCovers(scope, m.from, createdAt))
           continue;
-        out.unattributable.push({ memberId, kind, auditId: m.auditId });
+        out.unattributable.push({ memberId: row.memberId, kind, auditId: m.auditId });
         return false;
       }
     }
@@ -305,87 +354,88 @@ export async function attributedLabels(
    * A wholesale member's row goes whatever the rule says (see the header);
    * the rule is still asked, so a row it does not attribute can be given back
    * to whoever it was written about. A row the rule cannot read
-   * is not listed for restoration: it is removed.
+   * is not listed for restoration: it is removed, and a note stays.
    */
   const retain = (
     kind: LabelKind,
-    key: string,
-    memberId: string,
+    row: Row,
     writes: () => RetainedLabel['writes'],
     attributed: () => boolean,
   ): boolean => {
     const flagged = out.unattributable.length;
     if (attributed()) return true;
     if (out.unattributable.length > flagged) {
-      if (whole.has(memberId)) out.unattributable.length = flagged;
+      if (whole.has(row.memberId) && kind !== 'notes') out.unattributable.length = flagged;
       return false;
     }
-    if (whole.has(memberId)) out.retained.push({ kind, memberId, key, writes: writes() });
+    if (whole.has(row.memberId))
+      out.retained.push({ kind, memberId: row.memberId, key: row.key, writes: writes() });
     return false;
   };
   /** A row's writes as `RetainedLabel.writes` lists them; `later` are its edits. */
   const writesOf =
-    (kind: LabelKind, key: string, memberId: string, createdAt: Date, later: readonly Date[]) =>
-    (): RetainedLabel['writes'] => {
-      const chain = labelHistory(kind, key, memberId, createdAt.getTime(), moves);
-      return [
-        { member: chain.at(-1)?.member as string, at: createdAt },
-        ...carries(chain),
-        ...later.map((at) => ({ member: holderAt(chain, at.getTime()), at })),
-      ];
-    };
+    (where: Trail, createdAt: Date, later: readonly Date[]) => (): RetainedLabel['writes'] => [
+      { member: where.chain.at(-1)?.member as string, at: createdAt },
+      ...carries(where),
+      ...later.flatMap((at) => where.at(at.getTime()).map((member) => ({ member, at }))),
+    ];
 
-  /** Rows that wait behind a label, as they were on the member that a merge took them from. */
+  /** Rows that wait behind a label. */
   const waiting = (
     await tx.execute<{
       id: string;
       member_id: string;
-      from_member_id: string;
-      merged_at: Date;
       tag_id: string | null;
       segment_id: string | null;
       field_id: string | null;
+      origin: string | null;
+      written_on: string | null;
       created_at: string;
       updated_at: string | null;
       has_status: boolean;
     }>(sql`
-      select id, member_id, from_member_id, merged_at, tag_id, segment_id, field_id,
+      select id, member_id, tag_id, segment_id, field_id, origin_identity_id as origin,
+        coalesce(label ->> 'origin_member_id', from_member_id::text) as written_on,
         label ->> 'created_at' as created_at, label ->> 'updated_at' as updated_at,
         coalesce(label ->> 'status', label ->> 'snoozed_until', label ->> 'set_by_type') is not null
           as has_status
-      from label_duplicates where member_id = any(${list}) or from_member_id = any(${list})`)
+      from label_duplicates where member_id = any(${list})`)
   ).rows;
+  const rowOf = (
+    r: { member_id: string; origin: string | null; written_on: string | null },
+    key: string,
+  ): Row => ({ memberId: r.member_id, key, origin: r.origin, writtenOn: r.written_on });
   for (const r of waiting) {
-    const until = new Date(r.merged_at).getTime();
-    const waits =
-      r.tag_id !== null
-        ? decide('tags', r.tag_id, r.from_member_id, new Date(r.created_at), [], until)
-        : r.field_id !== null &&
-          decide(
-            'customFields',
-            r.field_id,
-            r.from_member_id,
-            new Date(r.updated_at ?? r.created_at),
-            [],
-            until,
-          );
-    if (waits || whole.has(r.member_id)) out.duplicates.push(r.id);
+    const written = new Date(r.updated_at ?? r.created_at);
+    const kind = r.tag_id !== null ? 'tags' : 'customFields';
+    const row: Row = { ...rowOf(r, r.tag_id ?? r.field_id ?? ''), waits: true };
+    if (
+      whole.has(r.member_id) ||
+      (r.segment_id === null && decide(kind, row, trail(kind, row, written), written, []))
+    )
+      out.duplicates.push(r.id);
   }
 
   const tags = (
-    await tx.execute<{ member_id: string; tag_id: string; created_at: Date; stamp: string }>(
-      sql`select member_id, tag_id, created_at, ${WRITE_STAMP('created_at')}::text as stamp
+    await tx.execute<{
+      member_id: string;
+      tag_id: string;
+      origin: string | null;
+      written_on: string | null;
+      created_at: Date;
+      stamp: string;
+    }>(
+      sql`select member_id, tag_id, origin_identity_id as origin, origin_member_id as written_on,
+          created_at, ${WRITE_STAMP('created_at')}::text as stamp
         from member_tags where member_id = any(${list})`,
     )
   ).rows;
   for (const r of tags) {
     const created = new Date(r.created_at);
-    const copy = retain(
-      'tags',
-      r.tag_id,
-      r.member_id,
-      writesOf('tags', r.tag_id, r.member_id, created, []),
-      () => decide('tags', r.tag_id, r.member_id, created, []),
+    const row = rowOf(r, r.tag_id);
+    const where = trail('tags', row, created);
+    const copy = retain('tags', row, writesOf(where, created, []), () =>
+      decide('tags', row, where, created, []),
     );
     if (copy || whole.has(r.member_id))
       out.tags.push({ memberId: r.member_id, tagId: r.tag_id, stamp: r.stamp });
@@ -395,11 +445,14 @@ export async function attributedLabels(
     await tx.execute<{
       member_id: string;
       segment_id: string;
+      origin: string | null;
+      written_on: string | null;
       created_at: Date;
       stamp: string;
       has_status: boolean;
     }>(
-      sql`select member_id, segment_id, created_at, ${WRITE_STAMP('created_at')}::text as stamp,
+      sql`select member_id, segment_id, origin_identity_id as origin, origin_member_id as written_on,
+          created_at, ${WRITE_STAMP('created_at')}::text as stamp,
           (status is not null or snoozed_until is not null or set_by_type is not null) as has_status
         from segment_members where member_id = any(${list})`,
     )
@@ -408,8 +461,11 @@ export async function attributedLabels(
    * A hand-added member's status lives on its `segment_members` row (ADR
    * 0036), so setting one is a write of that row: somebody's words about
    * whoever the member held then. Each `segment.member_status_changed` row
-   * naming a member the membership was on, from the membership's creation on,
-   * is a write at that moment, like a note's edit. A status with no such row
+   * naming the member the membership was on, from the membership's creation on,
+   * is a write at that moment, like a note's edit. While a membership of
+   * another account shows or waits on a member, a status set there goes on the
+   * member's own membership (`setSegmentMemberStatus`), so it is no write of
+   * this one. A status with no such row
    * (one written before those rows were) may have been written at any moment
    * of the membership's life, so the whole of it is compared, as
    * `clearMemberLabels` compares a materialised status.
@@ -429,32 +485,62 @@ export async function attributedLabels(
       statusWrites.set(key, [...(statusWrites.get(key) ?? []), new Date(c.created_at).getTime()]);
     }
   }
+  const rated = [...segments, ...waiting].filter((r) => r.segment_id !== null && r.has_status);
+  await follow(rated);
+  /** The account that each member stands for: a status set there is about it. */
+  const anchors = new Map<string, string | null>();
+  const passed = [
+    ...new Set(
+      rated
+        .flatMap((r) => (r.origin === null ? [] : (spans.get(r.origin) ?? [])))
+        .map((s) => s.member),
+    ),
+  ];
+  if (passed.length > 0)
+    for (const m of (
+      await tx.execute<{ id: string; anchor: string | null }>(sql`
+        select id, anchor_identity_id as anchor from members where id = any(${sql.param(passed)}::uuid[])`)
+    ).rows)
+      anchors.set(m.id, m.anchor);
+  /** A snooze on another person's membership kept that person's status (`ownMemberships`). */
+  const { quotes } = segments.some((r) => r.has_status)
+    ? await statusHistory(tx, scope, moves)
+    : { quotes: () => false };
+  const now = new Date();
   /** When the status of a membership was set, and whether it says something about the person. */
-  const membership = (
-    r: { segment_id: string; has_status: boolean },
-    memberId: string,
-    created: Date,
-    until?: number,
-  ) => {
-    const chain = labelHistory(
-      'segments',
-      r.segment_id,
-      memberId,
-      created.getTime(),
-      movesUntil(until),
-    );
-    const statuses = r.has_status
-      ? chain
-          .flatMap((link) => statusWrites.get(`${link.member}|${r.segment_id}`) ?? [])
-          // The status a person set while adding them commits with the row.
-          .filter((at) => at >= created.getTime() - SKEW_MS && at <= (until ?? at))
+  const membership = (row: Row, hasStatus: boolean, created: Date) => {
+    const where = trail('segments', row, created);
+    const { chain, base, left } = where;
+    const own = (member: string, at: number) =>
+      row.origin === null ||
+      (member === base && (left === undefined || at <= left)) ||
+      anchors.get(member) === row.origin;
+    const members = new Set([
+      ...chain.map((link) => link.member),
+      row.memberId,
+      ...(row.origin === null ? [] : (spans.get(row.origin) ?? []).map((s) => s.member)),
+    ]);
+    const statuses = hasStatus
+      ? [...members]
+          .flatMap((member) =>
+            (statusWrites.get(`${member}|${row.key}`) ?? []).filter(
+              // The status a person set while adding them commits with the row.
+              (at) =>
+                at >= created.getTime() - SKEW_MS &&
+                where.at(Math.max(at, created.getTime())).includes(member) &&
+                (chain.some((link) => link.member === member) || own(member, at)),
+            ),
+          )
           .map((at) => new Date(at))
       : [];
-    const unrecordedStatus = r.has_status && statuses.length === 0;
+    const unrecordedStatus = hasStatus && statuses.length === 0;
+    const end = row.writtenOn === null ? undefined : (left ?? undefined);
     return {
       statuses,
+      where,
       copy: () =>
-        decide('segments', r.segment_id, memberId, created, statuses, until) ||
+        decide('segments', row, where, created, statuses) ||
+        (hasStatus && row.waits === undefined && quotes(row.memberId, row.key, now)) ||
         (unrecordedStatus &&
           chain.some((link, i) =>
             scopeOverlaps(
@@ -462,35 +548,24 @@ export async function attributedLabels(
               link.member,
               link.since === null ? created : new Date(link.since),
               i === 0
-                ? until === undefined
+                ? end === undefined || !Number.isFinite(end)
                   ? null
-                  : new Date(until)
+                  : new Date(end)
                 : new Date(chain[i - 1]?.since as number),
             ),
           )),
     };
   };
-  const listed = new Set(out.duplicates);
   for (const r of waiting)
-    if (r.segment_id !== null && !listed.has(r.id)) {
-      const { copy } = membership(
-        { segment_id: r.segment_id, has_status: r.has_status },
-        r.from_member_id,
-        new Date(r.created_at),
-        new Date(r.merged_at).getTime(),
-      );
-      if (copy()) out.duplicates.push(r.id);
+    if (r.segment_id !== null && !whole.has(r.member_id)) {
+      const row: Row = { ...rowOf(r, r.segment_id), waits: true };
+      if (membership(row, r.has_status, new Date(r.created_at)).copy()) out.duplicates.push(r.id);
     }
   for (const r of segments) {
     const created = new Date(r.created_at);
-    const { statuses, copy: attributed } = membership(r, r.member_id, created);
-    const copy = retain(
-      'segments',
-      r.segment_id,
-      r.member_id,
-      writesOf('segments', r.segment_id, r.member_id, created, statuses),
-      attributed,
-    );
+    const row = rowOf(r, r.segment_id);
+    const { statuses, where, copy: attributed } = membership(row, r.has_status, created);
+    const copy = retain('segments', row, writesOf(where, created, statuses), attributed);
     if (copy || whole.has(r.member_id))
       out.segments.push({ memberId: r.member_id, segmentId: r.segment_id, stamp: r.stamp });
   }
@@ -499,11 +574,14 @@ export async function attributedLabels(
     await tx.execute<{
       member_id: string;
       field_id: string;
+      origin: string | null;
+      written_on: string | null;
       created_at: Date;
       updated_at: Date;
       stamp: string;
     }>(
-      sql`select member_id, field_id, created_at, updated_at, ${WRITE_STAMP('updated_at')}::text as stamp
+      sql`select member_id, field_id, origin_identity_id as origin, origin_member_id as written_on,
+          created_at, updated_at, ${WRITE_STAMP('updated_at')}::text as stamp
         from member_custom_values where member_id = any(${list})`,
     )
   ).rows;
@@ -516,21 +594,20 @@ export async function attributedLabels(
   const stampedByMerge = (key: string, memberId: string, updatedAt: number) =>
     moves.some(
       (m) =>
+        !m.tracked &&
         m.to === memberId &&
         m.at === updatedAt &&
         (m.legacy || m.ids.customFields?.has(key) === true),
     );
   for (const r of values) {
     const updated = new Date(r.updated_at);
-    const stamped = stampedByMerge(r.field_id, r.member_id, updated.getTime());
+    const row = rowOf(r, r.field_id);
+    const stamped = stampedByMerge(row.key, row.writtenOn ?? row.memberId, updated.getTime());
     const written = stamped ? new Date(r.created_at) : updated;
     const later = stamped ? [updated] : [];
-    const copy = retain(
-      'customFields',
-      r.field_id,
-      r.member_id,
-      writesOf('customFields', r.field_id, r.member_id, written, later),
-      () => decide('customFields', r.field_id, r.member_id, written, later),
+    const where = trail('customFields', row, written);
+    const copy = retain('customFields', row, writesOf(where, written, later), () =>
+      decide('customFields', row, where, written, later),
     );
     if (copy || whole.has(r.member_id))
       out.customValues.push({ memberId: r.member_id, fieldId: r.field_id, stamp: r.stamp });
@@ -540,33 +617,161 @@ export async function attributedLabels(
     await tx.execute<{
       id: string;
       member_id: string;
+      origin: string | null;
+      written_on: string | null;
       created_at: Date;
       edited_at: Date | null;
       replaced: string[] | null;
     }>(sql`
-      select n.id, n.member_id, n.created_at, n.edited_at,
+      select n.id, n.member_id, n.origin_identity_id as origin, n.origin_member_id as written_on, n.created_at, n.edited_at,
         (select jsonb_agg(r.replaced_at) from note_revisions r where r.note_id = n.id) as replaced
       from notes n
       where n.member_id = any(${list}) and n.redacted_at is null
     `)
   ).rows;
+  const edits = new Map(
+    notes.map((r) => [
+      r.id,
+      [...(r.edited_at === null ? [] : [r.edited_at]), ...(r.replaced ?? [])].map(
+        (at) => new Date(at),
+      ),
+    ]),
+  );
+  await follow(notes.filter((r) => (edits.get(r.id) ?? []).length > 0));
   for (const r of notes) {
-    const writes = [
-      ...(r.edited_at === null ? [] : [new Date(r.edited_at)]),
-      ...(r.replaced ?? []).map((d) => new Date(d)),
-    ];
+    const writes = edits.get(r.id) ?? [];
     const created = new Date(r.created_at);
-    const flagged = out.unattributable.length;
-    if (decide('notes', r.id, r.member_id, created, writes)) out.notes.push(r.id);
-    else if (whole.has(r.member_id) && out.unattributable.length === flagged)
-      out.retained.push({
-        kind: 'notes',
-        memberId: r.member_id,
-        key: r.id,
-        writes: writesOf('notes', r.id, r.member_id, created, writes)(),
-      });
+    const row = rowOf(r, r.id);
+    const where = trail('notes', row, created);
+    if (
+      retain('notes', row, writesOf(where, created, writes), () =>
+        decide('notes', row, where, created, writes),
+      )
+    )
+      out.notes.push(r.id);
   }
   return out;
+}
+
+interface QuotedStatus {
+  id: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  reason: string | null;
+}
+
+/** These members, and every member that a label of theirs can have come from by `at`. */
+export function earlierHolders(
+  moves: readonly CarriedMove[],
+  start: readonly string[],
+  at: Date,
+): string[] {
+  const seen = new Set(start);
+  for (const id of seen)
+    for (const m of moves) if (m.to === id && m.at <= at.getTime()) seen.add(m.from);
+  return [...seen];
+}
+
+/**
+ * The statuses that somebody set on segment memberships, for the texts that
+ * outlive them: an edit names the status that it replaced, and a membership that
+ * ended keeps its last one.
+ *
+ * `quotes` says whether the status that showed on a member at a moment can be
+ * about the person. The latest edit before it decides, on the member that the
+ * membership was on then, and the moves that carried it say where that was. Two
+ * moves at one instant can both have put it there, or one can have taken another
+ * membership away: then it can be about the person when any of them was. An edit
+ * of the snooze alone carries the status on.
+ *
+ * `quoted` has the edits that were not about the person, but that name a status
+ * which was, without it.
+ */
+export async function statusHistory(
+  tx: TenantTx,
+  scope: ErasureScope,
+  carried: readonly CarriedMove[],
+): Promise<{
+  quoted: QuotedStatus[];
+  quotes: (member: string, segment: string, at: Date) => boolean;
+}> {
+  const members = [...new Set([...scope.memberIds, ...carried.flatMap((m) => [m.from, m.to])])];
+  const { rows } = await tx.execute<{
+    id: string;
+    member: string;
+    segment: string;
+    before: Record<string, unknown> | null;
+    after: Record<string, unknown> | null;
+    reason: string | null;
+    created_at: Date;
+  }>(sql`
+    select a.id, a.subjects ->> 'memberId' as member, a.subjects ->> 'segmentId' as segment,
+      a.before, a.after, a.reason, a.created_at
+    from audit_events a
+    where a.action = 'segment.member_status_changed'
+      and a.subjects ->> 'memberId' = any(${sql.param(members)}::text[])
+    order by a.created_at, a.id`);
+  const quoted: QuotedStatus[] = [];
+  /** Edits so far, oldest first, and whether the status that each left is about the person. */
+  const edits = new Map<string, { at: number; copy: boolean }[]>();
+  const arrivals = carried.filter((m) => (m.ids.segments?.size ?? 0) > 0);
+  /** Whether a status that showed on `member` just before `until` can be about the person. */
+  const quotes = (
+    member: string,
+    segment: string,
+    until: number,
+    strict = false,
+    followed: ReadonlySet<CarriedMove> = new Set(),
+    held = false,
+  ): boolean => {
+    const last = (edits.get(`${member}|${segment}`) ?? []).filter((e) => e.at <= until).at(-1);
+    const into = arrivals.filter(
+      (m) =>
+        m.to === member &&
+        !followed.has(m) &&
+        (strict ? m.at < until : m.at <= until) &&
+        m.ids.segments?.has(segment),
+    );
+    const latest = into.reduce((max, m) => Math.max(max, m.at), Number.NEGATIVE_INFINITY);
+    if (last !== undefined && last.at >= latest && last.copy) return true;
+    if (last !== undefined && last.at > latest) return false;
+    const overlaps =
+      held ||
+      scopeOverlaps(
+        scope,
+        member,
+        Number.isFinite(latest) ? new Date(latest) : null,
+        new Date(until),
+      );
+    // With no edit on record, it can be from any time on these members.
+    if (into.length === 0) return overlaps;
+    return into
+      .filter((m) => m.at === latest)
+      .some((m) => {
+        const next = new Set([...followed, m]);
+        return [false, true].some((before) =>
+          quotes(m.from, segment, m.at, before, next, overlaps),
+        );
+      });
+  };
+  for (const row of rows) {
+    const at = new Date(row.created_at);
+    const place = `${row.member}|${row.segment}`;
+    const own = scopeCovers(scope, row.member, at);
+    const copy = quotes(row.member, row.segment, at.getTime());
+    // Also when both were blanked already: this edit kept what was there.
+    const kept = copy && (row.after?.status ?? null) === (row.before?.status ?? null);
+    edits.set(place, [...(edits.get(place) ?? []), { at: at.getTime(), copy: own || kept }]);
+    // One about the person goes as a whole, with the other snapshots.
+    if (own || !copy || (row.before?.status ?? null) === null) continue;
+    quoted.push({
+      id: row.id,
+      before: { ...row.before, status: null },
+      after: kept ? { ...row.after, status: null } : row.after,
+      reason: row.reason,
+    });
+  }
+  return { quoted, quotes: (member, segment, at) => quotes(member, segment, at.getTime()) };
 }
 
 /** Rows to move off an erased member, by id, and the member they go to. */

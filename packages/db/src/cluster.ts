@@ -485,10 +485,12 @@ export async function rebuildMemberCache(
     }
   }
   // While each account is still where it was: the one that a member's labels
-  // go with. The member itself does not get it, because a guess there would
-  // pass for evidence of which account the id named (`rebuiltAnchor`).
+  // go with. A member that ends here does not get it, because a guess there
+  // would pass for evidence of which account the id named (`rebuiltAnchor`).
+  // One that takes accounts does, as in `link`: later nothing says any more
+  // which of its accounts keeps the id when they part.
   const origins = new Map<string, string>();
-  for (const chunk of inChunks([...lostTo.keys()])) {
+  for (const chunk of inChunks([...new Set([...lostTo.keys(), ...moves.keys()])])) {
     const rows = await tx
       .select({
         id: members.id,
@@ -498,6 +500,14 @@ export async function rebuildMemberCache(
       .from(members)
       .where(inArray(members.id, chunk));
     for (const r of rows) if (r.account !== null) origins.set(r.id, r.account);
+  }
+  for (const canonical of moves.keys()) {
+    const account = origins.get(canonical);
+    if (account !== undefined)
+      await tx
+        .update(members)
+        .set({ anchorIdentityId: account })
+        .where(and(eq(members.id, canonical), withoutAnchor));
   }
   for (const [canonical, ids] of moves) {
     for (const chunk of inChunks(ids)) {

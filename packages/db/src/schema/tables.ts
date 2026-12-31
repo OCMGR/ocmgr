@@ -1195,6 +1195,8 @@ export const memberTags = pgTable(
      * that it is on (`label_duplicates`, ADR 0023).
      */
     originIdentityId: uuid('origin_identity_id'),
+    /** The member that it was written on, when `origin_identity_id` is set. */
+    originMemberId: uuid('origin_member_id'),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.memberId, t.tagId] }),
@@ -1332,6 +1334,8 @@ export const segmentMembers = pgTable(
     createdAt: writeStamp('created_at'),
     /** As on `member_tags`. */
     originIdentityId: uuid('origin_identity_id'),
+    /** The member that it was written on, when `origin_identity_id` is set. */
+    originMemberId: uuid('origin_member_id'),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.segmentId, t.memberId] }),
@@ -1515,6 +1519,8 @@ export const memberCustomValues = pgTable(
     updatedAt: writeStamp('updated_at'),
     /** As on `member_tags`. */
     originIdentityId: uuid('origin_identity_id'),
+    /** The member that it was written on, when `origin_identity_id` is set. */
+    originMemberId: uuid('origin_member_id'),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.memberId, t.fieldId] }),

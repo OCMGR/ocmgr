@@ -4,7 +4,7 @@
  * `models/Labels.tla` describes the rule. The last test runs orders that a
  * seed decides against the real code: LABEL_SEEDS=1-200 searches for longer.
  */
-import { link, returnMemberLabels, schema, type TenantTx } from '@ocmgr/db';
+import { link, returnMemberLabels, schema, type TenantTx, unlink } from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -24,10 +24,12 @@ import {
   applyLabelAssertions,
   bulkUnmerge,
   createSegment,
+  deleteTag,
   memberLabels,
   recomputeProfiles,
   redactMember,
   removeFromSegment,
+  sendLabelsHome,
   setCustomField,
   setSegmentMemberStatus,
   tagMember,
@@ -486,6 +488,107 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     await p.undo(await p.merge(0, 1));
     expect(await row(0)).toEqual(mine);
     expect(await row(1)).toEqual(theirs);
+  });
+
+  it('undoes a merge while the filter of a segment names a tag that is gone', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'keeper', actor: by });
+      await tagMember(tx, { memberId: p.id(1), tag: 'other', actor: by });
+      for (const [name, tag] of [
+        ['Tagged', 'keeper'],
+        ['Not matched', 'other'],
+      ] as const)
+        await createSegment(tx, {
+          name,
+          definition: { filter: { field: 'contact.tags', op: 'any_of', value: [tag] } },
+        });
+      await untagMember(tx, { memberId: p.id(1), tag: 'other' });
+      for (const segment of ['Tagged', 'Not matched'])
+        await addToSegment(tx, { segment, memberIds: [p.id(1)] });
+    });
+    const linkId = await p.merge(0, 1);
+    await p.run(async (tx) => {
+      for (const tag of ['keeper', 'other']) await deleteTag(tx, { tag, actor: by });
+    });
+    await p.undo(linkId);
+    expect((await p.held(0)).segments).toEqual(['Tagged:filter']);
+    expect((await p.held(1)).segments).toEqual(['Not matched:explicit', 'Tagged:explicit']);
+  });
+
+  it.each([
+    ['by a filter', { status: 'mine' }],
+    ['not at all', { status: 'mine' }],
+    ['by a filter', { snooze_until: new Date(Date.now() + 86_400_000).toISOString() }],
+  ] as const)(
+    'keeps a status set while merged with the member that keeps its id, in the segment %s: %o',
+    async (how, edit) => {
+      const p = await people(3);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(0), tag: 'keeper', actor: by });
+        await createSegment(tx, {
+          name: 'Beta',
+          ...(how === 'by a filter'
+            ? { definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['keeper'] } } }
+            : {}),
+        });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1), p.id(2)] });
+        for (const i of [1, 2])
+          await setSegmentMemberStatus(
+            tx,
+            { segment: 'Beta', memberId: p.id(i), status: `person ${i}` },
+            by,
+          );
+      });
+      const links = [await p.merge(0, 1), await p.merge(0, 2)];
+      await p.run((tx) =>
+        setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), ...edit }, by),
+      );
+      for (const linkId of links) await p.undo(linkId);
+      const statuses = await p.run((tx) =>
+        tx
+          .select({ status: schema.segmentMembers.status, at: schema.segmentMembers.snoozedUntil })
+          .from(schema.segmentMembers)
+          .orderBy(schema.segmentMembers.status),
+      );
+      const mine =
+        'status' in edit
+          ? { status: 'mine', at: null }
+          : { status: 'person 1', at: new Date(edit.snooze_until) };
+      expect(statuses).toHaveLength(3);
+      expect(statuses).toEqual(
+        expect.arrayContaining([
+          mine,
+          { status: 'person 1', at: null },
+          { status: 'person 2', at: null },
+        ]),
+      );
+      expect((await p.held(1)).segments).toEqual(['Beta:explicit']);
+      expect((await p.held(2)).segments).toEqual(['Beta:explicit']);
+    },
+  );
+
+  it('sends labels home after an older release undid the merge, and changes nothing else', async () => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta' });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+      for (const i of [0, 1]) {
+        await setCustomField(tx, { memberId: p.id(i), field: 'city', value: `city ${i}` });
+        await tagMember(tx, { memberId: p.id(i), tag: `tag ${i}`, actor: by });
+        await note(tx, p.id(i), `note ${i}`);
+      }
+    });
+    const before = [await p.held(0), await p.held(1)];
+    const linkId = await p.merge(0, 1);
+    // That release moves the accounts, and leaves the labels.
+    await p.run((tx) => unlink(tx, linkId, { by, reason: 'two' }));
+    expect((await p.held(1)).notes).toEqual([]);
+    const since = new Date();
+    expect(await p.run((tx) => sendLabelsHome(tx))).toBe(2);
+    expect([await p.held(0), await p.held(1)]).toEqual(before);
+    expect(await p.events(since, ['member.tagged', 'segment.member_entered'])).toHaveLength(2);
+    expect(await p.run((tx) => sendLabelsHome(tx))).toBe(0);
   });
 
   it('names as not carried only what the new member does not have', async () => {

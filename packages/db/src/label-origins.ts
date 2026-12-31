@@ -4,7 +4,8 @@
  * A tag, an explicit segment membership, a custom value and a note belong to
  * the member that they were written on. A merge moves them, so it writes on
  * each row the original account of the member that it came from
- * (`origin_identity_id`). Null means the member that the row is on. When both
+ * (`origin_identity_id`), and that member (`origin_member_id`). Null means the
+ * member that the row is on. When both
  * members have the same label, one row shows and the other person's row waits in
  * `label_duplicates`, in the order in which the merges put them.
  *
@@ -14,6 +15,10 @@
  * a label off takes it off for everybody who is merged there. A new value for a
  * custom field replaces the value that showed, and an older one of the same
  * person.
+ *
+ * The two columns also tell an erasure where a row was written and which
+ * members it has been on since, without the record of the moves
+ * (`erasure-labels.ts`).
  */
 import { type SQL, sql } from 'drizzle-orm';
 import { auditEvents } from './schema/index.js';
@@ -26,7 +31,13 @@ const KINDS = [
     table: 'member_tags',
     key: 'tag_id',
     primary: ['workspace_id', 'member_id', 'tag_id'],
-    content: ['created_by_type', 'created_by_id', 'created_at', 'origin_identity_id'],
+    content: [
+      'created_by_type',
+      'created_by_id',
+      'created_at',
+      'origin_identity_id',
+      'origin_member_id',
+    ],
   },
   {
     kind: 'segments',
@@ -42,6 +53,7 @@ const KINDS = [
       'set_by_id',
       'snoozed_until',
       'origin_identity_id',
+      'origin_member_id',
     ],
   },
   {
@@ -49,7 +61,14 @@ const KINDS = [
     table: 'member_custom_values',
     key: 'field_id',
     primary: ['workspace_id', 'member_id', 'field_id'],
-    content: ['value', 'observed_at', 'created_at', 'updated_at', 'origin_identity_id'],
+    content: [
+      'value',
+      'observed_at',
+      'created_at',
+      'updated_at',
+      'origin_identity_id',
+      'origin_member_id',
+    ],
   },
 ] as const;
 type KindOf = (typeof KINDS)[number];
@@ -63,6 +82,10 @@ export const originOf = (
   origin === undefined
     ? sql`coalesce(${sql.raw(column)}, (select anchor_identity_id from members where id = ${from}::uuid))`
     : sql`coalesce(${sql.raw(column)}, ${origin}::uuid)`;
+
+/** The member that a row was written on, for a row that a merge takes off `from`. */
+export const writtenOn = (column: string, from: string): SQL =>
+  sql`coalesce(${sql.raw(column)}, ${from}::uuid)`;
 
 /**
  * Keep the rows that `to` has no place for, behind the ones that it shows. Runs
@@ -82,7 +105,8 @@ export async function keepDuplicates(
           ['tag_id', 'segment_id', 'field_id']
             .map((c) => (c === key ? `l.${c}` : `null::uuid as ${c}`))
             .join(', '),
-        )}, to_jsonb(l) as label, ${originOf('l.origin_identity_id', { from, origin })} as origin
+        )}, to_jsonb(l) || jsonb_build_object('origin_member_id', ${writtenOn('l.origin_member_id', from)})
+          as label, ${originOf('l.origin_identity_id', { from, origin })} as origin
         from ${sql.raw(table)} l
         where l.member_id = ${from}::uuid
           and l.${sql.raw(key)} <> all(${sql.param([...moved[kind]])}::uuid[])`,
@@ -103,7 +127,10 @@ export async function keepDuplicates(
     with behind as (
       select coalesce(max(rank), 0) as rank from label_duplicates where member_id = ${to}::uuid
     )
-    update label_duplicates d set member_id = ${to}::uuid, rank = behind.rank + d.rank
+    update label_duplicates d set member_id = ${to}::uuid, rank = behind.rank + d.rank,
+      origin_identity_id = ${originOf('d.origin_identity_id', { from, origin })},
+      label = d.label || jsonb_build_object('origin_member_id',
+        coalesce(d.label ->> 'origin_member_id', ${from}::text))
     from behind where d.member_id = ${from}::uuid`);
   return kept.rows.length;
 }
@@ -123,13 +150,47 @@ export async function replaceCustomValues(
   )}::jsonb) as r(member_id uuid, field_id uuid)`;
   await tx.execute(sql`
     with cleared as (
-      update member_custom_values v set origin_identity_id = null
+      update member_custom_values v set origin_identity_id = null, origin_member_id = null
       from ${pairs}
-      where v.member_id = r.member_id and v.field_id = r.field_id and v.origin_identity_id is not null
+      where v.member_id = r.member_id and v.field_id = r.field_id
+        and coalesce(v.origin_identity_id, v.origin_member_id) is not null
     )
     delete from label_duplicates d using ${pairs}, members m
     where d.member_id = r.member_id and d.field_id = r.field_id and m.id = r.member_id
       and (d.origin_identity_id is null or d.origin_identity_id = m.anchor_identity_id)`);
+}
+
+/**
+ * Somebody is about to set a status on these members of a segment. A status is
+ * about the member, so where a membership shows that came with another person,
+ * the member gets its own in front of it. That one goes back with its person.
+ */
+export async function ownMemberships(
+  tx: TenantTx,
+  segmentId: string,
+  memberIds: readonly string[],
+  actor: { type: string; id?: string | null | undefined },
+  now: Date,
+): Promise<void> {
+  const others = await tx.execute<{ member_id: string }>(sql`
+    select s.member_id from segment_members s join members m on m.id = s.member_id
+    where s.segment_id = ${segmentId}::uuid and s.member_id = any(${sql.param([...memberIds])}::uuid[])
+      and s.origin_identity_id is distinct from m.anchor_identity_id and s.origin_identity_id is not null`);
+  if (others.rows.length === 0) return;
+  const which = sql`segment_id = ${segmentId}::uuid
+    and member_id = any(${sql.param(others.rows.map((r) => r.member_id))}::uuid[])`;
+  await tx.execute(sql`update label_duplicates set rank = rank + 1 where ${which}`);
+  await tx.execute(sql`
+    insert into label_duplicates
+      (member_id, segment_id, label, origin_identity_id, from_member_id, merged_at, rank)
+    select member_id, segment_id, to_jsonb(l), origin_identity_id,
+      coalesce(origin_member_id, member_id), ${now}::timestamptz, 1
+    from segment_members l where ${which}`);
+  await tx.execute(sql`
+    update segment_members set created_by_type = ${actor.type}::actor_type,
+      created_by_id = ${actor.id ?? null}, created_at = ${now}::timestamptz,
+      origin_identity_id = null, origin_member_id = null
+    where ${which}`);
 }
 
 /** A label that now shows on a member, or stopped showing there. */
@@ -288,7 +349,7 @@ export async function returnMemberLabels(
   };
   /** What moved, by the pair of members, for the audit trail. */
   const moves = new Map<string, Record<Kind | 'notes', string[]> & { from: string; to: string }>();
-  const record = (kind: Kind | 'notes', from: string, to: string, key: string) => {
+  const record = (kind: Kind | 'notes', from: string, to: string, key?: string) => {
     if (from === to) return;
     const pair = `${from}|${to}`;
     const move = moves.get(pair) ?? {
@@ -299,7 +360,8 @@ export async function returnMemberLabels(
       customFields: [],
       notes: [],
     };
-    move[kind].push(key);
+    // A pair without a key: a row went there, and waits behind another one.
+    if (key !== undefined) move[kind].push(key);
     moves.set(pair, move);
   };
 
@@ -321,6 +383,7 @@ export async function returnMemberLabels(
     const { gone, written } = await arrange(tx, kind, rows, after, now);
     const had = new Map(rows.filter((r) => r.id === null).map((r) => [placeOf(r), r]));
     for (const { place, row } of written) record(kind.kind, row.from, place.memberId, place.key);
+    for (const row of rows) if (goes(row) !== row.member) record(kind.kind, row.member, goes(row));
     if (kind.kind === 'customFields')
       out.customFields = [
         ...gone,
@@ -359,7 +422,9 @@ export async function returnMemberLabels(
       actorType: 'system',
       action: 'member.labels_adopted',
       groupId: options.groupId ?? null,
-      subjects: { moves: [...moves.values()].map((m) => ({ ...m, returned: true })) },
+      subjects: {
+        moves: [...moves.values()].map((m) => ({ ...m, returned: true, tracked: true })),
+      },
       before: null,
       after: {
         tags: count('tags'),

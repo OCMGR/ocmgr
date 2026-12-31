@@ -139,6 +139,7 @@ export * from './judgment-eval.js';
 export * from './judgment-state.js';
 export * from './key-version.js';
 export * from './keys.js';
+export { sendLabelsHome } from './label-returns.js';
 export * from './labels.js';
 export { addCsvToSegment } from './labels.js';
 export * from './link-icons.js';

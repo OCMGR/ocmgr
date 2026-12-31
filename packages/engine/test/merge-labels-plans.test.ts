@@ -298,6 +298,7 @@ it.skipIf(databaseUrl() === null)(
               notes: [],
               segments: [],
               customFields: [],
+              tracked: true,
             })),
           );
           expect(result).toMatchObject({
@@ -338,7 +339,7 @@ it.skipIf(databaseUrl() === null)(
         );
         expect(skipped.tags).toBe(0);
         expect(skipped.moves).toEqual([
-          { from: a, to: b, tags: [], segments: [], customFields: [], notes: [] },
+          { from: a, to: b, tags: [], segments: [], customFields: [], notes: [], tracked: true },
         ]);
         expect(await tx.select().from(schema.auditEvents)).toEqual([]);
         expect(

@@ -6,9 +6,11 @@
  * and the events. The events come last, because they quote profiles, and until
  * those are rebuilt they still describe the merged person.
  */
+import { SegmentFilterError } from '@ocmgr/core';
 import {
   type LabelChange,
   lockSegmentRows,
+  lockWorkspace,
   type MergedSegmentChange,
   type MergedTagChange,
   recordLabelsNotCarried,
@@ -27,6 +29,7 @@ import {
   recordMergedTagChanges,
 } from './events-hooks.js';
 import { segmentPredicate } from './segment-filter.js';
+import { evaluateSegmentsFor } from './segment-membership.js';
 
 const { customFields, identities, segments, tags } = schema;
 
@@ -70,11 +73,28 @@ export async function returnLabels(
     tx,
     [...source].map(([newMemberId, from]) => ({ newMemberId, from })),
     now,
+    options.groupId,
   );
   return async () => {
     await recordMergedSegmentChanges(tx, segmentChanges, 'unmerged');
     await announce(tx, returned.tags, returned.customFields, now);
   };
+}
+
+/** Whether a segment has a filter, and whether it compiles: it can name a tag that is gone. */
+async function filterState(tx: TenantTx, id: string): Promise<'none' | 'works' | 'broken'> {
+  const [row] = await tx
+    .select({ definition: segments.definition })
+    .from(segments)
+    .where(eq(segments.id, id));
+  try {
+    return row === undefined || (await segmentPredicate(tx, row.definition ?? {})) === null
+      ? 'none'
+      : 'works';
+  } catch (error) {
+    if (!(error instanceof SegmentFilterError)) throw error;
+    return 'broken';
+  }
 }
 
 /** The open memberships of the segments that a member got, or no longer has. */
@@ -109,25 +129,24 @@ async function moveMemberships(
     return [...out].sort(([a], [b]) => (a < b ? -1 : 1));
   };
   for (const [segmentId, members] of bySegment(gone)) {
-    const [row] = await tx
-      .select({ definition: segments.definition })
-      .from(segments)
-      .where(eq(segments.id, segmentId));
     const inSegment = sql`segment_id = ${segmentId}::uuid and left_at is null
       and member_id = any(${sql.param(members)}::uuid[])`;
-    // A filter can still hold them. The evaluation that follows decides, and
-    // ends the membership when it does not.
-    if (row && (await segmentPredicate(tx, row.definition ?? {})) !== null)
+    const filter = await filterState(tx, segmentId);
+    // The filter can still hold them. The evaluation that follows decides, and
+    // ends the membership when it does not. It passes over a filter that no
+    // longer compiles: that one keeps the members that it had.
+    if (filter !== 'none')
       await tx.execute(
-        sql`update segment_memberships set kind = 'filter' where ${inSegment} and kind <> 'filter'`,
+        sql`update segment_memberships set kind = 'filter'
+          where ${inSegment} and ${filter === 'works' ? sql`kind <> 'filter'` : sql`kind = 'both'`}`,
       );
-    else
+    if (filter !== 'works')
       note(
         (
           await tx.execute<Row>(sql`
             update segment_memberships
             set left_at = ${now}::timestamptz, left_reason = jsonb_build_object('by', 'unmerged')
-            where ${inSegment} returning id, segment_id, member_id, kind`)
+            where ${inSegment} and kind <> 'filter' returning id, segment_id, member_id, kind`)
         ).rows,
         'left',
       );
@@ -199,4 +218,58 @@ async function announce(
   for (const c of values)
     note(c.memberId, 'custom_fields', { custom_fields: [keys.get(c.key) ?? ''].filter(Boolean) });
   await recordMembersUpdatedByKind(tx, changed, now, deltas);
+}
+
+/**
+ * Give every label and note whose account is on another member now to that
+ * member. An undone merge does this for the members that it takes apart. This
+ * is for the ways that accounts part without it: a restored database whose
+ * members were built again from its links, and a worker of an older release that
+ * was still at work after the migration. Returns how many members it changed.
+ */
+export async function sendLabelsHome(
+  tx: TenantTx,
+  options: { now?: Date; announce?: boolean } = {},
+): Promise<number> {
+  const away = async () => {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      with away as (
+        ${sql.join(
+          [
+            'member_tags',
+            'segment_members',
+            'member_custom_values',
+            'notes',
+            'label_duplicates',
+          ].map(
+            (table) => sql`select l.member_id as was, i.member_id as holder
+              from ${sql.raw(table)} l join identities i on i.id = l.origin_identity_id
+              where i.member_id <> l.member_id`,
+          ),
+          sql` union `,
+        )})
+      select was as id from away union select holder from away`);
+    const erased = await erasedGuard(
+      tx,
+      rows.map((r) => r.id),
+      'drop',
+    );
+    return rows.flatMap((r) => (erased.has(r.id) ? [] : [r.id]));
+  };
+  // Nearly always none, and then nobody has to wait for a lock.
+  if ((await away()).length < 2) return 0;
+  await lockWorkspace(tx, 'exclusive', 'labels.home');
+  const members = await away();
+  if (members.length < 2) return 0;
+  const now = options.now ?? new Date();
+  const returned = await returnMemberLabels(tx, members, now, {
+    reason: 'back to the member that has their account now',
+  });
+  const segmentChanges = await moveMemberships(tx, returned.segments, now);
+  if (options.announce !== false) {
+    await recordMergedSegmentChanges(tx, segmentChanges, 'unmerged');
+    await announce(tx, returned.tags, returned.customFields, now);
+    await evaluateSegmentsFor(tx, members, { now, by: 'labels.home' });
+  }
+  return members.length;
 }

@@ -23,11 +23,13 @@ import {
   mergeMembers,
   recomputeProfiles,
   redactMember,
+  removeFromSegment,
   setCustomField,
   setSegmentMemberStatus,
   tagMember,
   unmergeLink,
   updateNote,
+  updateSegment,
 } from '../src/index.js';
 
 const by = { type: 'user' as const, id: 'tester' };
@@ -125,6 +127,56 @@ describe.skipIf(databaseUrl() === null)('an erasure after an undone merge', () =
     // Cy's still waits behind Ann's.
     expect(left).toContain('London');
     expect(left).toContain('Rome');
+  });
+
+  it.each(['bea', 'cy'] as const)(
+    'erases only the one of two people whose labels waited in one member: %s',
+    async (name) => {
+      const other = name === 'bea' ? 'cy' : 'bea';
+      const p = await people('ann', 'bea', 'cy');
+      const note = (body: string) => (tx: TenantTx, targetId: string) =>
+        addNote(tx, { targetType: 'member', targetId, body, requestId: randomUUID() }, by);
+      for (const who of ['bea', 'cy']) {
+        await p.on(who, city(`${who} city`));
+        await p.on(who, status(`${who} status`));
+        await p.on(who, note(`${who} note`));
+      }
+      const first = await p.merge('ann', 'bea');
+      const second = await p.merge('ann', 'cy');
+      await p.undo(first);
+      // Whoever goes must not be Ann's member, which would take everything on it.
+      if (name === 'cy') await p.undo(second);
+      await p.erase(name);
+      const left = await p.everywhere();
+      for (const what of ['city', 'status', 'note']) {
+        expect(left).not.toContain(`${name} ${what}`);
+        expect(left).toContain(`${other} ${what}`);
+      }
+    },
+  );
+
+  it('erases a value that showed only because an earlier erasure uncovered it', async () => {
+    const p = await people('ann', 'bea', 'cy', 'dan');
+    const wrong = await p.merge('ann', 'cy');
+    await p.on('ann', city('window'));
+    await p.undo(wrong);
+    // Dan's accounts were on Bea's member when somebody wrote this.
+    const second = await p.merge('bea', 'dan');
+    await p.on('bea', city('Paris'));
+    await p.undo(second);
+    await p.merge('ann', 'bea');
+    const [ann, since] = [await p.id('ann'), new Date()];
+    await p.erase('cy');
+    expect(await p.everywhere()).toContain('Paris');
+    const updates = await p.run((tx) =>
+      tx.execute<{ payload: unknown }>(sql`select payload from outbound_events
+        where topic = 'member.updated' and created_at >= ${since} and payload ->> 'member_id' = ${ann}`),
+    );
+    expect(updates.rows).toContainEqual({
+      payload: expect.objectContaining({ changed: ['custom_fields'], custom_fields: ['city'] }),
+    });
+    await p.erase('dan');
+    expect(await p.everywhere()).not.toContain('Paris');
   });
 
   it('finds what was written during the wrong merge behind a later one', async () => {
@@ -238,6 +290,79 @@ describe.skipIf(databaseUrl() === null)('an erasure after an undone merge', () =
       });
     },
   );
+
+  it.each(['returned', 'promoted', 'snoozed'] as const)(
+    'erases a status that stayed in the history of a segment: %s',
+    async (how) => {
+      const p = await people('ann', 'bea', 'cy');
+      const leave = (tx: TenantTx, memberId: string) =>
+        removeFromSegment(tx, { segment: 'Beta', memberIds: [memberId] });
+      if (how === 'returned') {
+        // Set on Bea while Cy's accounts were there. It goes to Ann and back.
+        const wrong = await p.merge('bea', 'cy');
+        await p.on('bea', status('window'));
+        await p.undo(wrong);
+        const merged = await p.merge('ann', 'bea');
+        await p.undo(merged);
+        await p.on('bea', leave);
+      } else if (how === 'snoozed') {
+        const wrong = await p.merge('bea', 'cy');
+        await p.on('bea', status('window'));
+        await p.undo(wrong);
+        await p.on('bea', (tx, memberId) =>
+          setSegmentMemberStatus(
+            tx,
+            {
+              segment: 'Beta',
+              memberId,
+              snooze_until: new Date(Date.now() + 86_400_000).toISOString(),
+            },
+            by,
+          ),
+        );
+        await p.on('bea', leave);
+      } else {
+        // In by the filter, and added by hand later.
+        await p.run((tx) =>
+          updateSegment(tx, {
+            segment: 'Beta',
+            definition: { filter: { field: 'contact.name', op: 'contains', value: 'bea' } },
+          }),
+        );
+        const wrong = await p.merge('bea', 'cy');
+        await p.on('bea', status('window'));
+        await p.undo(wrong);
+        await p.on('bea', (tx, memberId) =>
+          addToSegment(tx, { segment: 'Beta', memberIds: [memberId] }),
+        );
+        await p.on('bea', leave);
+      }
+      await p.erase('cy');
+      expect(await p.everywhere()).not.toContain('window');
+    },
+  );
+
+  it('erases a status that a snooze kept on another person', async () => {
+    const p = await people('ann', 'bea', 'cy');
+    const wrong = await p.merge('bea', 'cy');
+    await p.on('bea', status('window'));
+    await p.undo(wrong);
+    const merged = await p.merge('ann', 'bea');
+    await p.on('ann', (tx, memberId) =>
+      setSegmentMemberStatus(
+        tx,
+        {
+          segment: 'Beta',
+          memberId,
+          snooze_until: new Date(Date.now() + 86_400_000).toISOString(),
+        },
+        by,
+      ),
+    );
+    await p.undo(merged);
+    await p.erase('cy');
+    expect(await p.everywhere()).not.toContain('window');
+  });
 
   it('says nothing about the person who left in the events of the undo', async () => {
     const p = await people('ann', 'bea');
