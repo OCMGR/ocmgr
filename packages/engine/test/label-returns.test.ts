@@ -24,6 +24,7 @@ import {
   applyLabelAssertions,
   bulkUnmerge,
   createSegment,
+  createTag,
   deleteTag,
   memberLabels,
   recomputeProfiles,
@@ -551,22 +552,86 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
           .from(schema.segmentMembers)
           .orderBy(schema.segmentMembers.status),
       );
-      const mine =
-        'status' in edit
-          ? { status: 'mine', at: null }
-          : { status: 'person 1', at: new Date(edit.snooze_until) };
-      expect(statuses).toHaveLength(3);
+      // A snooze is no word about the member: it goes with the membership.
       expect(statuses).toEqual(
-        expect.arrayContaining([
-          mine,
-          { status: 'person 1', at: null },
-          { status: 'person 2', at: null },
-        ]),
+        'status' in edit
+          ? [
+              { status: 'mine', at: null },
+              { status: 'person 1', at: null },
+              { status: 'person 2', at: null },
+            ]
+          : [
+              { status: 'person 1', at: new Date(edit.snooze_until) },
+              { status: 'person 2', at: null },
+            ],
       );
       expect((await p.held(1)).segments).toEqual(['Beta:explicit']);
       expect((await p.held(2)).segments).toEqual(['Beta:explicit']);
     },
   );
+
+  it('gives a member one membership when its own waits behind one that shows', async () => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta' });
+      for (const i of [0, 1, 2])
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(i), status: `person ${i}` },
+          by,
+        );
+    });
+    const first = await p.merge(1, 0);
+    await p.merge(1, 2);
+    await p.undo(first);
+    // Whichever of them kept the id, its member holds two people.
+    const both = await p.holder(1);
+    expect(await p.holder(2)).toBe(both);
+    await p.run(async (tx) => {
+      // The order in which an older undo or another merge can leave them.
+      const anchor = p.accounts.find((a) => a.memberId === both)?.id ?? p.accounts[1]?.id;
+      await tx.execute(sql`update members set anchor_identity_id =
+        (select origin_identity_id from label_duplicates where member_id = ${both}::uuid limit 1)
+        where id = ${both}::uuid and ${anchor}::text is not null`);
+      await tx.execute(sql`update segment_members set origin_identity_id = i.id
+        from identities i, members m, label_duplicates d
+        where segment_members.member_id = ${both}::uuid and i.member_id = ${both}::uuid
+          and m.id = ${both}::uuid and d.member_id = m.id
+          and i.id <> m.anchor_identity_id and segment_members.origin_identity_id is null`);
+      await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: both, status: 'mine' }, by);
+    });
+    const rows = await p.run(async (tx) => {
+      const shown = await tx
+        .select({ status: schema.segmentMembers.status })
+        .from(schema.segmentMembers)
+        .where(eq(schema.segmentMembers.memberId, both));
+      const { rows } = await tx.execute<{ status: string }>(
+        sql`select label ->> 'status' as status from label_duplicates where member_id = ${both}::uuid`,
+      );
+      return { shown, waits: rows.map((r) => r.status) };
+    });
+    expect(rows.shown).toEqual([{ status: 'mine' }]);
+    // Two people, so two memberships.
+    expect(rows.waits).toHaveLength(1);
+    expect(['person 1', 'person 2']).toContain(rows.waits[0]);
+  });
+
+  it('ends a membership that went home from a segment that is deleted since', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await createTag(tx, { name: 'nobody' });
+      await createSegment(tx, {
+        name: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['nobody'] } },
+      });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+    });
+    const linkId = await p.merge(0, 1);
+    await p.run((tx) => tx.execute(sql`update segments set deleted_at = now()`));
+    await p.undo(linkId);
+    expect((await p.held(0)).segments).toEqual([]);
+    expect((await p.held(1)).segments).toEqual(['Beta:explicit']);
+  });
 
   it('sends labels home after an older release undid the merge, and changes nothing else', async () => {
     const p = await people(3);

@@ -68,10 +68,14 @@ export const WRITE_STAMP = (column: string) =>
 export interface AttributedLabels {
   tags: { memberId: string; tagId: string; stamp: string }[];
   segments: { memberId: string; segmentId: string; stamp: string }[];
+  /** Memberships of somebody else with a status from before them that is about the person. */
+  statuses: { memberId: string; segmentId: string; stamp: string }[];
   customValues: { memberId: string; fieldId: string; stamp: string }[];
   notes: string[];
   /** Rows that wait behind another member's label (`label_duplicates`), by id. */
   duplicates: string[];
+  /** The same as `statuses`, for memberships that wait, by id. */
+  duplicateStatuses: string[];
   /** Every merge and undo that moved a row of these members. */
   moves: CarriedMove[];
   /** Rows a `labels_adopted` row without listed ids may have carried; see the header. */
@@ -108,6 +112,8 @@ export interface CarriedMove {
   legacy: boolean;
   /** The rows say themselves where they were written: `labelHistory` is not for them. */
   tracked: boolean;
+  /** To the member that has the row's account, after an undone merge. */
+  returned: boolean;
 }
 
 /**
@@ -181,6 +187,7 @@ function carriedMove(
     ids,
     legacy,
     tracked: m.tracked === true,
+    returned: m.returned === true,
   };
 }
 
@@ -238,9 +245,11 @@ export async function attributedLabels(
   const out: AttributedLabels = {
     tags: [],
     segments: [],
+    statuses: [],
     customValues: [],
     notes: [],
     duplicates: [],
+    duplicateStatuses: [],
     moves: [],
     unattributable: [],
     retained: [],
@@ -392,11 +401,13 @@ export async function attributedLabels(
       written_on: string | null;
       created_at: string;
       updated_at: string | null;
+      status: string | null;
       has_status: boolean;
     }>(sql`
       select id, member_id, tag_id, segment_id, field_id, origin_identity_id as origin,
         coalesce(label ->> 'origin_member_id', from_member_id::text) as written_on,
         label ->> 'created_at' as created_at, label ->> 'updated_at' as updated_at,
+        label ->> 'status' as status,
         coalesce(label ->> 'status', label ->> 'snoozed_until', label ->> 'set_by_type') is not null
           as has_status
       from label_duplicates where member_id = any(${list})`)
@@ -449,9 +460,10 @@ export async function attributedLabels(
       written_on: string | null;
       created_at: Date;
       stamp: string;
+      status: string | null;
       has_status: boolean;
     }>(
-      sql`select member_id, segment_id, origin_identity_id as origin, origin_member_id as written_on,
+      sql`select member_id, segment_id, origin_identity_id as origin, origin_member_id as written_on, status,
           created_at, ${WRITE_STAMP('created_at')}::text as stamp,
           (status is not null or snoozed_until is not null or set_by_type is not null) as has_status
         from segment_members where member_id = any(${list})`,
@@ -470,11 +482,18 @@ export async function attributedLabels(
    * of the membership's life, so the whole of it is compared, as
    * `clearMemberLabels` compares a materialised status.
    */
-  const statusWrites = new Map<string, number[]>();
+  const statusWrites = new Map<string, { at: number; kept: boolean }[]>();
   if ([...segments, ...waiting].some((r) => r.has_status)) {
     const changes = (
-      await tx.execute<{ member_id: string; segment_id: string; created_at: Date }>(sql`
-        select a.subjects ->> 'memberId' as member_id, a.subjects ->> 'segmentId' as segment_id, a.created_at
+      await tx.execute<{
+        member_id: string;
+        segment_id: string;
+        created_at: Date;
+        kept: boolean;
+      }>(sql`
+        select a.subjects ->> 'memberId' as member_id, a.subjects ->> 'segmentId' as segment_id,
+          a.created_at,
+          a.before ->> 'status' is not distinct from a.after ->> 'status' as kept
         from audit_events a
         where a.action = 'segment.member_status_changed'
           and a.subjects ->> 'memberId' = any(array(select jsonb_array_elements_text(${JSON.stringify(members)}::jsonb)))
@@ -482,7 +501,10 @@ export async function attributedLabels(
     ).rows;
     for (const c of changes) {
       const key = `${c.member_id}|${c.segment_id}`;
-      statusWrites.set(key, [...(statusWrites.get(key) ?? []), new Date(c.created_at).getTime()]);
+      statusWrites.set(key, [
+        ...(statusWrites.get(key) ?? []),
+        { at: new Date(c.created_at).getTime(), kept: c.kept },
+      ]);
     }
   }
   const rated = [...segments, ...waiting].filter((r) => r.segment_id !== null && r.has_status);
@@ -502,11 +524,10 @@ export async function attributedLabels(
         select id, anchor_identity_id as anchor from members where id = any(${sql.param(passed)}::uuid[])`)
     ).rows)
       anchors.set(m.id, m.anchor);
-  /** A snooze on another person's membership kept that person's status (`ownMemberships`). */
-  const { quotes } = segments.some((r) => r.has_status)
+  /** The status of a filter's membership, which goes on one that somebody adds by hand. */
+  const { quotes } = rated.some((r) => r.status !== null)
     ? await statusHistory(tx, scope, moves)
     : { quotes: () => false };
-  const now = new Date();
   /** When the status of a membership was set, and whether it says something about the person. */
   const membership = (row: Row, hasStatus: boolean, created: Date) => {
     const where = trail('segments', row, created);
@@ -520,27 +541,29 @@ export async function attributedLabels(
       row.memberId,
       ...(row.origin === null ? [] : (spans.get(row.origin) ?? []).map((s) => s.member)),
     ]);
-    const statuses = hasStatus
-      ? [...members]
-          .flatMap((member) =>
-            (statusWrites.get(`${member}|${row.key}`) ?? []).filter(
-              // The status a person set while adding them commits with the row.
-              (at) =>
-                at >= created.getTime() - SKEW_MS &&
-                where.at(Math.max(at, created.getTime())).includes(member) &&
-                (chain.some((link) => link.member === member) || own(member, at)),
-            ),
-          )
-          .map((at) => new Date(at))
+    const writes = hasStatus
+      ? [...members].flatMap((member) =>
+          (statusWrites.get(`${member}|${row.key}`) ?? []).filter(
+            // The status a person set while adding them commits with the row.
+            ({ at }) =>
+              at >= created.getTime() - SKEW_MS &&
+              where.at(Math.max(at, created.getTime())).includes(member) &&
+              (chain.some((link) => link.member === member) || own(member, at)),
+          ),
+        )
       : [];
+    const statuses = writes.map(({ at }) => new Date(at));
     const unrecordedStatus = hasStatus && statuses.length === 0;
     const end = row.writtenOn === null ? undefined : (left ?? undefined);
     return {
       statuses,
       where,
+      /** The status is older than the membership, and about the person. */
+      older: () =>
+        writes.every((w) => w.kept) &&
+        quotes(chain.at(-1)?.member as string, row.key, new Date(created.getTime() - 1)),
       copy: () =>
         decide('segments', row, where, created, statuses) ||
-        (hasStatus && row.waits === undefined && quotes(row.memberId, row.key, now)) ||
         (unrecordedStatus &&
           chain.some((link, i) =>
             scopeOverlaps(
@@ -559,15 +582,19 @@ export async function attributedLabels(
   for (const r of waiting)
     if (r.segment_id !== null && !whole.has(r.member_id)) {
       const row: Row = { ...rowOf(r, r.segment_id), waits: true };
-      if (membership(row, r.has_status, new Date(r.created_at)).copy()) out.duplicates.push(r.id);
+      const { copy, older } = membership(row, r.has_status, new Date(r.created_at));
+      if (copy()) out.duplicates.push(r.id);
+      else if (r.status !== null && older()) out.duplicateStatuses.push(r.id);
     }
   for (const r of segments) {
     const created = new Date(r.created_at);
     const row = rowOf(r, r.segment_id);
-    const { statuses, where, copy: attributed } = membership(row, r.has_status, created);
+    const { statuses, where, older, copy: attributed } = membership(row, r.has_status, created);
     const copy = retain('segments', row, writesOf(where, created, statuses), attributed);
     if (copy || whole.has(r.member_id))
       out.segments.push({ memberId: r.member_id, segmentId: r.segment_id, stamp: r.stamp });
+    else if (r.status !== null && older())
+      out.statuses.push({ memberId: r.member_id, segmentId: r.segment_id, stamp: r.stamp });
   }
 
   const values = (
@@ -729,6 +756,8 @@ export async function statusHistory(
       (m) =>
         m.to === member &&
         !followed.has(m) &&
+        // One undo makes its moves together: no row makes two of them.
+        !(m.returned && [...followed].some((f) => f.auditId === m.auditId)) &&
         (strict ? m.at < until : m.at <= until) &&
         m.ids.segments?.has(segment),
     );

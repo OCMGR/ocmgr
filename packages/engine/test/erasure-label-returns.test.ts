@@ -323,10 +323,11 @@ describe.skipIf(databaseUrl() === null)('an erasure after an undone merge', () =
         await p.on('bea', leave);
       } else {
         // In by the filter, and added by hand later.
+        await p.on('bea', (tx, memberId) => tagMember(tx, { memberId, tag: 'bea', actor: by }));
         await p.run((tx) =>
           updateSegment(tx, {
             segment: 'Beta',
-            definition: { filter: { field: 'contact.name', op: 'contains', value: 'bea' } },
+            definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['bea'] } },
           }),
         );
         const wrong = await p.merge('bea', 'cy');
@@ -361,6 +362,108 @@ describe.skipIf(databaseUrl() === null)('an erasure after an undone merge', () =
     );
     await p.undo(merged);
     await p.erase('cy');
+    expect(await p.everywhere()).not.toContain('window');
+  });
+
+  const join = (tx: TenantTx, memberId: string) =>
+    addToSegment(tx, { segment: 'Beta', memberIds: [memberId] });
+  const snooze = (tx: TenantTx, memberId: string) =>
+    setSegmentMemberStatus(
+      tx,
+      {
+        segment: 'Beta',
+        memberId,
+        snooze_until: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+      by,
+    );
+  const inBeta = (p: Awaited<ReturnType<typeof people>>) =>
+    p.run((tx) =>
+      tx
+        .select({ memberId: schema.segmentMembers.memberId, status: schema.segmentMembers.status })
+        .from(schema.segmentMembers),
+    );
+
+  it("keeps another person's status when a second membership showed at the same undo", async () => {
+    const p = await people('ann', 'bea', 'cy');
+    await p.on('bea', join);
+    await p.on('cy', status('about cy'));
+    const wrong = await p.merge('ann', 'cy');
+    await p.merge('ann', 'bea');
+    await p.undo(wrong);
+    const cy = await p.id('cy');
+    // What a closed membership and the audit log quote is Cy's as well.
+    await p.on('cy', (tx, memberId) =>
+      removeFromSegment(tx, { segment: 'Beta', memberIds: [memberId] }),
+    );
+    await p.on('cy', status('still cy'));
+    await p.erase('ann');
+    expect(await inBeta(p)).toEqual([{ memberId: cy, status: 'still cy' }]);
+    const closed = await p.run((tx) =>
+      tx
+        .select({ status: schema.segmentMemberships.status })
+        .from(schema.segmentMemberships)
+        .where(
+          sql`${schema.segmentMemberships.memberId} = ${cy}::uuid and ${schema.segmentMemberships.leftAt} is not null`,
+        ),
+    );
+    expect(closed).toEqual([{ status: 'about cy' }]);
+  });
+
+  it('keeps a membership from after the merge that somebody only snoozed', async () => {
+    const p = await people('ann', 'bea');
+    await p.undo(await p.merge('ann', 'bea'));
+    await p.on('ann', join);
+    await p.on('ann', snooze);
+    await p.erase('bea');
+    expect(await inBeta(p)).toEqual([{ memberId: await p.id('ann'), status: null }]);
+  });
+
+  it.each(['shows', 'waits'] as const)(
+    'takes only the status off a membership that is newer than it, which %s',
+    async (how) => {
+      const p = await people('ann', 'bea', 'cy');
+      await p.on('bea', (tx, memberId) => tagMember(tx, { memberId, tag: 'bea', actor: by }));
+      await p.run((tx) =>
+        updateSegment(tx, {
+          segment: 'Beta',
+          definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['bea'] } },
+        }),
+      );
+      const wrong = await p.merge('bea', 'cy');
+      await p.on('bea', status('window'));
+      await p.undo(wrong);
+      // In by the filter with that status, and added by hand now.
+      await p.on('bea', join);
+      if (how === 'waits') {
+        await p.on('ann', join);
+        await p.merge('ann', 'bea');
+      }
+      await p.erase('cy');
+      expect(await p.everywhere()).not.toContain('window');
+      expect(await inBeta(p)).toEqual([{ memberId: await p.id('bea'), status: null }]);
+      const { rows } = await p.run((tx) => tx.execute(sql`select 1 from label_duplicates`));
+      expect(rows).toHaveLength(how === 'waits' ? 1 : 0);
+    },
+  );
+
+  it('erases a closed status that an earlier erasure brought into view', async () => {
+    const p = await people('ann', 'bea', 'cy', 'dan');
+    // Dan's accounts were on Bea's member when somebody wrote this.
+    const second = await p.merge('bea', 'dan');
+    await p.on('bea', status('window'));
+    await p.undo(second);
+    const wrong = await p.merge('ann', 'cy');
+    await p.on('ann', status('about cy'));
+    await p.undo(wrong);
+    await p.merge('ann', 'bea');
+    await p.erase('cy');
+    expect(await inBeta(p)).toEqual([{ memberId: await p.id('ann'), status: 'window' }]);
+    await p.on('ann', (tx, memberId) =>
+      removeFromSegment(tx, { segment: 'Beta', memberIds: [memberId] }),
+    );
+    expect(await p.everywhere()).toContain('window');
+    await p.erase('dan');
     expect(await p.everywhere()).not.toContain('window');
   });
 

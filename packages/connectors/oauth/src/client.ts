@@ -227,18 +227,22 @@ export async function requestTokens(
     throw new OAuthClientError('provider', undefined, false, { retryAfterSeconds: wait / 1000 });
   }
   const down = response.status >= 500 || response.status === 408;
+  const asked = down
+    ? connectorRetryAfterMs(response.headers.get('retry-after'), Date.now())
+    : null;
+  const wait = asked === null ? {} : { retryAfterSeconds: asked / 1000 };
   let raw: unknown;
   try {
     raw = await readJsonBounded(response, { signal });
   } catch (error) {
-    throw new OAuthClientError('provider', undefined, down || providerUnavailable(error));
+    throw new OAuthClientError('provider', undefined, down || providerUnavailable(error), wait);
   }
   options.onPayload?.(raw);
   const error = typeof raw === 'object' && raw !== null && 'error' in raw ? raw.error : undefined;
   if (typeof error === 'string' && DEAD_GRANT.has(error))
     throw new OAuthClientError('invalid_grant', zoomOAuthHint(url, raw));
   if (!response.ok || error !== undefined)
-    throw new OAuthClientError('provider', zoomOAuthHint(url, raw), down);
+    throw new OAuthClientError('provider', zoomOAuthHint(url, raw), down, wait);
   const parsed = TokenResponse.safeParse(raw);
   if (!parsed.success) throw new OAuthClientError('provider');
   const token = parsed.data;

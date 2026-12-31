@@ -470,7 +470,9 @@ export async function setSegmentMemberStatus(
     (snooze !== undefined &&
       (r.snoozed_until ? new Date(r.snoozed_until).toISOString() : null) !== snooze);
   const changes: StatusRow[] = [];
-  if (input.status != null || snooze != null)
+  // A snooze says when to look again. It is no word about the member, so it goes
+  // on the membership that shows, and with that one after an undone merge.
+  if (input.status != null)
     await ownMemberships(
       tx,
       segment.id,

@@ -225,6 +225,28 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       expect(due?.getTime()).toBeGreaterThanOrEqual(f.clock().getTime() + 1_800_000);
     });
 
+    it('two jobs at once, both with an outage: the longer wait stays', async () => {
+      for (const [first, second] of [
+        [0, 5],
+        [5, 0],
+      ] as const) {
+        const f = await fixture();
+        const down = (hours: number) =>
+          hours === 0
+            ? new TypeError('fetch failed')
+            : new ConnectorRateLimitError(hours * 3600, true);
+        await f.attempt(async () => {
+          await f.attempt(async () => {
+            throw down(first);
+          });
+          throw down(second);
+        });
+        expect((await f.detail()).error).toContain('attempt 1 of');
+        const due = await f.due();
+        expect(due?.getTime()).toBeGreaterThanOrEqual(f.clock().getTime() + 5 * 3_600_000);
+      }
+    });
+
     it('a pause does not cancel a wait that the source asked for', async () => {
       const f = await fixture();
       await f.attempt(async (input) => {
@@ -462,6 +484,64 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       await bea(late);
       expect(await f.plan()).toEqual(shown);
       expect(shown).toHaveLength(1);
+    });
+
+    it("counts a delivery about a person's second account as theirs", async () => {
+      const f = await fixture();
+      const [first, second, third] = [
+        await f.receive('first'),
+        await f.receive('second'),
+        await f.receive('third'),
+      ];
+      const [late, last, newest] = [
+        await f.receive('late'),
+        await f.receive('last'),
+        await f.receive('newest'),
+      ];
+      const [ada, bea, bea2] = [person(f, 'ada'), person(f, 'bea'), person(f, 'bea2')];
+      await ada(first);
+      await bea(second);
+      await bea2(third);
+      const accounts = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.identities));
+      const of = (name: string) => accounts.find((row) => row.externalId === name)?.id ?? '';
+      const merge = (a: string, b: string) =>
+        t.db.tenant(f.ws, (tx) => link(tx, of(a), of(b), linkMeta()));
+      await merge('bea', 'bea2');
+      await bea(last);
+      await merge('ada', 'bea');
+      const shown = await f.plan();
+      expect(shown).toHaveLength(1);
+      await bea2(late);
+      expect(await f.plan()).toEqual(shown);
+      // Ada's own older value is no reason to keep a newer one out.
+      await ada(newest);
+      expect(await f.plan()).toEqual(['newest']);
+    });
+
+    it('a replay on a machine whose clock is behind still has the time of the original', async () => {
+      const f = await fixture();
+      // Both came to a machine whose clock is two minutes ahead of this one.
+      const at = Date.now() + 120_000;
+      const store = (plan: string, now: number) =>
+        t.db.tenant(f.ws, (tx) =>
+          recordInbound(tx, {
+            connectionId: f.connection,
+            raw: Buffer.from(JSON.stringify({ plan, name: 'Ada' })),
+            verified: true,
+            now: new Date(now),
+          }),
+        );
+      const free = await store('free', at);
+      const pro = await store('pro', at + 1000);
+      await f.process(free.inbound_event_id);
+      await expect(
+        processInbound(t.db, f.ws, pro.inbound_event_id, async () => {
+          throw new Error('a fault of ours');
+        }),
+      ).rejects.toThrow();
+      const copy = await t.db.tenant(f.ws, (tx) => replayInbound(tx, pro.inbound_event_id));
+      await f.process(copy.inbound_event_id);
+      expect(await f.plan()).toEqual(['pro']);
     });
 
     it('a newer delivery still replaces an older value', async () => {

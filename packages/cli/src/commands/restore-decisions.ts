@@ -798,7 +798,10 @@ async function keepOrigins(client: pg.Client, table: string, staged: string): Pr
  * because a merge moved it after the nightly. The member rebuild makes that
  * merge again, and would put the copy behind the row that the archive brings.
  * A row is the same one when the same member got it at the same time. A value
- * that somebody replaced on the merged member kept only the time.
+ * that somebody replaced on the merged member kept only the time, and one that
+ * an import wrote for another person can have that time too: that one is still
+ * in its place in the archive. A label that waited and shows now, on the same
+ * member, has moved as well.
  */
 async function dropMovedLabels(
   client: pg.Client,
@@ -811,25 +814,30 @@ async function dropMovedLabels(
     if (stagedTables.has(name))
       places.push(`select coalesce(m.target, s.member_id) as member_id, s.${ident(key)} as key,
           coalesce(s.origin_member_id, s.member_id) as written_on, s.created_at,
-          s.origin_member_id is null as own
+          s.origin_member_id is null as own, true as shown
         from ${stage(name)} s left join ${MEMBER_MAP} m on m.id = s.member_id`);
     if (stagedTables.has('label_duplicates'))
       places.push(`select coalesce(m.target, d.member_id), d.${ident(key)},
           coalesce((d.label ->> 'origin_member_id')::uuid, d.from_member_id),
-          (d.label ->> 'created_at')::timestamptz, false
+          (d.label ->> 'created_at')::timestamptz, false, false
         from ${stage('label_duplicates')} d left join ${MEMBER_MAP} m on m.id = d.member_id
         where d.${ident(key)} is not null`);
     if (places.length === 0) return 'false';
-    return `exists (select 1 from (${places.join(' union all ')}) a
+    const archived = places.join(' union all ');
+    return `exists (select 1 from (${archived}) a
         join public.members at on at.id = a.member_id
        where a.key = ${t}.key and a.created_at = ${t}.created_at
-         and a.member_id <> ${t}.member_id
+         and (a.member_id <> ${t}.member_id${table === 'label_duplicates' ? ' or a.shown' : ''})
          and not exists (select 1 from ${ERASED_MEMBERS} e where e.id = a.member_id)
          and (a.written_on = ${t}.written_on${
            name === 'member_custom_values'
-             ? ` or (a.own and not exists (select 1 from public.member_custom_values o
-                  where o.member_id = a.member_id and o.field_id = a.key
-                    and o.created_at = a.created_at))`
+             ? ` or (a.own and a.member_id <> ${t}.member_id
+                  and not exists (select 1 from public.member_custom_values o
+                    where o.member_id = a.member_id and o.field_id = a.key
+                      and o.created_at = a.created_at)
+                  and not exists (select 1 from (${archived}) still
+                    where still.member_id = ${t}.member_id and still.key = a.key
+                      and still.created_at = a.created_at))`
              : ''
 }))`;
   };

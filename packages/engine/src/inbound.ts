@@ -2302,9 +2302,13 @@ export type InboundPrepare = (input: {
 class DiscardPreparedDelivery extends Error {}
 const ERASED_DELIVERY = 'Delivery erased on a redaction request.';
 
-/** When a delivery came, by our clock: a browser sends the time of its own. */
-const arrivedAt = (row: Pick<InboundRow, 'observedAt' | 'receivedAt'>) =>
-  row.observedAt < row.receivedAt ? row.observedAt : row.receivedAt;
+/**
+ * When a delivery came, by our clock: a browser sends the time of its own. A
+ * replay has the time of its original, which can come from another machine's
+ * clock: this copy's own arrival says nothing about it.
+ */
+const arrivedAt = (row: Pick<InboundRow, 'observedAt' | 'receivedAt' | 'replayedFrom'>) =>
+  row.replayedFrom !== null || row.observedAt < row.receivedAt ? row.observedAt : row.receivedAt;
 
 /**
  * A late duplicate job must not write its own retry note over a hold: resuming
@@ -3781,7 +3785,7 @@ async function deferUnavailable(
 ): Promise<void> {
   await db.tenant(workspaceId, async (tx) => {
     const [receipt] = await tx
-      .select({ id: e.id })
+      .select({ outages: e.outages })
       .from(e)
       .where(
         and(
@@ -3790,12 +3794,22 @@ async function deferUnavailable(
           isNull(e.processedAt),
           isNull(e.dispatchedAt),
           notHeld,
-          // Another job for this delivery may have counted the same try.
-          eq(e.outages, before),
         ),
       )
       .for('no key update');
     if (!receipt) return;
+    const later = (at: number) =>
+      sql`greatest(${e.nextAttemptAt}, ${new Date(Math.min(8.64e15, at))}::timestamptz)`;
+    if (receipt.outages !== before) {
+      // Another job for this delivery counted this try. The source can have
+      // asked only this one for a longer wait.
+      if (after > 0)
+        await tx
+          .update(e)
+          .set({ nextAttemptAt: later(now().getTime() + after * 1000) })
+          .where(eq(e.id, id));
+      return;
+    }
     // Its own count: a rate limit or a busy database in between changes `error`.
     const outages = before + 1;
     if (outages > SOURCE_UNAVAILABLE_RETRIES) {
@@ -3813,7 +3827,7 @@ async function deferUnavailable(
       .set({
         outages,
         error: `The source did not answer (attempt ${outages} of ${SOURCE_UNAVAILABLE_RETRIES}); processing will retry.`,
-        nextAttemptAt: sql`greatest(${e.nextAttemptAt}, ${new Date(Math.min(8.64e15, next))}::timestamptz)`,
+        nextAttemptAt: later(next),
       })
       .where(eq(e.id, id));
   });

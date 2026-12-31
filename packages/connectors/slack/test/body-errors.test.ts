@@ -106,3 +106,29 @@ it('keeps only known Slack error codes and required scopes in verification error
     provided: undefined,
   });
 });
+
+it.each(['breaks off', 'stalls'] as const)(
+  'sends a message once when the answer %s: Slack can have posted it',
+  async (how) => {
+    if (how === 'stalls') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const calls: string[] = [];
+    const client = new SlackClient({
+      token: 'xoxb-test',
+      pacing: 0,
+      sleep: async () => {},
+      fetch: async (input) => {
+        calls.push(String(input).split('/').pop() ?? '');
+        return new Response(
+          new ReadableStream({
+            pull: (body) =>
+              how === 'stalls' ? new Promise(() => {}) : body.error(new TypeError('terminated')),
+          }),
+        );
+      },
+    });
+    const failure = client.call('chat.postMessage', { channel: 'C1' }).catch((e: unknown) => e);
+    if (how === 'stalls') await vi.advanceTimersByTimeAsync(31_000);
+    expect(await failure).toMatchObject({ name: 'SlackApiError', code: 'invalid_json' });
+    expect(calls).toEqual(['chat.postMessage']);
+  },
+);

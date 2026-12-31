@@ -266,7 +266,8 @@ export class SlackClient {
         if (err instanceof ResponseBodyLimitError) {
           throw new SlackApiError('response_too_large', method, res.status);
         }
-        if (err instanceof ResponseBodyTimeoutError) {
+        // Slack has the message already: to send it again would post it twice.
+        if (err instanceof ResponseBodyTimeoutError && method !== 'chat.postMessage') {
           // The body stalled past the deadline: the same transport failure as
           // a reset connection, and worth the same retry. A caller abort is not.
           this.throwIfAborted();
@@ -275,6 +276,7 @@ export class SlackClient {
           await this.pause(SERVER_ERROR_BACKOFF_MS * 2 ** attempt, 'slack.retry');
           continue;
         }
+        this.throwIfAborted();
         json = null;
       }
       if (json === null || typeof json !== 'object') {

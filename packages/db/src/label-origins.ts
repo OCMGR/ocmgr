@@ -72,6 +72,7 @@ const KINDS = [
   },
 ] as const;
 type KindOf = (typeof KINDS)[number];
+const SEGMENTS = KINDS[1];
 export type Kind = (typeof KINDS)[number]['kind'];
 
 /** The original account of a member, for a row that a merge takes off it. */
@@ -186,11 +187,38 @@ export async function ownMemberships(
     select member_id, segment_id, to_jsonb(l), origin_identity_id,
       coalesce(origin_member_id, member_id), ${now}::timestamptz, 1
     from segment_members l where ${which}`);
+  // Its own can wait already, behind the one that shows. The snooze stays: it
+  // says when to look at this member again.
+  const own = await tx.execute<{ member_id: string }>(sql`
+    with mine as (
+      select distinct on (d.member_id) d.member_id, d.segment_id, d.label, d.origin_identity_id
+      from label_duplicates d join members m on m.id = d.member_id
+      where d.segment_id = ${segmentId}::uuid
+        and d.member_id = any(${sql.param(others.rows.map((r) => r.member_id))}::uuid[])
+        and (d.origin_identity_id is null or d.origin_identity_id = m.anchor_identity_id)
+      order by d.member_id, d.rank
+    ), gone as (
+      delete from label_duplicates d using mine
+      where d.member_id = mine.member_id and d.segment_id = mine.segment_id
+        and d.origin_identity_id is not distinct from mine.origin_identity_id
+    )
+    update segment_members l set ${sql.raw(
+      SEGMENTS.content
+        .filter((c) => c !== 'snoozed_until')
+        .map((c) => (c === 'origin_identity_id' ? `${c} = mine.${c}` : `${c} = r.${c}`))
+        .join(', '),
+    )}
+    from mine, jsonb_populate_record(null::segment_members, mine.label) r
+    where l.member_id = mine.member_id and l.segment_id = mine.segment_id
+    returning l.member_id`);
+  const had = new Set(own.rows.map((r) => r.member_id));
+  const without = others.rows.map((r) => r.member_id).filter((id) => !had.has(id));
+  if (without.length === 0) return;
   await tx.execute(sql`
     update segment_members set created_by_type = ${actor.type}::actor_type,
       created_by_id = ${actor.id ?? null}, created_at = ${now}::timestamptz,
       origin_identity_id = null, origin_member_id = null
-    where ${which}`);
+    where segment_id = ${segmentId}::uuid and member_id = any(${sql.param(without)}::uuid[])`);
 }
 
 /** A label that now shows on a member, or stopped showing there. */
@@ -455,5 +483,28 @@ export async function uncoverLabels(
   const after = new Map<string, LabelRow[]>();
   for (const row of before)
     if (row.id !== null) after.set(placeOf(row), [...(after.get(placeOf(row)) ?? []), row]);
-  await arrange(tx, kind, before, after, now);
+  const { written } = await arrange(tx, kind, before, after, now);
+  // A later erasure has to know whose the row is that shows now.
+  if (written.length > 0)
+    await tx.insert(auditEvents).values({
+      actorType: 'system',
+      action: 'member.labels_adopted',
+      subjects: {
+        moves: written.map(({ place, row }) => ({
+          from: row.from,
+          to: place.memberId,
+          tags: [],
+          segments: [],
+          customFields: [],
+          notes: [],
+          [kindName]: [place.key],
+          returned: true,
+          tracked: true,
+        })),
+      },
+      before: null,
+      after: null,
+      reason: 'an erasure took off the label in front of it',
+      createdAt: now,
+    });
 }

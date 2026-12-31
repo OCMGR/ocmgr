@@ -30,6 +30,7 @@ import {
 } from '@ocmgr/core';
 import {
   anyEstimateDisproved,
+  identityWindows,
   lockSegmentRows,
   lockWorkspace,
   replaceCustomValues,
@@ -1566,6 +1567,8 @@ async function writeCustomAssertions(
           memberId: labelDuplicates.memberId,
           fieldId: labelDuplicates.fieldId,
           identityId: labelDuplicates.originIdentityId,
+          writtenOn: sql<string>`coalesce(${labelDuplicates.label} ->> 'origin_member_id', ${labelDuplicates.fromMemberId}::text)`,
+          mergedAt: labelDuplicates.mergedAt,
           observedAt: sql<string>`${labelDuplicates.label} ->> 'observed_at'`,
         })
         .from(labelDuplicates)
@@ -1577,16 +1580,35 @@ async function writeCustomAssertions(
         );
       // Rows from before `notAhead` can have a time that has not come yet.
       const newer = (at: Date) => at > now && !ahead(at);
-      const outdated = new Set(
-        waiting
-          .filter((w) => newer(new Date(w.observedAt)))
-          .map((w) => `${w.memberId}:${w.fieldId}:${w.identityId}`),
-      );
+      const outdated = new Map<string, (typeof waiting)[number][]>();
+      for (const w of waiting)
+        if (newer(new Date(w.observedAt))) {
+          const key = `${w.memberId}:${w.fieldId}`;
+          outdated.set(key, [...(outdated.get(key) ?? []), w]);
+        }
+      const behind = (r: CustomValueAssertion) => outdated.get(`${r.memberId}:${r.fieldId}`) ?? [];
+      // A person can have more accounts than the one that the value follows.
+      const others = [
+        ...new Set(
+          batch.flatMap((r) =>
+            behind(r).some((w) => w.identityId !== r.identityId) ? [r.identityId] : [],
+          ),
+        ),
+      ];
+      const spans = await identityWindows(tx, others);
+      const same = (r: CustomValueAssertion, w: (typeof waiting)[number]) =>
+        w.identityId === r.identityId ||
+        spans.some(
+          (s) =>
+            s.identityId === r.identityId &&
+            s.memberId === w.writtenOn &&
+            (s.from === null || s.from <= w.mergedAt),
+        );
       batch = batch.filter((r) => {
         const stored = previous.get(`${r.memberId}:${r.fieldId}`);
         return !(
           (stored !== undefined && newer(stored.observedAt)) ||
-          outdated.has(`${r.memberId}:${r.fieldId}:${r.identityId}`)
+          behind(r).some((w) => same(r, w))
         );
       });
     }

@@ -770,6 +770,72 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     expect(await labelsOf(target.pool)).toEqual(first);
   }, 300_000);
 
+  it('leaves the value of another person that has the time of a replaced one', async () => {
+    const s = await stage();
+    const { c, a, b } = await pair(s);
+    const cy = await s.source.db.tenant(s.ws, async (tx) => {
+      const who = await seedIdentity(tx, c, { activity: 0 });
+      await setCustomField(tx, { memberId: who.memberId, field: 'city', value: 'Oslo' });
+      // One import wrote all of them.
+      await tx.execute(
+        sql`update member_custom_values set created_at = '2026-01-01', updated_at = '2026-01-01'`,
+      );
+      return who;
+    });
+    const nightly = await s.nightly();
+    await s.source.db.tenant(s.ws, async (tx) => {
+      await mergeMembers(tx, {
+        memberId: a.memberId,
+        otherMemberId: b.memberId,
+        reason: 'same',
+        actor: { type: 'user', id: 'u1' },
+      });
+      await setCustomField(tx, { memberId: a.memberId, field: 'city', value: 'Rome' });
+    });
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    await s.overlay(target.url, hourly);
+    expect(await labelsOf(target.pool)).toContainEqual(
+      expect.stringContaining(`value ${cy.memberId} Oslo`),
+    );
+  }, 300_000);
+
+  it('does not leave a value behind itself when it came into view after the nightly', async () => {
+    const s = await stage();
+    const { c, a, b } = await pair(s);
+    const cy = await s.source.db.tenant(s.ws, async (tx) => {
+      const who = await seedIdentity(tx, c, { activity: 0 });
+      await setCustomField(tx, { memberId: who.memberId, field: 'team', value: 'blue' });
+      await setCustomField(tx, { memberId: b.memberId, field: 'team', value: 'red' });
+      return who;
+    });
+    const merge = (otherMemberId: string) =>
+      s.source.db.tenant(
+        s.ws,
+        async (tx) =>
+          (
+            await mergeMembers(tx, {
+              memberId: a.memberId,
+              otherMemberId,
+              reason: 'same',
+              actor: { type: 'user', id: 'u1' },
+            })
+          ).linkId as string,
+      );
+    const first = await merge(b.memberId);
+    await merge(cy.memberId);
+    const nightly = await s.nightly();
+    // Red goes back to its person, and blue shows.
+    await undoOf(s.source, s.ws, first);
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    await s.overlay(target.url, hourly);
+    const blue = async () => (await labelsOf(target.pool)).filter((row) => row.includes('blue'));
+    expect(await blue()).toEqual([expect.stringContaining(`value ${a.memberId} blue`)]);
+    await s.overlay(target.url, hourly);
+    expect(await blue()).toHaveLength(1);
+  }, 300_000);
+
   it('leaves out the labels of an account that the nightly never had', async () => {
     const s = await stage();
     const { c, a } = await pair(s);

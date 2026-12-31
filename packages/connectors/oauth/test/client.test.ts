@@ -63,6 +63,15 @@ describe('OAuth client', () => {
     expect(providerUnavailable(error)).toBe(down);
     expect(providerUnavailable(new Error('wrapped', { cause: error }))).toBe(down);
   });
+  it('keeps the wait that a provider asks for while it is down', async () => {
+    for (const body of ['<html>', '{}']) {
+      const fetch = async () =>
+        new Response(body, { status: 503, headers: { 'retry-after': '600' } });
+      const error = await requestTokens(auth, credentials, {}, { fetch }).catch((e: unknown) => e);
+      expect(error).toMatchObject({ reason: 'provider', retryAfterSeconds: 600 });
+      expect(providerUnavailable(error)).toBe(true);
+    }
+  });
   it('retains only a validated Salesforce instance on exchange and refresh', async () => {
     const sf = { ...auth, tokenUrl: 'https://login.salesforce.com/services/oauth2/token' };
     const fetcher = async () =>

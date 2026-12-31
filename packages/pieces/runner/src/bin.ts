@@ -15,6 +15,7 @@ import {
   type PieceOutcome,
   safeVendorCodes,
 } from './index.js';
+import { unreachable } from './unreachable.js';
 
 // The frame goes down a descriptor of its own, so nothing a piece or one of its
 // dependencies prints can land inside it. `autoClose` flushes before exit.
@@ -268,9 +269,6 @@ async function main() {
   }
   reply({ ok: true, result: result ?? null, store });
 }
-/** What Node and undici call a vendor that did not answer. */
-const UNREACHABLE =
-  /^(?:ECONN(?:REFUSED|RESET|ABORTED)|EAI_AGAIN|ENOTFOUND|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|UND_ERR_(?:CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|SOCKET))$/;
 main().catch((error) => {
   const e = record(error),
     response = record(e.response);
@@ -306,9 +304,7 @@ main().catch((error) => {
           : e.message === 'too_large'
             ? 'too_large'
             : 'failed',
-      ...(e.message !== 'too_large' && UNREACHABLE.test(String(e.code ?? record(e.cause).code))
-        ? { unreachable: true }
-        : {}),
+      ...(e.message !== 'too_large' && unreachable(error) ? { unreachable: true } : {}),
     });
   }
 });

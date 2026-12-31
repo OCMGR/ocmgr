@@ -76,11 +76,12 @@ const Installation = z.object({
   suspended_at: z.string().nullable().optional(),
 });
 type Installation = z.infer<typeof Installation>;
-/** GitHub answers 403 as well as 429 when it limits us, and says for how long. */
+/** GitHub answers 403 as well as 429 when it limits us, and says for how long. A 503 can too. */
 function limitedSeconds({ status, headers }: Response): number | undefined {
-  if (status !== 403 && status !== 429) return undefined;
+  if (status !== 403 && status !== 429 && status !== 503) return undefined;
   const asked = connectorRetryAfterMs(headers.get('retry-after'), Date.now());
   if (asked !== null) return asked / 1000;
+  if (status === 503) return undefined;
   if (headers.get('x-ratelimit-remaining') === '0') {
     const left = Number(headers.get('x-ratelimit-reset')) - Date.now() / 1000;
     if (Number.isFinite(left)) return Math.min(3600, Math.max(1, left));
@@ -186,7 +187,7 @@ export async function brokerGitHub(
   let denied = false;
   // Control answers 5xx for GitHub's outages as well as its own.
   let unavailable = false;
-  let refused = {};
+  let options: ErrorOptions & { retryAfterSeconds?: number } = {};
   let sent: Response | undefined;
   try {
     const response = await requestAppBroker(request, fetcher, signal);
@@ -197,13 +198,15 @@ export async function brokerGitHub(
       return request.op === 'github.connect' ? z.object({ ok: z.literal(true) }).parse(body) : body;
     }
     denied = response.status === 403;
-    unavailable = response.status >= 500;
+    unavailable = response.status >= 500 || response.status === 408;
+    const wait = denied ? undefined : limitedSeconds(response);
+    if (wait !== undefined) options = { retryAfterSeconds: wait };
     void response.body?.cancel().catch(() => {});
   } catch (error) {
     signal?.throwIfAborted();
     // A rejected fetch or a broken body, rather than an answer of the wrong shape.
     unavailable = sent === undefined || error instanceof ResponseBodyTimeoutError;
-    refused = refusedDestination(error);
+    options = refusedDestination(error);
   }
   throw new GitHubAppError(
     denied
@@ -211,7 +214,7 @@ export async function brokerGitHub(
       : 'Control could not complete the GitHub App request. Try again later.',
     undefined,
     unavailable,
-    refused,
+    options,
   );
 }
 

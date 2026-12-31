@@ -600,6 +600,17 @@ export async function clearMemberLabels(
       shown: shown.size,
     };
   };
+  // The membership is somebody else's, and only its status is about the person.
+  if (labels.statuses.length > 0)
+    await tx.execute(sql`
+      update segment_members set status = null, set_by_type = null, set_by_id = null
+      where (member_id, segment_id, ${WRITE_STAMP('created_at')})
+        in (${decidedKeys(stamped(labels.statuses, (r) => r.segmentId))})`);
+  if (labels.duplicateStatuses.length > 0)
+    await tx.execute(sql`
+      update label_duplicates
+      set label = label || '{"status": null, "set_by_type": null, "set_by_id": null}'::jsonb
+      where id = any(${sql.param(labels.duplicateStatuses)}::uuid[])`);
   const { rows: otherTags, shown: tagsShown } = await uncovered(
     'tags',
     'member_tags',

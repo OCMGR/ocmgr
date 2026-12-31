@@ -81,16 +81,19 @@ export async function returnLabels(
   };
 }
 
-/** Whether a segment has a filter, and whether it compiles: it can name a tag that is gone. */
+/**
+ * Whether a segment has a filter, and whether an evaluation follows: it does
+ * not for a filter that names a tag that is gone, or in a deleted segment.
+ */
 async function filterState(tx: TenantTx, id: string): Promise<'none' | 'works' | 'broken'> {
   const [row] = await tx
-    .select({ definition: segments.definition })
+    .select({ definition: segments.definition, deletedAt: segments.deletedAt })
     .from(segments)
     .where(eq(segments.id, id));
   try {
-    return row === undefined || (await segmentPredicate(tx, row.definition ?? {})) === null
-      ? 'none'
-      : 'works';
+    if (row === undefined || (await segmentPredicate(tx, row.definition ?? {})) === null)
+      return 'none';
+    return row.deletedAt === null ? 'works' : 'broken';
   } catch (error) {
     if (!(error instanceof SegmentFilterError)) throw error;
     return 'broken';
