@@ -1,3 +1,4 @@
+import { compareInstants, compareStrings } from '@ocmgr/core';
 import { type AttemptPage, type AttemptQuery, DestinationConfigError } from '@ocmgr/events';
 import { z } from 'zod';
 
@@ -6,6 +7,8 @@ type ReadPage = (query: AttemptQuery) => Promise<Page>;
 const position = z.strictObject({
   cursor: z.string().optional(),
   skip: z.number().int().min(0).max(19),
+  // The next unread row in a partly consumed page. Old cursors only have skip.
+  resume: z.tuple([z.string().nullable(), z.string()]).optional(),
 });
 const cursorSchema = z.strictObject({
   routine: position.nullable(),
@@ -14,7 +17,19 @@ const cursorSchema = z.strictObject({
 });
 const prefix = 'history1:';
 
-/** Merge bounded provider pages; retain each unconsumed suffix without putting history in a cursor. */
+type Attempt = Page['attempts'][number];
+function newestFirst(a: Pick<Attempt, 'id' | 'time'>, b: Pick<Attempt, 'id' | 'time'>) {
+  return compareInstants(b.time ?? '', a.time ?? '') || compareStrings(b.id, a.id);
+}
+
+function resumeIndex(rows: Attempt[], [time, id]: [string | null, string]) {
+  // A provider can order ties differently. Seek the original row first, then
+  // its former position if a retry or removal moved it out of this page.
+  const match = rows.findIndex((row) => row.id === id && row.time === time);
+  return match >= 0 ? match : rows.findIndex((row) => newestFirst(row, { time, id }) >= 0);
+}
+
+/** Merge provider pages without storing entire unconsumed rows in the cursor. */
 export async function deliveryAttempts(
   query: AttemptQuery,
   routine: ReadPage,
@@ -63,12 +78,26 @@ export async function deliveryAttempts(
     for (const source of loaded) {
       const at = state[source.key];
       if (!at) continue;
-      source.page ??= source.read
-        ? await source.read({ ...query, cursor: at.cursor })
-        : { attempts: [] };
+      if (!source.page) {
+        const read = () =>
+          source.read ? source.read({ ...query, cursor: at.cursor }) : { attempts: [] };
+        source.page = await read();
+        if (at.resume) {
+          let index = resumeIndex(source.page.attempts, at.resume);
+          // A burst can displace the whole page. Allow one extra read, then
+          // carry the bookmark forward to bound work on a busy stream.
+          if (index < 0 && source.page.attempts.length && source.page.nextCursor) {
+            at.cursor = source.page.nextCursor;
+            source.page = await read();
+            index = resumeIndex(source.page.attempts, at.resume);
+          }
+          at.skip = index < 0 ? source.page.attempts.length : index;
+          if (index >= 0) delete at.resume;
+        }
+      }
       if (!source.page.attempts[at.skip]) {
         state[source.key] = source.page.nextCursor
-          ? { cursor: source.page.nextCursor, skip: 0 }
+          ? { cursor: source.page.nextCursor, skip: 0, resume: at.resume }
           : null;
         // Authorization can remove an entire remote page. Advance its cursor,
         // but do not guess how its next page sorts against the other source.
@@ -82,11 +111,7 @@ export async function deliveryAttempts(
       const attempt = at && source.page?.attempts[at.skip];
       return attempt ? [{ source, attempt }] : [];
     });
-    candidates.sort(
-      (a, b) =>
-        (b.attempt.time ?? '').localeCompare(a.attempt.time ?? '') ||
-        b.attempt.id.localeCompare(a.attempt.id),
-    );
+    candidates.sort((a, b) => newestFirst(a.attempt, b.attempt));
     const next = candidates[0];
     if (!next) break;
     attempts.push(next.attempt);
@@ -101,6 +126,12 @@ export async function deliveryAttempts(
         source.page = undefined;
       }
     }
+  }
+  for (const { key, page } of loaded) {
+    const at = state[key];
+    if (!at || !page) continue;
+    const row = page.attempts[at.skip];
+    if (row) at.resume = [row.time, row.id];
   }
   return {
     attempts,

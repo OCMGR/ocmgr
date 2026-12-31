@@ -54,6 +54,13 @@ export const COMMONROOM_TOPICS = [
 
 export type CommonRoomTopic = (typeof COMMONROOM_TOPICS)[number];
 
+/** Native events published a second time under an ID ending in .commonroom. */
+export const COMMONROOM_TOPIC_BY_NATIVE: Readonly<Record<string, CommonRoomTopic>> = {
+  'member.created': 'commonroom.contact',
+  'organisation.created': 'commonroom.organization',
+  'activity.created': 'commonroom.activity',
+};
+
 /**
  * The wrapper every one of their payloads arrives in.
  *

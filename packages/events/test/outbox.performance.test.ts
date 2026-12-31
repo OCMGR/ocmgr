@@ -8,6 +8,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { recordEvent } from '../src/log.js';
 import { mcpLiveEventId, mcpTenantId } from '../src/mcp-tenant.js';
 import { listOutbox, OutboxQuery, outboxStatement, triggerCounts } from '../src/outbox.js';
 
@@ -192,6 +193,42 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
       ).rows,
     ).toEqual([]);
   });
+  it('repairs native and Common Room topics independently when the publication receipt is missing', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const { id } = await t.db.tenant(workspace, (tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'] },
+      }),
+    );
+    const now = new Date();
+    const client = {
+      attempts: async () => ({
+        attempts: [id, `${id}.commonroom`].map((eventId) => ({
+          id: randomUUID(),
+          eventId,
+          destinationId: 'webhook',
+          status: 'success',
+          code: '200',
+          attemptNumber: 1,
+          manual: false,
+          time: now.toISOString(),
+          topic: null,
+        })),
+      }),
+    } as unknown as EventsClient;
+    await syncOutboxPage(t.db, client, workspace, workspace, now);
+    for (const [topic, eventId] of [
+      ['member.created', id],
+      ['commonroom.contact', `${id}.commonroom`],
+    ] as const) {
+      const page = await t.db.tenant(workspace, (tx) =>
+        listOutbox(tx, { topic }, { workspace, agents: [], reader: owner }),
+      );
+      expect(page.deliveries.map((row) => row.eventId)).toEqual([eventId]);
+    }
+  });
+
   it('keeps the full precision of both ends of an implicit seven-day window', async () => {
     const workspace = await seedWorkspace(t.system);
     const scope = { workspace, agents: [], reader: owner };
@@ -209,6 +246,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
       const until = '2024-01-08T01:00:00.1234561+01:00';
       const page = await listOutbox(tx, { until }, scope);
       expect(page.deliveries.map((d) => d.eventId)).toEqual(['last', 'first']);
+      for (const row of page.deliveries) expect(row.updatedAt).toBe(row.createdAt);
     });
   });
   it('refuses unknown filters and unbounded windows, and reads older history with until alone', async () => {
