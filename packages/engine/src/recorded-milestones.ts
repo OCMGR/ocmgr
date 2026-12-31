@@ -197,11 +197,18 @@ export async function previousMilestones(tx: TenantTx, connection: string, rows:
   return keys;
 }
 
+/** The key of the same attempt when Circle gives no result for it. */
+export const openQuizKey = (key: string) => key.replace(/:[a-z]+$/, ':taken');
+
 /**
  * The first activity for an attempt and result keeps its original key, including
  * when repairing an old snapshot. If a correction returns to that result, the
  * key is taken. Give that transition one new key under the member lock. A retry
  * sees the result in the pre-write snapshot and never allocates another key.
+ *
+ * Circle can stop giving a result and then give the same one again. That
+ * corrects nothing, so neither step is a return: `before` must also hold each
+ * attempt's `openQuizKey` when its stored snapshot has no result.
  */
 export async function returningQuizKeys(
   tx: TenantTx,
@@ -209,7 +216,7 @@ export async function returningQuizKeys(
   before: ReadonlySet<string>,
   after: ReadonlySet<string>,
 ) {
-  const changed = [...after].filter((key) => !before.has(key));
+  const changed = [...after].filter((key) => !before.has(key) && !before.has(openQuizKey(key)));
   const keys = new Map<string, string>();
   if (!changed.length) return keys;
   const t = schema.activityEvents;
@@ -217,6 +224,7 @@ export async function returningQuizKeys(
     .select({ key: t.externalId })
     .from(t)
     .where(and(eq(t.connectionId, connection), inSet(t.externalId, changed, 'text')));
-  for (const { key } of existing) keys.set(key, `${key}:return:${randomUUID()}`);
+  for (const { key } of existing)
+    if (key !== openQuizKey(key)) keys.set(key, `${key}:return:${randomUUID()}`);
   return keys;
 }

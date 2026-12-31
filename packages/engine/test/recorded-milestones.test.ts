@@ -439,6 +439,26 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
     expect(await c.activity()).toHaveLength(5);
   });
 
+  it('announces nothing when Circle withholds a quiz result and gives the same one again', async () => {
+    const c = await community();
+    const read = (result: 'passed' | 'failed' | null, day: number) =>
+      c.readCircle({
+        attendance: [],
+        quizResults: [{ ...quiz('1', result, 7), observedAt: at(day) }],
+      });
+    await read(null, 10);
+    await read('passed', 11);
+    await read(null, 12);
+    await read('passed', 13);
+    expect((await c.announced()).map((row) => row.type)).toEqual([
+      'circle.quiz_passed',
+      'circle.quiz_taken',
+    ]);
+    await read('failed', 14);
+    await read('passed', 15);
+    expect(await c.announced()).toHaveLength(4);
+  });
+
   it('starts and finishes an outcome when Tightknit and Circle report milestones', async () => {
     const c = await community();
     const plans = await c.savePlans([

@@ -66,7 +66,12 @@ import { valueNorm } from './normalise.js';
 import { enrolActivities } from './outcomes.js';
 import { presenceIdentityIds, recordPresence } from './presence.js';
 import { recordQuizResults } from './quiz-results.js';
-import { circleMilestones, previousMilestones, returningQuizKeys } from './recorded-milestones.js';
+import {
+  circleMilestones,
+  openQuizKey,
+  previousMilestones,
+  returningQuizKeys,
+} from './recorded-milestones.js';
 import { retainedActivityContext } from './retained-activity-context.js';
 import { shownExternalId } from './review-export.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
@@ -941,7 +946,12 @@ export async function ingest(
       recorded.has(a) ||
       (connection.config.connector === 'tightknit' && milestoneTypes.has(a.type)),
   );
-  const historical = await previousMilestones(tx, input.connectionId, copies);
+  const historical = await previousMilestones(tx, input.connectionId, [
+    ...copies,
+    ...copies
+      .filter((a) => a.type.startsWith('circle.quiz_'))
+      .map((a) => ({ ...a, externalId: openQuizKey(a.externalId) })),
+  ]);
   if (input.quizResults?.length) {
     result.quizResults = await recordQuizResults(tx, input.connectionId, input.quizResults);
     result.erasedDropped += result.quizResults.erased;
