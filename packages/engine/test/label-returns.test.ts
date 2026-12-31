@@ -1035,6 +1035,87 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     }
   });
 
+  it('an erasure takes a status that came back to somebody else with an undo', async () => {
+    const p = await matched(3);
+    const first = await mergeNow(p, 1, 2);
+    // Written while the member also holds the third person.
+    await p.run((tx) =>
+      setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(1), status: 'about both', snooze_until: later },
+        by,
+      ),
+    );
+    await undoPinned(p, first);
+    await undoPinned(p, await mergeNow(p, 0, 1));
+    expect((await seen(p, 1)).status).toBe('about both');
+    const last = await mergeNow(p, 0, 1);
+    await redactMember(t.db, p.ws, {
+      memberId: await p.holder(2),
+      reason: 'asked',
+      actor: { type: 'user', id: 'owner' },
+    });
+    await undoPinned(p, last);
+    expect(await seen(p, 1)).toMatchObject({ status: null, setById: null, snoozedUntil: null });
+    expect((await seen(p, 0)).status).toBe('person 0');
+  });
+
+  it('gives each person one status when an undone group joins and separates at once', async () => {
+    const p = await matched(3);
+    await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
+    expect((await seen(p, 0)).member).toBe(false);
+    await mergeNow(p, 0, 2);
+    expect((await seen(p, 0)).status).toBe('person 2');
+    const { groupId } = await p.run((tx) =>
+      bulkUnmerge(tx, {
+        filter: { connectionId: p.connection },
+        by,
+        reason: 'wrong',
+        allowRelink: true,
+        allowPinned: true,
+      }),
+    );
+    await p.run((tx) =>
+      link(tx, p.accounts[1]?.id as string, p.accounts[2]?.id as string, {
+        ...linkMeta(),
+        groupId: groupId as string,
+      }),
+    );
+    expect((await seen(p, 1)).status).toBe('person 1');
+    await p.run((tx) => undoGroup(tx, groupId as string, { by, allowRelink: true }));
+    expect(await p.holder(0)).toBe(await p.holder(2));
+    expect((await seen(p, 0)).status).toBe('person 2');
+    expect((await seen(p, 1)).status).toBe('person 1');
+  });
+
+  it('a rule’s status does not change whose a snooze is', async () => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(2), tag: 'attended', actor: by });
+      await createTag(tx, { name: 'gold' });
+      await createSegment(tx, {
+        name: 'Beta',
+        statuses: [qualified],
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['attended'] } },
+      });
+      await setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(2), snooze_until: later },
+        by,
+      );
+      await tagMember(tx, { memberId: p.id(1), tag: 'gold', actor: by });
+    });
+    const theirs = await seen(p, 2);
+    const first = await mergeNow(p, 1, 2);
+    expect(await seen(p, 1)).toMatchObject({ status: 'qualified', snoozedUntil: later });
+    await p.run((tx) => tagMember(tx, { memberId: p.id(1), tag: 'attended', actor: by }));
+    const second = await mergeNow(p, 0, 1);
+    await undoPinned(p, first);
+    await undoPinned(p, second);
+    expect((await seen(p, 1)).snoozedUntil).toBeNull();
+    expect(await seen(p, 2)).toEqual(theirs);
+  });
+
   it('gives a status back that nobody was matched to carry', async () => {
     const p = await people(2);
     await p.run(async (tx) => {

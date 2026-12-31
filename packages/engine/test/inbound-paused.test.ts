@@ -312,19 +312,24 @@ describe.skipIf(databaseUrl() === null)('automatic inbound processing respects p
     },
   );
 
-  it('leaves a delivery failed when another job gave up on it before the pause', async () => {
+  it('leaves a delivery failed when another job gave up on it before the hold', async () => {
     const f = await fixture();
-    const realPrepare = f.prepare.getMockImplementation();
-    if (!realPrepare) throw new Error('Missing fixture prepare');
-    f.prepare.mockImplementationOnce(async (input) => {
-      const result = await realPrepare(input);
-      await t.db.tenant(f.ws, (tx) =>
-        tx.update(schema.inboundEvents).set({ status: 'failed', error: 'Gave up' }),
-      );
-      await f.change('paused');
-      return result;
-    });
-    await f.run();
+    await f.change('paused');
+    let calls = 0;
+    const db = {
+      ...t.db,
+      tenant: async (workspace: string, fn: (tx: never) => unknown) => {
+        // The first transaction loads the receipt; the second one holds it.
+        calls += 1;
+        if (calls === 2)
+          await t.db.tenant(f.ws, (tx) =>
+            tx.update(schema.inboundEvents).set({ status: 'failed', error: 'Gave up' }),
+          );
+        return t.db.tenant(workspace, fn as never);
+      },
+    } as unknown as TenantDb;
+    await processInbound(db, f.ws, f.receipt.inbound_event_id, f.prepare);
+    expect(calls).toBeGreaterThan(1);
     expect(await f.detail()).toMatchObject({ status: 'failed', error: 'Gave up' });
   });
 

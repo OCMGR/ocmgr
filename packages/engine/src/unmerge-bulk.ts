@@ -67,7 +67,7 @@ import { assertGraphMembersNotErased, erasedGraphMembers } from './graph-erasure
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
 import { NOTHING_RETURNED, returnLabels } from './label-returns.js';
 import { recomputeProfiles } from './profiles.js';
-import { joinFollowUps, mergeFollowUps } from './segment-statuses.js';
+import { mergeFollowUps, settleFollowUps } from './segment-statuses.js';
 import { type LinkView, type ListLinksOptions, linkFilter, listLinks, NOTHING } from './unmerge.js';
 
 const { auditEvents, identities, links, negativeAssertions } = schema;
@@ -806,7 +806,11 @@ export async function undoGroup(
   if (relinked > 0 || removed > 0)
     await recomputeProfiles(tx, [...touched], {
       membershipChanged: true,
-      mergeFollowUps: joinFollowUps(mergeFollowUps(segmentChanges, merged), returned.followUps),
+      mergeFollowUps: await settleFollowUps(
+        tx,
+        mergeFollowUps(segmentChanges, merged),
+        returned.followUps,
+      ),
     });
   await returned.announce();
   await recordMembersMerged(tx, merged, now);

@@ -27,12 +27,40 @@ export function mergeFollowUps(
   return result;
 }
 
-/** Both sets, the first one first: one undo can take members apart and join others. */
-export function joinFollowUps(first: MergeFollowUps, second: MergeFollowUps): MergeFollowUps {
-  if (!first.size) return second;
-  const result = new Map(first);
-  for (const [segmentId, transfers] of second)
-    result.set(segmentId, new Map([...transfers, ...(first.get(segmentId) ?? [])]));
+/**
+ * One undo can join members and take others apart. What a person who came
+ * apart got back stands; a merge's own follow-up goes along only when its
+ * person is on the survivor in the end, and nobody else got it.
+ */
+export async function settleFollowUps(
+  tx: TenantTx,
+  merged: MergeFollowUps,
+  returned: MergeFollowUps,
+): Promise<MergeFollowUps> {
+  const result = new Map([...returned].map(([segment, t]) => [segment, new Map(t)]));
+  const pairs = [...merged].flatMap(([segment, transfers]) =>
+    [...transfers]
+      .filter(([target]) => !result.get(segment)?.has(target))
+      .map(([target, source]) => ({ segment, target, source })),
+  );
+  if (!pairs.length) return result;
+  const pair = sql`jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as pair(segment uuid, target uuid, source uuid)`;
+  const { rows } = await tx.execute<{ segment: string; target: string; source: string }>(sql`
+    with recursive ${firstOwners(sql`select source from ${pair}`)}
+    select pair.segment, pair.target, own.id as source
+    from ${pair}
+    left join first on first.source = pair.source
+    join segment_memberships own on own.id = coalesce(first.id, pair.source)
+    join members m on m.id = own.member_id
+    join identities i on i.id = m.anchor_identity_id and i.member_id = pair.target
+    where exists (select 1 from segment_memberships marked
+      where marked.id in (own.id, pair.source) and marked.left_reason->>'follow_up_kept' is not null)
+  `);
+  for (const row of rows) {
+    const transfers = result.get(row.segment) ?? new Map<string, string>();
+    transfers.set(row.target, row.source);
+    result.set(row.segment, transfers);
+  }
   return result;
 }
 
@@ -101,8 +129,10 @@ const firstOwners = (rows: SQL) => sql`earlier as (
       join segment_memberships src on src.id = e.source
       join segment_memberships r on r.id = e.id
       where r.left_reason->>'follow_up_to' = src.id::text
-        and r.status is not distinct from src.status and r.set_by_type is not distinct from src.set_by_type
-        and r.set_by_id is not distinct from src.set_by_id
+        -- An automatic status counts as none: it is not somebody's change.
+        and case when ${manualStatus} then (src.status, src.set_by_type, src.set_by_id) end
+          is not distinct from case when r.set_by_type in ('user','operator','api')
+            then (r.status, r.set_by_type, r.set_by_id) end
         and r.snoozed_until is not distinct from src.snoozed_until
       order by src.id, r.left_at desc
     )`;
@@ -205,7 +235,10 @@ async function takeKept(tx: TenantTx, ids: SQL): Promise<MergeFollowUps> {
       where dst.id = c.open
     ), changed as (
       update segment_memberships sm set left_reason = (sm.left_reason - 'follow_up_kept') || case
-        when p.id is null or p.id = c.id then '{}'::jsonb
+        when p.id is null or p.id = c.id
+          -- An erasure finds the copy with this.
+          then case when p.id = c.id and c.open is not null
+            then jsonb_build_object('follow_up_to', c.open) else '{}'::jsonb end
         else jsonb_build_object('follow_up_kept', case when p.apart then coalesce(c.was, p.holder) else p.kept end) end
       from (select id from marked union select id from own) every
       left join placed p on p.id = every.id

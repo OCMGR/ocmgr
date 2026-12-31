@@ -278,6 +278,12 @@ describe.skipIf(databaseUrl() === null)('Needs attention recovery', () => {
       expect((await active(tx)).connection?.intake_id).toBe(waiting);
       const failed = await replay(2, 'failed');
       expect((await active(tx)).connection?.intake_id).toBe(failed);
+
+      // Two replays run at once: the first one to arrive succeeds last.
+      await tx.execute(sql`insert into inbound_events(connection_id,provider_event_id,status,verified,replayed_from,received_at,processed_at)
+        values(${connection},${`${old}#replay-3`},'processed',true,${old},now()-interval '1 hour',clock_timestamp())`);
+      await project();
+      expect((await active(tx)).connection?.intake_id).toBe(waiting);
     });
   });
 

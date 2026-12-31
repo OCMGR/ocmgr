@@ -2,6 +2,7 @@ import { isShownSource } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { journal, type NewSourceIssue, openSourceIssues, recoverAttention } from './attention.js';
+import { failedAt, replayedAfterFailure } from './inbound-replays.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import {
   type ConnectionHealthDescriptor,
@@ -72,11 +73,9 @@ export async function projectSources(
  left join presence_sources h on h.connection_id=c.id
  left join lateral(select count(*) filter(where status='failed')=2 failed,max(finished_at) filter(where status='succeeded') last_sync from (
  select r.status,r.finished_at from ingest_runs r where r.connection_id=c.id and r.workspace_id=c.workspace_id and r.kind<>'webhook' and (r.status='failed' or (r.status='succeeded' and ${NOT_ZERO_PAGE_CLOSE})) order by r.started_at desc,r.id desc limit 2) recent) runs on true
- left join lateral(select e.id,coalesce(e.failed_at,e.received_at) failed from inbound_events e where e.connection_id=c.id and e.workspace_id=c.workspace_id and e.status='failed' and coalesce(e.failed_at,e.received_at)>=coalesce((select min(o.created_at)-interval '7 days' from attention_items i join issue_occurrences o on o.item_id=i.id and i.episode=o.episode where i.source='source_connection' and i.source_key=c.id::text||':intake' and i.closed_at is null),now()-interval '7 days')
- and not exists(select 1 from inbound_events r where r.workspace_id=e.workspace_id and r.connection_id=e.connection_id and r.status='processed' and r.replayed_from is not null and r.received_at>=e.received_at and r.provider_event_id like '%#replay-%'
- and r.provider_event_id collate "C">=regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay-'
- and r.provider_event_id collate "C"<regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay.')
- order by coalesce(e.failed_at,e.received_at) desc,e.id desc limit 1) intake on true where c.id=any(${keys})`);
+ left join lateral(select e.id,${failedAt} failed from inbound_events e where e.connection_id=c.id and e.workspace_id=c.workspace_id and e.status='failed' and ${failedAt}>=coalesce((select min(o.created_at)-interval '7 days' from attention_items i join issue_occurrences o on o.item_id=i.id and i.episode=o.episode where i.source='source_connection' and i.source_key=c.id::text||':intake' and i.closed_at is null),now()-interval '7 days')
+ and not exists(select 1 from inbound_events r where ${replayedAfterFailure})
+ order by ${failedAt} desc,e.id desc limit 1) intake on true where c.id=any(${keys})`);
   const byId = new Map(facts.rows.map((r) => [r.id, r]));
   const previous = await tx.execute<{
     id: string;
@@ -91,7 +90,7 @@ export async function projectSources(
   }>(sql`
  select i.id,i.source_key,i.reason,i.closed_at,i.episode,o.created_at opened,o.operation,o.state disposition,
  case when i.closed_at is not null and i.source_key like '%:intake' then coalesce(
- (select coalesce(e.failed_at,e.received_at) from inbound_events e where e.workspace_id=i.workspace_id and e.id=nullif(split_part(o.operation,':',5),'')::uuid),i.closed_at) end known
+ (select ${failedAt} from inbound_events e where e.workspace_id=i.workspace_id and e.id=nullif(split_part(o.operation,':',5),'')::uuid),i.closed_at) end known
  from attention_items i
  join issue_occurrences o on o.item_id=i.id and i.episode=o.episode
  where i.source='source_connection' and split_part(i.source_key,':',1)=any(${sql.param(ids)}::text[])`);
@@ -250,9 +249,7 @@ export async function projectSources(
       const target = priorIntake.operation.split(':').at(-1);
       replayed = !!(
         await tx.execute(
-          sql`select 1 from inbound_events e join inbound_events r on r.connection_id=e.connection_id and r.replayed_from is not null and r.status='processed' and r.provider_event_id like '%#replay-%'
- and r.provider_event_id collate "C">=regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay-'
- and r.provider_event_id collate "C"<regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay.' where e.id=${target}::uuid and e.connection_id=${c.id} limit 1`,
+          sql`select 1 from inbound_events e join inbound_events r on ${replayedAfterFailure} where e.id=${target}::uuid and e.connection_id=${c.id} limit 1`,
         )
       ).rows.length;
     }

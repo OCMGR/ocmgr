@@ -611,6 +611,80 @@ async function quotedStatuses(
     .map((r) => r.id);
 }
 
+/** A status on the membership `sm` that was written while its member held the person. */
+function attributedStatus(scope: ErasureScope): SQL {
+  if (scope.memberIds.length === 0) return sql`false`;
+  const written = sql`(select max(a.created_at) from ${auditEvents} a
+    where a.action = 'segment.member_status_changed'
+      and a.subjects ->> 'segmentId' = sm.segment_id::text
+      and a.subjects ->> 'memberId' = sm.member_id::text
+      and a.created_at >= sm.entered_at
+      and (sm.left_at is null or a.created_at <= sm.left_at))`;
+  return sql`(sm.member_id = any(array(select jsonb_array_elements_text(${JSON.stringify(scope.memberIds)}::jsonb))::uuid[])
+    and case when ${written} is not null
+      then ${scopeWhere(scope, sql`sm.member_id`, written)}
+      else ${scopeOverlapsWhere(scope, sql`sm.member_id`, sql`sm.entered_at`, sql`coalesce(sm.left_at, clock_timestamp())`)}
+    end)`;
+}
+
+/**
+ * A merge or an undo can copy the status or snooze of a filter membership to
+ * another one (`segment-statuses.ts` in the engine). The copy names where it
+ * came from (`entered_reason.follow_up`), or the original names the copy
+ * (`left_reason.follow_up_to`). What an erasure takes off a membership goes
+ * from its copies too, unless somebody changed it there since. Before the
+ * originals are cleared.
+ */
+async function clearStatusCopies(
+  tx: TenantTx,
+  ids: readonly string[],
+  scope: ErasureScope,
+  quoted: readonly string[],
+): Promise<void> {
+  await tx.execute(sql`
+    with recursive gone as materialized (
+      select sm.id, sm.status, sm.set_by_type, sm.set_by_id, sm.snoozed_until
+      from ${segmentMemberships} sm
+      where (sm.status is not null or sm.snoozed_until is not null)
+        and (sm.id = any(${sql.param([...quoted])}::uuid[])
+          or (sm.left_at is null and sm.member_id = any(${sql.param([...ids])}::uuid[]))
+          or ${attributedStatus(scope)})
+    ), step as materialized (
+      select dst.id, (dst.entered_reason ->> 'follow_up')::uuid as source, dst.status,
+        dst.set_by_type, dst.set_by_id, dst.snoozed_until
+      from ${segmentMemberships} dst
+      where exists (select 1 from gone) and dst.entered_reason ->> 'follow_up' is not null
+        and (dst.status is not null or dst.snoozed_until is not null)
+      union
+      select dst.id, src.id, dst.status, dst.set_by_type, dst.set_by_id, dst.snoozed_until
+      from ${segmentMemberships} src
+      join ${segmentMemberships} dst on dst.id = (src.left_reason ->> 'follow_up_to')::uuid
+      where exists (select 1 from gone) and src.left_reason ->> 'follow_up_to' is not null
+    ), copies as (
+      select id, status, set_by_type, set_by_id, snoozed_until,
+        status is not null as status_gone, snoozed_until is not null as snooze_gone
+      from gone
+      union
+      select s.id, s.status, s.set_by_type, s.set_by_id, s.snoozed_until, same.status, same.snooze
+      from copies c join step s on s.source = c.id
+      cross join lateral (select
+        c.status_gone and s.status = c.status and s.set_by_type is not distinct from c.set_by_type
+          and s.set_by_id is not distinct from c.set_by_id as status,
+        c.snooze_gone and s.snoozed_until is not distinct from c.snoozed_until as snooze) same
+      where same.status or same.snooze
+    ), cleared as (
+      select id, bool_or(status_gone) as status, bool_or(snooze_gone) as snooze from copies
+      where id not in (select id from gone) group by id
+    )
+    update ${segmentMemberships} sm set
+      status = case when c.status then null else sm.status end,
+      set_by_type = case when c.status then null else sm.set_by_type end,
+      set_by_id = case when c.status then null else sm.set_by_id end,
+      snoozed_until = case when c.snooze then null else sm.snoozed_until end
+    from cleared c where c.id = sm.id
+  `);
+}
+
 /**
  * Every label row that is a copy of an erased person, removed. Erasure only
  * (ADR 0016).
@@ -785,6 +859,7 @@ export async function clearMemberLabels(
     others.customFields.push(...gone.rows);
     valuesRemoved += gone.rows.length;
   }
+  await clearStatusCopies(tx, ids, scope, quoted);
   /*
    * The materialised memberships close rather than vanish (ADR 0025).
    * A segment's history is the community's record of its own shape, and an
@@ -820,20 +895,10 @@ export async function clearMemberLabels(
       await tx.execute(sql`
         update segment_memberships set status = null, set_by_type = null, set_by_id = null, snoozed_until = null
         where id = any(${sql.param(quoted)}::uuid[])`);
-    const written = sql`(select max(a.created_at) from ${auditEvents} a
-      where a.action = 'segment.member_status_changed'
-        and a.subjects ->> 'segmentId' = sm.segment_id::text
-        and a.subjects ->> 'memberId' = sm.member_id::text
-        and a.created_at >= sm.entered_at
-        and (sm.left_at is null or a.created_at <= sm.left_at))`;
     await tx.execute(sql`
       update ${segmentMemberships} sm set status = null, set_by_type = null, set_by_id = null, snoozed_until = null
       where (sm.status is not null or sm.snoozed_until is not null or sm.set_by_type is not null)
-        and sm.member_id = any(${sql`array(select jsonb_array_elements_text(${JSON.stringify(scope.memberIds)}::jsonb))::uuid[]`})
-        and case when ${written} is not null
-          then ${scopeWhere(scope, sql`sm.member_id`, written)}
-          else ${scopeOverlapsWhere(scope, sql`sm.member_id`, sql`sm.entered_at`, sql`coalesce(sm.left_at, clock_timestamp())`)}
-        end
+        and ${attributedStatus(scope)}
     `);
   }
   // Transition field values belong to the person at the instant of the move.
