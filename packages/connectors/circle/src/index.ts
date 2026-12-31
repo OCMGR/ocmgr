@@ -28,6 +28,7 @@ import {
   CircleCursor,
   type CircleOptionalScope,
   CircleState,
+  MAX_ROSTER_ROWS,
   rememberMembers,
   STATE_KEY,
   scope,
@@ -59,8 +60,6 @@ export * from './client.js';
 export * from './config.js';
 
 type Ctx = ConnectorContext<CircleConfig>;
-/** The cursor carries a roster until its last page, so a larger one is not reconciled. */
-const MAX_ROSTER_ACCOUNTS = 5000;
 /**
  * Courses and chat run after the required phases on the same cursor, so a read
  * that will never succeed there would stop members, posts and events from ever
@@ -720,7 +719,7 @@ export function createCircleConnector(
           if (unresolved)
             result.nextCursor = { ...current, phase: 'member', pendingMemberId: unresolved };
           else {
-            const roster = {
+            const roster: NonNullable<CircleCursor['roster']> = {
               // Past page 1 with no carried roster, earlier pages are unaccounted
               // for, so this roster cannot prove absence.
               ...(readSoFar ?? {
@@ -734,8 +733,16 @@ export function createCircleConnector(
             // latest dated answer on this page, with yes winning a tied time.
             const answers = new Map<string, { status: string | null; at: string }>();
             roster.listed = [...roster.listed];
-            // A row that moved between pages means another may have been missed.
-            if (overlap.length) roster.partial = true;
+            // A repeated RSVP can hide a missing attendee even when the total
+            // matches. Older checkpoints carry only the previous page's IDs.
+            const seen = new Set(roster.rsvpIds ?? current.previousIds);
+            if (seen.size !== roster.rows || ids.length !== page.records.length)
+              roster.partial = true;
+            for (const id of ids) {
+              if (seen.has(id)) roster.partial = true;
+              seen.add(id);
+            }
+            if (seen.size > MAX_ROSTER_ROWS) roster.partial = true;
             if ((page.count ?? null) !== roster.total) roster.partial = true;
             roster.rows += records.length;
             for (const record of records) {
@@ -794,9 +801,13 @@ export function createCircleConnector(
               account,
               settled.get(account) ?? null,
             ]);
-            if (roster.listed.length > MAX_ROSTER_ACCOUNTS) {
-              roster.partial = true;
+            if (roster.listed.length > MAX_ROSTER_ROWS) roster.partial = true;
+            if (roster.partial) {
               roster.listed = [];
+              delete roster.rsvpIds;
+            } else if (page.has_next_page && current.page > 1) {
+              // On the first page previousIds already holds the entire set.
+              roster.rsvpIds = [...seen];
             }
             if (!page.has_next_page && !roster.partial) {
               // With no total to check, only one page is known to be everything: a

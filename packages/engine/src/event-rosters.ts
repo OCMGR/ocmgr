@@ -13,7 +13,7 @@
  * member who was registered stays registered for it: leaving the community later
  * is not withdrawing, and whether Circle keeps past rosters is not established.
  */
-import type { EventRosterRead } from '@ocmgr/core';
+import { type EventRosterRead, postgresMicrosecondBound, preciseIsoTimestamp } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
 
@@ -25,8 +25,12 @@ export async function recordEventRosters(
 ) {
   let written = 0;
   for (const roster of rosters) {
+    // A direct timestamptz cast can round a read just before the start up to it.
+    const readAt = postgresMicrosecondBound(preciseIsoTimestamp(roster.readAt), 'floor');
     const [event] = await tx
-      .select({ startsAt: schema.communityEvents.startsAt })
+      .select({
+        upcoming: sql<boolean>`${schema.communityEvents.startsAt} > ${readAt}::timestamptz`,
+      })
       .from(schema.communityEvents)
       .where(
         and(
@@ -37,7 +41,6 @@ export async function recordEventRosters(
       .limit(1);
     // A roster for an event this connection does not know says nothing about it.
     if (!event) continue;
-    const upcoming = event.startsAt > new Date(roster.readAt);
     const listed = new Map<string, string | null>();
     for (const row of roster.listed)
       if (listed.get(row.externalId) !== 'yes') listed.set(row.externalId, row.status);
@@ -72,7 +75,7 @@ export async function recordEventRosters(
         threadRef: roster.threadRef,
       };
       if (!listed.has(account.external_id)) {
-        if (upcoming && account.rsvp_status === 'yes')
+        if (event.upcoming && account.rsvp_status === 'yes')
           rows.push({ ...base, rsvpStatus: 'withdrawn', basis: 'circle_roster_absent' });
         continue;
       }
