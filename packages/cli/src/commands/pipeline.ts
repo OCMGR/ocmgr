@@ -1,5 +1,6 @@
 /** `ingest`, `avatars hash`, `match`, `profiles rebuild`. */
 import { setTimeout as delay } from 'node:timers/promises';
+import { linkSettingsFrom } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   credentialsForConnector,
@@ -8,6 +9,7 @@ import {
   keysBehind,
   matchIdentities,
   pendingAvatarCount,
+  rebuildAttribution,
   rebuildStaleKeys,
   recomputeProfiles,
   refreshAnalytics,
@@ -375,6 +377,12 @@ export function registerPipeline(program: Command): void {
               );
             }
           }
+          // A scoped recompute settles its members' conversion credit in its own
+          // transaction. After `match` over everybody, that is every conversion:
+          // a page each, and the sweep would not look at one over a week old.
+          const links = linkSettingsFrom(process.env);
+          if (scope === 'all' && result.dryRun !== true && links.enabled)
+            await rebuildAttribution(h.db, ws, {}, links);
           // A whole-community recompute defers segment walks past the inline bound.
           if (result.dryRun !== true) await queueDeferredSegments(out, ws);
           out.result(result);

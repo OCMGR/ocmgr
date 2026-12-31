@@ -43,7 +43,8 @@ import {
   reportedKnown,
   reportedOf,
 } from './link-sql.js';
-import { linkBase, requireLinks } from './links.js';
+import { linkBase } from './link-url.js';
+import { requireLinks } from './links.js';
 import { resolveMemberId } from './member-resolution.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
 

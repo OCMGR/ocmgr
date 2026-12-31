@@ -1,14 +1,17 @@
 import { outcomeMilestone } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { allPieceMappings, isSinkOnlyPiece } from '@ocmgr/pieces-host';
+import { lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { carrierConnectionSql } from './carriers.js';
 import { memberNotErasedSql, notErasedIdentitySql } from './erasedGuard.js';
 import { cursorInstant } from './link-sql.js';
+import { memberAliasIds, resolveMemberIds } from './member-resolution.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
 import {
+  entryHolders,
   forecastGroups,
   isTest,
   outcomeClashes,
@@ -528,7 +531,7 @@ export async function previewOutcome(
   const window = sql`make_interval(hours=>${d.hours}::int)`;
   const decisions = test
     ? sql`, due as materialized (
-      select n id,null::uuid anchor_id,member_id,at_time started_at,at_time+${window} deadline,activity_id,null::uuid connection_id,
+      select n id,null::uuid anchor_id,member_id entrant,member_id,at_time started_at,at_time+${window} deadline,activity_id,null::uuid connection_id,
         ${tx.workspaceId}::uuid workspace_id,${d.goal}::text goal,${d.source ?? null}::text source,
         ${JSON.stringify({ ...d, segmentVersion: segment?.version })}::jsonb definition
       from classified where reason='included' and at_time+${window}<=now()
@@ -696,7 +699,7 @@ async function evidenceSql(
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
   return sql`select * from (
  select m.id ref,m.entered_at at_time from segment_memberships m join segments s on s.id=m.segment_id
- where c.goal='segment' and m.member_id=c.member_id and m.segment_id=(c.definition->>'goalSegment')::uuid
+ where c.goal='segment' and m.member_id in (c.member_id,c.entrant) and m.segment_id=(c.definition->>'goalSegment')::uuid
  and s.deleted_at is null and s.definition_version=(c.definition->>'segmentVersion')::int
  and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and m.entered_at>c.started_at and m.entered_at<=least(c.deadline,now())
  and (m.kind='filter' and coalesce(m.entered_reason->>'by','') not like 'segment.%' or m.kind='explicit' and (c.definition->>'manual')::boolean)
@@ -795,6 +798,8 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
 // Evaluate once at the deadline. Recheck missing evidence after one and
 // seven days, so the cost does not scale with the observation window.
 export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
+  // An erasure waits for these results, and finds those that rest on the person.
+  await lockWorkspace(tx, 'shared');
   const { rows } = await tx.execute<{ id: string }>(
     sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
   );
@@ -802,9 +807,15 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
   if (rows.length) {
     const settings = await getWorkspaceSettings(tx);
     const evidence = await evidenceSql(tx, settings);
+    // A newcomer is often matched to somebody already known before the deadline.
+    const holders = await entryHolders(
+      tx,
+      rows.map((r) => r.id),
+    );
     await tx.execute(sql`with due as materialized (
- select c.*,definition->>'goal' goal,definition->>'source' source from outcome_cases c
- where id in (${ids}) and member_id is not null
+ select c.id,c.anchor_id,c.member_id entrant,coalesce((${JSON.stringify(Object.fromEntries(holders))}::jsonb->>c.id::text)::uuid,c.member_id) member_id,
+   c.started_at,c.deadline,c.activity_id,c.connection_id,c.workspace_id,c.definition,definition->>'goal' goal,definition->>'source' source
+ from outcome_cases c where id in (${ids}) and member_id is not null
  ), ${decisionsSql(tx, evidence)}
  update outcome_cases c set state=d.decision,observed_id=d.ref,observed_at=d.at_time,
  reason=case when d.decision='incomplete' then 'Coverage or segment history unavailable' end,
@@ -982,6 +993,13 @@ export async function outcomeSummary(
   );
   return { d, revision, scope, recent, p, counts: sum(true), previous: sum(false), trend };
 }
+/** Entries about somebody, wherever merges and splits have left their accounts. */
+async function aboutMember(tx: TenantTx, asked: string) {
+  const member = (await resolveMemberIds(tx, [asked], 'omit')).get(asked);
+  if (!member) return eq(cases.memberId, asked);
+  return sql`(${cases.activityId} is null and ${inArray(cases.memberId, await memberAliasIds(tx, member))}
+    or ${cases.activityId} in (select a.id from activity_events a join identities i on i.id=a.identity_id where i.member_id=${member}))`;
+}
 export async function outcomeReport(
   tx: TenantTx,
   q: z.infer<typeof outcomeReportInput>,
@@ -1021,7 +1039,7 @@ export async function outcomeReport(
         scope,
         // A test is read over its whole life.
         test ? undefined : recent,
-        q.member ? eq(cases.memberId, q.member) : undefined,
+        q.member ? await aboutMember(tx, q.member) : undefined,
         q.timing ? sql`${timing}=${q.timing}` : undefined,
         !q.measured
           ? undefined
@@ -1041,16 +1059,18 @@ export async function outcomeReport(
     )
     .orderBy(desc(cases.startedAt), desc(cases.id))
     .limit(q.limit + 1);
-  const names = new Map<string, string>(
-    showNames && entries.length
+  const shown = entries.map((e) => e.row.id);
+  // Whoever holds the accounts now: a merged-away member has no name and no page.
+  const holders = await entryHolders(tx, shown);
+  const names = new Map(
+    showNames && holders.size
       ? (
           await tx.execute<{ id: string; name: string }>(
-            sql`select member_id id,coalesce(attrs->>'name',attrs->>'handle') as name from member_profiles where member_id in(select jsonb_array_elements_text(${JSON.stringify(entries.map((e) => e.row.memberId))}::jsonb)::uuid)`,
+            sql`select member_id id,coalesce(attrs->>'name',attrs->>'handle') as name from member_profiles where member_id in(select jsonb_array_elements_text(${JSON.stringify([...holders.values()])}::jsonb)::uuid)`,
           )
         ).rows.map((r) => [r.id, r.name] as const)
       : [],
   );
-  const shown = entries.map((e) => e.row.id);
   const merged = test?.leftOut.merged
     ? (
         await tx
@@ -1077,8 +1097,8 @@ export async function outcomeReport(
     entries: entries.slice(0, q.limit).map(({ row: e, timing }) => ({
       timing,
       id: e.id,
-      member: e.memberId ?? unavailable(),
-      name: names.get(e.memberId ?? '') ?? null,
+      member: holders.get(e.id) ?? e.memberId ?? unavailable(),
+      name: names.get(holders.get(e.id) ?? '') ?? null,
       start: e.startedAt.toISOString(),
       deadline: e.deadline.toISOString(),
       state: e.state,

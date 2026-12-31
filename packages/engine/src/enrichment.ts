@@ -638,8 +638,10 @@ export async function enrichMemberAttempt(
         if (!current || mcpNamespaceOf(current.config) !== adapter.cacheNamespace) return -1;
       }
       const keys = await strongKeys(tx, memberId);
+      // Asked about an address that a split has since taken away, or an answer
+      // somebody else's erasure removed: this person has not been looked up yet.
       if (!keys.some((k) => k.kind === reservation.key.kind && k.value === reservation.key.value))
-        return null;
+        return -3;
       if (reservation.kind === 'call') {
         const stored = await tx
           .update(cache)
@@ -651,14 +653,14 @@ export async function enrichMemberAttempt(
             ),
           )
           .returning({ key: cache.keyHash });
-        if (!stored.length) return null;
+        if (!stored.length) return -3;
       } else {
         // The cache may have been erased after reservation but before this transaction.
         const [present] = await tx
           .select({ fetchedAt: cache.fetchedAt })
           .from(cache)
           .where(cacheWhere(namespace(adapter), reservation.key));
-        if (present?.fetchedAt?.getTime() !== fetchedAt.getTime()) return null;
+        if (present?.fetchedAt?.getTime() !== fetchedAt.getTime()) return -3;
       }
       return applyResult(tx, memberId, adapter.id, result, fetchedAt);
     });
@@ -671,6 +673,8 @@ export async function enrichMemberAttempt(
     }
     if (completed === -1)
       return { memberId, status: 'failed', provider: adapter.id, cached: false, fragments: 0 };
+    if (completed === -3)
+      return { memberId, status: 'busy', cached: false, fragments: 0, retryAfterSeconds: 1 };
     if (completed === null) return { memberId, status: 'erased', cached: false, fragments: 0 };
     last = {
       memberId,
