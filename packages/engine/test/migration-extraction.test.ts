@@ -160,6 +160,51 @@ describe('Common Room migration extraction', () => {
     expect(read('2026-09-01 10:15:00')).toBe('2026-09-01T10:15:00.000Z');
     expect(read('2026-09-01T00:15:00.06405700000+01:00')).toBe('2026-08-31T23:15:00.064057Z');
   });
+  it.each([
+    ['contact_id', 'c_1', 'Activity Timestamp', 'Activity Type', 'Service Name'],
+    ['Contact Token', 'token:c_1', 'occurred_at', 'Type', 'Source'],
+    ['contactToken', 'token:c_1', 'activityTimestamp', 'activity_type', 'serviceName'],
+  ])(
+    'joins product exports by %s and keeps activity details',
+    (key, expected, date, kind, from) => {
+      const context = { dialect: 'product', extractedAt, fallbackId: 'row' } as const;
+      const actor = normalizeMigrationRecord({ [key]: 'c_1' }, { ...context, dataset: 'contacts' });
+      const event = normalizeMigrationRecord(
+        {
+          'Activity ID': 'a_1',
+          [key]: 'c_1',
+          [date]: extractedAt,
+          [kind]: 'message',
+          [from]: 'Slack',
+        },
+        { ...context, dataset: 'activities' },
+      );
+      expect(actor.id).toBe(expected);
+      expect(event).toMatchObject({
+        id: 'a_1',
+        contactId: actor.id,
+        occurredAt: extractedAt,
+        activityType: 'message',
+        provider: 'Slack',
+        warnings: [],
+      });
+    },
+  );
+  it('uses the membership row ID or fallback independently of the organization', () => {
+    const row = {
+      organizationId: 'o_1',
+      contactId: 'c_1',
+      membership: { kind: 'organization', targetId: 'o_1' },
+    };
+    const context = {
+      dataset: 'memberships',
+      dialect: 'api',
+      extractedAt,
+      fallbackId: 'row',
+    } as const;
+    expect(normalizeMigrationRecord(row, context)).toMatchObject({ id: 'row', ...row });
+    expect(normalizeMigrationRecord({ ...row, id: 'm_1' }, context).id).toBe('m_1');
+  });
   it('keeps API ids independent from mutable emails and S3 aliases', () => {
     expect(contact({ id: 'c_4', primaryEmail: 'one@example.test' }).id).toBe('c_4');
     expect(contact({ id: 'c_4', primaryEmail: 'two@example.test' }).id).toBe('c_4');
@@ -245,6 +290,67 @@ describe('Common Room migration extraction', () => {
     });
     await expect(source.workspace()).rejects.toMatchObject({ kind });
     await expect(source.workspace()).rejects.not.toThrow('SECRET');
+  });
+  it.each(['bundle', 'rest'] as const)(
+    'compares mixed precision activity dates in %s inspection',
+    async (transport) => {
+      const activity = (id: string, activityTime: string) =>
+        normalizeMigrationRecord(
+          { id, contactId: 'c_1', type: 'message', activityTime },
+          { dataset: 'activities', dialect: 'api', extractedAt, fallbackId: 'unused' },
+        );
+      const early = activity('a_1', extractedAt);
+      const late = activity('a_2', '2026-09-11T10:00:00.000001Z');
+      const page: MigrationSource['page'] = async (_, cursor, options) => ({
+        records:
+          transport === 'rest' && options?.oldest ? [early, late] : cursor ? [early] : [late],
+        nextCursor: cursor || options?.oldest ? null : 'more',
+        warnings: [],
+        rejected: 0,
+        total: 2,
+      });
+      const source: MigrationSource = {
+        transport,
+        workspace: async () => 'room',
+        capabilities: async () => ({ activities: [] }),
+        page,
+      };
+      const report = await inspectMigration(source, 'room');
+      expect(report.datasets.find((d) => d.dataset === 'activities')).toMatchObject({
+        oldestActivity: extractedAt,
+        sampled: 2,
+        status: 'available',
+      });
+    },
+  );
+  it('does not claim an oldest date while an unsorted bundle still has unseen pages', async () => {
+    const activity = normalizeMigrationRecord(
+      { id: 'a', contactId: 'c', type: 'message', activityTime: extractedAt },
+      { dataset: 'activities', dialect: 'api', extractedAt, fallbackId: 'unused' },
+    );
+    const page = vi.fn(async (_dataset: string, cursor: string | null) => ({
+      records: [activity],
+      nextCursor: cursor ? 'third' : 'second',
+      rejected: 0,
+      total: 3,
+      warnings: [],
+    }));
+    const report = await inspectMigration(
+      {
+        transport: 'bundle',
+        workspace: async () => 'room',
+        capabilities: async () => ({ activities: [] }),
+        page,
+      },
+      'room',
+    );
+    expect(page).toHaveBeenCalledTimes(2);
+    expect(report.datasets.find((d) => d.dataset === 'activities')).toMatchObject({
+      status: 'available',
+      sampled: 2,
+      oldestActivity: null,
+      reason: expect.stringContaining('unverified'),
+    });
   });
   it('refuses a workspace mismatch before reading any records', async () => {
     const page = vi.fn();

@@ -420,6 +420,10 @@ export async function migrationReport(tx: TenantTx, id: string) {
     blockers.push(...inspectionWarnings.data.filter((w) => w.startsWith('Bundle coverage: ')));
   for (const d of status.datasets)
     for (const warning of d.warnings) blockers.push(`${d.dataset}: ${warning}`);
+  // UTC ISO timestamps can have different fractional precision. Without
+  // the final Z, a shorter fraction sorts before its extensions in C order.
+  // Reattach it after comparison to preserve even sub-microsecond digits.
+  const instant = sql`rtrim(data->>'occurredAt', 'Z') collate "C"`;
   const coverage = await tx.execute<{
     provider: string;
     container: string | null;
@@ -429,7 +433,7 @@ export async function migrationReport(tx: TenantTx, id: string) {
     withoutNativeIds: number;
   }>(sql`
     select coalesce(data->>'provider','unknown') provider,data->>'sourceContainer' container,
-      count(*)::int records,min(data->>'occurredAt') oldest,max(data->>'occurredAt') newest,
+      count(*)::int records,min(${instant}) || 'Z' oldest,max(${instant}) || 'Z' newest,
       count(*) filter(where data->>'sourceEventId' is null)::int "withoutNativeIds"
     from migration_records where run_id=${id} and dataset='activities' and redacted_at is null
     group by data->>'provider',data->>'sourceContainer' order by provider,container limit 1001`);
