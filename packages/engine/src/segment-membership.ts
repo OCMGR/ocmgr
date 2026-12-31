@@ -1943,7 +1943,7 @@ export async function segmentHistory(
         from ${segmentMemberships} sm
         union all
         select sm.id, sm.segment_id, sm.member_id, sm.kind, 'left' as direction,
-               sm.left_at as at, sm.left_reason - 'follow_up_to' - 'follow_up_kept' as reason, sm.left_change, sm.left_size_after
+               sm.left_at as at, sm.left_reason - 'follow_up_to' as reason, sm.left_change, sm.left_size_after
         from ${segmentMemberships} sm
         where sm.left_at is not null
         union all

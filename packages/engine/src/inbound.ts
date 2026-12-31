@@ -3066,7 +3066,8 @@ async function processInboundOnce(
         .update(e)
         .set({
           status: 'processed',
-          processedAt: new Date(),
+          // The database's clock, as for `failedAt`: the two are compared.
+          processedAt: sql`clock_timestamp()`,
           error: null,
           nextAttemptAt: null,
           ingestRunId: runId,
@@ -3675,7 +3676,7 @@ export async function mergeInboundFetch(
                   .update(e)
                   .set({
                     status: 'processed',
-                    processedAt: options.now(),
+                    processedAt: sql`clock_timestamp()`,
                     error: null,
                     nextAttemptAt: null,
                     ingestRunId: p.runId,
