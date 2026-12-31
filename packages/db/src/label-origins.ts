@@ -182,17 +182,13 @@ async function withoutLaterRules(
       to: w.to === null ? Number.POSITIVE_INFINITY : w.to.getTime() - SKEW_MS,
     }))
     .sort((a, b) => a.from - b.from);
-  /** Where the account was since it left the member that the row was written on. */
-  const away = (r: (typeof ruled)[number]) => {
-    const spans = windows.filter((w) => w.identityId === r.origin);
-    const on = spans.map((w) => w.memberId);
-    const last = on.lastIndexOf(r.member);
-    if (last < 0) return [];
-    const written = on.slice(0, last).lastIndexOf(r.label.origin_member_id as string);
-    return spans.slice(written < 0 ? last : written + 1, last + 1);
-  };
-  const spans = new Map(ruled.map((r) => [r, away(r)]));
-  const on = [...new Set([...spans.values()].flatMap((all) => all.map((w) => w.memberId)))];
+  /** The account's latest stay on the member that the row is on. */
+  const stays = new Map(
+    ruled.map((r) => [
+      r,
+      windows.filter((w) => w.identityId === r.origin && w.memberId === r.member).at(-1),
+    ]),
+  );
   const { rows } = await tx.execute<{
     member: string;
     key: string;
@@ -204,17 +200,20 @@ async function withoutLaterRules(
       a.before ->> 'status' as before, a.after ->> 'status' as after, a.created_at as at
     from audit_events a
     where a.action = 'segment.member_status_changed' and a.actor_type = 'system'
-      and a.subjects ->> 'memberId' = any(${sql.param(on)}::text[])
+      and a.subjects ->> 'memberId' = any(${sql.param([...new Set(ruled.map((r) => r.member))])}::text[])
     order by a.created_at desc, a.id desc`);
-  for (const [r, there] of spans) {
+  for (const [r, stay] of stays) {
+    if (stay === undefined) continue;
     let status = r.label.status as string | null;
     for (const change of rows) {
       const at = new Date(change.at).getTime();
       if (
+        change.member === r.member &&
         change.key === r.key &&
         change.after === status &&
         status !== null &&
-        there.some((w) => w.memberId === change.member && at >= w.from && at <= w.to)
+        at >= stay.from &&
+        at <= stay.to
       )
         status = change.before;
     }

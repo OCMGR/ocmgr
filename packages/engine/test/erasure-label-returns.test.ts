@@ -509,6 +509,30 @@ describe.skipIf(databaseUrl() === null)('an erasure after an undone merge', () =
     expect(await p.everywhere()).not.toContain('about bea');
   });
 
+  it('erases a status that came with a member whose other account joined later', async () => {
+    const p = await people('ann', 'bea', 'cy');
+    await p.on('ann', (tx, memberId) => tagMember(tx, { memberId, tag: 'in', actor: by }));
+    await p.run((tx) =>
+      updateSegment(tx, {
+        segment: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['in'] } },
+      }),
+    );
+    await p.on('ann', status('about ann'));
+    await p.on('bea', status('about bea'));
+    const first = await p.merge('bea', 'cy');
+    const second = await p.merge('ann', 'bea');
+    await p.on('ann', (tx, memberId) =>
+      removeFromSegment(tx, { segment: 'Beta', memberIds: [memberId] }),
+    );
+    await p.undo(second);
+    await p.undo(first);
+    await p.on('cy', join);
+    await p.merge('ann', 'cy');
+    await p.erase('bea');
+    expect(await p.everywhere()).not.toContain('about bea');
+  });
+
   it('erases a closed status that an earlier erasure brought into view', async () => {
     const p = await people('ann', 'bea', 'cy', 'dan');
     // Dan's accounts were on Bea's member when somebody wrote this.

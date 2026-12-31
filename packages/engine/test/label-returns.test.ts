@@ -672,6 +672,57 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     },
   );
 
+  it('takes back a status that a rule set in the same transaction as the merge', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'gold', actor: by });
+      await createSegment(tx, { name: 'Beta', statuses: [qualified] });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+      await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+    });
+    const linkId = await p.run(async (tx) => {
+      // A merge can wait for its lock, and takes its time after that.
+      await tx.execute(sql`select pg_sleep(0.15)`);
+      const made = await link(
+        tx,
+        p.accounts[0]?.id as string,
+        p.accounts[1]?.id as string,
+        linkMeta(),
+      );
+      await evaluateSegmentsFor(tx, [p.id(0)]);
+      return made.linkId;
+    });
+    const status = async (i: number) => {
+      const memberId = await p.holder(i);
+      return p.run(
+        async (tx) => (await getSegmentMemberStatus(tx, { segment: 'Beta', memberId })).status,
+      );
+    };
+    expect(await status(0)).toBe('qualified');
+    await p.undo(linkId);
+    expect(await status(1)).toBeNull();
+  });
+
+  it('keeps a status that a person got between two merges', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'gold', actor: by });
+      await createSegment(tx, { name: 'Beta', statuses: [qualified] });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+      await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+    });
+    await p.undo(await p.merge(0, 1));
+    const memberId = await p.holder(1);
+    await p.run((tx) => tagMember(tx, { memberId, tag: 'gold', actor: by }));
+    await p.run((tx) => evaluateSegmentsFor(tx, [memberId]));
+    await p.run((tx) => untagMember(tx, { memberId, tag: 'gold' }));
+    await p.undo(await p.merge(0, 1));
+    const now = await p.holder(1);
+    expect(
+      await p.run((tx) => getSegmentMemberStatus(tx, { segment: 'Beta', memberId: now })),
+    ).toMatchObject({ status: 'qualified' });
+  });
+
   it('gives back a status that a rule set before the merge', async () => {
     const p = await people(2);
     await p.run(async (tx) => {

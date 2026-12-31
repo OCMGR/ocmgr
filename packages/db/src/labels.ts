@@ -522,15 +522,15 @@ async function quotedStatuses(
     member: string;
     segment: string;
     at: Date | null;
-    guests: string[] | null;
+    guests: { account: string; since: string }[] | null;
   }>(sql`
     select s.id, s.member_id as member, s.segment_id as segment, s.left_at as at,
       case when s.left_at is null then (
-        select jsonb_agg(g.origin_identity_id) from (
-          select origin_identity_id from segment_members
+        select jsonb_agg(jsonb_build_object('account', g.origin_identity_id, 'since', g.since)) from (
+          select origin_identity_id, created_at as since from segment_members
           where segment_id = s.segment_id and member_id = s.member_id
           union all
-          select origin_identity_id from label_duplicates
+          select origin_identity_id, (label ->> 'created_at')::timestamptz from label_duplicates
           where segment_id = s.segment_id and member_id = s.member_id
         ) g where g.origin_identity_id is not null) end as guests
     from segment_memberships s
@@ -539,7 +539,9 @@ async function quotedStatuses(
   if (rows.length === 0) return [];
   const { quotes } = await statusHistory(tx, scope, moves);
   const now = new Date();
-  const windows = await identityWindows(tx, [...new Set(rows.flatMap((r) => r.guests ?? []))]);
+  const windows = await identityWindows(tx, [
+    ...new Set(rows.flatMap((r) => (r.guests ?? []).map((g) => g.account))),
+  ]);
   /** Whether the account came to the member with this move, or before it. */
   const moved = (account: string, m: { from: string; to: string; at: number }) => {
     const on = (memberId: string, still: boolean) =>
@@ -555,7 +557,7 @@ async function quotedStatuses(
   return rows
     .filter((r) =>
       quotes(r.member, r.segment, r.at === null ? now : new Date(r.at), (m) =>
-        (r.guests ?? []).some((account) => moved(account, m)),
+        (r.guests ?? []).some((g) => new Date(g.since).getTime() <= m.at && moved(g.account, m)),
       ),
     )
     .map((r) => r.id);

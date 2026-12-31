@@ -28,7 +28,6 @@ export async function applyAutomaticStatuses(
   segmentId: string,
   scope: SQL,
   automatic: SQL | null,
-  now: Date,
   groupId?: string,
 ): Promise<void> {
   if (!automatic) return;
@@ -69,7 +68,10 @@ export async function applyAutomaticStatuses(
         subjects: { segmentId, memberId: row.member_id },
         before: { status: row.before },
         after: { status: row.status, reason: 'filter', setByType: 'system' },
-        createdAt: now,
+        // The time of this write, as for a status that a person sets. The transaction
+        // can be older than the merge that it waited for, or that it is part of, and
+        // an undone merge asks which of the two came first.
+        createdAt: new Date(),
       })),
     );
 }
