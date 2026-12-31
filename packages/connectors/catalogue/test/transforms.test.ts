@@ -16,6 +16,11 @@ it.each([
   ['github_ref', 'HTTPS://github.com/person9', 'github:person9'],
   ['twitter_ref', 'hTtP://x.com/person9', 'twitter:person9'],
   ['linkedin_ref', 'Https://www.linkedin.com/in/person9', 'linkedin:person9'],
+  ['linkedin_ref', 'IN/Person9', 'linkedin:person9'],
+  ['linkedin_ref', 'in/person9/extra', null],
+  ['linkedin_ref', 'in/https://linkedin.com/in/person9', null],
+  ['linkedin_ref', 'github.com/person9', null],
+  ['github_ref', 'in/person9', null],
   ['github_ref', 'HTTPS://x.com/person9', null],
   ['github_ref', 'github.com/person9', 'github:person9'],
 ] as const)('reads %s from %s', (transform, url, expected) => {

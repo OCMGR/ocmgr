@@ -3,6 +3,27 @@ import { fakeProvider } from '../../core/test/server.js';
 import { createPdl } from '../src/index.js';
 
 describe('PDL adapter', () => {
+  it.each([
+    ['5', false],
+    [' 2 ', false],
+    ['5.5', false],
+    ['6', true],
+    ['10', true],
+    ['6 out of 10', false],
+    [[9], false],
+    [undefined, true],
+  ] as const)(
+    'checks returned likelihood %j against the requested threshold',
+    async (likelihood, accepted) => {
+      const adapter = createPdl({
+        fetch: async () => Response.json({ likelihood, data: { job_title: 'Engineer' } }),
+      });
+      const result = await adapter.lookup({ kind: 'email', value: 'ada@acme.test' }, 'key');
+      expect(result).toEqual(
+        accepted ? { fragments: [{ field: 'title', value: 'Engineer' }] } : null,
+      );
+    },
+  );
   it('uses a free verification call and retains only allowed profile values', async () => {
     const server = await fakeProvider((req) =>
       req.url?.startsWith('/v5/autocomplete')
