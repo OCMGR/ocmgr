@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claimKeyValue, keyId } from '../src/blocking.js';
+import { blockingKeys, candidatePairs, claimKeyValue, keyId } from '../src/blocking.js';
 import { handleStem, nameKey } from '../src/normalise/index.js';
 import {
   DEFAULT_SCORING,
@@ -954,9 +954,8 @@ describe('probabilistic signals', () => {
    * `slack-export` ZIP holds one identity row per connection for every account
    * — the unique index is on `(connection_id, external_id)`. When both are
    * pinned to one `teamId`, a person's own two rows are not two accounts.
-   * The pair's −1.0 same-source penalty is waived on the account id alone:
-   * the archive is a snapshot, so its display name and avatar may differ,
-   * and it carries no address at all.
+   * They link on the account id alone: the archive is a snapshot, so its
+   * display name and avatar may differ, and it carries no address at all.
    */
   describe('one account read by two connections', () => {
     const drifted = (id: string, connectionId: string, name: string, avatar: string) => ({
@@ -976,8 +975,41 @@ describe('probabilistic signals', () => {
     const api = drifted('api', 'conn-api', 'Jane Doe-Smith', 'ffffffffffffffff');
     const zip = drifted('zip', 'conn-zip', 'Jane Doe', '0f0f0f0f0f0f0f0f');
 
-    it('charges no same-source penalty', () => {
-      const r = scorePair(api, zip);
+    it('links automatically, in either order', () => {
+      for (const r of [scorePair(api, zip), scorePair(zip, api)]) {
+        expect(r).toMatchObject({
+          tier: 'deterministic',
+          rule: 'same_account',
+          decision: 'auto',
+          pinned: false,
+        });
+        expect(r.evidence[0]).toContain('U1');
+      }
+    });
+
+    it('meets as a candidate when nothing else about it still agrees', () => {
+      const bare = ['Ada Lovelace', 'Countess King'].map((name) => ({
+        ...ident(name, 'slack', [['name', name]]),
+        externalId: 'U0123ABCD',
+      }));
+      const { pairs } = candidatePairs(
+        bare,
+        bare.flatMap((row) => blockingKeys(row)),
+      );
+      expect(pairs).toHaveLength(1);
+      // An erased account keeps no key.
+      expect(bare.flatMap((row) => blockingKeys({ ...row, observations: [] }))).toEqual([]);
+    });
+
+    /** Another source with a pinned team keeps its own rules, without the penalty. */
+    it('charges no same-source penalty on another source', () => {
+      const generic = (i: ReturnType<typeof drifted>) => ({
+        ...i,
+        sourceKind: 'generic' as const,
+        populationKey: 'teams:T0123',
+      });
+      const r = scorePair(generic(api), generic(zip));
+      expect(r.tier).toBe('probabilistic');
       expect(sig(r, 'same_source')).toMatchObject({ outcome: 'missing', weight: 0 });
       expect(sig(r, 'same_source').evidence[0]).toContain('read by two connections');
       expect(sig(r, 'same_source').evidence[0]).toContain('U1');
@@ -1008,6 +1040,7 @@ describe('probabilistic signals', () => {
         return rest;
       };
       const r = scorePair(unpinned(api), unpinned(zip));
+      expect(r.tier).toBe('probabilistic');
       expect(sig(r, 'same_source').evidence[0]).toContain('different populations');
     });
 

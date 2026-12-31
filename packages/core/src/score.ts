@@ -1007,6 +1007,22 @@ function deterministic(
     }
   }
 
+  // Rule: one Slack account that two connections read, such as the live
+  // connection and an export of the same workspace. Slack never gives an ID to
+  // somebody else, so a changed name, picture or address says nothing against it.
+  if (a.id.sourceKind === 'slack' && oneAccountReadTwice(a, b)) {
+    return {
+      hit: {
+        rule: 'same_account',
+        pinned: false,
+        evidence: [
+          `one Slack account (${a.id.externalId}) in ${a.population}, read by two connections`,
+        ],
+      },
+      guards,
+    };
+  }
+
   // Rule: verified email equal across sources.
   //
   // "Across sources" is two source kinds or two generic populations.

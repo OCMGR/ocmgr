@@ -901,8 +901,9 @@ They are separate connections with separate identities, and the API's member
 list is what the matcher then joins to everything else. **Pin both to the same
 `teamId`** — `verify` reads it off `auth.test` on one and off `users.json` on
 the other, and prints the `connection update` that stores it. It is what tells
-the matcher the two are one workspace read twice: two people who share a name
-across them then pay the same-source penalty as the homonyms they probably are,
+the matcher the two are one workspace read twice: the account ID alone then links
+an account to itself (`same_account`), two people who share a name
+across them pay the same-source penalty as the homonyms they probably are,
 and one address on an account in each counts once against the shared-mailbox cap
 (ADR 0006 amendment 2026-09-09). Unpinned, both fail open.
 

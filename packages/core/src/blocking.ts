@@ -61,7 +61,7 @@ import type {
  */
 // The version also covers transactionally maintained employer-domain counts.
 // A rollback writer must force their rebuild before they can be read again.
-export const BLOCKING_KEY_VERSION = 20;
+export const BLOCKING_KEY_VERSION = 21;
 
 /** Per-key-value cap on the number of identities before a value is dropped from blocking. */
 export const BLOCKING_CAPS: Readonly<Record<BlockingKeyKind, number>> = {
@@ -414,6 +414,15 @@ export function blockingKeys(identity: Identity, options: BlockingKeyOptions = {
 
   const github = githubProfileEvidence(identity);
   addClaimedUrl(github?.stableId ?? null);
+  // Slack's own ID for the account, so that two readings of one workspace meet
+  // even when the name, the picture and the address have all changed since. An
+  // erased account has nothing left to read, and keeps no key.
+  if (
+    identity.sourceKind === 'slack' &&
+    identity.observations.length > 0 &&
+    /^[UW][0-9A-Z]{7,}$/.test(identity.externalId)
+  )
+    addUrlRef(`account:slack:${identity.externalId}`, false);
   const firstNames = new Set<string>();
   const domains = new Set<string>();
   const avatarKind = latestValue(identity.observations, 'avatar_kind');

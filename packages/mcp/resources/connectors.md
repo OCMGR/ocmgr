@@ -627,7 +627,8 @@ it unpinned. An existing `details.configuredTeamId` is retained and explicitly
 acknowledged as unverifiable from that archive. `ok:true` does not confirm it.
 
 With the same correct ID on both connections, the matcher treats them as one
-Slack workspace read twice. Same-name pairs still pay the same-source penalty, and one address on an account in each counts once
+Slack workspace read twice. It links a person's account on one to the same account on the
+other by Slack's account ID, even when the name or picture has changed. Same-name pairs still pay the same-source penalty, and one address on an account in each counts once
 against the "shared mailbox" cap. Without a pin, backfill cannot
 make those cross-connection distinctions; native Slack data webhooks refuse
 the delivery until `teamId` is set.

@@ -36,6 +36,7 @@ export function plainEvidence(lines: readonly string[]): string[] {
 
 /** Rule names in words: `verified_email` → "a verified email address". */
 const RULE_WORDS: Record<string, string> = {
+  same_account: 'one Slack account that two connections read',
   verified_email: 'a verified email address',
   commit_email: 'a commit email that matches a verified address',
   registration_email: 'a registration address on the same form, under the same name',
