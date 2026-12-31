@@ -261,6 +261,23 @@ describe.skipIf(databaseUrl() === null)('Needs attention recovery', () => {
       expect(again.item).toMatchObject({ id: item.id, impact: 1 });
       expect(again.connection?.intake_id).toBe(waiting);
       expect(known).not.toBe(waiting);
+
+      // It arrived long ago. It succeeds, and a later replay of it fails.
+      const old = await arrive(9 * 24 * 60, false);
+      await fail(old);
+      expect((await active(tx)).connection?.intake_id).toBe(old);
+      const replay = async (n: number, status: string) => {
+        const id = randomUUID();
+        await tx.execute(sql`insert into inbound_events(id,connection_id,provider_event_id,status,verified,replayed_from,received_at,failed_at)
+          values(${id},${connection},${`${old}#replay-${n}`},${status},true,${old},clock_timestamp(),
+            case when ${status}='failed' then clock_timestamp() end)`);
+        await project();
+        return id;
+      };
+      await replay(1, 'processed');
+      expect((await active(tx)).connection?.intake_id).toBe(waiting);
+      const failed = await replay(2, 'failed');
+      expect((await active(tx)).connection?.intake_id).toBe(failed);
     });
   });
 

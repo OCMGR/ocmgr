@@ -180,6 +180,8 @@ async function deferStoppedDelivery(
     .where(
       and(
         eq(e.id, row.id),
+        // Another job can have given up on it since this one read it.
+        eq(e.status, 'received'),
         isNull(e.dispatchedAt),
         isNull(e.effects),
         // Another job for this delivery was told to wait. The resume would
