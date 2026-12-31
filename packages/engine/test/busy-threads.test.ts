@@ -442,6 +442,120 @@ describe.skipIf(databaseUrl() === null)('busiest observed threads', () => {
     });
   });
 
+  it('groups GitHub repository spellings while retaining the opening link and title', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const root = await seedIdentity(tx, connectionId);
+      const other = await seedIdentity(tx, connectionId);
+      const opening = {
+        connectionId,
+        identityId: root.id,
+        type: 'issue',
+        occurredAt: new Date('2025-01-01'),
+        externalId: 'issue:Org/App#1',
+        threadRef: 'github:Org/App#1',
+        ref: 'https://github.com/Org/App/issues/1',
+        payload: { title: 'Help' },
+      };
+      await tx.insert(schema.activityEvents).values([
+        opening,
+        {
+          ...opening,
+          externalId: 'issue:Org/App#2',
+          threadRef: 'github:Org/App#2',
+        },
+        {
+          connectionId,
+          identityId: other.id,
+          type: 'comment',
+          externalId: 'comment:org/app:5',
+          threadRef: 'github:org/app#1',
+          ref: 'comment',
+          occurredAt: new Date('2025-01-02'),
+        },
+      ]);
+      expect((await listBusyThreads(tx)).threads).toMatchObject([
+        {
+          threadRef: opening.threadRef,
+          ref: opening.ref,
+          title: 'Help',
+          replies: 1,
+          needsReply: false,
+        },
+        { threadRef: 'github:Org/App#2', replies: 0, needsReply: true },
+      ]);
+      expect((await listActivity(tx, { needsReply: true })).events).toMatchObject([
+        { threadRef: 'github:Org/App#2' },
+      ]);
+    });
+  });
+
+  it('does not count a pull request saved under two repository spellings as its own reply', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const author = await seedIdentity(tx, connectionId);
+      const reviewer = await seedIdentity(tx, connectionId);
+      const row = (repo: string, identityId: string, type: string, day: number) => ({
+        connectionId,
+        identityId,
+        type,
+        externalId: `${type}:${repo}#7`,
+        threadRef: `github:${repo}#7`,
+        ref: 'support',
+        occurredAt: new Date(Date.UTC(2025, 0, day)),
+      });
+      await tx
+        .insert(schema.activityEvents)
+        .values([row('Org/App', author.id, 'pr', 1), row('org/app', author.id, 'pr', 1)]);
+      expect((await listBusyThreads(tx)).threads).toMatchObject([{ replies: 0 }]);
+      await tx.insert(schema.activityEvents).values(row('org/app', reviewer.id, 'comment', 2));
+      expect((await listBusyThreads(tx)).threads).toMatchObject([{ replies: 1 }]);
+    });
+  });
+
+  it('pins the needs-reply filter and status when a reply is backfilled between pages', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
+    const reply = await run(async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const root = await seedIdentity(tx, connectionId);
+      const responder = await seedIdentity(tx, connectionId);
+      await tx.insert(schema.activityEvents).values(
+        ['older', 'newer'].map((threadRef, i) => ({
+          connectionId,
+          identityId: root.id,
+          type: 'issue',
+          ref: 'support',
+          externalId: threadRef,
+          threadRef,
+          occurredAt: new Date(Date.UTC(2025, 0, i + 1)),
+        })),
+      );
+      return {
+        connectionId,
+        identityId: responder.id,
+        type: 'comment',
+        ref: 'support',
+        externalId: 'answer',
+        threadRef: 'older',
+        occurredAt: new Date('2025-01-03'),
+      };
+    });
+    const first = await run((tx) => listBusyThreads(tx, { limit: 1, needsReply: true }));
+    expect(first.threads).toMatchObject([{ threadRef: 'newer' }]);
+    if (!first.nextCursor) throw new Error('Missing cursor');
+    const cursor = first.nextCursor;
+    await run((tx) => tx.insert(schema.activityEvents).values(reply));
+    expect(
+      (await run((tx) => listBusyThreads(tx, { cursor, needsReply: true }))).threads,
+    ).toMatchObject([{ threadRef: 'older', replies: 0, needsReply: true }]);
+    expect((await run((tx) => listBusyThreads(tx, { needsReply: true }))).threads).toMatchObject([
+      { threadRef: 'newer' },
+    ]);
+  });
+
   it('pages a keyset pinned to the walk, so arriving activity neither repeats nor skips a thread', async () => {
     const own = await seedWorkspace(t.system);
     const run = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.tenant(own, fn);
