@@ -409,7 +409,7 @@ export function SignIn({ note, next = '/' }: { note?: string; next?: string } = 
                 </>
               ) : (
                 <p>
-                  New to Datum? <a href="https://ocmgr.com/#waitlist">Join the waitlist ↗</a>
+                  New to Datum? <a href="https://ocmgr.com/pricing">See plans ↗</a>
                 </p>
               )}
             </div>
