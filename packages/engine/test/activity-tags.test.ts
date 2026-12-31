@@ -355,7 +355,7 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
               type,
               externalId,
               threadRef,
-              occurredAt: new Date('2026-01-01'),
+              occurredAt: new Date(Date.now() - 120_000),
             },
             {
               connectionId: f.connection,
@@ -363,7 +363,7 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
               type: type === 'event_created' ? 'event_rsvp' : 'gainsight-cc.reply.created',
               externalId: 'participant',
               threadRef,
-              occurredAt: new Date('2026-01-02'),
+              occurredAt: new Date(Date.now() - 60_000),
             },
           ])
           .returning({ id: schema.activityEvents.id });
