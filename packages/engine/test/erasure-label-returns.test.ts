@@ -482,4 +482,98 @@ describe.skipIf(databaseUrl() === null)('an erasure after an undone merge', () =
     expect(about.map((e) => e.topic)).toContain('member.untagged');
     expect(JSON.stringify(about)).not.toContain('person bea');
   });
+
+  /*
+   * What somebody writes on a member is about everybody whose accounts are there
+   * at that time. An erasure of one of them takes it, and leaves what is only
+   * about others. ERASURE_SEEDS=1-200 searches for longer.
+   */
+  const [first, last = first] = (process.env.ERASURE_SEEDS ?? '1-6').split('-').map(Number);
+  it.concurrent.each(
+    Array.from({ length: (last ?? 1) - (first ?? 1) + 1 }, (_, i) => (first ?? 1) + i),
+  )('takes what is about the person, and nothing else (seed %i)', async (seed) => {
+    let state = seed * 2654435761 + 11;
+    const random = (n: number) => {
+      state = (Math.imul(state ^ (state >>> 15), 2246822519) + 1) >>> 0;
+      return (state >>> 8) % n;
+    };
+    const names = ['ann', 'bea', 'cy', 'dan'];
+    const p = await people(...names);
+    const holders = () => Promise.all(names.map(p.id));
+    const together = async (name: string) => {
+      const at = await p.id(name);
+      return names.filter((_, i) => now[i] === at);
+    };
+    let now = await holders();
+    const about = new Map<string, { kind: string; people: string[] }>();
+    const log: string[] = [];
+    const links: string[] = [];
+    for (let step = 0; step < 14; step++) {
+      const [name, other] = [names[random(4)] as string, names[random(4)] as string];
+      const op = random(10);
+      const text = `text-${step}-`;
+      if (op < 5) {
+        const kind = (['value', 'note', 'status', 'status', 'value'] as const)[op] as string;
+        about.set(text, { kind, people: await together(name) });
+        await p.on(
+          name,
+          kind === 'value'
+            ? city(text)
+            : kind === 'status'
+              ? status(text)
+              : (tx, targetId) =>
+                  addNote(
+                    tx,
+                    { targetType: 'member', targetId, body: text, requestId: randomUUID() },
+                    by,
+                  ),
+        );
+        log.push(`${kind} ${text} on ${name}`);
+      } else if (op < 8) {
+        if ((await p.id(name)) === (await p.id(other))) continue;
+        links.push(await p.merge(name, other));
+        log.push(`merge ${name} ${other}`);
+      } else {
+        const [link] = links.splice(random(links.length || 1), 1);
+        if (link === undefined) continue;
+        await p.undo(link);
+        log.push('undo');
+      }
+      now = await holders();
+    }
+    const live = () =>
+      p.run(async (tx) => {
+        const { rows } = await tx.execute<{ text: string; member: string }>(sql`
+          select value as text, member_id as member from member_custom_values
+          union all select status, member_id from segment_members where status is not null
+          union all select body, member_id from notes
+          union all select coalesce(label ->> 'value', label ->> 'status'), member_id
+            from label_duplicates where coalesce(label ->> 'value', label ->> 'status') is not null`);
+        return rows;
+      });
+    const before = await live();
+    const name = names[random(4)] as string;
+    const gone = await together(name);
+    const at = await p.id(name);
+    await p.erase(name);
+    log.push(`erase ${gone.join('+')}`);
+    const left = await p.everywhere();
+    const touched = (people: readonly string[]) => people.some((who) => gone.includes(who));
+    for (const [text, { people }] of about)
+      if (touched(people)) expect(left, `${text} after ${log.join(', ')}`).not.toContain(text);
+    const after = new Set((await live()).map((r) => r.text));
+    for (const { text, member } of before) {
+      const row = about.get(text);
+      if (!row || touched(row.people) || member === at) continue;
+      // A membership that was made while the person was there goes as a whole.
+      const shared = [...about.values()].some(
+        (o) =>
+          o.kind === 'status' &&
+          row.kind === 'status' &&
+          touched(o.people) &&
+          o.people.some((who) => row.people.includes(who)),
+      );
+      if (!shared) expect(after, `${text} after ${log.join(', ')}`).toContain(text);
+    }
+  });
 });
