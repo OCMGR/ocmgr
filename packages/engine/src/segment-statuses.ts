@@ -1,11 +1,33 @@
 import { parseSegmentFilter } from '@ocmgr/core';
-import { type MergedSegmentChange, schema, type TenantTx } from '@ocmgr/db';
+import {
+  dropFollowUps,
+  FOLLOW_UP_KINDS,
+  type FollowUp,
+  type FollowUpKind,
+  type FollowUpPart,
+  type MergedSegmentChange,
+  schema,
+  type TenantTx,
+} from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { segmentPredicate } from './segment-filter.js';
 import type { MembershipMove } from './segment-transition-details.js';
 
-/** Per segment, map a survivor to the exact filter membership closed by this merge. */
-export type MergeFollowUps = ReadonlyMap<string, ReadonlyMap<string, string>>;
+/** A status and a snooze to put on a new membership. */
+export interface FollowUpValues {
+  status: string | null;
+  set_by_type: string | null;
+  set_by_id: string | null;
+  snoozed_until: string | null;
+  follow_up: FollowUp;
+}
+
+/**
+ * Per segment, map a member to the follow-up that it gets when the filter
+ * matches it: the membership closed by this merge, by id, or what an undone
+ * merge gives back.
+ */
+export type MergeFollowUps = ReadonlyMap<string, ReadonlyMap<string, string | FollowUpValues>>;
 
 export function mergeFollowUps(
   changes: readonly MergedSegmentChange[],
@@ -36,120 +58,245 @@ export function joinFollowUps(first: MergeFollowUps, second: MergeFollowUps): Me
   return result;
 }
 
+interface FollowUpRow extends FollowUpValues {
+  id: string;
+  segment_id: string;
+  member_id: string;
+  open: boolean;
+  waits_behind: string | null;
+}
+const FOLLOW_UP_ROW = sql`sm.id, sm.segment_id, sm.member_id, sm.left_at is null as open,
+  sm.status, sm.set_by_type, sm.set_by_id, to_jsonb(sm.snoozed_until) as snoozed_until,
+  sm.follow_up, sm.waits_behind`;
+
+/** The members that these accounts are on now. */
+async function homesOf(
+  tx: TenantTx,
+  accounts: readonly (string | null | undefined)[],
+): Promise<Map<string, string>> {
+  const ids = [...new Set(accounts.filter((id) => id != null))];
+  if (ids.length === 0) return new Map();
+  const { rows } = await tx.execute<{ id: string; member_id: string }>(
+    sql`select id, member_id from identities where id = any(${sql.param(ids)}::uuid[])`,
+  );
+  return new Map(rows.map((r) => [r.id, r.member_id]));
+}
+
+const accountsOf = (rows: readonly { follow_up: FollowUp | null }[]) =>
+  rows.flatMap((r) => FOLLOW_UP_KINDS.map((kind) => r.follow_up?.[kind]?.account));
+
+/** What a copy says about itself: the same as the original, but that it shows. */
+const shown = ({ waits: _, ...part }: FollowUpPart): FollowUpPart => part;
+
+/** Put each status and snooze that `follow_up` names on an open membership. */
+async function writeFollowUps(
+  tx: TenantTx,
+  writes: readonly (FollowUpValues & { target: string })[],
+): Promise<void> {
+  if (writes.length === 0) return;
+  await tx.execute(sql`
+    update segment_memberships dst set
+      status = case when w.follow_up ? 'status' then w.status else dst.status end,
+      set_by_type = case when w.follow_up ? 'status' then w.set_by_type else dst.set_by_type end,
+      set_by_id = case when w.follow_up ? 'status' then w.set_by_id else dst.set_by_id end,
+      snoozed_until = case when w.follow_up ? 'snooze' then w.snoozed_until else dst.snoozed_until end,
+      follow_up = w.follow_up
+    from jsonb_to_recordset(${JSON.stringify(writes)}::jsonb) as w(target uuid, status text,
+      set_by_type actor_type, set_by_id text, snoozed_until timestamptz, follow_up jsonb)
+    where dst.id = w.target and dst.left_at is null and dst.kind = 'filter'`);
+}
+
 /** Only a new match in the merge's own evaluation can inherit follow-up.
  * Existing memberships win, and later re-entry starts fresh. Re-evaluate
  * automatic choices from the combined profile even when carrying a snooze.
- * The membership that somebody wrote it on keeps where it went (`follow_up_to`),
- * so that an undone merge can take it back (`returnFollowUps`). */
+ * The closed membership keeps its own, and waits for its person to come apart
+ * from the member that shows it now. */
 export async function carryFilterFollowUp(
   tx: TenantTx,
-  transfers: ReadonlyMap<string, string>,
+  transfers: ReadonlyMap<string, string | FollowUpValues>,
   rows: readonly MembershipMove[],
 ) {
   const pairs = rows.flatMap((row) => {
     const source = transfers.get(row.member_id);
-    return source && row.direction === 'entered' ? [{ source, target: row.id }] : [];
+    return source && row.direction === 'entered'
+      ? [{ source, target: row.id, member: row.member_id }]
+      : [];
   });
-  if (!pairs.length) return;
-  const manual = sql`src.set_by_type in ('user','operator','api')`;
-  const joined = sql`jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as pair(source uuid, target uuid)
-    join segment_memberships src on src.id = pair.source`;
-  const carried = (
-    await tx.execute<{ source: string }>(sql`
-    update segment_memberships dst set
-      status = case when ${manual} then src.status end,
-      set_by_type = case when ${manual} then src.set_by_type end,
-      set_by_id = case when ${manual} then src.set_by_id end,
-      snoozed_until = src.snoozed_until
-    from ${joined}
-    where dst.id = pair.target and dst.segment_id = src.segment_id and dst.left_at is null
-      and src.left_reason->>'by' = 'merged' and src.kind = 'filter' and dst.kind = 'filter'
-    returning src.id as source
-  `)
-  ).rows.map((row) => row.source);
-  // Follow-up that came to the source with an earlier merge is still about the
-  // first person, when nobody changed it since.
-  await tx.execute(sql`
-    with recursive earlier as (
-      select src.id as source, (src.entered_reason->>'follow_up')::uuid as id from ${joined}
-      union
-      select e.source, (r.entered_reason->>'follow_up')::uuid
-      from earlier e join segment_memberships r on r.id = e.id
-    ), first as (
-      select distinct on (src.id) src.id as source, r.id
-      from earlier e
-      join segment_memberships src on src.id = e.source
-      join segment_memberships r on r.id = e.id
-      where r.left_reason->>'follow_up_to' = src.id::text
-        and r.status is not distinct from src.status and r.set_by_type is not distinct from src.set_by_type
-        and r.set_by_id is not distinct from src.set_by_id
-        and r.snoozed_until is not distinct from src.snoozed_until
-      order by src.id, r.left_at desc
-    )
-    update segment_memberships sm
-    set left_reason = sm.left_reason || jsonb_build_object('follow_up_to', went.target)
-    from (
-      select coalesce(first.id, pair.source) as id, pair.target
-      from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as pair(source uuid, target uuid)
-      left join first on first.source = pair.source
-      where pair.source = any(${sql.param(carried)}::uuid[])
-    ) went
-    where sm.id = went.id
-  `);
+  const closed = pairs.flatMap((p) => (typeof p.source === 'string' ? [p.source] : []));
+  const sources = new Map<string, FollowUpRow>();
+  if (closed.length)
+    for (const row of (
+      await tx.execute<FollowUpRow & Record<string, unknown>>(sql`
+        select ${FOLLOW_UP_ROW} from segment_memberships sm
+        where sm.id = any(${sql.param(closed)}::uuid[]) and sm.follow_up is not null
+          and sm.left_reason ->> 'by' = 'merged'`)
+    ).rows)
+      sources.set(row.id, row);
+  const homes = await homesOf(tx, accountsOf([...sources.values()]));
+  const writes: (FollowUpValues & { target: string })[] = [];
+  const behind: { id: string; member: string }[] = [];
+  for (const { source, target, member } of pairs) {
+    if (typeof source !== 'string') {
+      writes.push({ ...source, target });
+      continue;
+    }
+    const row = sources.get(source);
+    if (row === undefined) continue;
+    // One undo can join members and take others apart: only for who is here.
+    const follow_up: FollowUp = {};
+    for (const kind of FOLLOW_UP_KINDS) {
+      const part = row.follow_up[kind];
+      if (part && homes.get(part.account) === member) follow_up[kind] = shown(part);
+    }
+    if (Object.keys(follow_up).length === 0) continue;
+    writes.push({ ...values(row), follow_up, target });
+    behind.push({ id: row.id, member });
+  }
+  await writeFollowUps(tx, writes);
+  if (behind.length)
+    await tx.execute(sql`
+      update segment_memberships sm set waits_behind = m.anchor_identity_id
+      from jsonb_to_recordset(${JSON.stringify(behind)}::jsonb) as b(id uuid, member uuid)
+      join members m on m.id = b.member
+      where sm.id = b.id`);
 }
 
+const values = (row: FollowUpRow) => ({
+  status: row.status,
+  set_by_type: row.set_by_type,
+  set_by_id: row.set_by_id,
+  snoozed_until: row.snoozed_until,
+});
+
 /**
- * After an undone merge, take the follow-up that came with another person off
- * the members that this person is no longer on, unless somebody changed it
- * there. Returns it for the evaluation that follows: the person gets it back
- * when the filter matches them again.
+ * After an undone merge, give each person who came apart the status and the
+ * snooze that are theirs. A copy goes from the member that they are no longer
+ * on; one that somebody changed there is not a copy any more. Returns them for
+ * the evaluation that follows: the person gets them when the filter matches
+ * them again.
+ *
+ * A member shows the follow-up of one person. The one that the member stands
+ * for comes first; the others wait until they part from that person too. A
+ * member that leaves the segment and comes back starts fresh: only coming apart
+ * counts.
  */
 export async function returnFollowUps(
   tx: TenantTx,
   memberIds: readonly string[],
 ): Promise<MergeFollowUps> {
-  const result = new Map<string, Map<string, string>>();
+  const result = new Map<string, Map<string, FollowUpValues>>();
   if (!memberIds.length) return result;
-  const manual = sql`src.set_by_type in ('user','operator','api')`;
-  const same = sql`(dst.status is not distinct from w.status and dst.set_by_type is not distinct from w.set_by_type
-    and dst.set_by_id is not distinct from w.set_by_id)`;
   const ids = sql`${sql.param([...memberIds])}::uuid[]`;
-  const { rows } = await tx.execute<{ segment_id: string; holder: string; source: string }>(sql`
-    with recursive came as (
-      select dst.id, (dst.entered_reason->>'follow_up')::uuid as source
-      from segment_memberships dst
-      where dst.member_id = any(${ids}) and dst.entered_reason->>'follow_up' is not null
-      union
-      select c.id, (r.entered_reason->>'follow_up')::uuid
-      from came c join segment_memberships r on r.id = c.source
-    ), away as materialized (
-      select dst.id, src.id as source, src.segment_id, i.member_id as holder, src.snoozed_until,
-        case when ${manual} then src.status end as status,
-        case when ${manual} then src.set_by_type end as set_by_type,
-        case when ${manual} then src.set_by_id end as set_by_id
-      from came c
-      join segment_memberships dst on dst.id = c.id
-      join segment_memberships src on src.id = c.source and src.left_reason->>'follow_up_to' = dst.id::text
-      join members m on m.id = src.member_id
-      join identities i on i.id = m.anchor_identity_id
-      where i.member_id = any(${ids}) and i.member_id <> dst.member_id
-    ), cleared as (
-      update segment_memberships dst set
-        status = case when ${same} then null else dst.status end,
-        set_by_type = case when ${same} then null else dst.set_by_type end,
-        set_by_id = case when ${same} then null else dst.set_by_id end,
-        snoozed_until = case when dst.snoozed_until is not distinct from w.snoozed_until then null else dst.snoozed_until end
-      from away w where dst.id = w.id
-    )
-    update segment_memberships src set left_reason = src.left_reason - 'follow_up_to'
-    from away w where src.id = w.source
-    returning w.segment_id, w.holder, w.source
-  `);
-  for (const row of rows) {
-    const transfers = result.get(row.segment_id) ?? new Map<string, string>();
-    transfers.set(row.holder, row.source);
-    result.set(row.segment_id, transfers);
+  const { rows } = await tx.execute<FollowUpRow & Record<string, unknown>>(sql`
+    with here as (select id::text from identities where member_id = any(${ids}))
+    select ${FOLLOW_UP_ROW} from segment_memberships sm
+    where sm.follow_up is not null and (
+      (sm.left_at is null and sm.member_id = any(${ids}))
+      or (sm.waits_behind is not null and (
+        sm.follow_up -> 'status' ->> 'account' in (select id from here)
+        or sm.follow_up -> 'snooze' ->> 'account' in (select id from here))))
+    order by sm.id`);
+  if (rows.length === 0) return result;
+  const homes = await homesOf(tx, [...accountsOf(rows), ...rows.map((r) => r.waits_behind)]);
+  const here = new Set(memberIds);
+
+  interface Theirs {
+    row: FollowUpRow;
+    kind: FollowUpKind;
+    part: FollowUpPart;
+    home: string;
   }
+  const places = new Map<string, Theirs[]>();
+  const away = new Map<string, { id: string; status: boolean; snooze: boolean }>();
+  for (const row of rows)
+    for (const kind of FOLLOW_UP_KINDS) {
+      const part = row.follow_up[kind];
+      const home = part && homes.get(part.account);
+      if (!part || !home || !here.has(home)) continue;
+      if (row.open) {
+        if (home === row.member_id) continue;
+        const gone = away.get(row.id) ?? { id: row.id, status: false, snooze: false };
+        gone[kind] = true;
+        away.set(row.id, gone);
+      } else if (!part.waits || home === homes.get(row.waits_behind ?? '')) continue;
+      const place = `${row.segment_id}|${home}`;
+      places.set(place, [...(places.get(place) ?? []), { row, kind, part, home }]);
+    }
+  if (places.size === 0) return result;
+  await dropFollowUps(tx, [...away.values()]);
+
+  const holders = [...new Set([...places.values()].flatMap((p) => p.map((t) => t.home)))];
+  const { rows: held } = await tx.execute<{
+    member_id: string;
+    anchor: string | null;
+    open: { id: string; segment: string; blank: boolean }[] | null;
+  }>(sql`
+    select m.id as member_id, m.anchor_identity_id as anchor, (
+      select jsonb_agg(jsonb_build_object('id', sm.id, 'segment', sm.segment_id,
+        -- Nobody chose anything here.
+        'blank', sm.kind = 'filter' and sm.snoozed_until is null
+          and (sm.set_by_type = 'system' or (sm.status is null and sm.set_by_type is null))))
+      from segment_memberships sm where sm.member_id = m.id and sm.left_at is null
+        and sm.segment_id = any(${sql.param([...new Set(rows.map((r) => r.segment_id))])}::uuid[])) as open
+    from members m where m.id = any(${sql.param(holders)}::uuid[])`);
+  const members = new Map(held.map((m) => [m.member_id, m]));
+
+  const writes: (FollowUpValues & { target: string })[] = [];
+  const changed = new Map<string, FollowUpRow>();
+  const change = (row: FollowUpRow, to: Partial<FollowUpRow>) => {
+    changed.set(row.id, Object.assign(row, to));
+  };
+  const written = (t: Theirs) => Date.parse(t.part.at);
+  for (const theirs of places.values()) {
+    const { home, row: first } = theirs[0] as Theirs;
+    const holder = members.get(home);
+    const open = holder?.open?.find((o) => o.segment === first.segment_id);
+    // The latest first, and what a member showed before what waited.
+    theirs.sort((a, b) => written(b) - written(a) || Number(b.row.open) - Number(a.row.open));
+    const best = theirs.find((t) => t.part.account === holder?.anchor) ?? (theirs[0] as Theirs);
+    const { account } = best.part;
+    const free = open === undefined || (open.blank && account === holder?.anchor);
+    if (free) {
+      const got: FollowUpValues = {
+        status: null,
+        set_by_type: null,
+        set_by_id: null,
+        snoozed_until: null,
+        follow_up: {},
+      };
+      for (const { row, kind, part } of theirs) {
+        if (part.account !== account || got.follow_up[kind]) continue;
+        got.follow_up[kind] = shown(part);
+        const { snoozed_until, ...status } = values(row);
+        Object.assign(got, kind === 'snooze' ? { snoozed_until } : status);
+      }
+      if (open) writes.push({ ...got, target: open.id });
+      else {
+        const transfers = result.get(first.segment_id) ?? new Map<string, FollowUpValues>();
+        result.set(first.segment_id, transfers.set(home, got));
+      }
+      // They have it: nothing of theirs waits in this segment any more.
+      for (const row of rows) {
+        if (row.open || row.segment_id !== first.segment_id) continue;
+        const follow_up = { ...row.follow_up };
+        for (const kind of FOLLOW_UP_KINDS)
+          if (follow_up[kind]?.account === account)
+            follow_up[kind] = shown(follow_up[kind] as FollowUpPart);
+        const waits = FOLLOW_UP_KINDS.some((kind) => follow_up[kind]?.waits);
+        change(row, { follow_up, ...(waits ? {} : { waits_behind: null }) });
+      }
+    }
+    for (const { row, part } of theirs)
+      if (!row.open && row.waits_behind !== null && !(free && part.account === account))
+        change(row, { waits_behind: free ? account : (holder?.anchor ?? row.waits_behind) });
+  }
+  await writeFollowUps(tx, writes);
+  if (changed.size)
+    await tx.execute(sql`
+      update segment_memberships sm set follow_up = c.follow_up, waits_behind = c.waits_behind
+      from jsonb_to_recordset(${JSON.stringify([...changed.values()].map(({ id, follow_up, waits_behind }) => ({ id, follow_up, waits_behind })))}::jsonb)
+        as c(id uuid, follow_up jsonb, waits_behind uuid)
+      where sm.id = c.id`);
   return result;
 }
 

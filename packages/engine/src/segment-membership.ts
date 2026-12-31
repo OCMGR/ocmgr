@@ -604,12 +604,7 @@ async function diff(
 ): Promise<{ entered: string[]; left: string[] }> {
   const enteredReason = { by, definition_version: segment.definitionVersion };
   const leftReason = { by, definition_version: segment.definitionVersion };
-  // The entry names the membership that its follow-up came from (`carryFilterFollowUp`).
   const transfers = options.mergeFollowUps?.get(segment.id);
-  const cameFrom = transfers?.size
-    ? sql` || coalesce(jsonb_build_object('follow_up',
-        ${JSON.stringify(Object.fromEntries(transfers))}::jsonb -> m.member_id::text), '{}'::jsonb)`
-    : sql``;
   const rows = (
     await tx.execute<{ id: string; direction: 'entered' | 'left'; member_id: string }>(sql`
       with scope as (select member_id from (${scope}) candidates where ${memberNotErasedSql(sql`candidates.member_id`)}),
@@ -645,7 +640,7 @@ async function diff(
         insert into ${segmentMemberships}
           (segment_id, member_id, kind, entered_at, entered_reason)
         select ${segment.id}::uuid, m.member_id, 'filter', ${now}::timestamptz,
-               ${JSON.stringify(enteredReason)}::jsonb${cameFrom}
+               ${JSON.stringify(enteredReason)}::jsonb
         from matches m
         -- Both projections are NOT NULL: matches uses members.id; open_now
         -- uses segment_memberships.member_id, without outer null extension.
@@ -1938,6 +1933,7 @@ export async function segmentHistory(
       select t.id, t.member_id, t.kind, t.direction, t.at, to_char(t.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at, t.reason, t.change, t.size_after,
              ${memberNotErasedSql(sql`t.member_id`)} as not_erased
       from (
+        -- 0.10.0 kept two ids of its own in the reasons.
         select sm.id, sm.segment_id, sm.member_id, sm.kind, 'entered' as direction,
                sm.entered_at as at, sm.entered_reason - 'follow_up' as reason, sm.change, sm.size_after
         from ${segmentMemberships} sm

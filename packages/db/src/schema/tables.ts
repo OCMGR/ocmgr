@@ -1355,6 +1355,20 @@ export const segmentMembers = pgTable(
   ],
 );
 
+/** Where a status or a snooze comes from. It stays the same on every copy. */
+export interface FollowUpPart {
+  /** It is about this account, and goes where the account goes. */
+  account: string;
+  /** The member that it was written on, and when: an erasure reads this. */
+  member: string;
+  at: string;
+  /** Without a record of the edit it is from any time between `at` and this. */
+  until?: string;
+  /** No member of the person shows it now: an undone merge gives it back. */
+  waits?: true;
+}
+export type FollowUp = { status?: FollowUpPart; snooze?: FollowUpPart };
+
 /**
  * Who is in a segment *now*, and since when.
  *
@@ -1414,6 +1428,17 @@ export const segmentMemberships = pgTable(
     setByType: actorType('set_by_type'),
     setById: text('set_by_id'),
     snoozedUntil: timestamptz('snoozed_until'),
+    /**
+     * Whose the status and the snooze are, when a merge or an undo touched them
+     * (`FollowUp`). A trigger takes a part off when somebody changes what it is
+     * about: that is a new status, of this member.
+     */
+    followUp: jsonb('follow_up').$type<FollowUp>(),
+    /**
+     * On a closed membership with a part that waits for its person: the account
+     * of the member that they have to come apart from.
+     */
+    waitsBehind: uuid('waits_behind'),
   },
   (t) => [
     unique('segment_memberships_workspace_id_id_key').on(t.workspaceId, t.id),
@@ -1447,6 +1472,10 @@ export const segmentMemberships = pgTable(
      * the open count both, since `left_at is null` sorts together in it.
      */
     index('segment_memberships_left_idx').on(t.workspaceId, t.segmentId, t.leftAt),
+    /** An undo looks for what waits, and an erasure for every copy. */
+    index('segment_memberships_follow_up_idx')
+      .on(t.workspaceId, t.memberId)
+      .where(sql`follow_up is not null`),
     check('segment_memberships_kind', sql`kind in ('filter', 'explicit', 'both')`),
     tenantPolicy(),
   ],

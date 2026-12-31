@@ -42,6 +42,7 @@ import {
   scopeOverlapsWhere,
   scopeWhere,
 } from './erasure-subjects.js';
+import { clearFollowUps, followUpWritten, waitingFollowUp } from './follow-ups.js';
 import { inSet } from './in-set.js';
 import {
   type Kind,
@@ -343,12 +344,21 @@ export async function adoptMemberLabels(
      * statement about somebody else. So the loser's open rows are closed and
      * the survivor gains an open row for each segment it did not already hold,
      * which is what the union means here and leaves the merge legible in the
-     * segment's history.
+     * segment's history. A status that somebody chose for the loser stays on
+     * the closed row, for an undone merge.
      */
+    const waits = only === undefined ? waitingFollowUp(from, origin('null::uuid'), now) : null;
     const left = await tx.execute<MembershipRow & { follow_up: boolean }>(sql`
       update ${segmentMemberships} sm
       set left_at = ${now}::timestamptz,
           left_reason = jsonb_build_object('by', 'merged', 'into', ${to}::text)
+          ${
+            waits === null
+              ? sql``
+              : sql`, follow_up = case when sm.kind = 'filter' then ${waits} else sm.follow_up end,
+          waits_behind = case when sm.kind = 'filter' and coalesce(sm.status, sm.snoozed_until::text) is not null
+            then (select anchor_identity_id from members where id = ${to}::uuid) end`
+          }
       where sm.member_id = ${from}::uuid and sm.left_at is null
         and ${among(sql`sm.segment_id`, 'segments')}
       returning sm.id, sm.segment_id, sm.member_id, sm.kind,
@@ -807,29 +817,37 @@ export async function clearMemberLabels(
    * inside the membership's open life says; a status with no such row (one
    * written before those rows were) may have been written at any moment the
    * membership was open, so the whole of that life is compared. It can also be
-   * older than the membership, when the status came with a merge or an undo, or
-   * from the membership before it (`statusHistory`).
+   * older than the membership, when it came with a merge or an undo
+   * (`clearFollowUps`), or from the membership before it (`statusHistory`).
    */
   if (scope.memberIds.length > 0) {
+    // One that a merge or an undo touched says itself whose it is, and is left
+    // out of what the history decides below.
+    await clearFollowUps(tx, scope);
     if (quoted.length > 0)
       await tx.execute(sql`
-        update segment_memberships set status = null, set_by_type = null, set_by_id = null, snoozed_until = null
-        where id = any(${sql.param(quoted)}::uuid[])`);
-    const written = sql`(select max(a.created_at) from ${auditEvents} a
-      where a.action = 'segment.member_status_changed'
-        and a.subjects ->> 'segmentId' = sm.segment_id::text
-        and a.subjects ->> 'memberId' = sm.member_id::text
-        and a.created_at >= sm.entered_at
-        and (sm.left_at is null or a.created_at <= sm.left_at))`;
+        update ${segmentMemberships} sm set
+          status = case when sm.follow_up ? 'status' then sm.status end,
+          set_by_type = case when sm.follow_up ? 'status' then sm.set_by_type end,
+          set_by_id = case when sm.follow_up ? 'status' then sm.set_by_id end,
+          -- A snooze that was set here is judged by that edit, below.
+          snoozed_until = case when sm.follow_up ? 'snooze' or ${followUpWritten('snooze', true)} is not null
+            then sm.snoozed_until end
+        where sm.id = any(${sql.param(quoted)}::uuid[])`);
+    const about = (kind: 'status' | 'snooze') => {
+      const written = followUpWritten(kind);
+      return sql`(not coalesce(sm.follow_up ? ${kind}::text, false) and case when ${written} is not null
+        then ${scopeWhere(scope, sql`sm.member_id`, written)}
+        else ${scopeOverlapsWhere(scope, sql`sm.member_id`, sql`sm.entered_at`, sql`coalesce(sm.left_at, clock_timestamp())`)}
+      end)`;
+    };
+    const on = sql`sm.member_id = any(${sql`array(select jsonb_array_elements_text(${JSON.stringify(scope.memberIds)}::jsonb))::uuid[]`})`;
     await tx.execute(sql`
-      update ${segmentMemberships} sm set status = null, set_by_type = null, set_by_id = null, snoozed_until = null
-      where (sm.status is not null or sm.snoozed_until is not null or sm.set_by_type is not null)
-        and sm.member_id = any(${sql`array(select jsonb_array_elements_text(${JSON.stringify(scope.memberIds)}::jsonb))::uuid[]`})
-        and case when ${written} is not null
-          then ${scopeWhere(scope, sql`sm.member_id`, written)}
-          else ${scopeOverlapsWhere(scope, sql`sm.member_id`, sql`sm.entered_at`, sql`coalesce(sm.left_at, clock_timestamp())`)}
-        end
-    `);
+      update ${segmentMemberships} sm set status = null, set_by_type = null, set_by_id = null
+      where (sm.status is not null or sm.set_by_type is not null) and ${on} and ${about('status')}`);
+    await tx.execute(sql`
+      update ${segmentMemberships} sm set snoozed_until = null
+      where sm.snoozed_until is not null and ${on} and ${about('snooze')}`);
   }
   // Transition field values belong to the person at the instant of the move.
   // Keep anonymous sizes, but erase explanations at either attributed endpoint.

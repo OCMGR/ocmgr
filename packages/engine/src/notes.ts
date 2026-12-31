@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { type Actor, CalendarDay, checkExpected, expectedFields, instantMillis } from '@ocmgr/core';
-import { lockWorkspace, ownMemberships, schema, type TenantTx } from '@ocmgr/db';
+import { type FollowUpPart, lockWorkspace, ownMemberships, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -424,6 +424,8 @@ export async function setSegmentMemberStatus(
     set_by_type: string | null;
     set_by_id: string | null;
     snoozed_until: Date | string | null;
+    /** Where a status that came with a merge or an undo was written. */
+    status_from?: FollowUpPart | null;
   };
   const readExplicit = async (members: string[]) =>
     (
@@ -436,7 +438,8 @@ export async function setSegmentMemberStatus(
   const filtered = new Map(
     (
       await tx.execute<StatusRow>(
-        sql`select member_id,status,set_by_type,set_by_id,snoozed_until from segment_memberships
+        sql`select member_id,status,set_by_type,set_by_id,snoozed_until,
+            follow_up->'status' as status_from from segment_memberships
           where segment_id = ${segment.id}::uuid and left_at is null
             and member_id = any(${sql.param(memberIds)}::uuid[])`,
       )
@@ -504,6 +507,16 @@ export async function setSegmentMemberStatus(
         before: {
           status: r.status,
           snoozedUntil: r.snoozed_until ? new Date(r.snoozed_until).toISOString() : null,
+          // This edit names the text once more, and an erasure has to know whose it is.
+          ...(r.status !== null && r.status_from
+            ? {
+                statusFrom: {
+                  member: r.status_from.member,
+                  at: r.status_from.at,
+                  until: r.status_from.until,
+                },
+              }
+            : {}),
         },
         after: {
           status: input.status === undefined ? r.status : input.status,

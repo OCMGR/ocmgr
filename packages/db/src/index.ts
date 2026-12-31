@@ -13,6 +13,7 @@ export {
 export * from './erasure-labels.js';
 export * from './erasure-subjects.js';
 export { type FenceSite, fenceAcquired, fenceFailed, fenceSavepoint } from './fence-telemetry.js';
+export { dropFollowUps, FOLLOW_UP_KINDS, type FollowUpKind } from './follow-ups.js';
 export * from './hosting.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
 export * from './job-attempt.js';
@@ -41,6 +42,7 @@ export {
 // `schema` namespace for a vocabulary that is part of the public contract.
 export { ORGANISATION_ROLES, type OrganisationRole } from './schema/auth.js';
 export * as schema from './schema/index.js';
+export type { FollowUp, FollowUpPart } from './schema/tables.js';
 export * from './tenant.js';
 export { withAuditActorVia } from './tenant.js';
 export { unnestRows } from './unnest.js';
