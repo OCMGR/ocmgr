@@ -41,6 +41,11 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
   - In the review queue, `rank` is now an item's position in priority order across the whole filtered queue, not its row on the page. It stays the same when you sort by judgment. If a script uses `rank` as a row number, change it. To pick an item, use its ID.
 
+- **Read more contact columns in a Common Room migration and name the columns it leaves out** ([#307](https://github.com/OCMGR/ocmgr/pull/307))
+
+  - Finish a running Common Room migration before you upgrade. A page that was uploaded but not yet applied can be refused when it is sent again.
+  - Keep contacts and activities in separate files. If a contact file also has activity columns, Datum now leaves out its titles, bios and custom fields.
+
 ### Fixed
 
 - Replay, backfill and bulk undo only what the preview showed ([#280](https://github.com/OCMGR/ocmgr/pull/280)). In the web app, a bulk undo is refused if its merges changed since the preview, and a sink backfill if the sink's settings or audience changed. The backfill checks this when it starts or resumes, and then reads the current audience. A replay leaves out events that came after the preview. In REST, MCP and the CLI, these checks are optional: send `through_position` (`--through`) with a batch replay or `scope_version` (`--scope-version`) with a sink backfill. For a bulk undo, send the preview's `scope_version`, and its `until` as `filter.until` (`--scope-version` and `--until`). A refusal is `CONFLICT` (HTTP 409, CLI exit code 6).
@@ -68,6 +73,9 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Correct tracked-link campaign and event credit and preserve accurate timestamps ([#304](https://github.com/OCMGR/ocmgr/pull/304)). Datum checks stored link credit again in the background after the upgrade, so some signups can move to another link or lose their credit. If you changed the event of a link before the upgrade, run `ocmgr attribution rebuild` once. This also checks signups that Datum stored more than a week ago and that never had credit.
 - Tell people that they already joined when they accept an invitation late ([#305](https://github.com/OCMGR/ocmgr/pull/305)). This is for somebody who joined another way while the invitation was pending. They get HTTP 409, where before they got a server error.
 - Preserve Common Room memberships, recognize CSV activity headers and correct migration dates ([#306](https://github.com/OCMGR/ocmgr/pull/306)). A contact who is in several segment exports now keeps every segment. This applies to new imports. If you import an old export again, activity whose ID Datum did not recognise before can appear a second time.
+- **Breaking:** Read more contact columns in a Common Room migration and name the columns it leaves out ([#307](https://github.com/OCMGR/ocmgr/pull/307)). In S3 and product export files, Datum now reads contact columns under the same headers as the CSV import, apart from `username`, `handle` and `user_id`. The migration report names columns in contact and organisation files that Datum didn't read, up to 50 for each page, and you accept those lines at cutover. Private and sales columns stay out without a line. Migrations that are already complete don't change.
+- Count "the last N days" and percentage changes the same way across screens, reports and the API ([#311](https://github.com/OCMGR/ocmgr/pull/311)). The 28-day and 30-day totals in Activity, API v2 activity counts for 7 days to a year, signup sources and the attribution report no longer count activity dated in the future, so some numbers can go down. Lifetime counts and reports on one event don't change. In Pulse, a fall is now rounded like a rise.
+- Leave out impossible dates and blank names from connectors, and keep precise times and "NA" activity titles ([#312](https://github.com/OCMGR/ocmgr/pull/312)). This applies to new imports. Activity with an impossible date, such as 30 February, and Discourse topics and posts without a date are now left out. Before, Datum stored some of them with a wrong date.
 
 ### Security
 
