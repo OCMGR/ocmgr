@@ -349,9 +349,17 @@ export function createStackoverflowConnector(
         (ctx.config.enabled !== true ||
           (!previous?.activityCatchupPending &&
             (commentWatermark === undefined || cycleStartedAt - commentWatermark >= 86400)));
-      const activitySince =
+      const pollSince =
         !commentSweep && !legacy && ctx.config.enabled === true ? activityFloor : undefined;
-      const c = resume
+      // Later sweeps also need parents created before the history start. A
+      // recent answer makes its question active, but later comments need not.
+      // Scan by activity from the history start, not the last poll.
+      const revisitOlderParents = previous !== undefined && ctx.config.fromdate > 0;
+      const activitySince =
+        commentSweep && revisitOlderParents && !legacy && ctx.config.enabled
+          ? ctx.config.fromdate
+          : pollSince;
+      let c = resume
         ? { ...resume, collectComments, cycleStartedAt, scope }
         : StackoverflowCursor.parse({
             fromdate: ctx.config.fromdate,
@@ -363,23 +371,26 @@ export function createStackoverflowConnector(
               ? {
                   commentsSince: Math.max(
                     ctx.config.fromdate,
-                    Math.min(commentWatermark - 300, activitySince ?? commentWatermark),
+                    Math.min(commentWatermark - 300, pollSince ?? commentWatermark),
                   ),
                 }
               : {}),
             ...(activitySince === undefined ? {} : { activitySince }),
           });
       const api = client(ctx);
-      // A resumed sweep can carry a post lower bound that omits earlier comments.
+      // Finish manual and pre-upgrade creation walks using their original
+      // ordering. They cannot certify coverage of older parents seen by polls.
       const commentsCoveredThrough =
         collectComments &&
         c.commentSweep &&
+        (!revisitOlderParents || c.activitySince !== undefined) &&
         (commentWatermark !== undefined || (c.commentsSince ?? 0) <= ctx.config.fromdate)
           ? cycleStartedAt
           : commentWatermark;
       // A resumed activity cursor may start beyond the retained catch-up bound.
       // Finish its pages, then catch up from the retained bound on the next poll.
       const caughtUp =
+        !c.commentSweep &&
         c.activitySince !== undefined &&
         (activityFloor === undefined || c.activitySince <= activityFloor);
       const cycleWatermark = Math.max(0, cycleStartedAt - 300);
@@ -397,22 +408,38 @@ export function createStackoverflowConnector(
           : {}),
       });
       if (c.comments) {
-        const pending = c.comments;
-        const parents = ctx.config.comments
+        let pending = c.comments;
+        const parents = collectComments
           ? await commentParents(ctx, api, pending.postIds, c.stream)
           : new Map<number, number>();
-        if (!parents.size)
+        if (!parents.size) {
+          // A saved continuation predates the pause. Do not let it certify
+          // full coverage if collection resumes before this sweep finishes.
+          const next =
+            !collectComments && pending.resume
+              ? { ...pending.resume, collectComments: false }
+              : pending.resume;
           return {
             activities: [],
             fragments: [],
             stats: {},
-            nextCursor: pending.resume,
-            pieceStore: stateFor(pending.resume),
+            nextCursor: next,
+            pieceStore: stateFor(next),
+          };
+        }
+        // A page number and its keyless date boundary belong to one batch.
+        // Checkpoint the remaining parents so the restart happens only once.
+        if (parents.size !== pending.postIds.length)
+          pending = {
+            ...pending,
+            postIds: [...parents.keys()],
+            page: 1,
+            fromdate: c.commentsSince ?? ctx.config.fromdate,
           };
         const result = parseList(
           commentList,
           await api.request(
-            `/posts/${[...parents.keys()].join(';')}/comments`,
+            `/posts/${pending.postIds.join(';')}/comments`,
             {
               ...params(ctx),
               filter: COMMENT_FILTER,
@@ -498,30 +525,6 @@ export function createStackoverflowConnector(
       }
       if (c.tag >= ctx.config.tags.length)
         return { fragments: [], activities: [], stats: {}, nextCursor: null };
-      const query = {
-        ...params(ctx),
-        pagesize: ctx.config.pageSize,
-        ...(c.stream === 'questions' && c.activitySince !== undefined
-          ? {
-              sort: 'activity',
-              order: 'desc',
-              min: c.activitySince,
-              // `activityBefore` is an inclusive bound, and Stack Exchange's
-              // `max` is exclusive: `max=T` leaves out a question last active
-              // at exactly T. Adding one reads the boundary second twice,
-              // including questions that page 25 has not reached.
-              ...(c.activityBefore !== undefined ? { max: c.activityBefore + 1 } : {}),
-            }
-          : {
-              sort: 'creation',
-              order: 'asc',
-              ...(c.stream === 'answers' && c.answersFrom !== undefined
-                ? { fromdate: c.answersFrom }
-                : c.activitySince === undefined
-                  ? { fromdate: c.fromdate }
-                  : {}),
-            }),
-      };
       const questionTitles =
         c.stream === 'answers'
           ? await selectedQuestions(
@@ -540,10 +543,42 @@ export function createStackoverflowConnector(
           pieceStore: stateFor(next),
         };
       }
+      // Retagging or removing a question shifts every later answer in
+      // the combined listing. Replay the surviving batch from its start.
+      if (c.stream === 'answers' && questionTitles.size !== c.questions.length)
+        c = {
+          ...c,
+          questions: [...questionTitles].map(([id, title]) => ({ id, title })),
+          answerPage: 1,
+          answersFrom: undefined,
+        };
+      const answerStart =
+        c.answersFrom ?? (c.activitySince === undefined || c.commentSweep ? c.fromdate : undefined);
+      const creationStart = c.stream === 'answers' ? answerStart : c.fromdate;
+      const query = {
+        ...params(ctx),
+        pagesize: ctx.config.pageSize,
+        ...(c.stream === 'questions' && c.activitySince !== undefined
+          ? {
+              sort: 'activity',
+              order: 'desc',
+              min: c.activitySince,
+              // `activityBefore` is an inclusive bound, and Stack Exchange's
+              // `max` is exclusive: `max=T` leaves out a question last active
+              // at exactly T. Adding one reads the boundary second twice,
+              // including questions that page 25 has not reached.
+              ...(c.activityBefore !== undefined ? { max: c.activityBefore + 1 } : {}),
+            }
+          : {
+              sort: 'creation',
+              order: 'asc',
+              ...(creationStart === undefined ? {} : { fromdate: creationStart }),
+            }),
+      };
       const raw = await api.request(
         c.stream === 'questions'
           ? '/questions'
-          : `/questions/${[...questionTitles.keys()].join(';')}/answers`,
+          : `/questions/${c.questions.map((q) => q.id).join(';')}/answers`,
         {
           ...query,
           filter: 'withbody',
@@ -559,11 +594,16 @@ export function createStackoverflowConnector(
         throw new Error('Stack Overflow returned an answer from an unrequested question.');
       if (result.has_more && !posts.length)
         throw new Error('Stack Overflow returned an empty page with has_more=true.');
+      // Older questions discovered by a sweep are parents only. Keep the
+      // configured history bound for the post activity and profile lookups.
+      const visible = c.commentSweep
+        ? posts.filter((p) => p.creation_date >= ctx.config.fromdate)
+        : posts;
       const identities = [
-        ...posts.flatMap((p) => (p.owner ? userFragments(ctx, p.owner) : [])),
-        ...(await enrich(ctx, api, posts)),
+        ...visible.flatMap((p) => (p.owner ? userFragments(ctx, p.owner) : [])),
+        ...(await enrich(ctx, api, visible)),
       ];
-      const activities = posts.flatMap((p) => {
+      const activities = visible.flatMap((p) => {
         const user = p.owner?.user_id;
         if (!user || user < 1) return [];
         const type = c.stream === 'questions' ? 'question' : 'answer';
@@ -619,8 +659,7 @@ export function createStackoverflowConnector(
         // from the last answer's second at page 1: that second is read twice
         // (the same `externalId`s), and nothing is skipped.
         const last = posts.at(-1)?.creation_date;
-        const current = c.answersFrom ?? (c.activitySince === undefined ? c.fromdate : undefined);
-        if (last === undefined || (current !== undefined && last <= current))
+        if (last === undefined || (answerStart !== undefined && last <= answerStart))
           throw new Error(
             'Stack Exchange serves at most 25 pages without an application key, and this walk cannot continue by date; set STACKEXCHANGE_KEY.',
           );
