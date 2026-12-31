@@ -84,6 +84,8 @@ import { rebuildKeys } from './keys.js';
 import { connectionReadings, type IdentityScope, loadIdentities } from './load.js';
 import { MatchTimer, type MatchTiming } from './match-timing.js';
 import { MatcherBusyError } from './matcher-busy.js';
+import { evaluateMatchedFollowUps } from './segment-membership.js';
+import { mergeFollowUps } from './segment-statuses.js';
 
 const {
   activityEvents,
@@ -1749,6 +1751,7 @@ async function matchPass(
   // than the matching.
   await recordMergedSegmentChanges(tx, segmentChanges);
   await recordMergedTagChanges(tx, tagChanges);
+  await evaluateMatchedFollowUps(tx, mergeFollowUps(segmentChanges, merged), now);
   await recordMembersMerged(tx, merged, now);
   await recordReviewItemsCreated(tx, createdReviewItems, now);
   report.mergedMembers = [...new Set(merged.flatMap((m) => [m.survivor, m.loser]))];

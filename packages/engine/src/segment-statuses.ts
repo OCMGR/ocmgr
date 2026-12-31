@@ -1,7 +1,58 @@
 import { parseSegmentFilter } from '@ocmgr/core';
-import { schema, type TenantTx } from '@ocmgr/db';
+import { type MergedSegmentChange, schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { segmentPredicate } from './segment-filter.js';
+import type { MembershipMove } from './segment-transition-details.js';
+
+/** Per segment, map a survivor to the exact filter membership closed by this merge. */
+export type MergeFollowUps = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+export function mergeFollowUps(
+  changes: readonly MergedSegmentChange[],
+  merges: readonly { survivor: string; loser: string }[] = [],
+): MergeFollowUps {
+  const result = new Map<string, Map<string, string>>();
+  // Several links in a single pass can absorb an intermediate survivor.
+  const final = new Map<string, string>();
+  if (!changes.some((change) => change.followUpFor)) return result;
+  for (const { survivor, loser } of [...merges].reverse())
+    final.set(loser, final.get(survivor) ?? survivor);
+  for (const { segmentId, membershipId, followUpFor } of changes) {
+    if (!followUpFor) continue;
+    const target = final.get(followUpFor) ?? followUpFor;
+    const transfers = result.get(segmentId) ?? new Map<string, string>();
+    if (!transfers.has(target)) transfers.set(target, membershipId);
+    result.set(segmentId, transfers);
+  }
+  return result;
+}
+
+/** Only a new match in the merge's own evaluation can inherit follow-up.
+ * Existing memberships win, and later re-entry starts fresh. Re-evaluate
+ * automatic choices from the combined profile even when carrying a snooze. */
+export async function carryFilterFollowUp(
+  tx: TenantTx,
+  transfers: ReadonlyMap<string, string>,
+  rows: readonly MembershipMove[],
+) {
+  const pairs = rows.flatMap((row) => {
+    const source = transfers.get(row.member_id);
+    return source && row.direction === 'entered' ? [{ source, target: row.id }] : [];
+  });
+  if (!pairs.length) return;
+  const manual = sql`src.set_by_type in ('user','operator','api')`;
+  await tx.execute(sql`
+    update segment_memberships dst set
+      status = case when ${manual} then src.status end,
+      set_by_type = case when ${manual} then src.set_by_type end,
+      set_by_id = case when ${manual} then src.set_by_id end,
+      snoozed_until = src.snoozed_until
+    from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as pair(source uuid, target uuid)
+    join segment_memberships src on src.id = pair.source
+    where dst.id = pair.target and dst.segment_id = src.segment_id and dst.left_at is null
+      and src.left_reason->>'by' = 'merged' and src.kind = 'filter' and dst.kind = 'filter'
+  `);
+}
 
 /** The first matching vocabulary entry wins, using the member compiler once. */
 export async function compileAutomaticStatuses(

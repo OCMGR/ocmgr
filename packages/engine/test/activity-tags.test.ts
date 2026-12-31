@@ -335,6 +335,69 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
     });
   });
 
+  it.each([
+    ['gainsight-cc.article.created', 'topic:12', 'gainsight-cc:topic:12'],
+    ['gainsight-cc.idea.created', 'topic:12', 'gainsight-cc:topic:12'],
+    ['gainsight-cc.productUpdate.created', 'topic:12', 'gainsight-cc:topic:12'],
+    ['event_created', '42:event_created:12', 'circle:event:12'],
+    ['event_created', 'event_created:12', 'circle:event:12'],
+  ] as const)(
+    'attributes a tag on a participant to %s (%s)',
+    async (type, externalId, threadRef) => {
+      const f = await fixture();
+      await t.db.tenant(f.ws, async (tx) => {
+        const [root, child] = await tx
+          .insert(schema.activityEvents)
+          .values([
+            {
+              connectionId: f.connection,
+              identityId: f.actor.id,
+              type,
+              externalId,
+              threadRef,
+              occurredAt: new Date('2026-01-01'),
+            },
+            {
+              connectionId: f.connection,
+              identityId: f.other.id,
+              type: type === 'event_created' ? 'event_rsvp' : 'gainsight-cc.reply.created',
+              externalId: 'participant',
+              threadRef,
+              occurredAt: new Date('2026-01-02'),
+            },
+          ])
+          .returning({ id: schema.activityEvents.id });
+        if (!root || !child) throw new Error('missing thread');
+        const tagged = await tagActivity(tx, { eventId: child.id, tag: 'follow-up' });
+        expect(tagged.eventId).toBe(root.id);
+        expect((await tagActivity(tx, { eventId: root.id, tag: tagged.tagId })).changed).toBe(
+          false,
+        );
+        const events = await tx
+          .select()
+          .from(schema.outboundEvents)
+          .where(eq(schema.outboundEvents.topic, 'activity.tagged'));
+        expect(events).toHaveLength(1);
+        expect(events[0]?.payload).toMatchObject({
+          activity_id: root.id,
+          member_id: f.actor.memberId,
+        });
+      });
+    },
+  );
+
+  it('creates a 36-digit tag inline but refuses missing tag IDs', async () => {
+    const f = await fixture();
+    await t.db.tenant(f.ws, async (tx) => {
+      const name = 'abcdef'.repeat(6);
+      expect(await tagActivity(tx, { eventId: f.root, tag: name })).toMatchObject({
+        name,
+        changed: true,
+      });
+      await expect(tagActivity(tx, { eventId: f.root, tag: f.reply })).rejects.toThrow(/no tag/);
+    });
+  });
+
   it('drives the tag filter from the assignments once, not a thread comparison per event', async () => {
     const f = await fixture();
     await t.db.tenant(f.ws, async (tx) => {

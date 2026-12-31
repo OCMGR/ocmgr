@@ -48,6 +48,34 @@ describe.skipIf(databaseUrl() === null)('automatic segment statuses', () => {
   afterAll(async () => {
     await t?.close();
   });
+  it('starts a one-step manual edit at the status assigned on admission', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const person = await seedIdentity(tx, await seedConnection(tx));
+      const segment = await createSegment(tx, {
+        name: 'First contact',
+        statuses: [
+          { key: 'done', label: 'Done', tone: 'healthy' },
+          {
+            key: 'new',
+            label: 'New',
+            tone: 'accent',
+            filter: { field: 'contact.sources', op: 'any_of', value: ['github'] },
+          },
+        ],
+      });
+      const target = { segment: segment.id, memberIds: [person.memberId], status: 'done' };
+      const actor = { type: 'user' as const, id: 'owner' };
+      expect(await setSegmentMemberStatus(tx, target, actor)).toMatchObject({ changed: 1 });
+      expect(await setSegmentMemberStatus(tx, target, actor)).toMatchObject({ changed: 0 });
+      const history = await segmentHistory(tx, segment.id, { direction: 'status' });
+      expect(history.transitions).toHaveLength(2);
+      expect(history.transitions.find((t) => t.reason?.by === 'manual')?.reason).toMatchObject({
+        before: 'new',
+        status: 'done',
+      });
+    });
+  });
   it.each(['user', 'operator', 'api'] as const)(
     'first match wins; incremental/full agree; manual %s ownership wins',
     async (actorType) => {
