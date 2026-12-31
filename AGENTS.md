@@ -142,6 +142,14 @@ gates nothing; run it monthly. Ordinary PR CI and default local tests check
 semantics but do not enforce those bounds. For a performance-sensitive change,
 run `pnpm ci:local performance` on the branch before merging.
 
+The seeded random tests (`concurrency-*`, `held-random-orders` and the
+`numbers*` tests, which compare every number Datum shows with one worked out
+separately from the bare rows) run a few fixed seeds on each change.
+`pnpm ci:local search` gives them new seeds every day and more time
+(`scripts/ci-search.json`). It gates nothing. A failure prints its seed; run
+that test again with `CONCURRENCY_SEEDS=<seed>` or `NUMBERS_SEEDS=<seed>`. When
+a definition behind a number changes, change `packages/mcp/test/numbers` too.
+
 - `pnpm install`, `pnpm test`, `pnpm typecheck`, `pnpm lint` (Biome).
 - Engine, database and repository `unit` projects run without Docker or a CLI build: `OCMGR_REQUIRE_DOCKER=1 pnpm exec vitest run --project '* (unit)'`. Database-backed projects retain their own global setup. Follow [the tenant-table checklist](docs/tenant-table-checklist.md) when adding a table.
 - Run the matcher harness (`pnpm test:matcher`) after touching the matcher — `packages/core/src/{score,blocking,cluster,compare}.ts` and `packages/core/src/normalise/`, whose tests live in `packages/core/test/matcher/`; it gates precision and recall on the synthetic fixture, and ratchets the wrong-merge counts against `fixtures/baseline.json` — `impureClusters` and `humansWronglyMerged` may not rise at any noise level. Raising one is allowed and is an edit to that file **in the same commit**, with the reason in the message. Regenerate it with `pnpm test:matcher:baseline`.

@@ -18,7 +18,7 @@ import {
   select,
   workspacePackages,
 } from '../scripts/ci-changed.mjs';
-import { EXTRA_TARGETS, TARGETS } from '../scripts/ci-local.mjs';
+import { EXTRA_TARGETS, searchSeeds, TARGETS } from '../scripts/ci-local.mjs';
 import { ROOT, read } from './workspace.js';
 
 /** Every TypeScript source under `roots`, outside dependencies and builds. */
@@ -67,7 +67,15 @@ describe('pnpm ci:local', () => {
         }),
       ).toThrow();
     const source = read('scripts/ci-local.mjs');
-    for (const target of ['all', 'check', 'zapier', 'targeted', 'performance', 'evidence'])
+    for (const target of [
+      'all',
+      'check',
+      'zapier',
+      'targeted',
+      'performance',
+      'search',
+      'evidence',
+    ])
       expect(source).toContain(`'${target}'`);
     expect(source).toContain("const DEFAULT = ['targeted'];");
   });
@@ -216,6 +224,43 @@ describe('targeted selection (scripts/ci-changed.mjs)', () => {
 });
 
 /**
+ * The seeded random tests run a few fixed seeds on every change. This target
+ * gives them new seeds every day and more time, so every one that reads the
+ * seeds has to be listed in it.
+ */
+describe('pnpm ci:local search', () => {
+  const search = JSON.parse(read('scripts/ci-search.json')) as {
+    filters: string[];
+    orders: number;
+    communities: number;
+  };
+
+  it('runs every test that takes its seeds from the environment', () => {
+    const seeded = execFileSync(
+      'git',
+      ['grep', '-lE', 'process.env.(CONCURRENCY|NUMBERS)_SEEDS', '--', '*.test.ts'],
+      { cwd: ROOT, encoding: 'utf8' },
+    )
+      .trim()
+      .split('\n');
+    expect([...search.filters].sort()).toEqual(seeded.sort());
+  });
+
+  it('never searches the same seeds on two days', () => {
+    const today = searchSeeds(new Date('2027-01-01T23:59:59Z'));
+    const tomorrow = searchSeeds(new Date('2027-01-02T00:00:00Z'));
+    expect(tomorrow - today).toBeGreaterThan(Math.max(search.orders, search.communities));
+    // Seeds are 32-bit numbers in the generator.
+    expect(searchSeeds(new Date('2100-01-01T00:00:00Z'))).toBeLessThan(2 ** 31);
+  });
+
+  it('is documented in Working here', () => {
+    const working = read('AGENTS.md').split('## Working here')[1]?.split('\n## ')[0] ?? '';
+    expect(working).toContain('pnpm ci:local search');
+  });
+});
+
+/**
  * The bounded-work assertions ADR 0039 keeps out of the default suite run
  * only under `pnpm ci:local performance`: serially, with the flag, and
  * outside `all`, so nothing that gates a merge or a release waits on
@@ -239,7 +284,7 @@ describe('pnpm ci:local performance', () => {
     const source = read('scripts/ci-local.mjs');
     expect(source).toContain("maxWorkers: '1'");
     expect(source).toContain("DATABASE_PERFORMANCE_BENCHMARK: '1'");
-    expect(EXTRA_TARGETS).toEqual(['targeted', 'performance', 'evidence', 'live']);
+    expect(EXTRA_TARGETS).toEqual(['targeted', 'performance', 'search', 'evidence', 'live']);
     expect(TARGETS).toEqual(['check', 'zapier', ...Object.keys(shards)]);
   });
 

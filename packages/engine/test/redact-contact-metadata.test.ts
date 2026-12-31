@@ -147,6 +147,15 @@ describe.skipIf(databaseUrl() === null)('erasure of source metadata', () => {
     const owner = await t.db.tenant(ws, async (tx) => {
       const first = await seedConnection(tx, 'github');
       const second = await seedConnection(tx, 'github');
+      // Two organisations: both know the same account, and each stores its own activity.
+      for (const [id, org] of [
+        [first, 'one'],
+        [second, 'two'],
+      ] as const)
+        await tx
+          .update(schema.connections)
+          .set({ config: { org } })
+          .where(eq(schema.connections.id, id));
       for (const connectionId of [first, second]) {
         const runId = await seedIngestRun(tx, connectionId);
         await ingest(tx, {

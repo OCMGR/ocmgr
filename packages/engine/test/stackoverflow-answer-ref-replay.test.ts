@@ -51,7 +51,8 @@ describe.skipIf(databaseUrl() === null)('Stack Overflow answer URL repair', () =
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       const connectionId = await seedConnection(tx, scenario.kind ?? 'stackoverflow');
-      const other = await seedConnection(tx, 'stackoverflow');
+      // Another place: a second connection to the same one would not store the answer again.
+      const other = await seedConnection(tx, 'dev');
       const ingestRunId = await seedIngestRun(tx, connectionId);
       const event: ActivityEvent = {
         source: scenario.source ?? 'stackoverflow',

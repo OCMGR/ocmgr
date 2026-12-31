@@ -9,11 +9,17 @@
  * so that disagreement is expressible — and this suite is what proves we
  * express it rather than picking one and hoping.
  */
-import { schema } from '@ocmgr/db';
-import { ingest, recomputeProfiles } from '@ocmgr/engine';
+import { link, schema } from '@ocmgr/db';
+import { ingest, recomputeProfiles, redactMember } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { seedConnection, seedIngestRun } from '../../../packages/db/test/harness.js';
+import {
+  linkMeta,
+  memberOf,
+  seedConnection,
+  seedIdentity,
+  seedIngestRun,
+} from '../../../packages/db/test/harness.js';
 import type { Contact } from '../src/compat/contact.js';
 import { type ApiHarness, apiHarness, databaseUrl, PUBLIC_URL, post } from './harness.js';
 
@@ -390,5 +396,64 @@ describe.skipIf(databaseUrl() === null)('path parameters are decoded once', () =
   it('an address with a percent sign is a 404 when unknown, not a 500', async () => {
     const res = await h.request(`/community/v1/user/${encodeURIComponent('a%b@example.com')}`);
     expect(res.status, await res.clone().text()).toBe(404);
+  });
+});
+
+describe.skipIf(databaseUrl() === null)('an erased person whose account moved', () => {
+  let h: ApiHarness;
+  beforeAll(async () => {
+    h = await apiHarness();
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+
+  it('adds nothing to the count of the contact who holds the account now', async () => {
+    const at = new Date('2026-08-01T00:00:00.000Z');
+    const later = new Date('2026-09-01T00:00:00.000Z');
+    const { erased, holder } = await h.t.db.tenant(h.workspaceId, async (tx) => {
+      const [first, second] = [
+        await seedConnection(tx, 'github'),
+        await seedConnection(tx, 'github'),
+      ];
+      // One GitHub account read by two connections, the second time merged into somebody else.
+      const original = await seedIdentity(tx, first, { externalId: '100' });
+      const twin = await seedIdentity(tx, second, { externalId: '100' });
+      const other = await seedIdentity(tx, second, { externalId: '200' });
+      await tx.insert(schema.observations).values({
+        workspaceId: h.workspaceId,
+        identityId: other.id,
+        field: 'email',
+        value: 'holder@example.com',
+        valueNorm: 'holder@example.com',
+        verified: true,
+        observedAt: at,
+        ingestRunId: await seedIngestRun(tx, second),
+      });
+      await link(tx, twin.id, other.id, linkMeta({ confidence: 0.99 }));
+      await tx.insert(schema.activityEvents).values(
+        [
+          { identityId: twin.id, externalId: 'theirs', occurredAt: later },
+          { identityId: other.id, externalId: 'mine', occurredAt: at },
+        ].map((row) => ({
+          ...row,
+          workspaceId: h.workspaceId,
+          connectionId: second,
+          type: 'issue',
+          payload: { title: 'T' },
+        })),
+      );
+      await recomputeProfiles(tx, 'all');
+      return { erased: original.memberId, holder: await memberOf(tx, other.id) };
+    });
+    const contact = async () => {
+      const response = await h.request('/community/v1/members?email=holder@example.com');
+      const [found] = (await response.json()) as Contact[];
+      expect(found?.member_id).toBe(holder);
+      return [found?.activities_count, found?.last_active];
+    };
+    expect(await contact()).toEqual([2, later.toISOString()]);
+    await redactMember(h.t.db, h.workspaceId, { memberId: erased, reason: 'asked' });
+    expect(await contact()).toEqual([1, at.toISOString()]);
   });
 });
