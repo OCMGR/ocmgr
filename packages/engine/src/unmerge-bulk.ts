@@ -65,6 +65,7 @@ import {
 } from './events-hooks.js';
 import { assertGraphMembersNotErased, erasedGraphMembers } from './graph-erasure.js';
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
+import { returnLabels } from './label-returns.js';
 import { recomputeProfiles } from './profiles.js';
 import { type LinkView, type ListLinksOptions, linkFilter, listLinks, NOTHING } from './unmerge.js';
 
@@ -419,8 +420,9 @@ export async function bulkUnmerge(
   const { results } = await bulkUnlink(
     tx,
     targets.map((t) => t.id),
-    { by: options.by, reason, groupId, now },
+    { by: options.by, reason, groupId, now, labelsLater: true },
   );
+  await returnLabels(tx, splitBefore, { now, groupId });
   const removed = results.filter((r) => r.auditIds.length > 0).length;
 
   const after = await membersOf(tx, involved);
@@ -706,6 +708,7 @@ export async function undoGroup(
         groupId,
         undoOf: row.id,
         now,
+        labelsLater: true,
       });
       removed += 1;
       /*
@@ -770,6 +773,7 @@ export async function undoGroup(
     const involved = [...new Set(removedPairs.flatMap((p) => [p.a, p.b]))];
     const after = await membersOf(tx, involved);
     for (const id of after.values()) touched.add(id);
+    await returnLabels(tx, splitBefore, { now, groupId });
     const separated = removedPairs.filter((p) => {
       const a = after.get(p.a);
       const b = after.get(p.b);

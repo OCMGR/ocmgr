@@ -206,6 +206,8 @@ export async function persistDelta(
   delta: Omit<ClusterDelta, 'events'>,
   now: Date,
   stamp: AuditStamp = {},
+  /** The caller gives back what a merge carried, and then records what stays. */
+  labelsLater = false,
 ): Promise<{
   auditIds: string[];
   segmentChanges?: MergedSegmentChange[];
@@ -252,7 +254,8 @@ export async function persistDelta(
    * Labels last, after the identities and the tombstones have settled (ADR
    * 0023). A merge unions the loser's tags, segments and custom values onto the
    * survivor; a split, which creates a member and moves identities onto it
-   * without tombstoning anything, carries none and says so in the audit trail.
+   * without tombstoning anything, carries none here and says so in the audit
+   * trail. The engine gives back what a merge had carried (`labelsLater`).
    */
   const { segmentChanges, tagChanges } = await adoptMemberLabels(
     tx,
@@ -269,11 +272,12 @@ export async function persistDelta(
     if (!created.has(move.to) || tombstoned.has(move.from) || move.from === move.to) continue;
     if (!splits.has(move.to)) splits.set(move.to, move.from);
   }
-  await recordLabelsNotCarried(
-    tx,
-    [...splits].map(([newMemberId, from]) => ({ newMemberId, from })),
-    now,
-  );
+  if (!labelsLater)
+    await recordLabelsNotCarried(
+      tx,
+      [...splits].map(([newMemberId, from]) => ({ newMemberId, from })),
+      now,
+    );
   return {
     auditIds: await writeAudit(tx, delta.audit, now, stamp),
     ...(tagChanges.length > 0 ? { tagChanges } : {}),

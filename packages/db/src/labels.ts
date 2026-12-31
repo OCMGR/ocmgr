@@ -14,11 +14,13 @@
  *   For a custom field both members hold, the survivor's value stands and the
  *   loser's goes on the audit row rather than over the top of it: an automatic
  *   merge must not overwrite a value a person set.
- * - **A split does not divide.** Nothing in a tag says which of two accounts
- *   earned it, so the labels stay with the member that keeps its id and the new
- *   member starts empty. That is a real loss of information and it is written
- *   to the audit trail (`member.labels_not_carried`) so whoever undoes the
- *   split can see what to put back.
+ * - **A split gives back only what a merge carried.** The audit trail names the
+ *   rows each merge moved, so they return with the accounts they came with
+ *   (`label-returns.ts` in the engine). Nothing in a tag written while the
+ *   accounts were together says which of them earned it, so those stay with the
+ *   member that keeps its id. That is a real loss of information and it is
+ *   written to the audit trail (`member.labels_not_carried`) so whoever undoes
+ *   the split can see what to put back.
  *
  * This lives in `@ocmgr/db` rather than the engine because
  * `persistDelta` and `rebuildMemberCache` are both here, and a label rule that
@@ -73,23 +75,35 @@ export interface LabelMove {
   /**
    * Move only these rows, by tag, segment, field and note id, rather than
    * everything on `from`: an erasure giving back the rows on the erased id
-   * that were written about somebody else.
+   * that were written about somebody else, or an undone merge what it carried.
    */
   only?: { tags: string[]; segments: string[]; customFields: string[]; notes: string[] };
+  /** An undone merge: `from` stays a member, so what its filters say stays too. */
+  returned?: true;
 }
 
 /**
  * One move as `member.labels_adopted` records it: the pair, and the ids of the
  * rows it carried onto `to` — every list present, empty when it carried none of
  * that kind, which is how a reader tells this shape from the one written before
- * the lists existed. Rows the survivor already held are not listed: `on
- * conflict do nothing` kept the survivor's own row and the loser's went.
+ * the lists existed. Rows the survivor already held are under `held`: `on
+ * conflict do nothing` kept the survivor's own row and the loser's went. `kept`
+ * and `statusesKept` quote the custom values and statuses that went with them.
+ * The times say which rows an earlier merge had brought to `from`.
  */
-export interface AdoptedMove extends LabelMove {
+export interface AdoptedMove {
+  from: string;
+  to: string;
   tags: string[];
   segments: string[];
   notes: string[];
   customFields: string[];
+  /** Row id to when it was written, in milliseconds. */
+  held?: { tags: Record<string, number>; segments: Record<string, number> };
+  /** The same for every custom value on `from`, moved or not. */
+  written?: Record<string, number>;
+  /** An undone merge: these rows went back to the person they came with. */
+  returned?: true;
 }
 
 /** Actual membership transitions, not requested moves. Promotions are excluded. */
@@ -202,8 +216,17 @@ export async function adoptMemberLabels(
    * id, a note id and a custom field id are structure, never what they say.
    */
   const recorded: AdoptedMove[] = adopted.moves;
-  for (const { from, to, only } of real) {
-    const move: AdoptedMove = { from, to, tags: [], segments: [], notes: [], customFields: [] };
+  for (const { from, to, only, returned } of real) {
+    const by = returned ? 'unmerged' : 'merged';
+    const move: AdoptedMove = {
+      from,
+      to,
+      tags: [],
+      segments: [],
+      notes: [],
+      customFields: [],
+      ...(returned ? { returned } : {}),
+    };
     recorded.push(move);
     // Both endpoints matter: the survivor may need its explicit membership
     // mirror repaired even when the loser has no labels. Keep this under the
@@ -240,7 +263,8 @@ export async function adoptMemberLabels(
     }>(sql`
       select a.segment_id, b.status as survivor, a.status as loser
       from ${segmentMembers} a join ${segmentMembers} b on a.segment_id = b.segment_id
-      where a.member_id = ${from}::uuid and b.member_id = ${to}::uuid and a.status is distinct from b.status
+      where a.member_id = ${from}::uuid and b.member_id = ${to}::uuid
+        and (a.status is not null or b.status is not null)
         and ${among(sql`a.segment_id`, 'segments')}
     `);
     statusesKept.push(...conflicts.rows.map((r) => ({ from, to, ...r })));
@@ -265,9 +289,10 @@ export async function adoptMemberLabels(
       })),
     );
     move.tags = movedTags.rows.map((r) => r.tag_id).sort();
-    await tx
+    const goneTags = await tx
       .delete(memberTags)
-      .where(and(eq(memberTags.memberId, from), among(sql`${memberTags.tagId}`, 'tags')));
+      .where(and(eq(memberTags.memberId, from), among(sql`${memberTags.tagId}`, 'tags')))
+      .returning({ id: memberTags.tagId, at: memberTags.createdAt });
 
     const movedSegments = await tx.execute<{ segment_id: string }>(sql`
       with moved as (
@@ -282,11 +307,12 @@ export async function adoptMemberLabels(
     `);
     adopted.segments += movedSegments.rows.length;
     move.segments = movedSegments.rows.map((r) => r.segment_id).sort();
-    await tx
+    const goneSegments = await tx
       .delete(segmentMembers)
       .where(
         and(eq(segmentMembers.memberId, from), among(sql`${segmentMembers.segmentId}`, 'segments')),
-      );
+      )
+      .returning({ id: segmentMembers.segmentId, at: segmentMembers.createdAt });
 
     /*
      * The materialised side of the same move.
@@ -299,11 +325,18 @@ export async function adoptMemberLabels(
      * which is what the union means here and leaves the merge legible in the
      * segment's history.
      */
+    if (returned)
+      await tx.execute(sql`
+        update ${segmentMemberships} sm set kind = 'filter'
+        where sm.member_id = ${from}::uuid and sm.left_at is null and sm.kind = 'both'
+          and ${among(sql`sm.segment_id`, 'segments')}
+      `);
     const left = await tx.execute<MembershipRow>(sql`
       update ${segmentMemberships} sm
       set left_at = ${now}::timestamptz,
-          left_reason = jsonb_build_object('by', 'merged', 'into', ${to}::text)
+          left_reason = jsonb_build_object('by', ${by}::text, 'into', ${to}::text)
       where sm.member_id = ${from}::uuid and sm.left_at is null
+        and ${returned ? sql`sm.kind = 'explicit'` : sql`true`}
         and ${among(sql`sm.segment_id`, 'segments')}
       returning sm.id, sm.segment_id, sm.member_id, sm.kind
     `);
@@ -328,7 +361,7 @@ export async function adoptMemberLabels(
       insert into ${segmentMemberships}
         (segment_id, member_id, kind, entered_at, entered_reason)
       select s.segment_id, ${to}::uuid, 'explicit', ${now}::timestamptz,
-             jsonb_build_object('by', 'merged', 'from', ${from}::text)
+             jsonb_build_object('by', ${by}::text, 'from', ${from}::text)
       from ${segmentMembers} s
       where s.member_id = ${to}::uuid and ${among(sql`s.segment_id`, 'segments')}
       on conflict do nothing
@@ -355,7 +388,7 @@ export async function adoptMemberLabels(
       select l.field_id, s.value as survivor, l.value as loser
       from ${memberCustomValues} l
       join ${memberCustomValues} s on s.field_id = l.field_id and s.member_id = ${to}::uuid
-      where l.member_id = ${from}::uuid and s.value is distinct from l.value
+      where l.member_id = ${from}::uuid
         and ${among(sql`l.field_id`, 'customFields')}
     `);
     adopted.customValuesKept.push(
@@ -381,20 +414,32 @@ export async function adoptMemberLabels(
     `);
     adopted.customValues += movedValues.rows.length;
     move.customFields = movedValues.rows.map((r) => r.field_id).sort();
-    await tx
+    const goneValues = await tx
       .delete(memberCustomValues)
       .where(
         and(
           eq(memberCustomValues.memberId, from),
           among(sql`${memberCustomValues.fieldId}`, 'customFields'),
         ),
+      )
+      .returning({ id: memberCustomValues.fieldId, at: memberCustomValues.updatedAt });
+    const written = (gone: { id: string; at: Date }[], moved: string[] = []) =>
+      Object.fromEntries(
+        gone.filter((r) => !moved.includes(r.id)).map((r) => [r.id, r.at.getTime()]),
       );
+    const held = {
+      tags: written(goneTags, move.tags),
+      segments: written(goneSegments, move.segments),
+    };
+    if (Object.keys(held.tags).length + Object.keys(held.segments).length > 0) move.held = held;
+    if (goneValues.length > 0) move.written = written(goneValues);
   }
 
   /*
    * A clash is an effect: the loser's value was deleted and the survivor's
    * stood. A move whose only effect was that still records it,
-   * so the discarded value is not gone with nothing written down.
+   * so the discarded value is not gone with nothing written down. So does one
+   * that only found the same tag on both sides: an undo gives it to both.
    */
   if (
     adopted.tags +
@@ -403,7 +448,8 @@ export async function adoptMemberLabels(
       notesMoved +
       statusesKept.length +
       adopted.customValuesKept.length ===
-    0
+      0 &&
+    !recorded.some((move) => move.held)
   )
     return adopted;
   await tx.insert(auditEvents).values({
@@ -438,6 +484,148 @@ export async function adoptMemberLabels(
     createdAt: now,
   });
   return adopted;
+}
+
+/** Rows that a merge dropped, for the member that holds their person now. */
+export interface LabelCopy {
+  /** The member that the dropped rows were written on. */
+  from: string;
+  to: string;
+  tags: string[];
+  segments: { id: string; status: string | null }[];
+  customFields: { id: string; value: string; at: Date }[];
+}
+
+/**
+ * Write each copy that `to` does not hold yet. Each one is on the audit trail
+ * as a row that came home from `from`, so a later undo knows whose it is. So
+ * is one that `to` has no place for, as a merge records it.
+ */
+export async function copyHeldLabels(
+  tx: TenantTx,
+  copies: readonly LabelCopy[],
+  now: Date,
+  groupId?: string,
+): Promise<Pick<AdoptedLabels, 'tagChanges' | 'segmentChanges'> & { fields: LabelKeys[] }> {
+  await lockSegmentRows(tx, 'held');
+  const out = {
+    tagChanges: [] as MergedTagChange[],
+    segmentChanges: [] as MergedSegmentChange[],
+    fields: [] as LabelKeys[],
+  };
+  const moves: AdoptedMove[] = [];
+  const kept: { from: string; to: string; fieldId: string; loser: string }[] = [];
+  const statusesKept: { from: string; to: string; segment_id: string; loser: string }[] = [];
+  for (const { from, to, ...rows } of copies) {
+    const tags = await tx.execute<{ tag_id: string; tag_name: string }>(sql`
+      with copied as (
+        insert into ${memberTags} (member_id, tag_id, created_by_type, created_at)
+        select ${to}::uuid, t.id, 'system', ${now}::timestamptz from tags t
+        where t.id = any(${sql.param(rows.tags)}::uuid[])
+        on conflict do nothing
+        returning tag_id
+      )
+      select copied.tag_id, tags.name as tag_name from copied join tags on tags.id = copied.tag_id
+    `);
+    for (const r of tags.rows)
+      out.tagChanges.push({ memberId: to, tagId: r.tag_id, tagName: r.tag_name, at: now });
+
+    const segments = await tx.execute<{ segment_id: string }>(sql`
+      insert into ${segmentMembers} (segment_id, member_id, created_by_type, status, created_at)
+      select l.id, ${to}::uuid, 'system', l.status, ${now}::timestamptz
+      from jsonb_to_recordset(${JSON.stringify(rows.segments)}::jsonb) as l(id uuid, status text)
+        join segments s on s.id = l.id
+      on conflict do nothing
+      returning segment_id
+    `);
+    const added = segments.rows.map((r) => r.segment_id);
+    await tx.execute(sql`
+      update ${segmentMemberships} sm set kind = 'both'
+      where sm.member_id = ${to}::uuid and sm.left_at is null and sm.kind = 'filter'
+        and sm.segment_id = any(${sql.param(added)}::uuid[])
+    `);
+    const entered = await tx.execute<MembershipRow>(sql`
+      insert into ${segmentMemberships} (segment_id, member_id, kind, entered_at, entered_reason)
+      select id, ${to}::uuid, 'explicit', ${now}::timestamptz,
+             jsonb_build_object('by', 'unmerged', 'from', ${from}::text)
+      from unnest(${sql.param(added)}::uuid[]) as id
+      on conflict do nothing
+      returning id, segment_id, member_id, kind
+    `);
+    for (const row of entered.rows)
+      out.segmentChanges.push({
+        membershipId: row.id,
+        segmentId: row.segment_id,
+        memberId: row.member_id,
+        kind: row.kind,
+        direction: 'entered',
+        at: now,
+      });
+
+    const values = await tx.execute<{ field_id: string }>(sql`
+      insert into ${memberCustomValues} (member_id, field_id, value, observed_at, created_at, updated_at)
+      select ${to}::uuid, l.id, l.value, l.at, ${now}::timestamptz, ${now}::timestamptz
+      from jsonb_to_recordset(${JSON.stringify(rows.customFields)}::jsonb)
+        as l(id uuid, value text, at timestamptz)
+        join custom_fields f on f.id = l.id
+      on conflict do nothing
+      returning field_id
+    `);
+    const fields = values.rows.map((r) => r.field_id);
+    if (fields.length > 0) out.fields.push({ memberId: to, ids: fields });
+    const tagged = tags.rows.map((r) => r.tag_id);
+    const dropped = (ids: string[], placed: string[]) =>
+      Object.fromEntries(ids.filter((id) => !placed.includes(id)).map((id) => [id, now.getTime()]));
+    for (const s of rows.segments)
+      if (s.status !== null && !added.includes(s.id))
+        statusesKept.push({ from, to, segment_id: s.id, loser: s.status });
+    for (const f of rows.customFields)
+      if (!fields.includes(f.id)) kept.push({ from, to, fieldId: f.id, loser: f.value });
+    moves.push({
+      from,
+      to,
+      held: {
+        tags: dropped(rows.tags, tagged),
+        segments: dropped(
+          rows.segments.map((s) => s.id),
+          added,
+        ),
+      },
+      tags: tagged.sort(),
+      segments: added.sort(),
+      notes: [],
+      customFields: fields.sort(),
+      // Written on `from` itself, whatever had been moved there before.
+      written: Object.fromEntries(rows.customFields.map((f) => [f.id, 0])),
+      returned: true,
+    });
+  }
+  if (moves.length === 0) return out;
+  const count = (kind: 'tags' | 'segments' | 'customFields') =>
+    moves.reduce((n, m) => n + m[kind].length, 0);
+  await tx.insert(auditEvents).values({
+    actorType: 'system',
+    action: 'member.labels_adopted',
+    groupId: groupId ?? null,
+    subjects: { moves },
+    before: null,
+    after: {
+      tags: count('tags'),
+      segments: count('segments'),
+      customValues: count('customFields'),
+      ...(statusesKept.length > 0 ? { statusesKept } : {}),
+      ...(kept.length > 0 ? { kept } : {}),
+    },
+    reason: 'an undone merge: labels that the merge had dropped',
+    createdAt: now,
+  });
+  return out;
+}
+
+/** Custom fields written on one member. */
+export interface LabelKeys {
+  memberId: string;
+  ids: string[];
 }
 
 /**

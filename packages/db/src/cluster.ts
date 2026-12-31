@@ -74,6 +74,8 @@ export interface UnlinkMeta extends AuditStamp {
   by: Actor;
   reason?: string;
   now?: Date;
+  /** The caller runs `returnLabels` and records what the new members did not get. */
+  labelsLater?: boolean;
 }
 
 export interface SplitMeta extends UnlinkMeta {
@@ -268,7 +270,7 @@ export async function unlink(
     ids: idsOption(),
     ...(meta.reason !== undefined ? { reason: meta.reason } : {}),
   });
-  const persisted = await persistDelta(tx, delta, now, stampOf(meta));
+  const persisted = await persistDelta(tx, delta, now, stampOf(meta), meta.labelsLater);
   return { events: delta.events, audit: delta.audit, ...persisted };
 }
 
@@ -335,7 +337,7 @@ export async function splitIdentity(
     ...(meta.reason !== undefined ? { reason: meta.reason } : {}),
     ...(negativeGroupId !== undefined ? { negativeGroupId } : {}),
   });
-  const persisted = await persistDelta(tx, delta, now, stampOf(meta));
+  const persisted = await persistDelta(tx, delta, now, stampOf(meta), meta.labelsLater);
   // A per-registration connection can contribute thousands of identities to
   // one account. Each assertion binds seven values, so bound the write as
   // well as the identity reads while retaining this transaction and group.

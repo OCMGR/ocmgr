@@ -17,6 +17,7 @@ import {
   ConnectorCheckpointError,
   type ConnectorContext,
   ConnectorRateLimitError,
+  ConnectorRequestError,
   CRM_CLEAR_MODE_KEY,
   CrmClearMode,
   compareInstants,
@@ -543,7 +544,8 @@ async function fetchRecipePage(
     throw new ConnectorRateLimitError(
       readRetryAfterSeconds(record(record(outcome.result).headers)),
     );
-  if (status < 200 || status >= 300) throw new Error('Piece read request was refused');
+  if (status < 200 || status >= 300)
+    throw new ConnectorRequestError(status, 'Piece read request was refused');
   const selected = jsonPointer(outcome.result, recipe.records);
   if (selected === undefined) throw new Error('Piece response does not match the reviewed recipe');
   const records = Array.isArray(selected) ? selected : selected === null ? [] : [selected];

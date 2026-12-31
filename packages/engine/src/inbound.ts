@@ -28,6 +28,7 @@ import {
   gainsightWebhookReferences,
   IngestValidationError,
   preciseIsoTimestamp,
+  providerUnavailable,
   WebhookResult,
 } from '@ocmgr/core';
 import {
@@ -2941,6 +2942,7 @@ async function processInboundOnce(
             toneEvents = events;
           },
           crmAssertions: result.page.crmAssertions,
+          labelsReceivedAt: () => row.observedAt,
         },
         lockedMembers,
       );
@@ -3107,6 +3109,10 @@ async function processInboundOnce(
     // The outer handler records contention after the transaction has ended.
     if (error instanceof PieceStateConflictError || transientDatabaseError(error)) throw error;
     const retry = inboundRetryAfter(error);
+    if (retry === null && providerUnavailable(error)) {
+      await deferUnavailable(db, loaded.row, now);
+      return null;
+    }
     if (retry !== null) {
       const { seconds, capacity } = retry;
       const nextAttemptAt = new Date(Math.min(8.64e15, now().getTime() + seconds * 1000));
@@ -3565,6 +3571,8 @@ export async function mergeInboundFetch(
                       toneByRun.set(runId, result.toneEvents ?? []);
                     },
                   },
+                  labelsReceivedAt: (runId) =>
+                    pages.find((p) => p.runId === runId)?.row.observedAt ?? options.now(),
                   onToneEvents: () => {}, // receiptRuns reports tones including deduplicated activity.
                 },
                 lockedMembers,
@@ -3738,6 +3746,52 @@ const DATABASE_BUSY_EXHAUSTED =
 function contentionDelaySeconds(attempt: number): number {
   const base = 15 * 2 ** (attempt - 1);
   return base + Math.random() * base;
+}
+const SOURCE_UNAVAILABLE_RETRIES = 10;
+const SOURCE_UNAVAILABLE_EXHAUSTED =
+  'The source did not answer for several hours; replay the delivery when it answers again.';
+/**
+ * An outage at the source says nothing about the delivery. Try again for about
+ * six hours, from one minute, doubling to an hour. Then it shows as failed.
+ */
+async function deferUnavailable(
+  db: TenantDb,
+  { workspaceId, id }: InboundRow,
+  now: () => Date,
+): Promise<void> {
+  await db.tenant(workspaceId, async (tx) => {
+    const waiting = and(
+      eq(e.id, id),
+      eq(e.status, 'received'),
+      isNull(e.processedAt),
+      isNull(e.dispatchedAt),
+      notHeld,
+    );
+    const [receipt] = await tx
+      .select({ error: e.error })
+      .from(e)
+      .where(waiting)
+      .for('no key update');
+    if (!receipt) return;
+    const attempt =
+      Number(receipt.error?.match(/^The source did not answer \(attempt (\d+) of/)?.[1] ?? 0) + 1;
+    if (attempt > SOURCE_UNAVAILABLE_RETRIES) {
+      await tx
+        .update(e)
+        .set({ status: 'failed', error: SOURCE_UNAVAILABLE_EXHAUSTED, nextAttemptAt: null })
+        .where(waiting);
+      return;
+    }
+    const minutes = Math.min(60, 2 ** (attempt - 1)) * (1 + Math.random() / 4);
+    const until = new Date(now().getTime() + minutes * 60_000);
+    await tx
+      .update(e)
+      .set({
+        error: `The source did not answer (attempt ${attempt} of ${SOURCE_UNAVAILABLE_RETRIES}); processing will retry.`,
+        nextAttemptAt: sql`greatest(${e.nextAttemptAt}, ${until}::timestamptz)`,
+      })
+      .where(waiting);
+  });
 }
 /** Copy only the delay, never a provider exception that may contain credentials. */
 function inboundRetryAfter(error: unknown): { seconds: number; capacity: boolean } | null {

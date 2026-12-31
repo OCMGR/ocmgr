@@ -267,10 +267,14 @@ describe.skipIf(databaseUrl() === null)('segment merge notifications (lane B)', 
       await membership(tx, segment.id, splitMember, 'explicit');
       return { groupId: split.groupId as string, splitMember, segmentId: segment.id };
     });
+    // The undo gave the other member its own label back, which is told too.
+    const given = await transitions(p.ws);
     await t.db.tenant(p.ws, (tx) => undoGroup(tx, group.groupId, { by: userActor, now: NOW }));
     const rows = await transitions(p.ws);
-    expect(rows).toHaveLength(2);
-    expect(rows).toEqual(
+    const relinked = rows.filter((row) => row.segment === group.segmentId);
+    expect(given.every((row) => row.segment !== group.segmentId)).toBe(true);
+    expect(relinked).toHaveLength(2);
+    expect(relinked).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           topic: 'segment.member_left',

@@ -56,6 +56,7 @@ import { assertGraphMembersNotErased } from './graph-erasure.js';
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
 import { gatewayRotationStatus } from './hookdeck.js';
 import { parseInstantBound } from './instant.js';
+import { returnLabels } from './label-returns.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { PIECE_WALK_WARNING_KEY, pieceSourceFailed } from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
@@ -464,6 +465,7 @@ export async function unmergeLink(
   const accountCounts = await captureAccountCounts(tx, [before]);
   const result = await unlink(tx, linkId, {
     by: meta.by,
+    labelsLater: true,
     ...(meta.reason === undefined ? {} : { reason: meta.reason }),
   });
 
@@ -503,6 +505,7 @@ export async function unmergeLink(
         ...(negativeGroupId === undefined ? {} : { negativeGroupId }),
       },
     );
+  await returnLabels(tx, splitBefore);
   if (separated)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
@@ -700,6 +703,7 @@ export async function splitMemberIdentity(
   const accountCounts = await captureAccountCounts(tx, [identity.memberId]);
   const result = await splitIdentity(tx, identityId, {
     by: meta.by,
+    labelsLater: true,
     ...(meta.reason === undefined ? {} : { reason: meta.reason }),
     ...(meta.neverAgain === true ? { withNegatives: true } : {}),
   });
@@ -718,6 +722,7 @@ export async function splitMemberIdentity(
     ...new Set(result.events.flatMap((event) => (event.type === 'member.split' ? event.to : []))),
   ];
   const members = [identity.memberId, ...newMemberIds];
+  await returnLabels(tx, splitBefore);
   if (newMemberIds.length > 0)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,

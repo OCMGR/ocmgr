@@ -159,7 +159,7 @@ What the model leaves out:
 - More than three accounts, and the same account read by two connections. The concurrency tests cover both.
 - What the matcher decides. The model lets it link any two accounts that have keys.
 - Deadlocks. The code locks members in the order of their IDs. The model takes all of them in one step.
-- Tags, segments, notes and organisations, and which side of an undo gets them.
+- Organisations. Tags, segments, notes and custom values are in the [Labels](#labels) model.
 - Duplicate accounts that an erasure takes with it, and merges and undos of a member that still holds an erased account.
 - A rebuild of all matching keys after an upgrade. It holds the lock that keeps erasures out, page by page.
 - Pinned links.
@@ -294,3 +294,79 @@ What the model leaves out:
 - The moment between a changed action at the service and the next call. Each call compares the action with the approved one, but the service can change it after that.
 - An agent that is disconnected after it asked. An owner can still approve the request, because the permission belongs to the connection and not to the agent.
 - A gateway without a protected policy.
+
+## Inbound
+
+A stored webhook from its arrival to its deletion. The source can stop answering, a person can pause the connection, change the same custom value, replay a delivery or erase the member, and a queue job or a worker can disappear.
+Code: `packages/engine/src/inbound.ts`, `inbound-jobs.ts`, `connection-activation.ts` and `labels.ts`.
+Tests: `packages/engine/test/inbound-orderings.test.ts`.
+
+| Rule | Meaning |
+|---|---|
+| `OutageLosesNothing` | A delivery does not fail because the source was down for a short time. |
+| `NewestWins` | An older delivery does not replace a newer custom value. |
+| `HeldOnlyWhilePaused` | A delivery waits only while its connection is paused. |
+| `SavedOnce` | A delivery is saved once, and once more for each replay. |
+| `StaysGone` | A delivery stores nothing about an erased member. |
+| `EveryDeliveryEnds` | Every delivery is saved, refused or deleted in the end. |
+
+The model found two faulty orders:
+
+| | Order | Result before the repair |
+|---|---|---|
+| I1 | A delivery names a record that Datum must read from the source, and the source is down for some minutes. | The delivery failed for good, until a person replayed it. |
+| I2 | A delivery waits, or fails and is replayed. A newer delivery or a person changes the same custom value first. | The old value replaced the new one. |
+
+Datum now tries such a delivery again for about six hours. It keeps a custom value that is newer than the arrival of the delivery.
+
+The other `fail` configurations switch off protections that the code already had.
+
+What the model leaves out:
+
+- A custom value that somebody cleared, or a tag that somebody took off. Nothing records when, so an older delivery can bring it back.
+- Sources that read the current facts when they work on a delivery. An old delivery cannot bring old facts there.
+- What a person sees during an outage. Needs attention shows the delivery only after the last try.
+- The short retries inside one try, and the fair share between workspaces.
+
+## Labels
+
+Which person a note, a tag and a custom value belong to while people merge members, undo merges and erase somebody.
+Code: `packages/db/src/labels.ts`, `erasure-labels.ts` and `erasure-subjects.ts`; `packages/engine/src/label-returns.ts`, `unmerge.ts` and `redact.ts`.
+Tests: `packages/engine/test/label-returns.test.ts` runs orders that a seed decides against the real code and a real database. `LABEL_SEEDS=1-200` searches for longer. `erasure-adversarial.test.ts` in the same folder has the erasures.
+
+A member ID names one account, its anchor. What somebody writes on a member is about that account.
+
+| Rule | Meaning |
+|---|---|
+| `NoteWithItsPerson` | A note is on the member of the person that it was written about. |
+| `TagWithItsPeople` | Each person who had the tag has it, and nobody else gets it. |
+| `ValueWithItsPerson` | A person who is alone on a member has their own custom value. |
+| `ValueOfSomebodyThere` | A member shows no value of a person who is not on it. |
+| `NothingStays` | An erasure removes every note that was about the erased person, also beside somebody else. |
+| `OthersKeepTheirs` | An erasure removes no note that was only about other people. |
+
+The model describes one old fault:
+
+| | Order | Result before the repair |
+|---|---|---|
+| L1 | Two members are merged, and the merge is undone. | The notes, tags, segments and custom values that the merge had moved stayed with the wrong person. |
+
+The other `fail` configurations each leave out one part of the repair:
+
+- `fail-held`: a merge does not record a tag that both members had.
+- `fail-origin`: a row goes to the member of the last merge, and not to the one that it was written on.
+- `fail-date-held` and `fail-date-carried`: a merge does not record when a row was written, so a later undo cannot tell whose it is.
+- `fail-undone`: a merge that was undone before gives its rows a second time.
+- `fail-rehome`: a row that stood for two people goes with one of them, and the other loses it.
+- `fail-copies` and `fail-dropped`: an undo does not record a row that it copies, or that has no place because another one is there.
+- `fail-carry`: an erasure also takes a note that already went back to the other person.
+- `fail-spans`: an erasure takes every note that was ever on a merged member, also from before the merge.
+
+What the model leaves out:
+
+- What people write while two accounts are together. It stays with the member that keeps its ID, because nothing says which account it is about.
+- Segments, which follow the same rules as tags, and the status of a person in a segment. The random tests cover segments.
+- A tag that somebody takes off a merged member and adds again. The people who had it before can get it back.
+- Erasures of tags and custom values. An erasure can take more of these than it must, when they were on one member with the erased person.
+- An undo that makes more than one new member at once, and the undo of many merges. The random tests cover both.
+- Merges that an older release recorded without the names of the rows. Their rows stay where they are.

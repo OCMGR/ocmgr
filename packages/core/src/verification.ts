@@ -224,6 +224,22 @@ function reasonFor(error: unknown): Reason {
   return 'unknown';
 }
 
+/**
+ * Whether the provider did not answer, or answered that it cannot serve now:
+ * the same request can succeed later. A refusal and an unreadable answer are not.
+ */
+export function providerUnavailable(error: unknown): boolean {
+  const reasons: Reason[] = [];
+  for (let e = error, depth = 0; e instanceof Error && depth < 6; e = e.cause, depth++) {
+    // A client can report a body over its limit as a server error.
+    if (e.name === 'ResponseBodyLimitError') return false;
+    if (e.name === 'OAuthClientError' && 'reason' in e && e.reason === 'provider')
+      reasons.push('unavailable');
+    else reasons.push(reasonFor(e));
+  }
+  return reasons.some((r) => r === 'network' || r === 'timeout' || r === 'unavailable');
+}
+
 export function verificationFailure(
   kind: string,
   error?: unknown,

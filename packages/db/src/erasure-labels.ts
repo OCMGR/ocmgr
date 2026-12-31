@@ -43,6 +43,7 @@ import {
   type ErasureScope,
   SKEW_MS,
   scopeCovers,
+  scopeCoversMoved,
   scopeOverlaps,
 } from './erasure-subjects.js';
 import { auditEvents, identities, members as memberRows } from './schema/index.js';
@@ -89,7 +90,7 @@ export interface RetainedLabel {
   writes: { member: string; at: Date }[];
 }
 
-interface CarriedMove {
+export interface CarriedMove {
   auditId: string;
   from: string;
   to: string;
@@ -97,6 +98,12 @@ interface CarriedMove {
   /** `undefined` for every kind on a row written before ids were listed. */
   ids: Partial<Record<LabelKind, Set<string>>>;
   legacy: boolean;
+  /** Rows that both members had, so the one on `from` went: when it was written. */
+  held: { tags: Map<string, number>; segments: Map<string, number> };
+  /** When the custom values on `from` were written. */
+  written: Map<string, number>;
+  /** An undone merge gave the rows back. */
+  returned: boolean;
 }
 
 /**
@@ -131,28 +138,13 @@ async function carriedMoves(tx: TenantTx, start: readonly string[]): Promise<Car
         unknown
       >[];
       for (const m of moves) {
-        if (typeof m.from !== 'string' || typeof m.to !== 'string') continue;
-        const legacy = !Array.isArray(m.tags);
-        const ids: CarriedMove['ids'] = {};
-        if (!legacy)
-          for (const kind of ['tags', 'segments', 'customFields', 'notes'] as const)
-            ids[kind] = new Set(
-              (Array.isArray(m[kind]) ? (m[kind] as unknown[]) : []).filter(
-                (x): x is string => typeof x === 'string',
-              ),
-            );
-        out.push({
-          auditId: row.id,
-          from: m.from,
-          to: m.to,
-          at: new Date(row.created_at).getTime(),
-          ids,
-          legacy,
-        });
+        const move = carriedMove(row.id, row.created_at, m);
+        if (!move) continue;
+        out.push(move);
         // A row carried off a member in scope is followed to wherever it went.
-        if (members.has(m.from) && !members.has(m.to)) {
-          members.add(m.to);
-          next.push(m.to);
+        if (members.has(move.from) && !members.has(move.to)) {
+          members.add(move.to);
+          next.push(move.to);
         }
       }
     }
@@ -161,12 +153,100 @@ async function carriedMoves(tx: TenantTx, start: readonly string[]): Promise<Car
   return out;
 }
 
+/** One move of a `member.labels_adopted` row, or nothing when it names no pair. */
+function carriedMove(
+  auditId: string,
+  at: Date,
+  m: Record<string, unknown>,
+): CarriedMove | undefined {
+  if (typeof m.from !== 'string' || typeof m.to !== 'string') return undefined;
+  const legacy = !Array.isArray(m.tags);
+  const ids: CarriedMove['ids'] = {};
+  const list = (value: unknown) =>
+    (Array.isArray(value) ? (value as unknown[]) : []).filter(
+      (x): x is string => typeof x === 'string',
+    );
+  if (!legacy)
+    for (const kind of ['tags', 'segments', 'customFields', 'notes'] as const)
+      ids[kind] = new Set(list(m[kind]));
+  const times = (value: unknown) =>
+    new Map(
+      Object.entries((value ?? {}) as object).filter((e): e is [string, number] =>
+        Number.isFinite(e[1]),
+      ),
+    );
+  const held = (m.held ?? {}) as Record<string, unknown>;
+  return {
+    auditId,
+    from: m.from,
+    to: m.to,
+    at: new Date(at).getTime(),
+    ids,
+    legacy,
+    held: { tags: times(held.tags), segments: times(held.segments) },
+    written: times(m.written),
+    returned: m.returned === true,
+  };
+}
+
+/** The same row's `after`: the values and statuses that its merges discarded. */
+export interface DiscardedLabels {
+  kept?: { from?: string; to?: string; fieldId?: string; loser?: string | null }[];
+  statusesKept?: { from?: string; to?: string; segment_id?: string; loser?: string | null }[];
+}
+
+/**
+ * Every move that carried rows onto the given members, directly or through a
+ * member that was merged into them later.
+ */
+export async function movesOnto(
+  tx: TenantTx,
+  members: readonly string[],
+): Promise<{ moves: CarriedMove[]; discarded: Map<string, DiscardedLabels> }> {
+  const seen = new Set<string>();
+  const reached = new Set(members);
+  const moves: CarriedMove[] = [];
+  const discarded = new Map<string, DiscardedLabels>();
+  let frontier = [...reached];
+  while (frontier.length > 0) {
+    const probes = frontier.map((id) => ({ moves: [{ to: id }] }));
+    const rows = (
+      await tx.execute<{ id: string; subjects: unknown; after: unknown; created_at: Date }>(sql`
+        select id, subjects, "after", created_at from audit_events
+        where action = 'member.labels_adopted'
+          and subjects @> any(array(select jsonb_array_elements(${JSON.stringify(probes)}::jsonb)))
+      `)
+    ).rows;
+    const next: string[] = [];
+    for (const row of rows) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      discarded.set(row.id, (row.after ?? {}) as DiscardedLabels);
+      const listed = ((row.subjects as { moves?: unknown })?.moves ?? []) as Record<
+        string,
+        unknown
+      >[];
+      for (const m of listed) {
+        const move = carriedMove(row.id, row.created_at, m);
+        if (move) moves.push(move);
+      }
+    }
+    for (const move of moves)
+      if (reached.has(move.to) && !reached.has(move.from)) {
+        reached.add(move.from);
+        next.push(move.from);
+      }
+    frontier = next;
+  }
+  return { moves, discarded };
+}
+
 /**
  * Where a row was, newest first: `[member, since]` pairs back to its first
  * member. Each move is followed at most once, so the walk ends with the moves
  * (two at one instant can point at each other), not at a fixed depth.
  */
-function history(
+export function labelHistory(
   kind: LabelKind,
   key: string,
   current: string,
@@ -194,7 +274,54 @@ function history(
   return out;
 }
 
-function holderAt(chain: ReturnType<typeof history>, at: number): string {
+/**
+ * The member that a row was written on, read back from `member` at `bound`.
+ * `writtenAt` is `created_at`, or `updated_at` for a custom value: a merge
+ * stamps the values that it moves, so any other stamp is a value that somebody
+ * wrote on that member.
+ */
+export function labelOrigin(
+  kind: LabelKind,
+  key: string,
+  member: string,
+  writtenAt: number,
+  moves: readonly CarriedMove[],
+  bound = Number.POSITIVE_INFINITY,
+): string {
+  const earlier = moves.filter((m) => m.at <= bound);
+  // The merge can be stamped just before a row that was written as it waited.
+  if (kind !== 'customFields')
+    return labelHistory(kind, key, member, writtenAt - SKEW_MS, earlier).at(-1)?.member as string;
+  const used = new Set<CarriedMove>();
+  let holder = member;
+  let stamp: number | undefined = writtenAt;
+  for (;;) {
+    const carried: CarriedMove | undefined = earlier.find(
+      (m) =>
+        !used.has(m) && m.to === holder && m.at === stamp && m.ids.customFields?.has(key) === true,
+    );
+    if (carried === undefined) return holder;
+    used.add(carried);
+    holder = carried.from;
+    stamp = carried.written.get(key);
+  }
+}
+
+/**
+ * The merges that carried the row and still say something about it. One that
+ * an undo took back does not: the row left that member with its own person.
+ */
+function carries(chain: ReturnType<typeof labelHistory>): { member: string; at: Date }[] {
+  // Newest first: a return ends everything older, and is no copy itself.
+  const back = chain.findIndex((link) => link.carriedBy?.returned === true);
+  return chain
+    .slice(0, back === -1 ? undefined : back)
+    .flatMap(({ member, carriedBy }) =>
+      carriedBy === undefined ? [] : [{ member, at: new Date(carriedBy.at) }],
+    );
+}
+
+function holderAt(chain: ReturnType<typeof labelHistory>, at: number): string {
   for (const link of chain) if (link.since === null || at >= link.since) return link.member;
   return (chain.at(-1) as { member: string }).member;
 }
@@ -232,16 +359,14 @@ export async function attributedLabels(
     createdAt: Date,
     writes: Date[],
   ): boolean => {
-    const chain = history(kind, key, memberId, createdAt.getTime(), moves);
+    const chain = labelHistory(kind, key, memberId, createdAt.getTime(), moves);
     const origin = chain.at(-1)?.member as string;
-    if (scopeCovers(scope, origin, createdAt)) return true;
-    for (const link of chain)
-      if (
-        link.carriedBy !== undefined &&
-        scopeCovers(scope, link.member, new Date(link.carriedBy.at))
-      )
-        return true;
-    for (const at of writes) if (scopeCovers(scope, holderAt(chain, at.getTime()), at)) return true;
+    // Written on a member it has left since: dated against that member's spans.
+    const covers = (member: string, at: Date) =>
+      member === memberId ? scopeCovers(scope, member, at) : scopeCoversMoved(scope, member, at);
+    if (covers(origin, createdAt)) return true;
+    for (const carry of carries(chain)) if (covers(carry.member, carry.at)) return true;
+    for (const at of writes) if (covers(holderAt(chain, at.getTime()), at)) return true;
     // A pre-listing move onto a member in the chain, after the row was
     // written, that would have made it a copy had it carried this row.
     for (const [i, link] of chain.entries()) {
@@ -285,14 +410,10 @@ export async function attributedLabels(
   const writesOf =
     (kind: LabelKind, key: string, memberId: string, createdAt: Date, later: readonly Date[]) =>
     (): RetainedLabel['writes'] => {
-      const chain = history(kind, key, memberId, createdAt.getTime(), moves);
+      const chain = labelHistory(kind, key, memberId, createdAt.getTime(), moves);
       return [
         { member: chain.at(-1)?.member as string, at: createdAt },
-        ...chain.flatMap((link) =>
-          link.carriedBy === undefined
-            ? []
-            : [{ member: link.member, at: new Date(link.carriedBy.at) }],
-        ),
+        ...carries(chain),
         ...later.map((at) => ({ member: holderAt(chain, at.getTime()), at })),
       ];
     };
@@ -356,7 +477,7 @@ export async function attributedLabels(
   }
   for (const r of segments) {
     const created = new Date(r.created_at);
-    const chain = history('segments', r.segment_id, r.member_id, created.getTime(), moves);
+    const chain = labelHistory('segments', r.segment_id, r.member_id, created.getTime(), moves);
     const statuses = r.has_status
       ? chain
           .flatMap((link) => statusWrites.get(`${link.member}|${r.segment_id}`) ?? [])
@@ -409,7 +530,7 @@ export async function attributedLabels(
    * stamped `updated_at`, so that case keeps the full reading and its flag.
    */
   const rewrite = (key: string, memberId: string, createdAt: Date, updatedAt: Date) => {
-    const chain = history('customFields', key, memberId, createdAt.getTime(), moves);
+    const chain = labelHistory('customFields', key, memberId, createdAt.getTime(), moves);
     const since = chain[0]?.carriedBy?.at ?? createdAt.getTime();
     return (
       updatedAt.getTime() > since &&

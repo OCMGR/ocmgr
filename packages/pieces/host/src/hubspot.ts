@@ -9,6 +9,7 @@ import {
   type BackfillPage,
   type ConnectorContext,
   ConnectorRateLimitError,
+  ConnectorRequestError,
   CRM_CONTACT_NAME_PROPERTIES,
   CRM_CONTACT_PROFILE_FIELDS,
   CrmAssertion,
@@ -105,7 +106,10 @@ async function request(
   if (status === 429)
     throw new ConnectorRateLimitError(readRetryAfterSeconds(rec(response.headers)));
   if (status < 200 || status >= 300)
-    throw new Error('HubSpot read failed; verify read scopes, property mapping and source access.');
+    throw new ConnectorRequestError(
+      status,
+      'HubSpot read failed; verify read scopes, property mapping and source access.',
+    );
   if (response.body === undefined) throw new Error('HubSpot read response is missing its body.');
   return { body: response.body, store: out.store };
 }

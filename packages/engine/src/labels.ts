@@ -1509,8 +1509,9 @@ async function writeCustomAssertions(
   now: Date,
   changed: Map<string, Set<string>>,
   deltas: Map<string, MemberUpdateDeltas>,
+  keepNewer = false,
 ): Promise<void> {
-  const batch: CustomValueAssertion[] = [];
+  let batch: CustomValueAssertion[] = [];
   const keys = new Set<string>();
   const flush = async () => {
     if (batch.length === 0) return;
@@ -1535,11 +1536,17 @@ async function writeCustomAssertions(
             memberId: memberCustomValues.memberId,
             fieldId: memberCustomValues.fieldId,
             value: memberCustomValues.value,
+            observedAt: memberCustomValues.observedAt,
           })
           .from(memberCustomValues)
           .where(scope(batch))
-      ).map((r) => [`${r.memberId}:${r.fieldId}`, r.value]),
+      ).map((r) => [`${r.memberId}:${r.fieldId}`, r]),
     );
+    if (keepNewer)
+      batch = batch.filter((r) => {
+        const stored = previous.get(`${r.memberId}:${r.fieldId}`);
+        return stored === undefined || stored.observedAt <= now;
+      });
     const removed = batch.filter((r) => r.value === null);
     const written = batch.filter((r) => r.value !== null);
     if (removed.length > 0) await tx.delete(memberCustomValues).where(scope(removed));
@@ -1567,12 +1574,12 @@ async function writeCustomAssertions(
     for (const r of batch) {
       // Clearing a value the member never had changes nothing, as in
       // `writeCustomValue`: no event, no evaluation.
-      if ((previous.get(`${r.memberId}:${r.fieldId}`) ?? null) !== r.value) {
+      if ((previous.get(`${r.memberId}:${r.fieldId}`)?.value ?? null) !== r.value) {
         noteChanged(changed, r.memberId, 'custom_fields');
         addMemberDeltas(deltas, r.memberId, { custom_fields: [r.key] });
       }
     }
-    batch.length = 0;
+    batch = [];
     keys.clear();
   };
   for (const row of assertions) {
@@ -1613,6 +1620,11 @@ export async function applyLabelAssertions(
     historical?: boolean;
     deferDerived?: boolean;
     lockedMembers?: ReadonlySet<string>;
+    /**
+     * When a stored delivery was received. It can be processed long after a
+     * newer one, or replayed: a custom value that is newer than this stays.
+     */
+    receivedAt?: Date;
   } = {},
 ): Promise<ApplyLabelsResult> {
   const result: ApplyLabelsResult = {
@@ -1700,7 +1712,14 @@ export async function applyLabelAssertions(
         addMemberDeltas(deltas, row.memberId, tagDeltas({ id: row.tagId, name: tagName }, false));
       }
     }
-    await writeCustomAssertions(tx, customWrites, now, changed, deltas);
+    await writeCustomAssertions(
+      tx,
+      customWrites,
+      options.receivedAt ?? now,
+      changed,
+      deltas,
+      options.receivedAt !== undefined,
+    );
     for (const slice of chunk(segmentWrites)) {
       const inserted = await tx
         .insert(segmentMembers)
