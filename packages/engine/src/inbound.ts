@@ -169,6 +169,7 @@ function automaticDelivery(
 async function deferStoppedDelivery(
   tx: TenantTx,
   row: Pick<InboundRow, 'id' | 'adapter' | 'replayedFrom' | 'providerEventId' | 'connectionId'>,
+  at: Date,
 ): Promise<boolean> {
   if (!automaticDelivery(row)) return false;
   const status = await lockedConnectionStatus(tx, row.connectionId);
@@ -176,7 +177,16 @@ async function deferStoppedDelivery(
   await tx
     .update(e)
     .set({ status: 'received', error: STOPPED_DELIVERY, nextAttemptAt: HELD_UNTIL_ACTIVE })
-    .where(and(eq(e.id, row.id), isNull(e.dispatchedAt), isNull(e.effects)));
+    .where(
+      and(
+        eq(e.id, row.id),
+        isNull(e.dispatchedAt),
+        isNull(e.effects),
+        // Another job for this delivery was told to wait. The resume would
+        // cancel that, so let the wait end first; the next try holds it.
+        or(isNull(e.nextAttemptAt), lte(e.nextAttemptAt, at)),
+      ),
+    );
   return true;
 }
 
@@ -1126,7 +1136,9 @@ export async function replayInbound(tx: TenantTx, id: string) {
       : row.headers,
     verified: true,
     adapter: row.adapter,
-    observedAt: row.observedAt,
+    // A browser's clock can be ahead. Its time is later than the values that
+    // came after the original, and before this copy's own arrival.
+    observedAt: arrivedAt(row),
     replayedFrom: row.id,
     historicalGitHubInstallation: entry.historicalGitHubInstallation,
     // A replay is explicit, so a pause's hold does not carry over to it; a
@@ -2591,7 +2603,6 @@ async function processInboundOnce(
       ? { dispatchInspection: await dispatch.inspectDispatch(tx, workspaceId, effects) }
       : {}),
   });
-  const startedAt = now();
   const loaded = await db.tenant(workspaceId, async (tx) => {
     const [entry] = await tx
       .select({ row: e, historicalGitHubInstallation })
@@ -2707,7 +2718,7 @@ async function processInboundOnce(
   if (
     STOPPED_STATUSES.includes(loaded.connection.status) &&
     automaticDelivery(loaded.row) &&
-    (await db.tenant(workspaceId, (tx) => deferStoppedDelivery(tx, loaded.row)))
+    (await db.tenant(workspaceId, (tx) => deferStoppedDelivery(tx, loaded.row, now())))
   )
     return null;
   const previous = dispatch?.preparation;
@@ -2849,7 +2860,7 @@ async function processInboundOnce(
       }
       // Paused while the delivery was being fetched: nothing is ingested and no
       // piece state advances; the receipt waits for the resume.
-      if (await deferStoppedDelivery(tx, row)) return null;
+      if (await deferStoppedDelivery(tx, row, now())) return null;
       if (
         current.kind === 'generic' &&
         current.config.manual !== true &&
@@ -3116,7 +3127,7 @@ async function processInboundOnce(
     const retry = inboundRetryAfter(error);
     // Before the database: a refused connection to the source has the same code.
     if (providerUnavailable(error)) {
-      await deferUnavailable(db, loaded.row, { now, startedAt, after: retry?.seconds ?? 0 });
+      await deferUnavailable(db, loaded.row, { now, after: retry?.seconds ?? 0 });
       return null;
     }
     if (transientDatabaseError(error)) throw error;
@@ -3765,12 +3776,12 @@ const SOURCE_UNAVAILABLE_EXHAUSTED =
  */
 async function deferUnavailable(
   db: TenantDb,
-  { workspaceId, id }: InboundRow,
-  { now, startedAt, after }: { now: () => Date; startedAt: Date; after: number },
+  { workspaceId, id, outages: before }: InboundRow,
+  { now, after }: { now: () => Date; after: number },
 ): Promise<void> {
   await db.tenant(workspaceId, async (tx) => {
     const [receipt] = await tx
-      .select({ outages: e.outages })
+      .select({ id: e.id })
       .from(e)
       .where(
         and(
@@ -3780,13 +3791,13 @@ async function deferUnavailable(
           isNull(e.dispatchedAt),
           notHeld,
           // Another job for this delivery may have counted the same try.
-          or(isNull(e.nextAttemptAt), lte(e.nextAttemptAt, startedAt)),
+          eq(e.outages, before),
         ),
       )
       .for('no key update');
     if (!receipt) return;
     // Its own count: a rate limit or a busy database in between changes `error`.
-    const outages = receipt.outages + 1;
+    const outages = before + 1;
     if (outages > SOURCE_UNAVAILABLE_RETRIES) {
       await tx
         .update(e)
@@ -3794,13 +3805,15 @@ async function deferUnavailable(
         .where(eq(e.id, id));
       return;
     }
-    const minutes = Math.min(60, Math.max(2 ** (outages - 1), after / 60));
+    // A source that names a longer wait gets it.
+    const minutes = Math.max(Math.min(60, 2 ** (outages - 1)), after / 60);
+    const next = now().getTime() + minutes * (1 + Math.random() / 4) * 60_000;
     await tx
       .update(e)
       .set({
         outages,
         error: `The source did not answer (attempt ${outages} of ${SOURCE_UNAVAILABLE_RETRIES}); processing will retry.`,
-        nextAttemptAt: new Date(now().getTime() + minutes * (1 + Math.random() / 4) * 60_000),
+        nextAttemptAt: sql`greatest(${e.nextAttemptAt}, ${new Date(Math.min(8.64e15, next))}::timestamptz)`,
       })
       .where(eq(e.id, id));
   });

@@ -3,13 +3,14 @@
  * real code and a real database.
  */
 import { createSlackApiConnector, SlackApiConfig } from '@ocmgr/connector-slack';
-import { WebhookResult } from '@ocmgr/core';
-import { schema } from '@ocmgr/db';
+import { ConnectorRateLimitError, WebhookResult } from '@ocmgr/core';
+import { link, schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  linkMeta,
   seedConnection,
   seedWorkspace,
   type TestDatabase,
@@ -45,23 +46,37 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
           .where(eq(schema.connections.id, connection)),
       );
       const source: {
-        answer: 'ok' | 'down' | 'unreachable' | 'reset' | 'limited' | 'broken' | 'refused';
+        answer:
+          | 'ok'
+          | 'down'
+          | 'unreachable'
+          | 'reset'
+          | 'limited'
+          | 'broken'
+          | 'cut off'
+          | 'refused';
+        /** Called before each answer. */
+        before?: () => Promise<void>;
       } = { answer: 'ok' };
       const connector = createSlackApiConnector({
         sleep: async () => {},
         fetch: async (input, init) => {
-          if (source.answer === 'unreachable') throw new TypeError('fetch failed');
-          if (source.answer === 'reset')
+          const { answer } = source;
+          await source.before?.();
+          if (answer === 'cut off')
+            return new Response(
+              new ReadableStream({ pull: (body) => body.error(new TypeError('terminated')) }),
+            );
+          if (answer === 'unreachable') throw new TypeError('fetch failed');
+          if (answer === 'reset')
             throw new TypeError('fetch failed', {
               cause: Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }),
             });
-          if (source.answer === 'limited')
+          if (answer === 'limited')
             return new Response('', { status: 429, headers: { 'retry-after': '30' } });
-          if (source.answer === 'broken')
-            return Response.json({ ok: false, error: 'internal_error' });
-          if (source.answer === 'down') return new Response('', { status: 503 });
-          if (source.answer === 'refused')
-            return Response.json({ ok: false, error: 'invalid_auth' });
+          if (answer === 'broken') return Response.json({ ok: false, error: 'fatal_error' });
+          if (answer === 'down') return new Response('', { status: 503 });
+          if (answer === 'refused') return Response.json({ ok: false, error: 'invalid_auth' });
           const method = new URL(String(input)).pathname.split('/').pop() ?? '';
           const user = new URLSearchParams(String(init?.body)).get('user') ?? '';
           const data: Record<string, object> = {
@@ -126,7 +141,16 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       );
       const id = receipt.inbound_event_id;
       let now = new Date();
-      const attempt = () => processInbound(t.db, ws, id, prepare, () => now);
+      const attempt = (prepared: InboundPrepare = prepare) =>
+        processInbound(t.db, ws, id, prepared, () => now);
+      const status = (value: 'active' | 'paused') =>
+        t.db.tenant(ws, async (tx) => {
+          await tx
+            .update(schema.connections)
+            .set({ status: value })
+            .where(eq(schema.connections.id, connection));
+          if (value === 'active') await connectionActivated(tx, connection);
+        });
       const detail = () => t.db.tenant(ws, (tx) => getInbound(tx, id));
       const due = async () => {
         const [row] = await t.db.tenant(ws, (tx) =>
@@ -139,10 +163,10 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
         if (!at) throw new Error('nothing is due');
         now = new Date(at.getTime() + 1);
       };
-      return { source, attempt, detail, due, wait };
+      return { source, attempt, detail, due, wait, status, prepare, clock: () => now };
     }
 
-    it.each(['down', 'unreachable', 'reset', 'broken'] as const)(
+    it.each(['down', 'unreachable', 'reset', 'broken', 'cut off'] as const)(
       'I1: a delivery that arrives while the source is %s is processed later',
       async (answer) => {
         const f = await fixture();
@@ -175,6 +199,48 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       await f.attempt();
       expect((await f.detail()).error).toContain('attempt 1 of');
       expect(await f.due()).toEqual(due);
+    });
+
+    it('waits as long as a source that is down asks', async () => {
+      const f = await fixture();
+      await f.attempt(async () => {
+        throw new ConnectorRateLimitError(5 * 3600, true);
+      });
+      expect((await f.detail()).error).toContain('attempt 1 of');
+      const due = await f.due();
+      expect(due?.getTime()).toBeGreaterThanOrEqual(f.clock().getTime() + 5 * 3_600_000);
+    });
+
+    it('two jobs at once, one with a rate limit: the outage counts, and the wait stays', async () => {
+      const f = await fixture();
+      await f.attempt(async () => {
+        // The other job reads the same try, and is told to wait half an hour.
+        await f.attempt(async () => {
+          throw new ConnectorRateLimitError(1800);
+        });
+        throw new TypeError('fetch failed');
+      });
+      expect((await f.detail()).error).toContain('attempt 1 of');
+      const due = await f.due();
+      expect(due?.getTime()).toBeGreaterThanOrEqual(f.clock().getTime() + 1_800_000);
+    });
+
+    it('a pause does not cancel a wait that the source asked for', async () => {
+      const f = await fixture();
+      await f.attempt(async (input) => {
+        await f.attempt(async () => {
+          throw new ConnectorRateLimitError(1800);
+        });
+        await f.status('paused');
+        return f.prepare(input);
+      });
+      const due = await f.due();
+      await f.status('active');
+      expect(await f.due()).toEqual(due);
+      expect(due?.getTime()).toBe(f.clock().getTime() + 1_800_000);
+      await f.wait();
+      await f.attempt();
+      expect((await f.detail()).status).toBe('processed');
     });
 
     it('a rate limit between two outages does not start the count again', async () => {
@@ -274,6 +340,18 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
         });
       return { ws, connection, receive, process, status, plan, member, prepare };
     }
+    /** Process a delivery as one about this account. */
+    const person = (f: Awaited<ReturnType<typeof fixture>>, externalId: string) => (id: string) =>
+      processInbound(t.db, f.ws, id, async (input) => {
+        const { page } = await f.prepare(input);
+        return {
+          page: {
+            ...page,
+            fragments: page.fragments.map((row) => ({ ...row, externalId })),
+            labels: page.labels?.map((row) => ({ ...row, externalId })),
+          },
+        };
+      });
 
     it('I2: a delivery held by a pause does not bring back an old custom field', async () => {
       const f = await fixture();
@@ -317,6 +395,73 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       await f.process(file.inbound_event_id);
       await f.process(later.inbound_event_id);
       expect(await f.plan()).toEqual(['later']);
+    });
+
+    it('a replay of a file from a browser whose clock is ahead stays older', async () => {
+      const f = await fixture();
+      const now = Date.now();
+      const file = await t.db.tenant(f.ws, (tx) =>
+        recordInbound(tx, {
+          connectionId: f.connection,
+          raw: Buffer.from(JSON.stringify({ plan: 'from a file', name: 'Ada' })),
+          verified: true,
+          now: new Date(now - 2000),
+          observedAt: new Date(now + 240_000),
+        }),
+      );
+      await f.process(file.inbound_event_id);
+      const later = await t.db.tenant(f.ws, (tx) =>
+        recordInbound(tx, {
+          connectionId: f.connection,
+          raw: Buffer.from(JSON.stringify({ plan: 'later', name: 'Ada' })),
+          verified: true,
+          now: new Date(now - 1000),
+        }),
+      );
+      await f.process(later.inbound_event_id);
+      const copy = await t.db.tenant(f.ws, (tx) => replayInbound(tx, file.inbound_event_id));
+      await f.process(copy.inbound_event_id);
+      expect(await f.plan()).toEqual(['later']);
+    });
+
+    it('a worker whose clock is behind still keeps the newer value', async () => {
+      const f = await fixture();
+      // Received by a machine whose clock is two minutes ahead of this one.
+      const at = Date.now() + 120_000;
+      const store = (plan: string, now: number) =>
+        t.db.tenant(f.ws, (tx) =>
+          recordInbound(tx, {
+            connectionId: f.connection,
+            raw: Buffer.from(JSON.stringify({ plan, name: 'Ada' })),
+            verified: true,
+            now: new Date(now),
+          }),
+        );
+      const older = await store('older', at);
+      const newer = await store('newer', at + 1000);
+      const process = (id: string) =>
+        processInbound(t.db, f.ws, id, f.prepare, () => new Date(at + 2000));
+      await process(newer.inbound_event_id);
+      await process(older.inbound_event_id);
+      expect(await f.plan()).toEqual(['newer']);
+    });
+
+    it("does not show a delivery that is older than the same person's waiting value", async () => {
+      const f = await fixture();
+      const [first, second] = [await f.receive('first'), await f.receive('second')];
+      const late = await f.receive('late');
+      const last = await f.receive('last');
+      const [ada, bea] = [person(f, 'ada'), person(f, 'bea')];
+      await ada(first);
+      await bea(second);
+      await bea(last);
+      const accounts = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.identities));
+      const of = (name: string) => accounts.find((row) => row.externalId === name)?.id ?? '';
+      await t.db.tenant(f.ws, (tx) => link(tx, of('ada'), of('bea'), linkMeta()));
+      const shown = await f.plan();
+      await bea(late);
+      expect(await f.plan()).toEqual(shown);
+      expect(shown).toHaveLength(1);
     });
 
     it('a newer delivery still replaces an older value', async () => {

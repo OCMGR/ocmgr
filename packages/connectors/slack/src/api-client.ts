@@ -22,6 +22,7 @@ import {
   ResponseBodyLimitError,
   ResponseBodyTimeoutError,
   readJsonBounded,
+  refusedDestination,
 } from '@ocmgr/egress';
 import { tracingEnabled, withSpan } from '@ocmgr/telemetry';
 import { SLACK_ERROR_CODES } from './error-codes.js';
@@ -124,12 +125,14 @@ export class SlackApiError extends Error {
     readonly needed?: string,
     readonly provided?: string,
     readonly retryAfterSeconds?: number,
+    options?: ErrorOptions,
   ) {
     super(
       `Slack ${method} failed: ${code}` +
         (needed !== undefined
           ? ` (needs ${needed}${provided !== undefined ? `, token has ${provided}` : ''})`
           : ''),
+      options,
     );
     this.name = 'SlackApiError';
   }
@@ -212,11 +215,20 @@ export class SlackClient {
           body,
           signal,
         });
-      } catch {
+      } catch (error) {
         // A transport failure (DNS, reset connection) is worth the same short
         // backoff as a 5xx; anything the caller aborted is not.
         this.throwIfAborted();
-        if (attempt >= this.maxRetries) throw new SlackApiError('network', method, 0);
+        if (attempt >= this.maxRetries)
+          throw new SlackApiError(
+            'network',
+            method,
+            0,
+            undefined,
+            undefined,
+            undefined,
+            refusedDestination(error),
+          );
         this.stats.retries += 1;
         await this.pause(SERVER_ERROR_BACKOFF_MS * 2 ** attempt, 'slack.retry');
         continue;

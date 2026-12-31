@@ -1607,8 +1607,12 @@ export function createPieceConnector(
             runtime,
             10000,
           );
-          if (Number(record(outcome.result).status ?? 200) !== 200)
-            throw new Error('Piece hydration failed');
+          const status = Number(record(outcome.result).status ?? 200);
+          if (status === 429)
+            throw new ConnectorRateLimitError(
+              readRetryAfterSeconds(record(record(outcome.result).headers)),
+            );
+          if (status !== 200) throw new PieceHttpError(status);
           const mapped = mapPieceResult(
             mapping,
             trigger.stream,

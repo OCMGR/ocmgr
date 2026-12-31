@@ -1,4 +1,9 @@
-import { fetchForKind, readJsonBounded } from '@ocmgr/egress';
+import {
+  fetchForKind,
+  ResponseBodyTimeoutError,
+  readJsonBounded,
+  refusedDestination,
+} from '@ocmgr/egress';
 import { requestSignal, retryAfter, retryDecision } from './primitives.js';
 
 export * from './primitives.js';
@@ -78,17 +83,21 @@ export class ApiClient {
           redirect: 'error',
           ...(body !== undefined ? { method: 'POST', body: JSON.stringify(body) } : {}),
         });
-      } catch {
+      } catch (error) {
         signal?.throwIfAborted();
         throw new ConnectorRequestError(
           'network',
           'Source API could not be reached. Check baseUrl and retry.',
+          refusedDestination(error),
         );
       }
       let data: unknown;
       try {
         data = await readJsonBounded(response);
-      } catch {
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (response.ok && error instanceof ResponseBodyTimeoutError)
+          throw new ConnectorRequestError('network', 'Source API response broke off. Retry.');
         if (response.ok)
           throw new ConnectorRequestError('response', 'Source API returned unreadable JSON.');
         // Proxies commonly return HTML; retain HTTP status and retry headers.

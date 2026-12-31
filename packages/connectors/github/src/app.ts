@@ -1,7 +1,13 @@
 /** GitHub App credentials and manifest conversion. Never log credential responses. */
 import { createHash, sign } from 'node:crypto';
-import { type ConnectorContext, ConnectorSetupError } from '@ocmgr/core';
-import { policyFetch, readJsonBounded, requestAppBroker } from '@ocmgr/egress';
+import { type ConnectorContext, ConnectorSetupError, connectorRetryAfterMs } from '@ocmgr/core';
+import {
+  policyFetch,
+  ResponseBodyTimeoutError,
+  readJsonBounded,
+  refusedDestination,
+  requestAppBroker,
+} from '@ocmgr/egress';
 import { z } from 'zod';
 import type { GitHubConfig } from './config.js';
 
@@ -70,6 +76,17 @@ const Installation = z.object({
   suspended_at: z.string().nullable().optional(),
 });
 type Installation = z.infer<typeof Installation>;
+/** GitHub answers 403 as well as 429 when it limits us, and says for how long. */
+function limitedSeconds({ status, headers }: Response): number | undefined {
+  if (status !== 403 && status !== 429) return undefined;
+  const asked = connectorRetryAfterMs(headers.get('retry-after'), Date.now());
+  if (asked !== null) return asked / 1000;
+  if (headers.get('x-ratelimit-remaining') === '0') {
+    const left = Number(headers.get('x-ratelimit-reset')) - Date.now() / 1000;
+    if (Number.isFinite(left)) return Math.min(3600, Math.max(1, left));
+  }
+  return status === 429 ? 60 : undefined;
+}
 async function request(
   path: string,
   token: string | undefined,
@@ -91,15 +108,32 @@ async function request(
         ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
         : AbortSignal.timeout(30_000),
     });
-  } catch {
-    throw new GitHubAppError('GitHub App request could not be completed', undefined, true);
+  } catch (error) {
+    throw new GitHubAppError(
+      'GitHub App request could not be completed',
+      undefined,
+      true,
+      refusedDestination(error),
+    );
   }
-  if (!response.ok)
-    throw new GitHubAppError(`GitHub App request failed (${response.status})`, response.status);
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    const wait = limitedSeconds(response);
+    throw new GitHubAppError(
+      `GitHub App request failed (${response.status})`,
+      response.status,
+      false,
+      wait === undefined ? {} : { retryAfterSeconds: wait },
+    );
+  }
   try {
     return await readJsonBounded(response);
-  } catch {
-    throw new GitHubAppError('GitHub returned unreadable app data');
+  } catch (error) {
+    throw new GitHubAppError(
+      'GitHub returned unreadable app data',
+      undefined,
+      error instanceof ResponseBodyTimeoutError,
+    );
   }
 }
 export async function convertGitHubManifest(code: string, fetcher: typeof fetch = policyFetch) {
@@ -150,22 +184,34 @@ export async function brokerGitHub(
   signal?: AbortSignal,
 ) {
   let denied = false;
+  // Control answers 5xx for GitHub's outages as well as its own.
+  let unavailable = false;
+  let refused = {};
+  let sent: Response | undefined;
   try {
     const response = await requestAppBroker(request, fetcher, signal);
+    sent = response;
     if (response.ok) {
       const body = await readJsonBounded(response);
       // A successful HTTP response alone cannot authorise a connection grant.
       return request.op === 'github.connect' ? z.object({ ok: z.literal(true) }).parse(body) : body;
     }
     denied = response.status === 403;
+    unavailable = response.status >= 500;
     void response.body?.cancel().catch(() => {});
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
+    // A rejected fetch or a broken body, rather than an answer of the wrong shape.
+    unavailable = sent === undefined || error instanceof ResponseBodyTimeoutError;
+    refused = refusedDestination(error);
   }
   throw new GitHubAppError(
     denied
       ? 'Control refused GitHub App access. Check the installation and cell configuration.'
       : 'Control could not complete the GitHub App request. Try again later.',
+    undefined,
+    unavailable,
+    refused,
   );
 }
 

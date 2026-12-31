@@ -40,7 +40,7 @@ import {
 } from '@ocmgr/db';
 import type { MemberUpdateDeltas } from '@ocmgr/events';
 import { recordEvents } from '@ocmgr/events';
-import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { agentPrivacyMode } from './agent-privacy.js';
 import { chunk } from './chunk.js';
 import { BULK_MEMBER_LIMIT, TEAM_TAG } from './constants.js';
@@ -84,6 +84,7 @@ const {
   activityTags,
   auditEvents,
   customFields,
+  labelDuplicates,
   memberCustomValues,
   memberTags,
   organisationTags,
@@ -1277,8 +1278,11 @@ export function assertCustomValue(
     );
 }
 
+/** How far the clocks of our own machines can be apart: as for a signed delivery. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+const ahead = (at: Date) => at.getTime() > Date.now() + CLOCK_SKEW_MS;
 /** A source's clock can run ahead of ours. A later delivery is compared with this. */
-const notAhead = (at: Date) => new Date(Math.min(at.getTime(), Date.now()));
+const notAhead = (at: Date) => (ahead(at) ? new Date() : at);
 
 /**
  * The write half of `setCustomField`, given a member and a field definition
@@ -1508,6 +1512,8 @@ export type { LabelAssertion };
 interface CustomValueAssertion {
   key: string;
   memberId: string;
+  /** The account that the source names. */
+  identityId: string;
   fieldId: string;
   value: string | null;
 }
@@ -1553,16 +1559,37 @@ async function writeCustomAssertions(
           .where(scope(batch))
       ).map((r) => [`${r.memberId}:${r.fieldId}`, r]),
     );
-    if (keepNewer)
+    if (keepNewer) {
+      // A merged member shows one value, and the other person's waits.
+      const waiting = await tx
+        .select({
+          memberId: labelDuplicates.memberId,
+          fieldId: labelDuplicates.fieldId,
+          identityId: labelDuplicates.originIdentityId,
+          observedAt: sql<string>`${labelDuplicates.label} ->> 'observed_at'`,
+        })
+        .from(labelDuplicates)
+        .where(
+          and(
+            inArray(labelDuplicates.memberId, [...new Set(batch.map((r) => r.memberId))]),
+            isNotNull(labelDuplicates.fieldId),
+          ),
+        );
+      // Rows from before `notAhead` can have a time that has not come yet.
+      const newer = (at: Date) => at > now && !ahead(at);
+      const outdated = new Set(
+        waiting
+          .filter((w) => newer(new Date(w.observedAt)))
+          .map((w) => `${w.memberId}:${w.fieldId}:${w.identityId}`),
+      );
       batch = batch.filter((r) => {
         const stored = previous.get(`${r.memberId}:${r.fieldId}`);
-        // Rows from before `notAhead` can have a time that has not come yet.
-        return (
-          stored === undefined ||
-          stored.observedAt <= now ||
-          stored.observedAt.getTime() > Date.now()
+        return !(
+          (stored !== undefined && newer(stored.observedAt)) ||
+          outdated.has(`${r.memberId}:${r.fieldId}:${r.identityId}`)
         );
       });
+    }
     const removed = batch.filter((r) => r.value === null);
     const written = batch.filter((r) => r.value !== null);
     if (removed.length > 0) await tx.delete(memberCustomValues).where(scope(removed));
@@ -1852,7 +1879,13 @@ export async function applyLabelAssertions(
       throw new CustomFieldSubjectError(
         'field.subject: organisation field cannot be set on a member',
       );
-    customWrites.push({ memberId, fieldId: field.id, key: field.key, value: a.value ?? null });
+    customWrites.push({
+      memberId,
+      identityId,
+      fieldId: field.id,
+      key: field.key,
+      value: a.value ?? null,
+    });
     result.customValues += 1;
   }
   await flush();

@@ -190,8 +190,9 @@ export class ConnectorRequestError extends Error {
   constructor(
     readonly reason: 'network' | 'timeout' | 'response' | 'redirect' | number,
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 

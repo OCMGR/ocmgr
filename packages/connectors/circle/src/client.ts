@@ -6,7 +6,12 @@ import {
   ConnectorRequestError,
   verificationGuidance,
 } from '@ocmgr/core';
-import { policyFetch, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
+import {
+  policyFetch,
+  ResponseBodyLimitError,
+  readTextBounded,
+  refusedDestination,
+} from '@ocmgr/egress';
 import { z } from 'zod';
 import { BUDGET_KEY, CircleBudget, type CircleConfig, type CircleOptionalScope } from './config.js';
 
@@ -264,11 +269,12 @@ export class CircleClient {
         signal,
         redirect: 'error',
       });
-    } catch {
+    } catch (error) {
       // Invalid header values and transport implementations can echo credentials.
       throw new ConnectorRequestError(
         timeout.aborted ? 'timeout' : 'network',
         verificationGuidance.circle.transport,
+        refusedDestination(error),
       );
     }
     if (response.status === 429) {
