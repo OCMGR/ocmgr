@@ -82,8 +82,7 @@ export interface Stats {
 async function countActivity(tx: TenantTx): Promise<number> {
   const { rows } = await tx.execute<{ n: number }>(sql`
     with erased as (
-      select i.id from ${identities} i where i.member_id in (
-        select (subjects->>'memberId')::uuid from ${auditEvents} where action = 'member.redacted')
+      select i.id from ${identities} i where not ${notErasureTombstoneSql(sql`i.member_id`)}
       union
       select t.id::uuid from ${auditEvents} e cross join lateral jsonb_array_elements_text(
         case when jsonb_typeof(e.subjects->'twinIdentityIds') = 'array'

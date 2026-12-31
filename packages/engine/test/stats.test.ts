@@ -99,17 +99,24 @@ describe.skipIf(databaseUrl() === null)('workspace organisation headline', () =>
         };
       });
       const counted = await t.db.tenant(ws, async (tx) => {
-        const run = tx.execute.bind(tx);
+        // Under the query builder too, so that no read goes past it.
+        type Query = (...query: unknown[]) => Promise<unknown>;
+        const { client } = (tx as unknown as { session: { client: { query: Query } } }).session;
+        const { query } = client;
         statements = 0;
-        tx.execute = (async (query: Parameters<typeof run>[0]) => {
-          const result = await run(query);
+        client.query = async (...args) => {
+          const result = await query.apply(client, args);
           if (statements++ === after) {
             await redactMember(t.db, ws, { memberId, reason: 'Erase' });
             await t.db.tenant(ws, (other) => seedIdentity(other, connection, { activity: 1 }));
           }
           return result;
-        }) as typeof tx.execute;
-        return stats(tx);
+        };
+        try {
+          return await stats(tx);
+        } finally {
+          client.query = query;
+        }
       });
       expect([0, 1], `after statement ${after}`).toContain(counted.activityEvents);
       expect([0, 1], `after statement ${after}`).toContain(counted.members.active);
