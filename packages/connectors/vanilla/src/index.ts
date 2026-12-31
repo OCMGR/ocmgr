@@ -98,10 +98,14 @@ type Ctx = ConnectorContext<VanillaConfig>;
 const Id = z.number().int().nonnegative();
 const DateValue = z
   .string()
-  .refine((v) => Number.isFinite(Date.parse(v)), 'Invalid provider timestamp');
+  .refine((v) => filterInstant(v) !== undefined, 'Invalid provider timestamp');
 // Keep millisecond spelling for existing reaction keys and zoneless joined_at
 // observations. Activity timestamps themselves retain the source precision.
-const providerInstant = (at: string) => (filterInstant(at)?.at ?? new Date(at)).toISOString();
+function providerInstant(at: string) {
+  const instant = filterInstant(at);
+  if (!instant) throw new Error('Invalid provider timestamp');
+  return instant.at.toISOString();
+}
 // The exact joined_at spelling is part of the observation's dedupe key.
 const hasZone = /Z\b|\b(?:UTC?|GMT|[ECMP][SD]T)\b|(?:\s|:\d\d(?:\.\d+)?)[+-]\d/i;
 const fragmentDate = (at: string) => (hasZone.test(at) ? at : providerInstant(at));
@@ -112,7 +116,8 @@ const User = z.object({
   emailConfirmed: z.boolean().optional(),
   url: z.string().optional(),
   photoUrl: z.string().nullable().optional(),
-  dateInserted: DateValue.optional(),
+  // A bad join date cannot establish a join, but the account can still be read.
+  dateInserted: DateValue.optional().catch(undefined),
   dateUpdated: DateValue.nullable().optional(),
 });
 const Post = z.object({
@@ -202,7 +207,7 @@ function safeUrl(value: string | undefined): string | undefined {
  *
  * Returns `null` — never throws — for a row Vanilla will keep returning and
  * this connector will never be able to use: a GDPR-erased account whose `name`
- * comes back `null`, a purged author, a `dateInserted` the provider writes in a
+ * comes back `null`, a purged author, a `dateUpdated` the provider writes in a
  * format its own OpenAPI reference does not describe. Throwing on one would
  * strand its page *and every page after it*, because the cursor only advances
  * on a page that returns.
@@ -741,8 +746,11 @@ export function createVanillaConnector(
             target.ref,
           );
           // Earlier walks read zoneless dates in the worker's local zone.
-          const previous = new Date(reaction.dateInserted).toISOString();
-          if (previous !== reactedAt) activity.previousExternalIds = [prefix + previous];
+          // Date never read some valid offsets (such as +00), so those have no legacy alias.
+          if (Number.isFinite(Date.parse(reaction.dateInserted))) {
+            const previous = new Date(reaction.dateInserted).toISOString();
+            if (previous !== reactedAt) activity.previousExternalIds = [prefix + previous];
+          }
           page.activities.push(activity);
         }
         // `raw`, not `rows`: a skipped reaction must not make a full page look
@@ -810,6 +818,8 @@ export function createVanillaConnector(
             }
             page.fragments.push(...fragments);
             const user = parsed.data;
+            if (row.dateInserted != null && !user.dateInserted)
+              page.stats.invalidJoinDates = (page.stats.invalidJoinDates ?? 0) + 1;
             if (user.userID > 0 && user.dateInserted)
               page.activities.push(
                 event(

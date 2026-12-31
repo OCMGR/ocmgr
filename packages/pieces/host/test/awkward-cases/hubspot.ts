@@ -2,6 +2,9 @@ import { type Case, page } from '../../../../connectors/registry/test/awkward.js
 import { piece } from './piece.js';
 export default {
   kind: 'piece:hubspot',
+  jobTitlePlaceholder:
+    'NA is a job-title placeholder. Restoring it would add a profile observation.',
+
   profileOnly: 'CRM readback returns assertions and contact fragments',
   name: true,
   title: true,

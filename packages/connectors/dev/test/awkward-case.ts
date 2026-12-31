@@ -3,6 +3,14 @@ import { createDevConnector, DevConfig } from '../src/index.js';
 import { fakeConfig, fakeCredentials, publishedArticle } from './fake-dev.js';
 export default {
   kind: 'dev',
+  changes: ['impossible', 'missing', 'blank'].map((input) => ({
+    input,
+    source: 'walk',
+    action: 'remove',
+    activities: [['article:101', '701', null]],
+    reason: 'An article needs a real publication date.',
+  })),
+
   name: true,
   title: true,
   read({ rows, size }) {

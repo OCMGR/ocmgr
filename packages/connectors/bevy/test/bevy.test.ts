@@ -84,6 +84,17 @@ describe('Bevy parsing and identity safety', () => {
     });
   });
 
+  it('keeps the millisecond check-in key for a time without seconds and requires a colon in an offset', () => {
+    const read = (checkin_date: string) =>
+      parseWebhook(context(), [
+        { type: 'attendee', data: [{ ...attendee, checkin_date }] },
+      ]).activities.filter((a) => a.type === 'event_attended');
+    expect(read('2026-02-20T09:10-07:00')).toMatchObject([
+      { externalId: 'attendee:8:checked-in:2026-02-20T16:10:00.000Z' },
+    ]);
+    expect(read('2026-02-20T09:10:00+0000')).toEqual([]);
+  });
+
   it('recognizes bare profile hosts and keeps community-relative paths', () => {
     const data = {
       id: 1,

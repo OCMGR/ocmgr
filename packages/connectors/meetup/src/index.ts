@@ -2,7 +2,7 @@ import type { Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
 import {
   ConnectorCheckpointError,
   compareInstants,
-  instantMillis,
+  providerTimestamp,
   verificationFailure,
 } from '@ocmgr/core';
 import { ApiClient, type ClientOptions } from './client.js';
@@ -288,39 +288,43 @@ export function createMeetupConnector(
         const events = page.edges.map((e) => e.node);
         const hosts = events.flatMap((e) => e.eventHosts ?? []);
         const now = ctx.now();
+        let invalidEventDates = 0;
         const skipped = hosts.filter((h) => memberId(h.member) === null).length;
         return {
           fragments: events.flatMap((e) =>
             (e.eventHosts ?? []).flatMap((h) => memberFragments(ctx, h.member)),
           ),
-          activities: events
-            .filter(
-              (e) =>
-                typeof e.dateTime === 'string' &&
-                Number.isFinite(instantMillis(e.dateTime)) &&
-                compareInstants(e.dateTime, now) <= 0,
-            )
-            .flatMap((e) =>
-              (e.eventHosts ?? []).flatMap((h) => {
-                const id = memberId(h.member);
-                return id === null
-                  ? []
-                  : [
-                      activity(
-                        ctx,
-                        'meetup',
-                        `host:${e.id}:${id}`,
-                        id,
-                        'event_hosted',
-                        e.dateTime,
-                        { title: e.title, event_id: e.id },
-                        e.eventUrl,
-                        e.description,
-                      ),
-                    ];
-              }),
-            ),
-          stats: { events: events.length, skippedHosts: skipped },
+          activities: events.flatMap((e) => {
+            const at = providerTimestamp(e.dateTime);
+            if (!at) {
+              invalidEventDates++;
+              return [];
+            }
+            if (compareInstants(at, now) > 0) return [];
+            return (e.eventHosts ?? []).flatMap((h) => {
+              const id = memberId(h.member);
+              return id === null
+                ? []
+                : [
+                    activity(
+                      ctx,
+                      'meetup',
+                      `host:${e.id}:${id}`,
+                      id,
+                      'event_hosted',
+                      at,
+                      { ...(e.title?.trim() ? { title: e.title } : {}), event_id: e.id },
+                      e.eventUrl,
+                      e.description,
+                    ),
+                  ];
+            });
+          }),
+          stats: {
+            events: events.length,
+            skippedHosts: skipped,
+            ...(invalidEventDates ? { invalidEventDates } : {}),
+          },
           warnings: skippedWarning(skipped),
           nextCursor: events.length
             ? {
@@ -403,7 +407,8 @@ export function createMeetupConnector(
         fragments: page.edges.flatMap((e) => memberFragments(ctx, e.node.member)),
         activities: page.edges.flatMap(({ node: r }) => {
           const id = memberId(r.member);
-          return r.updated && id !== null && attending(r.status)
+          const at = providerTimestamp(r.updated);
+          return at && id !== null && attending(r.status)
             ? [
                 activity(
                   ctx,
@@ -411,8 +416,12 @@ export function createMeetupConnector(
                   `rsvp:${r.id}`,
                   id,
                   'rsvp',
-                  r.updated,
-                  { title: event.title, event_id: event.id, timestamp_source: 'rsvp_updated' },
+                  at,
+                  {
+                    ...(event.title?.trim() ? { title: event.title } : {}),
+                    event_id: event.id,
+                    timestamp_source: 'rsvp_updated',
+                  },
                   event.eventUrl,
                 ),
               ]
@@ -425,7 +434,7 @@ export function createMeetupConnector(
         },
         nextCursor,
         warnings: [
-          ...(page.edges.some((e) => !e.node.updated)
+          ...(page.edges.some((e) => !providerTimestamp(e.node.updated))
             ? [
                 'Some Meetup RSVPs had no timestamp; their members were read, but no activity timestamp was invented.',
               ]

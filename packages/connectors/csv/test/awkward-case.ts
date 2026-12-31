@@ -5,6 +5,9 @@ import { type Case, collect, context } from '../../registry/test/awkward.js';
 import { CsvConfig, createCsvConnector } from '../src/index.js';
 export default {
   kind: 'csv',
+  jobTitlePlaceholder:
+    'NA is a job-title placeholder. Restoring it would add a profile observation.',
+
   exception: {
     check: 7,
     known: 'The CSV row hash includes the original timestamp cell',

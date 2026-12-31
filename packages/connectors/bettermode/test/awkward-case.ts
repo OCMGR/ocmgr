@@ -10,6 +10,14 @@ import {
 import { BettermodeConfig, createBettermodeConnector } from '../src/index.js';
 export default {
   kind: 'bettermode',
+  changes: (['walk', 'hook'] as const).map((source) => ({
+    input: 'spaces',
+    source,
+    action: 'remove',
+    fragments: ['us:n:701'],
+    reason: 'A whitespace-only name no longer creates a profile observation.',
+  })),
+
   name: true,
   read({ rows, size }) {
     const posts = rows.map((r) => ({

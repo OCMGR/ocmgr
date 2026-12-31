@@ -3,6 +3,16 @@ import { createMeetupConnector, MeetupConfig } from '../src/index.js';
 import { fakeConfig, fakeCredentials } from './fake-meetup.js';
 export default {
   kind: 'meetup',
+  changes: [
+    {
+      input: 'impossible',
+      source: 'walk',
+      action: 'remove',
+      activities: [['host:101:701', '701', null]],
+      reason: 'An event cannot have been hosted on 30 February.',
+    },
+  ],
+
   name: true,
   title: true,
   read({ rows, size }) {

@@ -1,3 +1,4 @@
+import type { PresenceChange } from '../../registry/test/awkward.js';
 import {
   baseUrl,
   type Case,
@@ -11,6 +12,48 @@ import {
 import { createGradualConnector, GradualConfig } from '../src/index.js';
 export default {
   kind: 'gradual',
+  changes: [
+    ...(['walk', 'hook'] as const).map(
+      (source): PresenceChange => ({
+        input: 'impossible',
+        source,
+        action: 'remove',
+        activities: [
+          [
+            '2004da4e6fcfbcf31844e9181e54499526320339e223845c89efa253765e29c0',
+            'community.example.com:701',
+            null,
+          ],
+        ],
+        fragments: [
+          ...(source === 'hook' ? Array<string>(3).fill('community.example.com:701') : []),
+          ['community.example.com:701', 'joined_at', '2026-03-02T09:10:11.000Z'],
+        ],
+        reason:
+          'Reject an impossible signup date. The invalid delivery has no other event, while the feed retains the profile.',
+      }),
+    ),
+    {
+      input: 'twice',
+      source: 'walk',
+      action: 'add',
+      activities: [
+        [
+          'a76e222938690664966847128ccdf358526dbe0944d9a921baa7a39314b768dd',
+          'community.example.com:701',
+          null,
+        ],
+      ],
+      fragments: [
+        'community.example.com:701',
+        'community.example.com:701',
+        'community.example.com:701',
+        ['community.example.com:701', 'joined_at', '2026-02-20T09:10:11.123Z'],
+      ],
+      reason: 'Read one copy of the signup instead of refusing the page.',
+    },
+  ],
+
   name: true,
   title: true,
   fallback: true,

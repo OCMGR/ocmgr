@@ -2,6 +2,26 @@ import { baseUrl, type Case, collect, context, transport } from '../../registry/
 import { createFlarumConnector, FlarumConfig } from '../src/index.js';
 export default {
   kind: 'flarum',
+  repeatStops: [
+    {
+      inputs: ['twice'],
+      error: 'Error: Flarum returned duplicate resource IDs within a page',
+      reason: 'Duplicate IDs break the resource count used to validate offsets.',
+    },
+    {
+      inputs: ['pages'],
+      error: 'Error: Flarum repeated a page at a new offset',
+      reason: 'The server ignored the offset.',
+    },
+    {
+      inputs: ['overlap'],
+      error:
+        'ConnectorCheckpointError: Flarum pagination overlaps the previous page; source ordering changed. Explicitly restart with a null cursor and reconcile counts against an export.',
+      reason:
+        'The user list sorts by ascending join time and username. A shift can hide a missing account.',
+    },
+  ],
+
   title: true,
   name: true,
   limits: [500],

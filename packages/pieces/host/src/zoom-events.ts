@@ -4,7 +4,8 @@ import {
   type ConnectorSetup,
   compareInstants,
   preciseIsoTimestamp,
-  textPrefix,
+  providerText,
+  providerTimestamp,
 } from '@ocmgr/core';
 import { z } from 'zod';
 import type { PieceConfig } from './runtime.js';
@@ -71,12 +72,8 @@ function checkCursorSize(state: unknown) {
 }
 const row = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-const instant = (value: unknown): string | null => {
-  const parsed = z.iso.datetime({ offset: true }).safeParse(value);
-  return parsed.success ? preciseIsoTimestamp(parsed.data) : null;
-};
-const text = (value: unknown, max = 512) =>
-  typeof value === 'string' ? textPrefix(value.trim(), max) : '';
+const instant = (value: unknown) => providerTimestamp(value, 'iso') ?? null;
+const text = (value: unknown, max = 512) => providerText(value, max) ?? '';
 const items = (body: Record<string, unknown>, key: string) => {
   const parsed = z.array(z.unknown()).max(300).safeParse(body[key]);
   if (!parsed.success) throw new Error('Invalid Zoom Events response page');
@@ -171,7 +168,7 @@ export async function zoomEventsPage(
       page.events?.push({
         externalId: `events:${event.event_id}`,
         threadRef: `zoom-events:event:${event.event_id}`,
-        title: event.name,
+        title: event.name.trim() ? event.name : event.event_id,
         startsAt: preciseIsoTimestamp(event.start_time),
         endsAt: instant(event.end_time),
         timezone: event.timezone ?? null,
@@ -294,7 +291,7 @@ export async function zoomEventsPage(
             externalId: `${identity}:event_registered`,
             occurredAt: registeredAt,
             payload: {
-              title: head.name,
+              title: head.name.trim() ? head.name : head.event_id,
               thread_ref: `zoom-events:event:${head.event_id}`,
               event_id: head.event_id,
             },
@@ -329,7 +326,7 @@ export async function zoomEventsPage(
         identityExternalId: identity,
       };
       const payload = {
-        title: head.name,
+        title: head.name.trim() ? head.name : head.event_id,
         thread_ref: `zoom-events:event:${head.event_id}`,
         event_id: head.event_id,
         attendance_basis: 'joined',
@@ -347,7 +344,7 @@ export async function zoomEventsPage(
           type: 'session_attended',
           externalId: `${identity}:session:${session}`,
           occurredAt: join.at,
-          payload: { ...payload, title: join.title || head.name, session_id: session },
+          payload: { ...payload, title: join.title || payload.title, session_id: session },
         });
     }
     if (!skipped) {

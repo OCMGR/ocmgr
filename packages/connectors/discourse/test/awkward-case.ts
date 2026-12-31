@@ -1,8 +1,25 @@
+import type { PresenceChange } from '../../registry/test/awkward.js';
 import { type Case, collect, context, request } from '../../registry/test/awkward.js';
 import { createDiscourseConnector, DiscourseConfig, POSTS_PAGE_SIZE } from '../src/index.js';
 import { BASE_URL, fakeDiscourse } from './fake-discourse.js';
 export default {
   kind: 'discourse',
+  changes: (['walk', 'hook'] as const).flatMap((source) =>
+    ['impossible', 'missing', 'blank'].map(
+      (input): PresenceChange => ({
+        input,
+        source,
+        action: 'remove',
+        activities: [['topic:101', '701', null]],
+        fragments:
+          source === 'walk' && input === 'impossible'
+            ? [['701', 'joined_at', '2026-02-30T09:10:11Z']]
+            : [],
+        reason: 'Drop the undated topic and any impossible account join date.',
+      }),
+    ),
+  ),
+
   name: true,
   title: true,
   read({ rows, size }) {

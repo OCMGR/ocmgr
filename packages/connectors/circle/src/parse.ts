@@ -7,8 +7,12 @@ import type {
   ObservationField,
   PresenceSignal,
 } from '@ocmgr/core';
-import { preciseIsoTimestamp, transientBody } from '@ocmgr/core';
-import { z } from 'zod';
+import {
+  providerMilliseconds,
+  providerTimestamp,
+  providerText as str,
+  transientBody,
+} from '@ocmgr/core';
 import { CircleScopeRefusal } from './client.js';
 import type { CircleConfig, CircleOptionalScope } from './config.js';
 export type Row = Record<string, unknown>;
@@ -44,18 +48,12 @@ export function row(value: unknown): Row {
 export function optionalRow(value: unknown): Row | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : undefined;
 }
-export function optionalTimestamp(value: unknown): string | undefined {
-  return z.iso.datetime({ offset: true }).safeParse(value).success
-    ? new Date(String(value)).toISOString()
-    : undefined;
-}
-export function str(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
+export { str };
+export const optionalTimestamp = (value: unknown) => providerMilliseconds(value, 'iso');
 export function timestamp(value: unknown): string {
-  if (!z.iso.datetime({ offset: true }).safeParse(value).success)
-    throw new Error('Circle returned an invalid timestamp');
-  return new Date(String(value)).toISOString();
+  const precise = providerTimestamp(value, 'iso');
+  if (!precise) throw new Error('Circle returned an invalid timestamp');
+  return precise;
 }
 export const WRONG_COMMUNITY =
   'Circle response belongs to a different community; check communityId and token.';
@@ -200,7 +198,7 @@ function activity(
   key: string,
   userId: string,
   type: string,
-  time: unknown,
+  time: string,
   ref: unknown,
   payload: Record<string, unknown>,
 ): ActivityEvent {
@@ -211,7 +209,7 @@ function activity(
     externalId: `${ctx.config.communityId}:${key}`,
     identityExternalId: identity(ctx, userId),
     type,
-    occurredAt: timestamp(time),
+    occurredAt: time,
     ...(link ? { ref: link } : {}),
     payload,
   };
@@ -240,7 +238,7 @@ export function content(
   if (userId === undefined || recordId === undefined) return null;
   // The record's own time, not the wall clock: a denormalised author snapshot on
   // a 2024 post must not outrank today's members page in survivorship.
-  const occurredAt = optionalTimestamp(kind === 'posts' ? r.published_at : r.created_at);
+  const occurredAt = providerTimestamp(kind === 'posts' ? r.published_at : r.created_at, 'iso');
   if (occurredAt === undefined) return null;
   const prefix = kind === 'events' ? 'member_' : kind === 'posts' ? 'user_' : '';
   const fragments = profile(
@@ -316,14 +314,13 @@ export function rsvp(
     `rsvp:${rsvpId}:${time}:${status}`,
     userId,
     'event_rsvp',
-    time,
+    timestamp(r.rsvp_date),
     undefined,
     {
       eventId,
       rsvpStatus: status,
     },
   );
-  answer.occurredAt = preciseIsoTimestamp(String(r.rsvp_date), time);
   return {
     fragments: profile(
       ctx,

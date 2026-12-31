@@ -19,6 +19,14 @@ const ctx = {
   now: () => '2026-09-10T00:00:00.000Z',
 };
 describe('generic connector', () => {
+  it('preserves a literal NA title without changing the activity ID', () => {
+    const item = { id: 'note', userId: 'ada', type: 'message', occurredAt: ctx.now() };
+    const read = (title?: string) =>
+      mapGenericPayload(ctx, { activities: [{ ...item, title }] }).activities[0];
+    const titled = read('NA');
+    expect(titled?.payload.title).toBe('NA');
+    expect(titled?.externalId).toBe(read()?.externalId);
+  });
   const registration = {
     id: 'a1',
     userId: 'ada',

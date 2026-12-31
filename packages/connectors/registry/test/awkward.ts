@@ -41,7 +41,18 @@ export interface Output {
   }[];
   enrichment?: Record<string, unknown>;
 }
+export type PresenceChange = {
+  input: string;
+  source: 'walk' | 'hook';
+  reason: string;
+  action: 'remove' | 'add';
+  activities?: [string, string, string[] | null][];
+  fragments?: (string | [string, 'joined_at', string])[];
+};
 export interface Case {
+  changes?: PresenceChange[];
+  repeatStops?: { inputs: string[]; error: string; reason: string }[];
+  jobTitlePlaceholder?: string;
   kind: string;
   variant?: string;
   read(input: Input): Promise<Output>;

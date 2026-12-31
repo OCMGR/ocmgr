@@ -10,6 +10,30 @@ import {
 import { createVanillaConnector, VanillaConfig } from '../src/index.js';
 export default {
   kind: 'vanilla',
+  changes: (['walk', 'hook'] as const).map((source) => ({
+    input: 'impossible',
+    source,
+    action: 'remove',
+    activities:
+      source === 'walk'
+        ? [
+            ['discussion:101', '701', null],
+            ['reaction:discussion:101:9:2:2026-03-02T09:10:11.000Z', '9', null],
+          ]
+        : [['discussion:101', '701', null]],
+    fragments: ['701', '701'],
+    reason: 'The impossible discussion date invalidates its expanded author and nested reaction.',
+  })),
+
+  repeatStops: [
+    {
+      inputs: ['twice', 'pages', 'overlap', 'reverse'],
+      error: 'Error: Vanilla did not return increasing primary IDs',
+      reason:
+        'Vanilla advances by primary ID. A repeated or descending key makes the checkpoint unreliable.',
+    },
+  ],
+
   spelling: true,
   read({ rows, size }) {
     const posts = rows.map((r) => ({

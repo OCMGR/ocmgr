@@ -10,6 +10,16 @@ import { CircleConfig, createCircleConnector } from '../src/index.js';
 export default [
   {
     kind: 'circle',
+    repeatStops: [
+      {
+        inputs: ['twice', 'pages', 'overlap'],
+        error:
+          'Error: Circle returned duplicate or overlapping page IDs; restart with cursor null and reconcile counts.',
+        reason:
+          'Circle refuses duplicate members and repeated pages. Posts are oldest first so a partial overlap can hide a gap.',
+      },
+    ],
+
     name: true,
     title: true,
     fallback: true,
@@ -93,6 +103,16 @@ export default [
   },
   {
     kind: 'circle',
+    repeatStops: [
+      {
+        inputs: ['twice', 'pages'],
+        error:
+          'Error: Circle returned duplicate or overlapping page IDs; restart with cursor null and reconcile counts.',
+        reason:
+          'Circle checks RSVP page IDs before checkpointing a roster. A repeated whole page cannot advance it.',
+      },
+    ],
+
     variant: 'rsvp',
     unrelatedHook: 'Circle live attendance does not report RSVP activity',
     newest: true,

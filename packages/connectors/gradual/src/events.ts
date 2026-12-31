@@ -71,20 +71,20 @@ export function parseGradualEvent(ctx: ConnectorContext<GradualConfig>, row: Row
         : undefined;
   const primaryTime = time(row, dateField);
   const alternateTime = alternateDate ? time(row, alternateDate) : undefined;
-  if (primaryTime && alternateTime && primaryTime !== alternateTime)
+  if (primaryTime && alternateTime && primaryTime.keyTime !== alternateTime.keyTime)
     throw new Error('Gradual webhook has conflicting occurrence timestamps');
-  const occurredAt = primaryTime ?? alternateTime;
+  const at = primaryTime ?? alternateTime;
   const resource = resourceField ? string(row, resourceField) : '';
-  if (!userId || !occurredAt || (resourceField && !resource))
+  if (!userId || !at || (resourceField && !resource))
     throw new Error('Gradual webhook is missing its actor, occurrence time or resource');
-  const event = activity(ctx, kind, userId, occurredAt, resource ?? '', row);
+  const event = activity(ctx, kind, userId, at, resource ?? '', row);
   // The same normalisation the polling path applies to a non-user feed row: a
   // webhook for an event or a course carries the actor's address under an
   // `attendeeEmail`/`enrolleeEmail`/`recipientEmail` alias, and `profile()`
   // reads `userEmail`.
   const fragments = profile(ctx, {
     ...row,
-    updatedAt: occurredAt,
+    updatedAt: at.occurredAt,
     userEmail: row.userEmail ?? row.attendeeEmail ?? row.enrolleeEmail ?? row.recipientEmail,
     displayName: resourceDisplayName(row),
   });
@@ -101,7 +101,7 @@ export function parseGradualEvent(ctx: ConnectorContext<GradualConfig>, row: Row
       field: 'handle',
       value: userId,
       verified: false,
-      observedAt: occurredAt,
+      observedAt: at.occurredAt,
       ingestRunId: ctx.ingestRunId,
     });
   return {

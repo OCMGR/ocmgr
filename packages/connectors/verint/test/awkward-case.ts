@@ -9,6 +9,16 @@ import {
 import { createVerintConnector, VerintConfig } from '../src/index.js';
 export default {
   kind: 'verint',
+  repeatStops: [
+    {
+      inputs: ['twice', 'pages', 'overlap'],
+      error:
+        'Error: Verint returned invalid or overlapping record IDs; restart and reconcile source counts',
+      reason:
+        'JoinedDate is ascending. A duplicate or overlap can conceal a missing row in the reported total.',
+    },
+  ],
+
   name: true,
   limits: [500],
   read({ rows, size }) {

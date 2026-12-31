@@ -3,6 +3,24 @@ import { createDiscordConnector, DiscordConfig } from '../src/index.js';
 import { fakeConfig, fakeCredentials } from './fake-discord.js';
 export default {
   kind: 'discord',
+  changes: [
+    {
+      input: 'impossible',
+      source: 'walk',
+      action: 'remove',
+      activities: [['joined:701:2026-03-02T09:10:11.000Z', '701', null]],
+      reason: '30 February cannot establish a server join.',
+    },
+  ],
+
+  repeatStops: [
+    {
+      inputs: ['pages'],
+      error: 'Error: Discord member cursor did not advance.',
+      reason: 'Repeating the last member leaves the pagination cursor unchanged.',
+    },
+  ],
+
   name: true,
   read({ rows, size }) {
     let n = 0;

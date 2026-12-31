@@ -18,10 +18,10 @@ import {
   flarumSetupMessage,
   FLARUM_SETUP_MESSAGES as guidance,
   type IdentityFragment,
-  preciseIsoTimestamp,
+  providerText,
+  providerTimestamp,
   stripTrailingCharacters,
   FLARUM_SUPPORTED_BETA as testedBeta,
-  textPrefix,
   transientBody,
 } from '@ocmgr/core';
 import { policyFetch } from '@ocmgr/egress';
@@ -137,12 +137,8 @@ export interface FlarumOptions {
   fetch?: typeof fetch;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
-const text = (v: unknown, max = 500) =>
-  typeof v === 'string' && v.trim() ? textPrefix(v.trim(), max) : undefined;
-const timestamp = (v: unknown) =>
-  z.iso.datetime({ offset: true }).safeParse(v).success
-    ? preciseIsoTimestamp(String(v))
-    : undefined;
+const timestamp = (value: unknown) => providerTimestamp(value, 'iso');
+const text = (v: unknown, max = 500) => providerText(v, max);
 function related(row: Resource, name: string, type: string): string | undefined {
   const value = row.relationships[name]?.data;
   const parsed = z.object({ type: z.literal(type), id }).safeParse(value);

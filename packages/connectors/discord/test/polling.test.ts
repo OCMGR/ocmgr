@@ -27,6 +27,17 @@ const response = (rows: unknown) => new Response(JSON.stringify(rows));
 const cursor = () =>
   DiscordCursor.parse({ stream: 'messages', channels: [{ id: '456', name: 'general' }] });
 describe('Discord durable polling', () => {
+  it.each(['2026-02-20T09:10Z', '2026-02-20T09:10:00+0000'])(
+    'preserves the join key for %s',
+    async (joined_at) => {
+      const connector = createDiscordConnector({
+        fetch: async () => response([{ user: { id: '7', username: 'Ada' }, joined_at }]),
+      });
+      const page = await connector.backfill(ctx(), null);
+      expect(page.activities).toMatchObject([{ externalId: 'joined:7:2026-02-20T09:10:00.000Z' }]);
+    },
+  );
+
   it.each([
     { stream: 'messages', returnTo: undefined, next: 'threads' },
     { stream: 'thread_messages', returnTo: 'threads', next: 'threads' },

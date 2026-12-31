@@ -21,6 +21,7 @@ import {
   normaliseEmail,
   profileRef,
   profileRefFromUrl,
+  providerTimestamp,
   ssoReference,
   transientBody,
   urlKey,
@@ -327,7 +328,12 @@ export function userFragments(
     fragment(ctx, id, 'email', user.email, { verified: verdict.verified }),
     fragment(ctx, id, 'title', user.title),
     fragment(ctx, id, 'avatar_url', avatarUrl(user.avatar_template, options.baseUrl)),
-    fragment(ctx, id, 'joined_at', user.created_at),
+    fragment(
+      ctx,
+      id,
+      'joined_at',
+      providerTimestamp(user.created_at) ? user.created_at : undefined,
+    ),
   ]);
   for (const secondary of user.secondary_emails ?? []) {
     if (typeof secondary !== 'string') continue;
@@ -750,6 +756,8 @@ export function topicActivity(
   authorId: number,
   options: ActivityOptions,
 ): ActivityEvent {
+  const occurredAt = providerTimestamp(topic.created_at);
+  if (!occurredAt) throw new Error('Invalid Discourse activity timestamp');
   const category =
     typeof topic.category_id === 'number'
       ? (options.categoryNames?.get(topic.category_id) ?? String(topic.category_id))
@@ -760,11 +768,11 @@ export function topicActivity(
     externalId: `topic:${topic.id}`,
     identityExternalId: userExternalId(authorId),
     type: 'topic_created',
-    occurredAt: topic.created_at ?? ctx.now(),
+    occurredAt,
     ref: topicUrl(topic, options.baseUrl),
     payload: {
       topic_id: topic.id,
-      ...(typeof topic.title === 'string' ? { title: topic.title } : {}),
+      ...(typeof topic.title === 'string' && topic.title.trim() ? { title: topic.title } : {}),
       ...(typeof topic.category_id === 'number' ? { category_id: topic.category_id } : {}),
       ...(category !== null ? { category: category } : {}),
     },
@@ -829,7 +837,8 @@ export function parsePost(
   if (post.deleted_at !== null && post.deleted_at !== undefined) return empty;
 
   const identityExternalId = userExternalId(authorId);
-  const occurredAt = post.created_at ?? ctx.now();
+  const occurredAt = providerTimestamp(post.created_at);
+  if (!occurredAt) return empty;
   const isFirst = post.post_number === 1;
   const slug = typeof post.category_slug === 'string' ? post.category_slug.trim() : '';
   const category =
@@ -854,7 +863,9 @@ export function parsePost(
       ...(Number.isSafeInteger(post.reply_to_post_number) && (post.reply_to_post_number ?? 0) > 0
         ? { reply_to_post_number: post.reply_to_post_number }
         : {}),
-      ...(typeof post.topic_title === 'string' ? { title: post.topic_title } : {}),
+      ...(typeof post.topic_title === 'string' && post.topic_title.trim()
+        ? { title: post.topic_title }
+        : {}),
       ...(typeof post.category_id === 'number' ? { category_id: post.category_id } : {}),
       ...(category !== null ? { category } : {}),
     },
@@ -909,15 +920,9 @@ export function likeActivity(
     externalId: `like:${post.id}:${likerId}`,
     identityExternalId: userExternalId(likerId),
     type: 'like',
-    // The like's own `created_at` when the payload carries one. The delivery
-    // clock is not the event clock: Discourse retries a failed webhook four
-    // times with a growing backoff, and a queue that drained after an outage
-    // would otherwise stamp a week of likes with the minute they arrived —
-    // which is what `activity`'s shared-week Jaccard and `identityStart` read.
-    occurredAt:
-      typeof options.occurredAt === 'string' && options.occurredAt.length > 0
-        ? options.occurredAt
-        : ctx.now(),
+    // Discourse's WebHookLikeSerializer sends only post and user, with no
+    // date. Use receipt time unless the delivery supplies a validated date.
+    occurredAt: options.occurredAt ?? ctx.now(),
     ref: postUrl(post, options.baseUrl),
     payload: {
       post_id: post.id,
@@ -960,7 +965,8 @@ export function badgeActivity(
   const { id, badge_id: badgeId, user_id: userId, granted_at: grantedAt } = grant;
   if (!Number.isSafeInteger(id) || !Number.isSafeInteger(badgeId)) return null;
   if (!isPerson({ id: userId }) || typeof userId !== 'number') return null;
-  if (typeof grantedAt !== 'string' || Number.isNaN(Date.parse(grantedAt))) return null;
+  const occurredAt = providerTimestamp(grantedAt);
+  if (!occurredAt) return null;
   const slug = typeof badge?.slug === 'string' && badge.slug.length > 0 ? badge.slug : '-';
   return {
     source: 'discourse',
@@ -968,7 +974,7 @@ export function badgeActivity(
     externalId: `badge:${id}`,
     identityExternalId: userExternalId(userId),
     type: 'badge_granted',
-    occurredAt: grantedAt,
+    occurredAt,
     ref: `${options.baseUrl}/badges/${badgeId}/${encodeURIComponent(slug)}`,
     payload: { badge_id: badgeId, ...(badge ? { title: badge.name } : {}) },
     ingestRunId: ctx.ingestRunId,
@@ -982,14 +988,15 @@ export function badgeActivity(
  * member's timeline like any other event.
  */
 export function suspensionActivity(ctx: Ctx, user: DiscourseAdminUser): ActivityEvent | null {
-  if (typeof user.suspended_at !== 'string' || user.suspended_at.length === 0) return null;
+  const occurredAt = providerTimestamp(user.suspended_at);
+  if (!occurredAt) return null;
   return {
     source: 'discourse',
     connectionId: ctx.connectionId,
     externalId: `suspended:${user.id}:${user.suspended_at}`,
     identityExternalId: userExternalId(user.id),
     type: 'suspended',
-    occurredAt: user.suspended_at,
+    occurredAt,
     payload: {
       ...(typeof user.suspended_till === 'string' ? { until: user.suspended_till } : {}),
     },

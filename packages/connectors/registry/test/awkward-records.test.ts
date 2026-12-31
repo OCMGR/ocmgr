@@ -82,7 +82,16 @@ const EXEMPT: Record<string, string> = {
   ),
 };
 const label = (c: Case) => [c.kind, c.variant].filter(Boolean).join('/');
-const saved: Record<string, unknown> = JSON.parse(
+interface IdRows {
+  activities: unknown[];
+  fragments: unknown[];
+}
+interface Group {
+  inputs: string[];
+  walk: IdRows;
+  hook: IdRows;
+}
+const saved: Record<string, Group[]> = JSON.parse(
   readFileSync(new URL('./awkward-ids.json', import.meta.url), 'utf8'),
 );
 it('covers every registry key and has exactly one baseline per case', () => {
@@ -146,6 +155,57 @@ function snapshot(results: Map<string, Output>, thirdOnly?: Output) {
   }
   return [...groups].map(([key, inputs]) => ({ inputs, ...JSON.parse(key) }));
 }
+// Split grouped snapshots before applying a presence change to just one input.
+// At most one direction per input. An addition can only restore a previously
+// stopped walk, and its rows must equal the frozen single-record control.
+function byInput(groups: Group[]) {
+  return new Map(
+    groups.flatMap(({ inputs, ...rows }) =>
+      inputs.map((input) => [input, structuredClone(rows)] as const),
+    ),
+  );
+}
+function expectedIds(c: Case) {
+  const frozen = byInput(saved[label(c)] ?? []);
+  const directions = new Map<string, string>();
+  const used = new Set<string>();
+  for (const change of c.changes ?? []) {
+    const { input, source, action, reason } = change;
+    const key = `${input}/${source}`;
+    const rows = frozen.get(input)?.[source];
+    if (
+      !rows ||
+      used.has(key) ||
+      !reason.trim() ||
+      (directions.has(input) && directions.get(input) !== action) ||
+      !(change.activities?.length || change.fragments?.length)
+    )
+      throw Error(`Invalid presence change for ${key}`);
+    used.add(key);
+    directions.set(input, action);
+    for (const field of ['activities', 'fragments'] as const) {
+      const changes = change[field] ?? [];
+      if (action === 'add') {
+        expect(rows[field], key).toEqual([]);
+        expect(runs(changes), key).toEqual(frozen.get('literal')?.[source][field]);
+        rows[field] = runs(changes);
+      } else {
+        const all = rows[field].flatMap((row) =>
+          row && typeof row === 'object' && 'count' in row && 'row' in row
+            ? Array(Number(row.count)).fill(row.row)
+            : [row],
+        );
+        for (const removed of changes) {
+          const index = all.findIndex((row) => JSON.stringify(row) === JSON.stringify(removed));
+          if (index < 0) throw Error(`Absent frozen row for ${key}: ${JSON.stringify(removed)}`);
+          all.splice(index, 1);
+        }
+        rows[field] = runs(all);
+      }
+    }
+  }
+  return frozen;
+}
 function strings(value: unknown, path = '', out: { path: string; value: string }[] = []) {
   if (typeof value === 'string') out.push({ path, value });
   if (value && typeof value === 'object')
@@ -195,7 +255,11 @@ for (const c of cases)
     }
     it('IDs match the original walk and webhook', () => {
       const actual = snapshot(results, thirdOnly);
-      expect(actual).toEqual(saved[label(c)]);
+      if (!saved[label(c)]) expect(actual).toEqual([]);
+      const expected = expectedIds(c);
+      const received = byInput(actual);
+      expect([...received.keys()].sort()).toEqual([...expected.keys()].sort());
+      for (const [input, rows] of expected) expect.soft(received.get(input), input).toEqual(rows);
     });
     if (c.kind !== 'enrichment') {
       it('returns the expected record kinds on a valid input', () => {
@@ -271,6 +335,7 @@ for (const c of cases)
               expect(records(o, source)).toEqual([]);
               continue;
             }
+            if (source === 'walk') expect.soft(errors, name).toEqual([]);
             const expected = records(result('second'), source);
             expect(expected.length).toBeGreaterThan(0);
             expect.soft(records(o, source), `${source} ${name}`).toEqual(expected);
@@ -280,9 +345,20 @@ for (const c of cases)
     }
     it('3 blank values and fallback', () => {
       for (const [name, o] of results) {
-        const fields = strings({ ...o, errors: [] }).filter((x) =>
-          /\.(name|title|handle|value)$/i.test(x.path),
-        );
+        const emitted = ({
+          nextCursor: _cursor,
+          pieceStore: _store,
+          ...page
+        }: {
+          nextCursor?: unknown;
+          pieceStore?: unknown;
+        }) => page;
+        const fields = strings({
+          ...o,
+          walk: o.walk.map(emitted),
+          hook: o.hook.map(emitted),
+          errors: [],
+        }).filter((x) => /\.(name|title|handle|value)$/i.test(x.path));
         expect
           .soft(
             fields.filter((f) => !f.value.trim()),
@@ -334,6 +410,11 @@ for (const c of cases)
             const expected = values(control)
               .filter((v) => v === normal)
               .map(() => first[field]);
+            if (field === 'title' && c.jobTitlePlaceholder) {
+              expect(expected.length, source).toBeGreaterThan(0);
+              expect(values(o), c.jobTitlePlaceholder).toEqual([]);
+              continue;
+            }
             if (expected.length)
               expect
                 .soft(
@@ -356,7 +437,7 @@ for (const c of cases)
               'name',
             )
             .toContain(first.name);
-        if (c.title)
+        if (c.title && !c.jobTitlePlaceholder)
           expect
             .soft(
               fields.filter((f) => /\.(title|value)$/.test(f.path)).map((f) => f.value),
@@ -393,8 +474,10 @@ for (const c of cases)
       it('6 repeats, pagination and reverse order', () => {
         for (const name of ['twice', 'pages', 'overlap', 'reverse', 'precise']) {
           const o = result(name);
-          expect.soft(o.errors, name).toEqual([]);
+          const stop = c.repeatStops?.find((s) => s.inputs.includes(name));
+          expect.soft(o.errors, stop?.reason ?? name).toEqual(stop ? [`walk ${stop.error}`] : []);
           for (const source of paths) {
+            if (stop && source === 'walk') continue;
             const pair = name === 'reverse' || name === 'precise';
             const expected = ids('literal', source);
             expect(expected.length, source).toBeGreaterThan(0);
@@ -444,14 +527,19 @@ for (const c of cases)
             const o = result(name);
             const hooked = ids(name, 'hook');
             expect(hooked.length, name).toBeGreaterThan(0);
+            // A deliberately refused walk has no peer for the delivery. Require
+            // the exact refusal and compare the delivery to each individual walk.
+            const stop = c.repeatStops?.find((s) => s.inputs.includes(name));
+            if (stop) expect(o.errors, stop.reason).toEqual([`walk ${stop.error}`]);
             // Vanilla reactions are a separate collection, outside a discussion delivery.
             const walked =
               c.kind === 'vanilla'
                 ? unique(
-                    o.walk.flatMap((p) =>
-                      p.activities
-                        .filter((a) => a.type !== 'vanilla.reaction.added')
-                        .map((a) => a.externalId),
+                    (stop ? [...result('literal').walk, ...result('second').walk] : o.walk).flatMap(
+                      (p) =>
+                        p.activities
+                          .filter((a) => a.type !== 'vanilla.reaction.added')
+                          .map((a) => a.externalId),
                     ),
                   )
                 : ids(name, 'walk');

@@ -1,6 +1,6 @@
 /** GitHub App credentials and manifest conversion. Never log credential responses. */
 import { createHash, sign } from 'node:crypto';
-import { type ConnectorContext, ConnectorSetupError } from '@ocmgr/core';
+import { type ConnectorContext, ConnectorSetupError, textPrefix } from '@ocmgr/core';
 import { policyFetch, readJsonBounded, requestAppBroker } from '@ocmgr/egress';
 import { z } from 'zod';
 import type { GitHubConfig } from './config.js';
@@ -42,7 +42,7 @@ export function renderGitHubManifest(publicUrl: string, connectionId: string, or
   const name =
     desiredName.length <= 34
       ? desiredName
-      : `${desiredName.slice(0, 27)}-${createHash('sha256').update(`${org}:${connectionId}`).digest('hex').slice(0, 6)}`;
+      : `${textPrefix(desiredName, 27)}-${createHash('sha256').update(`${org}:${connectionId}`).digest('hex').slice(0, 6)}`;
   return {
     name,
     url: base.origin,

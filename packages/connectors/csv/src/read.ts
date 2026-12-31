@@ -17,6 +17,7 @@ import {
   CsvUploadHeaders,
   CsvUploadRow,
   RequestRefusedError,
+  textPrefix,
 } from '@ocmgr/core';
 import { CsvError, parse } from 'csv-parse';
 
@@ -76,7 +77,7 @@ export const MAX_REPORTED_HEADERS = 64;
 
 /** Diagnostics must not turn an arbitrary header row into an unbounded response. */
 export function boundedHeaders(headers: readonly string[]): string[] {
-  return headers.slice(0, MAX_REPORTED_HEADERS).map((header) => header.slice(0, 200));
+  return headers.slice(0, MAX_REPORTED_HEADERS).map((header) => textPrefix(header, 200));
 }
 
 export interface ReadOptions {

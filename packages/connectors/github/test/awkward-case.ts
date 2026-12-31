@@ -1,8 +1,29 @@
+import type { PresenceChange } from '../../registry/test/awkward.js';
 import { type Case, collect, context, page, request } from '../../registry/test/awkward.js';
 import { createGitHubConnector, GitHubConfig } from '../src/index.js';
 import { fakeGitHub } from './fake-github.js';
 export default {
   kind: 'github',
+  changes: [
+    ...['impossible', 'missing', 'blank'].map(
+      (input): PresenceChange => ({
+        input,
+        source: 'walk',
+        action: 'remove',
+        activities: [['issue:acme/empty#101', '701', null]],
+        reason: 'The issue has no valid creation time.',
+      }),
+    ),
+    {
+      input: 'impossible',
+      source: 'hook',
+      action: 'remove',
+      activities: [['issue:acme/empty#101', '701', null]],
+      fragments: ['701', '701'],
+      reason: 'Reject a delivery dated 30 February just like any other malformed date.',
+    },
+  ],
+
   name: true,
   title: true,
   spelling: true,

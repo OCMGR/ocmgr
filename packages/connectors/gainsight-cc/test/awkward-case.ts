@@ -10,6 +10,26 @@ import {
 import { createGainsightCcConnector, GainsightCcConfig } from '../src/index.js';
 export default {
   kind: 'gainsight-cc',
+  changes: [
+    {
+      input: 'twice',
+      source: 'walk',
+      action: 'add',
+      activities: [['topic:101', '701', null]],
+      fragments: ['701', '701', '701', '701'],
+      reason: 'Read one copy of the user and topic instead of refusing the page.',
+    },
+  ],
+
+  repeatStops: [
+    {
+      inputs: ['pages'],
+      error:
+        'Error: Gainsight pagination overlapped or exceeded its page size; restart the import and reconcile with a vendor export if the list is changing.',
+      reason: 'An entire repeated page means the server ignored the page number.',
+    },
+  ],
+
   fallback: true,
   name: true,
   read({ rows, size }) {
