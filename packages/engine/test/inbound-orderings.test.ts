@@ -5,7 +5,7 @@
 import { createSlackApiConnector, SlackApiConfig } from '@ocmgr/connector-slack';
 import { ConnectorRateLimitError, WebhookResult } from '@ocmgr/core';
 import { link, schema } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -154,6 +154,18 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
           if (value === 'active') await connectionActivated(tx, connection);
         });
       const detail = () => t.db.tenant(ws, (tx) => getInbound(tx, id));
+      /** Seconds since the worker gave up, by the database's clock. */
+      const gaveUp = async () => {
+        const [row] = await t.db.tenant(ws, (tx) =>
+          tx
+            .select({
+              ago: sql<number>`extract(epoch from clock_timestamp() - ${schema.inboundEvents.failedAt})::float`,
+            })
+            .from(schema.inboundEvents)
+            .where(eq(schema.inboundEvents.id, id)),
+        );
+        return row?.ago;
+      };
       const due = async () => {
         const [row] = await t.db.tenant(ws, (tx) =>
           tx.select().from(schema.inboundEvents).where(eq(schema.inboundEvents.id, id)),
@@ -165,7 +177,7 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
         if (!at) throw new Error('nothing is due');
         now = new Date(at.getTime() + 1);
       };
-      return { source, attempt, detail, due, wait, status, prepare, clock: () => now };
+      return { source, attempt, detail, gaveUp, due, wait, status, prepare, clock: () => now };
     }
 
     it.each(['down', 'unreachable', 'reset', 'broken', 'cut off'] as const)(
@@ -189,6 +201,7 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       f.source.answer = 'refused';
       await expect(f.attempt()).rejects.toThrow();
       expect((await f.detail()).status).toBe('failed');
+      expect(await f.gaveUp()).toBeLessThan(60);
     });
 
     it('two jobs for one delivery count one try, not two', async () => {
@@ -277,6 +290,7 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
         await f.wait();
       }
       expect((await f.detail()).status).toBe('failed');
+      expect(await f.gaveUp()).toBeLessThan(60);
       expect(tries).toBe(20);
     });
 

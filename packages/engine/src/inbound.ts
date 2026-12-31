@@ -2421,6 +2421,7 @@ export async function deferInboundContention(
         .update(e)
         .set({
           status: 'failed',
+          failedAt: sql`clock_timestamp()`,
           nextAttemptAt: null,
           error: conflict ? SOURCE_STATE_EXHAUSTED : DATABASE_BUSY_EXHAUSTED,
         })
@@ -3177,7 +3178,12 @@ async function processInboundOnce(
     await db.tenant(workspaceId, (tx) =>
       tx
         .update(e)
-        .set({ status: 'failed', error: message, nextAttemptAt: null })
+        .set({
+          status: 'failed',
+          failedAt: sql`clock_timestamp()`,
+          error: message,
+          nextAttemptAt: null,
+        })
         .where(
           and(
             eq(e.id, id),
@@ -3815,7 +3821,12 @@ async function deferUnavailable(
     if (outages > SOURCE_UNAVAILABLE_RETRIES) {
       await tx
         .update(e)
-        .set({ status: 'failed', error: SOURCE_UNAVAILABLE_EXHAUSTED, nextAttemptAt: null })
+        .set({
+          status: 'failed',
+          failedAt: sql`clock_timestamp()`,
+          error: SOURCE_UNAVAILABLE_EXHAUSTED,
+          nextAttemptAt: null,
+        })
         .where(eq(e.id, id));
       return;
     }

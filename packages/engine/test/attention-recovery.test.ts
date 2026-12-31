@@ -216,6 +216,54 @@ describe.skipIf(databaseUrl() === null)('Needs attention recovery', () => {
     });
   });
 
+  it('opens an issue again when a delivery that came earlier fails later', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx, 'generic');
+      const arrive = async (minutesAgo: number, failed: boolean) => {
+        const id = randomUUID();
+        await tx.execute(sql`insert into inbound_events(id,connection_id,provider_event_id,status,verified,received_at)
+          values(${id},${connection},${id},'received',true,now()-make_interval(mins=>${minutesAgo}))`);
+        if (failed) await fail(id);
+        return id;
+      };
+      const fail = async (id: string) => {
+        // As the worker does when it gives up.
+        await tx.execute(
+          sql`update inbound_events set status='failed',failed_at=clock_timestamp() where id=${id}`,
+        );
+        await project();
+      };
+      const project = async () => {
+        await tx.execute(
+          sql`update attention_signals set pending=true,state='dirty' where source='source_dirty'`,
+        );
+        await projectSources(tx);
+      };
+      const waiting = await arrive(60, false);
+      const known = await arrive(50, true);
+      const newest = await arrive(40, true);
+      const { item } = await active(tx);
+      await triage(tx, owner, {
+        id: item.id,
+        version: item.version,
+        action: 'resolve',
+        key: 'done',
+        comment: 'Checked both',
+      });
+      // One of the two succeeds later. The other one is reviewed already.
+      await tx.execute(sql`insert into inbound_events(connection_id,provider_event_id,status,verified,replayed_from)
+        values(${connection},${`${newest}#replay-1`},'processed',true,${newest})`);
+      await project();
+      expect((await getAttention(tx, owner, item.id)).item.state).toBe('resolved');
+      await fail(waiting);
+      const again = await active(tx);
+      expect(again.item).toMatchObject({ id: item.id, impact: 1 });
+      expect(again.connection?.intake_id).toBe(waiting);
+      expect(known).not.toBe(waiting);
+    });
+  });
+
   it('opens a new episode when a reviewed delivery fails again', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
