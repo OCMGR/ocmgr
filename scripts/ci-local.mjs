@@ -107,6 +107,7 @@ export const EXTRA_TARGETS = ['targeted', 'performance', 'search', 'evidence', '
 const DEFAULT = ['targeted'];
 /** The first seed of a day's search. Days are far enough apart never to share one. */
 export const searchSeeds = (now) => Math.floor(now.getTime() / 86_400_000) * 10_000;
+const searchConfig = () => JSON.parse(readFileSync(join(ROOT, 'scripts/ci-search.json'), 'utf8'));
 /** Named in each status description; set on another machine by `--on` (scripts/ci-remote.mjs). */
 const MACHINE = process.env.OCMGR_CI_MACHINE || 'a workstation';
 const SHELLCHECK_IMAGE = 'koalaman/shellcheck:v0.10.0';
@@ -667,29 +668,18 @@ async function main() {
       });
     },
     search: async () => {
-      const { projects, filters, seconds, orders, communities, minutes } = JSON.parse(
-        readFileSync(join(ROOT, 'scripts/ci-search.json'), 'utf8'),
-      );
+      const { projects, filters, seconds, orders, communities } = searchConfig();
       const seeds = searchSeeds(new Date());
       const range = (count) => `${seeds}-${seeds + count - 1}`;
       console.log(`ci:local: searching from seed ${seeds}`);
-      // It gates nothing, so a search that hangs must not keep a release waiting.
-      const limit = setTimeout(() => {
-        console.error(`ci:local: the search took more than ${minutes} minutes; stopping it`);
-        interruptStep('SIGTERM');
-      }, minutes * 60_000);
-      try {
-        return await vitest(projects, {
-          filters,
-          env: {
-            CONCURRENCY_SEEDS: range(orders),
-            CONCURRENCY_SECONDS: String(seconds),
-            NUMBERS_SEEDS: range(communities),
-          },
-        });
-      } finally {
-        clearTimeout(limit);
-      }
+      return vitest(projects, {
+        filters,
+        env: {
+          CONCURRENCY_SEEDS: range(orders),
+          CONCURRENCY_SECONDS: String(seconds),
+          NUMBERS_SEEDS: range(communities),
+        },
+      });
     },
     check: async () =>
       (await step('pnpm', ['lint'])) &&
@@ -748,6 +738,16 @@ async function main() {
     // scripts/ci-shards.mjs is the same run by hand, without the ledger.
     shard: (shard) => vitest(shardProjects[shard], { resume: shard }),
   };
+
+  // A search gates nothing, so one that hangs must not keep a release waiting,
+  // whether it hangs in its tests or in the install and build before them.
+  const minutes = targets.join() === 'search' ? searchConfig().minutes : 0;
+  const limit =
+    minutes &&
+    setTimeout(() => {
+      console.error(`ci:local: the search took more than ${minutes} minutes; stopping it`);
+      interruptStep('SIGTERM');
+    }, minutes * 60_000);
 
   let failed = 0;
   try {
@@ -817,6 +817,7 @@ async function main() {
     failed = targets.length;
     console.error(`ci:local: ${error.message}`);
   } finally {
+    clearTimeout(limit);
     // Keep the lock and signal handlers until reconciliation finishes, including
     // early returns for install failures and interruptions. Never infer a result
     // from another run or replace this run's recorded description.

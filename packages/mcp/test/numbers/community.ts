@@ -235,9 +235,13 @@ export async function awkwardCommunity(
   await t.db.tenant(ws, (tx) => recomputeProfiles(tx, 'all'));
   await t.db.tenant(ws, (tx) => refreshAnalytics(tx));
 
+  // In an order that a seed repeats: ids are random, and many were created at once.
   const someone = async () => {
     const { rows } = await t.superuser.query<{ id: string }>(
-      `select id from members where workspace_id = $1 and status = 'active' order by created_at, id`,
+      `select m.id from members m join identities i on i.member_id = m.id
+       join connections c on c.id = i.connection_id
+       where m.workspace_id = $1 and m.status = 'active'
+       group by m.id order by min(c.created_at::text || i.external_id collate "C")`,
       [ws],
     );
     return pick(rows).id;

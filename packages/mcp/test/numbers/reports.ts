@@ -74,6 +74,8 @@ export async function checkHome(c: Comparison, ask: Ask, facts: Facts): Promise<
     sorted(tally(held, (account) => account.source)),
     sorted(stats.identities.bySource),
   );
+  c.same('accounts', held.length, stats.identities.accounts);
+  c.same('accounts, with those of added facts', held.length, stats.identities.total);
   c.same(
     'members by source',
     sorted(

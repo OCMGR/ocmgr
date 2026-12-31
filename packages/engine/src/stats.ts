@@ -4,7 +4,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { accountLinkSql, isCarrierConnection } from './carriers.js';
 import { chunk } from './chunk.js';
-import { notErasedActivitySql, notErasureTombstoneSql } from './erasedGuard.js';
+import { notErasureTombstoneSql } from './erasedGuard.js';
 import { isProvenanceConnection } from './fragments.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { organisationReadySql } from './organisation-erasure.js';
@@ -14,6 +14,7 @@ import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js'
 
 const {
   activityEvents,
+  auditEvents,
   connections,
   identities,
   links,
@@ -72,23 +73,29 @@ export interface Stats {
   review: { open: number; byStatus: Record<string, number> };
 }
 
-/** Every activity the feed can list: what an erased member did stays stored, and is not counted. */
+/**
+ * Every activity the feed can list: what an erased member did stays stored, and
+ * is not counted. One statement, so an erasure or an import that commits
+ * meanwhile is in both numbers or in neither. The erased accounts come first and
+ * each looks up its own activity: usually there are few, and often none.
+ */
 async function countActivity(tx: TenantTx): Promise<number> {
-  const n = sql<number>`count(*)::int`;
-  const listed = await notErasedActivitySql(tx, {
-    memberId: sql`${identities.memberId}`,
-    identityId: sql`${identities.id}`,
-  });
-  const stored = await count(tx.select({ n }).from(activityEvents));
-  if (listed === undefined) return stored;
-  // The few erased accounts are quicker to find than every activity's owner.
-  const erased = tx.select({ id: identities.id }).from(identities).where(sql`not (${listed})`);
-  return (
-    stored -
-    (await count(
-      tx.select({ n }).from(activityEvents).where(inArray(activityEvents.identityId, erased)),
-    ))
-  );
+  const { rows } = await tx.execute<{ n: number }>(sql`
+    with erased as (
+      select i.id from ${identities} i where i.member_id in (
+        select (subjects->>'memberId')::uuid from ${auditEvents} where action = 'member.redacted')
+      union
+      select t.id::uuid from ${auditEvents} e cross join lateral jsonb_array_elements_text(
+        case when jsonb_typeof(e.subjects->'twinIdentityIds') = 'array'
+          then e.subjects->'twinIdentityIds' else '[]'::jsonb end) t(id)
+      where e.action = 'member.redacted' and t.id is not null
+    )
+    select ((select count(*) from ${activityEvents}) - coalesce(sum(hidden.n), 0))::int as n
+    from erased cross join lateral (
+      select count(*) as n from ${activityEvents} a
+      where a.workspace_id = ${tx.workspaceId} and a.identity_id = erased.id
+    ) hidden`);
+  return rows[0]?.n ?? 0;
 }
 
 /** The single row of a `count(*)` query, or 0. */
@@ -146,22 +153,20 @@ export async function stats(
     .select({ status: reviewItems.status, n })
     .from(reviewItems)
     .groupBy(reviewItems.status);
-  const memberStatus = await tx
-    .select({ status: members.status, n })
-    .from(members)
-    .groupBy(members.status);
   /*
    * Erased members and holders tombstoned by erasure keep their `active`
    * status: an erasure changes no member row, and the redactor cannot move
    * their accounts. They must still be excluded from both the `active` and
    * `community` counts.
    */
-  const [erasedHolders] = await tx
-    .select({ n })
+  const memberStatus = await tx
+    .select({
+      status: members.status,
+      n: sql<number>`(count(*) filter (where ${members.status} <> 'active'
+        or ${notErasureTombstoneSql(sql`${members.id}`)}))::int`,
+    })
     .from(members)
-    .where(
-      and(eq(members.status, 'active'), sql`not ${notErasureTombstoneSql(sql`${members.id}`)}`),
-    );
+    .groupBy(members.status);
   /*
    * People holding more than one account: the same people `active` counts.
    * An erased member keeps its accounts (the redactor cannot move them), so a
@@ -290,7 +295,7 @@ export async function stats(
     observations: await count(tx.select({ n }).from(observations)),
     activityEvents: await countActivity(tx),
     members: {
-      active: (memberStatus.find((r) => r.status === 'active')?.n ?? 0) - (erasedHolders?.n ?? 0),
+      active: memberStatus.find((r) => r.status === 'active')?.n ?? 0,
       tombstone: memberStatus.find((r) => r.status === 'tombstone')?.n ?? 0,
       multiIdentity: multi?.n ?? 0,
       community: communityRow?.community ?? 0,

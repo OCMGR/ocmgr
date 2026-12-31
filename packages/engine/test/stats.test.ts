@@ -86,4 +86,34 @@ describe.skipIf(databaseUrl() === null)('workspace organisation headline', () =>
     await redactMember(t.db, ws, { memberId: erased, reason: 'Erase' });
     expect(await totals()).toEqual([1, 1, 1, 2]);
   });
+
+  it('never counts more than there was while people are erased and arrive', async () => {
+    let statements = 1;
+    for (let after = 0; after < statements; after++) {
+      const ws = await seedWorkspace(t.system);
+      const { connection, memberId } = await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        return {
+          connection,
+          memberId: (await seedIdentity(tx, connection, { activity: 1 })).memberId,
+        };
+      });
+      const counted = await t.db.tenant(ws, async (tx) => {
+        const run = tx.execute.bind(tx);
+        statements = 0;
+        tx.execute = (async (query: Parameters<typeof run>[0]) => {
+          const result = await run(query);
+          if (statements++ === after) {
+            await redactMember(t.db, ws, { memberId, reason: 'Erase' });
+            await t.db.tenant(ws, (other) => seedIdentity(other, connection, { activity: 1 }));
+          }
+          return result;
+        }) as typeof tx.execute;
+        return stats(tx);
+      });
+      expect([0, 1], `after statement ${after}`).toContain(counted.activityEvents);
+      expect([0, 1], `after statement ${after}`).toContain(counted.members.active);
+    }
+    expect(statements).toBeGreaterThan(3);
+  });
 });
