@@ -414,6 +414,9 @@ describe('settings', () => {
     expect(removals()).toBe(0);
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
     expect(removals()).toBe(0);
+    const invitationReads = () =>
+      recorded.filter((r) => r.path === '/auth/organization/list-invitations').length;
+    const before = invitationReads();
 
     await user.click(
       within(colleague.closest('tr') as HTMLElement).getByRole('button', {
@@ -428,6 +431,8 @@ describe('settings', () => {
       ),
     );
     await waitFor(() => expect(removals()).toBe(1));
+    // Their open invitation went with them, so the list is read again.
+    await waitFor(() => expect(invitationReads()).toBe(before + 1));
   });
 
   it('tells a member that the credential sections are an owner’s, rather than showing nothing', async () => {

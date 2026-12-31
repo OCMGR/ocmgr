@@ -165,7 +165,12 @@ export function useRemoveMember(workspaceId: string | undefined) {
   return useMutation({
     mutationFn: (memberIdOrEmail: string) =>
       removeMember({ organizationId: workspaceId as string, memberIdOrEmail }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['auth', 'members'] }),
+    // Their open invitations to the workspace are cancelled with it.
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['auth', 'members'] }),
+        client.invalidateQueries({ queryKey: ['auth', 'invitations'] }),
+      ]),
   });
 }
 
