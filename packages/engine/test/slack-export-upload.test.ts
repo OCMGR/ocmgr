@@ -1,6 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { createSlackExportConnector } from '@ocmgr/connector-slack';
-import type { Connector } from '@ocmgr/core';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  createSlackExportConnector,
+  parseMessages,
+  type SlackMessage,
+} from '@ocmgr/connector-slack';
+import { activityMetadata, type Connector, WebhookResult } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -377,24 +381,94 @@ describe.skipIf(databaseUrl() === null)('Slack browser export intake', () => {
       expect((await accounts(id)).sort()).toEqual(['UAPP', 'UFIRST', 'UHUMAN']);
     });
 
-    it('returns the first retained legacy receipt across roster changes', async () => {
+    it('returns an older receipt for the same page, and imports the archive again once it holds more', async () => {
       const id = await fresh();
+      await users(id, [{ id: 'UHUMAN', is_bot: false }]);
       const page = messages(id);
-      const legacy = (digit: string, now: Date) =>
-        run((tx) =>
-          recordInbound(tx, {
-            connectionId: id,
-            providerEventId: `slack-export:${page.batchId}:${digit.repeat(64)}`,
-            now,
-            adapter: 'slack-export',
-            verified: true,
-            raw: Buffer.from(JSON.stringify({ fragments: [], activities: [] })),
+      // What receipts were keyed on before `deliveryId`: the parsed page.
+      const parsed = parseMessages(
+        { connectionId: id, ingestRunId: 'upload', now: () => page.observedAt },
+        page.channel.id,
+        page.records as unknown as SlackMessage[],
+        {
+          networkPublic: true,
+          storeMessageText: false,
+          ref: '#general',
+          previousChannel: 'general',
+          excludedUsers: new Set(),
+        },
+      );
+      const raw = Buffer.from(
+        JSON.stringify(
+          WebhookResult.parse({
+            fragments: parsed.fragments,
+            activities: parsed.activities.map(({ body: _body, ...event }) => ({
+              ...event,
+              payload: activityMetadata(event.payload),
+            })),
           }),
-        );
-      const prior = await legacy('b', new Date(Date.now() - 1000));
-      await legacy('a', new Date());
-      await users(id, [{ id: 'UROBOT', is_bot: false }]);
+        ),
+      );
+      const prior = await run((tx) =>
+        recordInbound(tx, {
+          connectionId: id,
+          providerEventId: `slack-export:${page.batchId}:${createHash('sha256').update(raw).digest('hex')}`,
+          adapter: 'slack-export',
+          verified: true,
+          raw,
+        }),
+      );
       expect(await importBatch(page)).toEqual({ ...prior, duplicate: true });
+      // A newer uploader keeps the archive's batch ids and sends reactions to bot posts too.
+      const again = await importBatch({
+        ...page,
+        records: [
+          ...page.records,
+          {
+            type: 'message',
+            subtype: 'bot_message',
+            ts: '1700000003.000001',
+            reactions: [{ name: 'tada', users: ['UREACTED'] }],
+          },
+        ],
+      });
+      expect(again.duplicate).toBe(false);
+      await processInbound(t.db, workspace, again.inbound_event_id);
+      expect(await accounts(id)).toContain('UREACTED');
+    });
+
+    it('reads a user list again once the connection names its Slack workspace', async () => {
+      const id = await fresh();
+      const list = {
+        ...base(),
+        id,
+        kind: 'users' as const,
+        usersComplete: true as const,
+        records: [
+          { id: 'UGUEST', team_id: 'T2', is_bot: false, profile: { email: 'guest@example.test' } },
+        ],
+      };
+      const verified = async (receipt: { inbound_event_id: string }) => {
+        const [row] = await run((tx) =>
+          tx
+            .select({ payload: schema.inboundEvents.payload })
+            .from(schema.inboundEvents)
+            .where(eq(schema.inboundEvents.id, receipt.inbound_event_id)),
+        );
+        return JSON.stringify(row?.payload).includes('"verified":true');
+      };
+      // Unnamed, everybody's address counts as confirmed; named, another workspace's does not.
+      const first = await importBatch(list);
+      expect(await importBatch(list)).toEqual({ ...first, duplicate: true });
+      await run((tx) =>
+        tx
+          .update(schema.connections)
+          .set({ config: { connector: 'slack-export', browserUpload: true, teamId: 'T1' } })
+          .where(eq(schema.connections.id, id)),
+      );
+      const second = await importBatch(list);
+      expect(second.duplicate).toBe(false);
+      expect([await verified(first), await verified(second)]).toEqual([true, false]);
     });
     it('believes a later users batch that lists a former bot as a person', async () => {
       const connection = await fresh();

@@ -24,7 +24,7 @@ import {
   schema,
   type TenantTx,
 } from '@ocmgr/db';
-import { and, between, desc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
 import { ConnectionNotFoundError, pgError, RequestRefusedError } from './errors.js';
@@ -233,33 +233,39 @@ async function rememberUsers(
       );
 }
 
+/** Which of these keys the connection holds, not counting tombstones. */
+const storedKeys = (tx: TenantTx, connectionId: string, keys: string[]) =>
+  tx
+    .select({ key: schema.pieceStore.key })
+    .from(schema.pieceStore)
+    .where(
+      and(
+        eq(schema.pieceStore.connectionId, connectionId),
+        inSet(schema.pieceStore.key, keys, 'text'),
+        isNotNull(schema.pieceStore.value),
+      ),
+    );
+
 /**
  * Refuse messages until the whole list has arrived. A batch accepted earlier could not be
  * corrected later: the identity it makes is not deleted (ground rule 2), so a bot
  * named only by a later users batch has to be stopped at this gate.
  */
+async function assertUsersComplete(tx: TenantTx, connectionId: string) {
+  if (!(await storedKeys(tx, connectionId, [USERS_COMPLETE])).length)
+    throw new RequestRefusedError(
+      'USAGE',
+      'Send every users batch before any message batch, with usersComplete on the last: only users.json says which accounts are bots. If another export into this source stopped partway through its users, finish that export first.',
+      USERS_FIRST,
+    );
+}
+
+/** The accounts in this batch that a users batch has said are not people. */
 async function nonPeopleNamedBy(
   tx: TenantTx,
   connectionId: string,
   input: z.infer<typeof SlackExportBatch>,
 ) {
-  const stored = (keys: string[]) =>
-    tx
-      .select({ key: schema.pieceStore.key })
-      .from(schema.pieceStore)
-      .where(
-        and(
-          eq(schema.pieceStore.connectionId, connectionId),
-          inSet(schema.pieceStore.key, keys, 'text'),
-          isNotNull(schema.pieceStore.value),
-        ),
-      );
-  if (input.kind === 'messages' && !(await stored([USERS_COMPLETE])).length)
-    throw new RequestRefusedError(
-      'USAGE',
-      'Send every users batch before any message batch, with usersComplete on the last: only users.json says which accounts are bots.',
-      USERS_FIRST,
-    );
   const ids = new Set<string>();
   for (const row of input.records) {
     if (input.kind === 'users') {
@@ -275,32 +281,40 @@ async function nonPeopleNamedBy(
   }
   const excluded = new Set<string>();
   for (const keys of chunk([...ids].map(nonPersonKey)))
-    for (const { key } of await stored(keys)) excluded.add(key.slice(nonPersonKey('').length));
+    for (const { key } of await storedKeys(tx, connectionId, keys))
+      excluded.add(key.slice(nonPersonKey('').length));
   return excluded;
 }
 
 // The connection scopes the unique key. The file clock can change when an
 // archive is reopened. Neither that clock nor the current bot list identifies
-// the submitted records. Keep the batch in field two for unstoredExportBatches.
-function deliveryId(input: z.infer<typeof SlackExportBatch>) {
+// the submitted records. The settings a profile is read with do: `teamId` decides
+// whose addresses count as verified, so the list sent again after setting it is
+// new work. Keep the batch in field two for unstoredExportBatches. Raise the version
+// when a parser change should let the same archive be imported again.
+function deliveryId(input: z.infer<typeof SlackExportBatch>, config: Record<string, unknown>) {
   const { batchId, kind, channel, usersComplete, records } = input;
+  const settings =
+    kind === 'users'
+      ? { teamId: config.teamId, includeDeleted: config.includeDeleted !== false }
+      : undefined;
   const digest = createHash('sha256')
-    .update(canonicalJson({ batchId, kind, channel, usersComplete, records }))
+    .update(canonicalJson({ batchId, kind, channel, usersComplete, records, settings }))
     .digest('hex');
   return `slack-export:${batchId}:v2:${digest}`;
 }
 
-// Legacy receipts hashed the filtered page. That page cannot be reconstructed
-// after a roster change, so honour the archive/entry/position key for their
-// remaining lifetime. A failed, unstored batch must still accept a repaired upload.
-async function priorReceipt(
-  tx: TenantTx,
-  connectionId: string,
-  batchId: string,
-  providerEventId: string,
-) {
+/**
+ * Receipts accepted before `deliveryId` hashed the parsed page, so match that page
+ * exactly. The batch id alone is not enough: the same archive read by a newer
+ * uploader keeps its batch ids while its records gain activity, and importing it
+ * again is how that activity is added. Removable once those receipts have expired.
+ */
+const legacyDeliveryId = (batchId: string, page: Buffer) =>
+  `slack-export:${batchId}:${createHash('sha256').update(page).digest('hex')}`;
+
+async function priorReceipt(tx: TenantTx, connectionId: string, id: string, legacyId: string) {
   const e = schema.inboundEvents;
-  const prefix = `slack-export:${batchId}:`;
   const [prior] = await tx
     .select({ id: e.id })
     .from(e)
@@ -309,21 +323,70 @@ async function priorReceipt(
         eq(e.connectionId, connectionId),
         eq(e.adapter, 'slack-export'),
         isNull(e.replayedFrom),
-        or(
-          eq(e.providerEventId, providerEventId),
-          and(
-            between(e.providerEventId, prefix + '0'.repeat(64), prefix + 'f'.repeat(64)),
-            sql`length(${e.providerEventId}) = ${prefix.length + 64}`,
-            or(isNotNull(e.redactedAt), sql`jsonb_typeof(${e.payload}) <> 'null'`),
-          ),
-        ),
+        inArray(e.providerEventId, [id, legacyId]),
       ),
     )
-    // A changed roster could produce multiple legacy receipts. Prefer an exact
-    // match, then the earliest surviving acceptance of the original batch.
-    .orderBy(desc(eq(e.providerEventId, providerEventId)), e.receivedAt, e.id)
+    .orderBy(desc(eq(e.providerEventId, id)))
     .limit(1);
   return prior;
+}
+
+/** Runs the native parsers. Message text never reaches the page. */
+function parsePage(
+  input: z.infer<typeof SlackExportBatch>,
+  connection: { id: string; config: Record<string, unknown> },
+  excludedUsers: ReadonlySet<string>,
+) {
+  const ctx = { connectionId: connection.id, ingestRunId: 'upload', now: () => input.observedAt };
+  let fragments: IdentityFragment[] = [];
+  let activities: ActivityEvent[] = [];
+  try {
+    if (input.kind === 'users') {
+      for (const user of input.records as unknown as SlackUser[]) {
+        if (!isPerson(user) || typeof user.id !== 'string' || excludedUsers.has(user.id)) continue;
+        if (user.deleted === true && connection.config.includeDeleted === false) continue;
+        fragments.push(
+          ...apiUserFragments(
+            ctx,
+            user,
+            typeof connection.config.teamId === 'string'
+              ? { teamId: connection.config.teamId }
+              : {},
+          ),
+        );
+        const event = deactivationActivity(ctx, user);
+        if (event) activities.push(event);
+      }
+    } else if (input.channel) {
+      const page = parseMessages(
+        ctx,
+        input.channel.id,
+        input.records as unknown as SlackMessage[],
+        {
+          networkPublic: true,
+          storeMessageText: false,
+          ref: `#${input.channel.name}`,
+          previousChannel: input.channel.name,
+          excludedUsers,
+        },
+      );
+      fragments = page.fragments;
+      activities = page.activities;
+    }
+  } catch {
+    throw new RequestRefusedError('USAGE', 'This batch contains invalid Slack export records.');
+  }
+  const page = WebhookResult.parse(
+    storable({
+      fragments,
+      activities: activities.map(({ body: _body, ...event }) => ({
+        ...event,
+        payload: activityMetadata(event.payload),
+      })),
+    }),
+  );
+  const bytes = Buffer.from(JSON.stringify(page));
+  return { fragments, activities, bytes };
 }
 
 export async function importSlackExportBatch(
@@ -350,12 +413,11 @@ export async function importSlackExportBatch(
     throw new RequestRefusedError('USAGE', 'A public channel id and name are required.');
   if (Date.parse(input.observedAt) > Date.now() + 300_000)
     throw new RequestRefusedError('USAGE', 'The export observation time is in the future.');
-  const providerEventId = deliveryId(input);
   try {
     return await ingestSavepoint(
       tx,
       (nested, mode, { lastBusyAttempt }) =>
-        importSlackExportBatchIn(nested, input, providerEventId, actor, mode, lastBusyAttempt),
+        importSlackExportBatchIn(nested, input, actor, mode, lastBusyAttempt),
       { memberBusyRetries: 3 },
     );
   } catch (error) {
@@ -371,7 +433,6 @@ export async function importSlackExportBatch(
 async function importSlackExportBatchIn(
   tx: TenantTx,
   input: z.infer<typeof SlackExportBatch>,
-  providerEventId: string,
   actor: Actor,
   mode: GraphFenceMode,
   lastBusyAttempt: boolean,
@@ -426,7 +487,17 @@ async function importSlackExportBatchIn(
   await lockUploadUsers(tx, connection.id, input.kind);
   // Users hold this gate exclusively until commit. Concurrent message readers
   // have no roster side effects and recordInbound arbitrates their unique insert.
-  const prior = await priorReceipt(tx, connection.id, input.batchId, providerEventId);
+  const providerEventId = deliveryId(input, connection.config);
+  const excludedUsers = evidence
+    ? new Set<string>()
+    : await nonPeopleNamedBy(tx, connection.id, input);
+  const submitted = parsePage(input, connection, excludedUsers);
+  const prior = await priorReceipt(
+    tx,
+    connection.id,
+    providerEventId,
+    legacyDeliveryId(input.batchId, submitted.bytes),
+  );
   if (prior) return { inbound_event_id: prior.id, duplicate: true };
   if (evidence) {
     await rememberUsers(tx, connection.id, evidence, input.usersComplete === true);
@@ -439,56 +510,11 @@ async function importSlackExportBatchIn(
       { deferDerived: true, lockedMembers: new Set(owners.values()), uploadUsersLocked: true },
     );
   }
-  const excludedUsers = await nonPeopleNamedBy(tx, connection.id, input);
-  const ctx = { connectionId: connection.id, ingestRunId: 'upload', now: () => input.observedAt };
-  let fragments: IdentityFragment[] = [];
-  let activities: ActivityEvent[] = [];
-  try {
-    if (input.kind === 'users') {
-      for (const user of input.records as unknown as SlackUser[]) {
-        if (!isPerson(user) || typeof user.id !== 'string' || excludedUsers.has(user.id)) continue;
-        if (user.deleted === true && connection.config.includeDeleted === false) continue;
-        fragments.push(
-          ...apiUserFragments(
-            ctx,
-            user,
-            typeof connection.config.teamId === 'string'
-              ? { teamId: connection.config.teamId }
-              : {},
-          ),
-        );
-        const event = deactivationActivity(ctx, user);
-        if (event) activities.push(event);
-      }
-    } else if (input.channel) {
-      const page = parseMessages(
-        ctx,
-        input.channel.id,
-        input.records as unknown as SlackMessage[],
-        {
-          networkPublic: true,
-          storeMessageText: false,
-          ref: `#${input.channel.name}`,
-          previousChannel: input.channel.name,
-          excludedUsers,
-        },
-      );
-      fragments = page.fragments;
-      activities = page.activities;
-    }
-  } catch {
-    throw new RequestRefusedError('USAGE', 'This batch contains invalid Slack export records.');
-  }
-  const page = WebhookResult.parse(
-    storable({
-      fragments,
-      activities: activities.map(({ body: _body, ...event }) => ({
-        ...event,
-        payload: activityMetadata(event.payload),
-      })),
-    }),
-  );
-  const bytes = Buffer.from(JSON.stringify(page));
+  if (input.kind === 'messages') await assertUsersComplete(tx, connection.id);
+  // A users batch is read again only when it names a known bot without the flag.
+  const known = evidence ? await nonPeopleNamedBy(tx, connection.id, input) : excludedUsers;
+  const { fragments, activities, bytes } =
+    evidence && known.size > 0 ? parsePage(input, connection, known) : submitted;
   if (bytes.length > 1024 * 1024)
     throw new RequestRefusedError(
       'USAGE',
