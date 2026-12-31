@@ -561,6 +561,12 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
     await writeFile(path, JSON.stringify(journal));
     const old = await freshDatabase({ migrationsFolder: folder });
     try {
+      // A merge by today's code looks at what 0407 adds. That one adds it only once.
+      await old.system.execute(sql`alter table segment_memberships
+        add column follow_up jsonb, add column waits_behind uuid`);
+      await old.system.execute(
+        sql`grant update (follow_up, waits_behind) on segment_memberships to ocmgr_app`,
+      );
       const c = await community(old);
       await old.db.tenant(c.ws, async (tx) => {
         await tx.execute(sql`insert into community_events(connection_id,external_id,thread_ref,title,starts_at,venue,status)
