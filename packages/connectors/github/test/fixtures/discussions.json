@@ -15,6 +15,7 @@
               "url": "https://github.com/carol"
             },
             "comments": {
+              "pageInfo": { "hasNextPage": false, "endCursor": null },
               "nodes": [
                 {
                   "id": "DC_1",

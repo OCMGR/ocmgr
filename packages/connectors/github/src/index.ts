@@ -34,7 +34,7 @@ import {
   userFragments,
 } from './fragments.js';
 import { EmailScopeState, fetchProfiles } from './profiles.js';
-import { fetchStream, type RawCommit } from './streams.js';
+import { fetchStream, hasNextRestPage, type RawCommit } from './streams.js';
 import { parseGitHubWebhook, verifyGitHubWebhook } from './webhook.js';
 
 export * from './app.js';
@@ -349,14 +349,15 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
   ): Promise<GitHubDiscovery> => {
     const client = await clientFor(ctx, { interactive });
     const selected = ctx.config.repos && new Set(ctx.config.repos.map((r) => r.toLowerCase()));
-    const repos: RepoInfo[] = [];
+    const byName = new Map<string, RepoInfo>();
+    const perPage = 100;
     let avatarUrl: string | undefined;
     for (let page = 1; ; page += 1) {
       const res = await client.request<RepoRow[]>('GET /orgs/{org}/repos', {
         org: ctx.config.org,
         type: 'all',
         sort: 'full_name',
-        per_page: 100,
+        per_page: perPage,
         page,
       });
       for (const r of res.data) {
@@ -367,7 +368,11 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
           !includedRepository(ctx.config, r)
         )
           continue;
-        repos.push({
+        // Pages can overlap while the listing changes. Keep the first selected
+        // spelling so a resumed walk visits each repository only once.
+        const key = r.full_name.toLowerCase();
+        if (byName.has(key)) continue;
+        byName.set(key, {
           fullName: r.full_name,
           name: r.name,
           fork: r.fork,
@@ -378,8 +383,9 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
           forks: r.forks_count,
         });
       }
-      if (res.data.length < 100) break;
+      if (!hasNextRestPage(res.headers, res.data.length, perPage)) break;
     }
+    const repos = [...byName.values()];
     repos.sort((a, b) => a.fullName.localeCompare(b.fullName));
     return { org: ctx.config.org, repos, ...(avatarUrl ? { avatarUrl } : {}) };
   };
@@ -389,18 +395,19 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
     ctx: ConnectorContext<GitHubConfig>,
     profileCache: ProfileCache,
     scope: string,
-    logins: Iterable<string>,
-    users: ReadonlyMap<string, RestUser> = new Map(),
-  ): Promise<number> => {
+    users: ReadonlyMap<string, RestUser>,
+  ) => {
+    // Keep this page's hits and fresh results separately. Adding new profiles
+    // to the bounded cache can evict either before we build the fragments.
+    const profiles = new Map<string, Profile | null>();
+    const missing: string[] = [];
     const wantsEmail = emailScope.wantsEmail(scope);
-    const missing = [...new Set(logins)].filter((l) => {
-      const user = users.get(l);
-      return (
-        profileCache.needsFetch(l, wantsEmail) ||
-        (user !== undefined && profileCache.heldByAnother(l, user.id))
-      );
-    });
-    if (missing.length === 0) return 0;
+    for (const [login, user] of users) {
+      if (profileCache.needsFetch(login, wantsEmail) || profileCache.heldByAnother(login, user.id))
+        missing.push(login);
+      else profiles.set(login, profileCache.get(login) ?? null);
+    }
+    if (!missing.length) return { profiles, lookups: 0 };
     const found = await fetchProfiles(client, missing, {
       emailScope,
       runId: scope,
@@ -411,8 +418,11 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
     // Marking the odd pre-downgrade profile as email-less too only costs one
     // re-fetch on a run that can actually read the field.
     const withEmail = emailScope.wantsEmail(scope);
-    for (const [login, p] of found) profileCache.set(login, p, withEmail);
-    return missing.length;
+    for (const [login, p] of found) {
+      profiles.set(login, p);
+      profileCache.set(login, p, withEmail);
+    }
+    return { profiles, lookups: missing.length };
   };
 
   const finishCommits = (
@@ -778,24 +788,23 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
         fragments.push(...finished.fragments);
         activities.push(...finished.activities);
       }
-      const lookups = await resolveProfiles(
+      const { profiles, lookups } = await resolveProfiles(
         client,
         ctx,
         profileCache,
         profileScope,
-        page.users.keys(),
         page.users,
       );
 
       // A stream may already have emitted these users' base fragments.
       const covered = new Set(fragments.map((f) => f.externalId));
       for (const [login, user] of page.users) {
-        const p = profileCache.get(login) ?? null;
+        const p = profiles.get(login);
         // The cache is keyed on a login and outlives runs, and GitHub releases
         // a login when its owner renames: a cached profile for somebody else
         // must not put their name and address back on their own identity under
         // a handle they gave up.
-        if (p === null || p.databaseId !== user.id) {
+        if (p?.databaseId !== user.id) {
           if (!covered.has(userExternalId(user.id))) fragments.push(...userFragments(ctx, user));
           continue;
         }

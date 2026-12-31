@@ -139,6 +139,58 @@ describe('discover', () => {
     expect(only.repos.map((r) => r.fullName)).toEqual(['acme/widgets']);
   });
 
+  function repoPages(pages: string[][]) {
+    const fake = fakeGitHub();
+    const requested: number[] = [];
+    const connector = createGitHubConnector({
+      fetch: async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        );
+        if (url.pathname !== '/orgs/acme/repos') return fake.fetch(input, init);
+        const page = Number(url.searchParams.get('page'));
+        requested.push(page);
+        const names = pages[page - 1];
+        if (!names) throw new Error('Unexpected repository page');
+        const rel = page < pages.length ? 'next' : 'prev';
+        url.searchParams.set('page', String(rel === 'next' ? page + 1 : page - 1));
+        return Response.json(
+          names.map((name) => ({
+            name,
+            full_name: `acme/${name}`,
+            fork: false,
+            archived: false,
+            private: false,
+            html_url: `https://github.com/acme/${name}`,
+            stargazers_count: 0,
+            forks_count: 0,
+          })),
+          { headers: { link: `<${url}>; rel="${rel}"` } },
+        );
+      },
+    });
+    return { connector, requested };
+  }
+
+  it('follows next links through short and empty listings and stops on a full last page', async () => {
+    const last = Array.from({ length: 100 }, (_, i) => `project-${i}`);
+    const { connector, requested } = repoPages([['other'], [], last]);
+    const page = await connector.backfill(ctxFor({ repos: ['PROJECT-99'] }), null);
+    expect(requested).toEqual([1, 2, 3]);
+    expect(page.nextCursor?.repos).toEqual(['acme/project-99']);
+  });
+
+  it('snapshots an overlapping repository only once regardless of case', async () => {
+    const first = Array.from({ length: 99 }, (_, i) => `project-${i}`);
+    const { connector } = repoPages([
+      [...first, 'Widgets'],
+      ['widgets', 'Widgets', 'empty'],
+    ]);
+    const ctx = ctxFor({ repos: ['widgets', 'empty'] });
+    const page = await connector.backfill(ctx, null);
+    expect(page.nextCursor?.repos).toEqual(['acme/empty', 'acme/Widgets']);
+  });
+
   it('never sleeps to the rate-limit reset when somebody is waiting on it', async () => {
     // A queued backfill defers at the reserve, so a token below it is the
     // ordinary state when somebody lists a connection's targets.
@@ -326,6 +378,24 @@ describe('backfill', () => {
       'frankie@new.example',
     );
   });
+
+  it.each([0, 1])(
+    'keeps the whole current page with a %i-profile cache',
+    async (profileCacheSize) => {
+      const fake = fakeGitHub();
+      const connector = createGitHubConnector({ fetch: fake.fetch, profileCacheSize });
+      const ctx = ctxFor();
+      // On replay, Bob can be a cache hit when loading Alice evicts him.
+      for (const expected of [2, 2 - profileCacheSize]) {
+        const page = await connector.backfill(ctx, null);
+        expect(page.stats.profileLookups).toBe(expected);
+        expect(field(page.fragments, '1001', 'name')).toEqual(['Alice Example']);
+        expect(field(page.fragments, '1001', 'email')).toEqual(['alice@acme.io']);
+        expect(field(page.fragments, '1002', 'name')).toEqual(['Bob Builder']);
+        expect(connector.profileCache.size).toBe(profileCacheSize);
+      }
+    },
+  );
 
   it('does not apply a cached profile to the account that now holds its login', async () => {
     const { connector } = harness();
