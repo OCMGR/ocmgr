@@ -79,6 +79,7 @@ import { observationRetractedSql } from './crm-field-states.js';
 import { verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
 import { SegmentCycleError } from './errors.js';
+import { UUID } from './label-helpers.js';
 import { lowerNames } from './lower-names.js';
 import { emailDomainSql } from './normalise.js';
 import { resolveOrganisationKeys } from './organisation-alias-resolution.js';
@@ -88,7 +89,7 @@ import {
   organisationReadySql,
 } from './organisation-community.js';
 import { likeEscape, memberSearchSql } from './query-helpers.js';
-import { filterReferences } from './segment-filter-references.js';
+import { filterReferences, resolveCustomField } from './segment-filter-references.js';
 import {
   emailTrustOf,
   getWorkspaceSettings,
@@ -459,39 +460,6 @@ async function resolveSegments(
     `)
   ).rows;
   return rows;
-}
-
-interface CustomFieldRef {
-  id: string;
-  name: string;
-  valueType: string;
-}
-
-async function resolveCustomField(
-  tx: TenantTx,
-  needle: string,
-): Promise<CustomFieldRef | undefined> {
-  const exact = needle.trim();
-  const lowered = sql`lower(${exact}::text)`;
-  /*
-   * Neither a name nor a key is unique case-insensitively — keys are unique
-   * as written, so a CSV header `Plan` and a push's `plan` are two fields —
-   * and `segmentFields` offers each as `contact.custom.<its name>`. Without an
-   * order, `limit 1` would return one at the heap's whim, so a filter built on
-   * one field could be evaluated against the other's values and type.
-   * The id, then the name as `segmentFields` spells it, then the key as
-   * written, then the case-insensitive matches, oldest first.
-   */
-  const [row] = (
-    await tx.execute<{ id: string; name: string; value_type: string }>(sql`
-      select cf.id, cf.name, cf.value_type from ${customFields} cf
-      where cf.subject in ('member', 'both') and (lower(cf.name) = ${lowered} or lower(cf.key) = ${lowered} or cf.id::text = ${lowered})
-      order by (cf.id::text = ${lowered}) desc, (cf.name = ${exact}) desc, (cf.key = ${exact}) desc,
-        (lower(cf.name) = ${lowered}) desc, cf.created_at, cf.id
-      limit 1
-    `)
-  ).rows;
-  return row === undefined ? undefined : { id: row.id, name: row.name, valueType: row.value_type };
 }
 
 /** Common Room's `value_type` vocabulary, as one of our five field types. */
@@ -977,21 +945,59 @@ async function compileCustomField(
       `"${custom.name}" is a ${custom.valueType} field, so ${op} takes a string — not ${value}`,
     );
   }
-  /*
-   * A date's pattern only says the value *starts* like one: `2026-02-30`,
-   * `2026-13-01` and `2026-01-01 sometime` all pass it and all fail the cast,
-   * so `pg_input_is_valid` (Postgres 16, the floor `doctor` checks) is the
-   * guard and the pattern only keeps words like `now` and `today` — which the
-   * cast would read as the moment of the query — out.
-   */
-  const column =
-    type === 'number'
-      ? sql`(case when ${trimmed} ~ '^-?[0-9]+(\\.[0-9]+)?$'
-          and pg_input_is_valid(${trimmed}, 'numeric') then ${trimmed}::numeric end)`
-      : type === 'date'
-        ? sql`(case when ${trimmed} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' and pg_input_is_valid(${trimmed}, 'timestamptz') then ${trimmed}::timestamptz end)`
-        : sql`mcv.value`;
-  return existsCondition(base, column, type, op, value);
+  if (type === 'date') return customDateCondition(base, trimmed, op, value);
+  if (type === 'number') {
+    // Imports can supply exponent notation even though manual writes use
+    // decimals. Compare exact numeric values, including whole values like 12.0.
+    const numeric = sql`${trimmed}::numeric`;
+    const parsed =
+      custom.valueType === 'int'
+        ? sql`case when trunc(${numeric}) = ${numeric} then ${numeric} end`
+        : numeric;
+    const column = sql`(case when ${trimmed} ~ '^-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'
+      and pg_input_is_valid(${trimmed}, 'numeric') then ${parsed} end)`;
+    return existsCondition(base, column, type, op, value);
+  }
+  return existsCondition(base, sql`mcv.value`, type, op, value);
+}
+
+/**
+ * Custom dates retain their original text. A GMT-prefixed numeric offset
+ * follows the ISO sign convention in the contact reader but the opposite
+ * convention in Postgres. Keep the offset and remove only its prefix.
+ *
+ * Split before casting so PostgreSQL cannot round into the next microsecond.
+ * Compare any remaining digits as a fractional suffix in byte order, trimming
+ * trailing zeroes so differently padded spellings compare equal.
+ */
+function customDateCondition(base: SQL, text: SQL, op: SegmentOperator, value: unknown): SQL {
+  const zoned = sql`regexp_replace(${text}, '[[:space:]]+(GMT|UTC)([+-][0-9]{1,2}(:?[0-9]{2})?)$', ' \\2', 'i')`;
+  const truncated = sql`regexp_replace(${zoned}, '([0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6})[0-9]+', '\\1')`;
+  const stamp = sql`(case when ${text} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+    and pg_input_is_valid(${truncated}, 'timestamptz') then ${truncated}::timestamptz end)`;
+  if (op === 'is_empty' || op === 'is_not_empty')
+    return existsCondition(base, stamp, 'date', op, value);
+
+  const tail = sql`coalesce(rtrim(substring(${text} from ':[0-9]{2}[.][0-9]{6}([0-9]+)'), '0'), '') collate "C"`;
+  const stored = sql`row(${stamp}, ${tail})`;
+  if (op === 'before' || op === 'after') {
+    const instant = instantParam(value);
+    const bound = postgresMicrosecondBound(instant, 'floor');
+    const extra = /[.]\d{6}(\d+)Z$/.exec(instant)?.[1] ?? '';
+    const cutoff = sql`row(${bound}::timestamptz, rtrim(${extra}::text, '0'))`;
+    const test = op === 'before' ? sql`${stored} < ${cutoff}` : sql`${stored} >= ${cutoff}`;
+    return sql`exists (${base} and ${test})`;
+  }
+  // The clock has microsecond precision. A missing date satisfies neither
+  // the window nor its negation, just as for the scalar date operators.
+  const days = (value as { days: number }).days;
+  const now = sql`statement_timestamp()`;
+  const window =
+    op === 'within_next'
+      ? { start: now, end: sql`${now} + make_interval(days => ${days}::int)` }
+      : activityWindow(days, now);
+  const inside = sql`${stored} between row(${window.start}, ''::text) and row(${window.end}, ''::text)`;
+  return sql`exists (${base} and ${op === 'not_within_last' ? sql`not (${inside})` : inside})`;
 }
 
 /**
@@ -1178,14 +1184,31 @@ export async function segmentPredicate(
  */
 export async function segmentFields(tx: TenantTx): Promise<SegmentFieldDescriptor[]> {
   const rows = (
-    await tx.execute<{ key: string; name: string; value_type: string }>(sql`
-      select cf.key, cf.name, cf.value_type from ${customFields} cf
-      where cf.subject in ('member', 'both') and cf.archived_at is null
+    await tx.execute<{
+      id: string;
+      key: string;
+      name: string;
+      value_type: string;
+      unique_name: boolean;
+    }>(sql`
+      select * from (
+        select id,key,name,value_type,archived_at,count(*) over (partition by name)=1 as unique_name
+        from ${customFields} where subject in ('member','both')
+      ) cf where cf.archived_at is null
       order by lower(cf.name), cf.key
     `)
   ).rows;
   const custom = rows.map((row): SegmentFieldDescriptor => {
     const type = customFieldType(row.value_type);
+    // A hidden definition still resolves for saved filters. Include it when
+    // checking for duplicate names, but never offer it as a new choice.
+    const byName =
+      row.unique_name &&
+      row.name.trim() === row.name &&
+      row.name !== '' &&
+      row.name !== '<field>' &&
+      !UUID.test(row.name);
+    const id = CUSTOM_FIELD_PREFIX + (byName ? row.name : row.id);
     // Every custom field takes the two presence operators — the compiler
     // accepts them on any type — so the builder offers them on number and
     // yes/no fields too, as the docs say.
@@ -1193,14 +1216,14 @@ export async function segmentFields(tx: TenantTx): Promise<SegmentFieldDescripto
       ...new Set([...operatorsFor(type), 'is_empty', 'is_not_empty']),
     ] as readonly string[];
     return {
-      id: `${CUSTOM_FIELD_PREFIX}${row.name}`,
+      id,
       group: 'contact',
       label: row.name,
       type,
       operators,
       description: `A custom field on this workspace (key \`${row.key}\`, value type \`${row.value_type}\`).`,
       example: {
-        field: `${CUSTOM_FIELD_PREFIX}${row.name}`,
+        field: id,
         op: (operators[0] ?? 'is') as SegmentOperator,
         value:
           type === 'number'

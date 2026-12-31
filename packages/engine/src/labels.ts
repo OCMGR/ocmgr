@@ -1095,6 +1095,15 @@ export interface DefineCustomFieldInput {
   providedBy?: string;
 }
 
+// A new member field can shadow a key or a case-insensitive spelling in
+// legacy filters. Pin their current meaning before changing the vocabulary.
+async function pinOverlappingCustomFields(tx: TenantTx, key: string, name: string) {
+  const overlap = await tx.execute(sql`select 1 from ${customFields}
+    where subject in ('member','both') and (lower(name) in (lower(${key}),lower(${name}))
+    or lower(key) in (lower(${key}),lower(${name}))) limit 1`);
+  if (overlap.rows.length) await pinLegacyFilterReferences(tx);
+}
+
 /**
  * Get or create a field definition by key.
  *
@@ -1115,6 +1124,8 @@ export async function defineCustomField(
     if (input.subject === 'both' && existing.subject !== 'both') {
       // The subject is a workspace-wide filter contract, not a member value.
       if (fenceMode === 'shared') throw new SegmentDefinitionWrite();
+      if (existing.subject === 'organisation')
+        await pinOverlappingCustomFields(tx, existing.key, existing.name);
       await tx
         .update(customFields)
         .set({ subject: 'both' })
@@ -1135,12 +1146,14 @@ export async function defineCustomField(
   // As with tags, discover new definitions only on an exclusive retry so
   // differently ordered label pages cannot deadlock on unique-index entries.
   if (fenceMode === 'shared') throw new SegmentDefinitionWrite();
+  const name = input.name?.trim() ?? key;
+  if (input.subject !== 'organisation') await pinOverlappingCustomFields(tx, key, name);
   const [row] = await tx
     .insert(customFields)
     .values({
       key,
       subject: input.subject ?? 'member',
-      name: input.name?.trim() ?? key,
+      name,
       valueType,
       ...(input.entityTypes !== undefined ? { entityTypes: [...input.entityTypes] } : {}),
       description: input.description ?? null,
@@ -1938,6 +1951,7 @@ export async function updateCustomField(
     changed.push('agent_visible');
   }
   if (input.name !== undefined && input.name !== field.name) {
+    if (field.subject !== 'organisation') await pinLegacyFilterReferences(tx);
     patch.name = input.name;
     changed.push('name');
   }

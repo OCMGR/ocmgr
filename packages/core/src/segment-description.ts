@@ -166,11 +166,12 @@ export function shortDate(value: string): string {
   return `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
-/** Match the inclusive lower and exclusive upper cutoffs on the database clock. */
-function describeCutoff(value: string): string {
+/** Custom dates retain sub-microsecond digits. Other dates use the database clock. */
+function describeCutoff(value: string, field: string): string {
   const instant = filterInstant(value);
   if (!instant) return value;
-  const bound = microsecondBound(instant.text, 'ceil');
+  const bound =
+    customFieldName(field) === null ? microsecondBound(instant.text, 'ceil') : instant.text;
   const day = shortDate(bound);
   const time = bound
     .slice(bound.indexOf('T') + 1, -1)
@@ -214,11 +215,12 @@ export function describeWhere(where: ActivityWhere | undefined): string {
 export function describeCondition(
   condition: SegmentCondition,
   fields: readonly SegmentFieldDescriptor[],
+  referenceLabels: Readonly<Record<string, string>> = {},
 ): string {
   if (condition.field === 'contact.identity_count' && condition.op === 'gte') {
     return `People with ${condition.value} or more linked accounts`;
   }
-  const label = fieldLabel(condition.field, fields);
+  const label = referenceLabels[condition.field] ?? fieldLabel(condition.field, fields);
   const value = valueText(condition.value, VALUE_LABELS.get(condition.field));
   const where = describeWhere(condition.where);
   const clause = ((): string => {
@@ -258,9 +260,9 @@ export function describeCondition(
         return `${label} is between ${String(pair[0] ?? '')} and ${String(pair[1] ?? '')}`;
       }
       case 'before':
-        return `${label} is before ${describeCutoff(String(condition.value ?? ''))}`;
+        return `${label} is before ${describeCutoff(String(condition.value ?? ''), condition.field)}`;
       case 'after':
-        return `${label} is on or after ${describeCutoff(String(condition.value ?? ''))}`;
+        return `${label} is on or after ${describeCutoff(String(condition.value ?? ''), condition.field)}`;
       case 'within_next':
         return `${label} in the next ${value}`;
       case 'within_last':
@@ -310,7 +312,7 @@ export function describeFilter(
       ['contact.tags', 'organisation.tags', 'contact.segments'].includes(filter.field)
         ? filter.value.map((id) => referenceLabels[String(id)] ?? String(id))
         : filter.value;
-    return describeCondition({ ...filter, value }, fields);
+    return describeCondition({ ...filter, value }, fields, referenceLabels);
   }
   return 'No conditions';
 }
