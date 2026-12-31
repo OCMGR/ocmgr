@@ -101,6 +101,26 @@ Run the grant and broker tests with
 `pnpm exec vitest run packages/connectors/{github,discord}/test/instance-app.test.ts`.
 They use simulated responses and require no provider credentials.
 
+## Shared checks for awkward data
+
+Every registered connector reads the same awkward records in
+`packages/connectors/registry/test/awkward-records.test.ts`: precise times,
+impossible dates, blank and literal "NA" values, emoji at a length limit,
+repeated rows and different spellings of one instant. A new connector fails the
+suite until it has a case.
+
+1. Add `test/awkward-case.ts` to the connector and list it in the suite. A kind
+   that reads nothing goes in `EXEMPT` with a reason.
+2. Run `pnpm exec vitest run packages/connectors/registry/test/awkward-records.test.ts`.
+3. Copy the new case's IDs from the failure into `awkward-ids.json`.
+
+Never change the IDs of an existing case. A changed activity ID or `joined_at`
+spelling stores the same record again on the next import.
+
+Read provider values with `providerTimestamp`, `providerText` and `textPrefix`
+from `@ocmgr/core`. `test/connector-values.test.ts` lists each reviewed
+exception, so a new date conversion or text cut in a connector fails there.
+
 ## Provider acceptance checklist
 
 Before describing a connector as Common Room parity, capture redacted sandbox
