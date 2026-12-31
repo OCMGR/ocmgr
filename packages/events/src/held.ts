@@ -4,7 +4,7 @@ import { movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db'
 import { and, eq, gt, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { assertEventRetryable } from './availability.js';
-import { renderCommonRoom } from './commonroom.js';
+import { COMMONROOM_TOPIC_BY_NATIVE as compat, renderCommonRoom } from './commonroom.js';
 import {
   type AttemptQuery,
   type AttemptView,
@@ -39,11 +39,6 @@ const holds = schema.destinationHolds;
 const deliveries = schema.destinationHeldDeliveries;
 type Hold = typeof holds.$inferSelect;
 type Receipt = typeof deliveries.$inferSelect;
-const compat: Record<string, string> = {
-  'member.created': 'commonroom.contact',
-  'organisation.created': 'commonroom.organization',
-  'activity.created': 'commonroom.activity',
-};
 
 /** How long Outpost may hold an accepted event before its first attempt. */
 const OBSERVED_FLOOR_MS = 15 * 60_000;

@@ -5,7 +5,7 @@ import type {
   Destination,
   MetricsResponse,
 } from '@hookdeck/outpost-sdk/models/components';
-import { ConnectorBaseUrl } from '@ocmgr/core';
+import { ConnectorBaseUrl, microsecondBound, preciseIsoTimestamp } from '@ocmgr/core';
 import {
   assertPublicDestination,
   egressFetch,
@@ -606,7 +606,7 @@ function createOutpostClientImpl(
     require('@hookdeck/outpost-sdk/models/components/destinationcreate.js') as typeof import('@hookdeck/outpost-sdk/models/components/destinationcreate.js');
   const { DestinationUpdate$inboundSchema } =
     require('@hookdeck/outpost-sdk/models/components/destinationupdate.js') as typeof import('@hookdeck/outpost-sdk/models/components/destinationupdate.js');
-  const sdk = new Outpost({
+  const sdkOptions = {
     serverURL: apiBase(config.url),
     apiKey: config.apiKey,
     timeoutMs: 15000,
@@ -680,7 +680,8 @@ function createOutpostClientImpl(
         });
       },
     }),
-  });
+  };
+  const sdk = new Outpost(sdkOptions);
   // Bounded LRU with TTL: another replica can retire an idle principal tenant.
   const ensured = new Map<string, number>();
   const ENSURED_CAPACITY = 1000;
@@ -913,7 +914,22 @@ function createOutpostClientImpl(
           'Delivery attempt page size must be an integer between 1 and 1000.',
           'Omit the page size to use the default twenty attempts.',
         );
-      const page = await sdk.attempts.list(
+      const since =
+        typeof options.since === 'string'
+          ? microsecondBound(preciseIsoTimestamp(options.since), 'ceil')
+          : options.since;
+      // The SDK's date serializer drops microseconds. Override only this request's
+      // inclusive lower bound, using the same transport and retry policy.
+      let reader = sdk;
+      if (typeof since === 'string' && since !== new Date(since).toISOString()) {
+        const httpClient = sdkOptions.httpClient.clone().addHook('beforeRequest', (request) => {
+          const url = new URL(request.url);
+          url.searchParams.set('time[gte]', since);
+          return new Request(url, request);
+        });
+        reader = new Outpost({ ...sdkOptions, httpClient });
+      }
+      const page = await reader.attempts.list(
         {
           tenantId: workspaceId,
           destinationId: options.destinationId,
@@ -922,10 +938,10 @@ function createOutpostClientImpl(
           // Callers read attempts[0] as the latest, so ask for that order explicitly.
           orderBy: 'time',
           dir: options.oldestFirst ? 'asc' : 'desc',
-          ...(options.since
+          ...(since
             ? {
                 time: {
-                  gte: new Date(options.since),
+                  gte: new Date(since),
                   ...(options.until ? { lte: options.until } : {}),
                 },
               }

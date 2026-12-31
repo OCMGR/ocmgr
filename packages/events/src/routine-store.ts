@@ -3,8 +3,8 @@ import type { Actor } from '@ocmgr/core';
 import { checkExpected, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import type { z } from 'zod';
+import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import {
   AUTOMATION_TYPES,
   type AutomationProvider,
@@ -31,10 +31,13 @@ import {
   type DestinationView,
   destinationPresentation,
 } from './destinations.js';
-import { eventCutoff } from './event-cutoff.js';
+import { deliveryTimestamp, eventCutoff } from './event-cutoff.js';
 
 const destinations = schema.routineDestinations;
 const deliveries = schema.routineDeliveries;
+const attemptAt = sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt})`;
+const awaitingRetry = sql`${deliveries.status} = 'pending' and ${deliveries.attempts} > 0 and ${deliveries.errorCode} is not null`;
+
 /** Delivery event ids for a member sent by hand: never an outbound event id. */
 export const ROUTINE_MEMBER_EVENT_PREFIX = 'member_';
 /** …and for an organisation sent by hand. */
@@ -74,14 +77,11 @@ export async function routineDestination(tx: TenantTx, id: string): Promise<Dest
     .where(
       and(
         eq(deliveries.destinationId, id),
-        sql`${deliveries.attempts} > 0 and (${deliveries.status} in ('success', 'failed')
-          or (${deliveries.status} = 'pending' and ${deliveries.errorCode} is not null))`,
+        sql`((${deliveries.attempts} > 0 and ${deliveries.status} in ('success', 'failed'))
+          or (${awaitingRetry}))`,
       ),
     )
-    .orderBy(
-      desc(sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt})`),
-      desc(deliveries.id),
-    )
+    .orderBy(desc(attemptAt), desc(deliveries.id))
     .limit(20);
   const last = recent[0];
   const firstSuccess = recent.findIndex((d) => d.status === 'success');
@@ -528,7 +528,15 @@ async function providersOf(tx: TenantTx, rows: { destinationId: string }[]) {
     .where(inArray(destinations.id, ids));
   return new Map(found.map((row) => [row.id, row.provider]));
 }
-function attemptView(row: typeof deliveries.$inferSelect, provider?: string): AttemptView {
+const attemptFields = {
+  ...getTableColumns(deliveries),
+  attemptTime: deliveryTimestamp(attemptAt),
+  retryTime: deliveryTimestamp(deliveries.nextAttemptAt),
+};
+function attemptView(
+  row: typeof deliveries.$inferSelect & { attemptTime: string; retryTime: string },
+  provider?: string,
+): AttemptView {
   return {
     id: row.id,
     destinationId: row.destinationId,
@@ -536,7 +544,7 @@ function attemptView(row: typeof deliveries.$inferSelect, provider?: string): At
     topic: null,
     status: row.status === 'success' ? 'success' : 'failed',
     deliveryStatus: row.status,
-    time: (row.lastAttemptAt ?? row.createdAt).toISOString(),
+    time: row.attemptTime,
     code: row.errorCode,
     attemptNumber: row.attempts,
     manual: row.manual,
@@ -544,39 +552,66 @@ function attemptView(row: typeof deliveries.$inferSelect, provider?: string): At
     ...(row.organisationId ? { organisationId: row.organisationId } : {}),
     ...(row.sessionUrl ? { sessionUrl: row.sessionUrl } : {}),
     reason: routineFailureReason(row.errorCode, provider),
-    nextAttemptAt: row.status === 'pending' ? row.nextAttemptAt.toISOString() : null,
+    nextAttemptAt: row.status === 'pending' ? row.retryTime : null,
   };
 }
 const visibleAttempt = (admin: boolean) =>
   admin ? undefined : sql`not starts_with(${deliveries.eventId},${ROUTINE_OUTCOME_EVENT_PREFIX})`;
 
+// The last attempt can move forward on retry. Freeze both sort keys at read time.
+const routinePrefix = 'rd_v2:';
+const routinePosition = z.tuple([z.iso.datetime(), z.string().min(1).max(512)]);
+function beforeRoutine(cursor: string) {
+  const key = sql`(${attemptAt}, ${deliveries.id})`;
+  // Older readers sent the delivery ID alone.
+  if (!cursor.startsWith(routinePrefix))
+    return sql`${key} < (select coalesce(last_attempt_at, created_at), id from routine_deliveries where id = ${cursor})`;
+  try {
+    const [at, id] = routinePosition.parse(
+      JSON.parse(Buffer.from(cursor.slice(routinePrefix.length), 'base64url').toString()),
+    );
+    return sql`${key} < (${at}::timestamptz, ${id})`;
+  } catch {
+    throw new DestinationConfigError(
+      'Invalid routine delivery cursor.',
+      'Restart from the first page.',
+    );
+  }
+}
+
 export async function routineAttempts(tx: TenantTx, query: AttemptQuery, admin = false) {
   const rows = await tx
-    .select()
+    .select(attemptFields)
     .from(deliveries)
     .where(
       and(
         visibleAttempt(admin),
         query.destinationId ? eq(deliveries.destinationId, query.destinationId) : undefined,
         query.eventId ? eq(deliveries.eventId, query.eventId) : undefined,
-        query.status ? eq(deliveries.status, query.status) : undefined,
+        query.status === 'failed'
+          ? sql`(${deliveries.status} = 'failed' or (${awaitingRetry}))`
+          : query.status
+            ? eq(deliveries.status, query.status)
+            : undefined,
         query.since
-          ? sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt}) >= ${eventCutoff(query.since, 'ceil')}::timestamptz`
+          ? sql`${attemptAt} >= ${eventCutoff(query.since, 'ceil')}::timestamptz`
           : undefined,
-        query.cursor
-          ? sql`(coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt}), ${deliveries.id}) < (select coalesce(last_attempt_at, created_at), id from routine_deliveries where id = ${query.cursor})`
-          : undefined,
+        query.cursor ? beforeRoutine(query.cursor) : undefined,
       ),
     )
-    .orderBy(
-      desc(sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt})`),
-      desc(deliveries.id),
-    )
+    .orderBy(desc(attemptAt), desc(deliveries.id))
     .limit(21);
+  const last = rows[19];
   const providers = await providersOf(tx, rows);
   return {
     attempts: rows.slice(0, 20).map((row) => attemptView(row, providers.get(row.destinationId))),
-    ...(rows.length > 20 && rows[19] ? { nextCursor: rows[19].id } : {}),
+    ...(rows.length > 20 && last
+      ? {
+          nextCursor:
+            routinePrefix +
+            Buffer.from(JSON.stringify([last.attemptTime, last.id])).toString('base64url'),
+        }
+      : {}),
   };
 }
 export async function routineAttempt(
@@ -586,7 +621,7 @@ export async function routineAttempt(
   admin = false,
 ) {
   const [row] = await tx
-    .select()
+    .select(attemptFields)
     .from(deliveries)
     .where(
       and(

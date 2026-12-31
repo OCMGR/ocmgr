@@ -2,6 +2,7 @@ import { lockWorkspace, type TenantDb, usageWorkspaces } from '@ocmgr/db';
 import { defineSystemJob } from '@ocmgr/jobs';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { COMMONROOM_TOPIC_BY_NATIVE } from './commonroom.js';
 import { DestinationError } from './destinations.js';
 import { heldOriginalId } from './held.js';
 import { mcpTenantId } from './mcp-tenant.js';
@@ -93,7 +94,9 @@ export async function syncOutboxPage(
  )
  insert into outbox_deliveries as d(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,attempt_id,attempts,code,manual,state,topic)
  select distinct on(dest,key) ${tenant},dest,key,original,transport,first_at,at,attempt,num,code,manual,state,
- (select e.topic from outbound_events e where e.id=batch.original)
+ (select case when batch.key like '%.commonroom'
+    then ${JSON.stringify(COMMONROOM_TOPIC_BY_NATIVE)}::jsonb ->> e.topic
+    else e.topic end from outbound_events e where e.id=batch.original)
  from batch order by dest,key,(state='received') desc,at desc,attempt desc
  on conflict (workspace_id,tenant,destination_id,event_key) do update
  set topic=coalesce(d.topic,excluded.topic),

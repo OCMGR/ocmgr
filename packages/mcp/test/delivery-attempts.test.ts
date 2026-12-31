@@ -375,6 +375,148 @@ describe.skipIf(databaseUrl() === null)('combined delivery history', () => {
       ]);
     }
   });
+  async function historyFixture(count = 24) {
+    const ws = await seedWorkspace(t.system);
+    const destinationId = `cr_${randomUUID()}`;
+    const insert = (i: number) => ({
+      id: `rd_${randomUUID()}`,
+      destinationId,
+      eventId: `fixture-${i}`,
+      status: 'failed' as const,
+      attempts: 1,
+      createdAt: time(i - 1),
+      lastAttemptAt: time(i),
+      finishedAt: time(i),
+    });
+    await t.db.tenant(ws, async (tx) => {
+      await tx.insert(schema.routineDestinations).values({
+        id: destinationId,
+        provider: 'claude_routine',
+        url: 'https://example.org',
+        topics: [],
+        tokenEnc: Buffer.from('unused'),
+      });
+      if (count)
+        await tx
+          .insert(schema.routineDeliveries)
+          .values(Array.from({ length: count }, (_, i) => insert(i * 2 + 1)));
+    });
+    return { ws, destinationId, insert };
+  }
+
+  it('continues a mixed page when new deliveries arrive in both histories', async () => {
+    // Uneven streams leave both the first and second combined pages mid-provider.
+    const { ws, insert } = await historyFixture(30);
+    const remote = [...remoteRows];
+    const ctx = context(client(remote), true, ws);
+    const read = async (cursor?: string) => list_delivery_attempts.handler(ctx, { cursor });
+    const first = await read();
+    const second = await read(first.nextCursor);
+    const expected = second.attempts.map((a) => a.id);
+    const tail = await read(second.nextCursor);
+    expect(tail.attempts).toHaveLength(15);
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.routineDeliveries).values([insert(60), insert(61)]),
+    );
+    remote.unshift(remoteAttempt(31));
+    expect((await read(first.nextCursor)).attempts.map((a) => a.id)).toEqual(expected);
+    remote.unshift(...Array.from({ length: 20 }, (_, i) => remoteAttempt(51 - i)));
+    expect((await read(first.nextCursor)).attempts.map((a) => a.id)).toEqual(expected);
+    expect(await read(second.nextCursor)).toEqual(tail);
+  });
+
+  it('keeps a fixed routine boundary through retry, and accepts old ID cursors', async () => {
+    const { ws, destinationId } = await historyFixture();
+    const ctx = context(undefined, true, ws);
+    const read = async (cursor?: string) =>
+      list_delivery_attempts.handler(ctx, { destinationId, cursor });
+    const first = await read();
+    const boundary = first.attempts.at(-1);
+    if (!boundary || !first.nextCursor) throw new Error('missing fixture boundary');
+    const expected = await read(boundary.id);
+    expect(expected.attempts).toHaveLength(4);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`update routine_deliveries set last_attempt_at=${time(100)}, attempts=2,
+      finished_at=${time(100)},status='success' where id=${boundary.id}`),
+    );
+    expect(await read(first.nextCursor)).toEqual(expected);
+    await expect(read('rd_v2:invalid')).rejects.toThrow('Invalid routine delivery cursor');
+  });
+
+  it('preserves precise routine times and includes only attempted failures awaiting retry', async () => {
+    const { ws, destinationId, insert } = await historyFixture(0);
+    const ctx = context(undefined, true, ws);
+    const since = '2026-11-03T14:00:00.238267Z';
+    const stamp = sql`${since}::timestamptz`;
+    const pending = {
+      ...insert(120),
+      status: 'pending' as const,
+      createdAt: stamp,
+      lastAttemptAt: stamp,
+      errorCode: 'http_503',
+      nextAttemptAt: stamp,
+      finishedAt: null,
+    };
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.routineDeliveries).values([
+        pending,
+        {
+          ...pending,
+          id: `rd_${randomUUID()}`,
+          eventId: 'queued',
+          attempts: 0,
+          errorCode: null,
+          lastAttemptAt: null,
+        },
+        {
+          ...pending,
+          id: `rd_${randomUUID()}`,
+          eventId: 'in-flight',
+          status: 'sending',
+          errorCode: null,
+        },
+      ]),
+    );
+    const page = await list_delivery_attempts.handler(ctx, {
+      destinationId,
+      since,
+      status: 'failed',
+    });
+    expect(page.attempts).toMatchObject([
+      {
+        id: pending.id,
+        time: since,
+        nextAttemptAt: since,
+        deliveryStatus: 'pending',
+        status: 'failed',
+      },
+    ]);
+    expect(await get_delivery_attempt.handler(ctx, { id: pending.id })).toMatchObject({
+      time: since,
+      nextAttemptAt: since,
+      deliveryStatus: 'pending',
+      status: 'failed',
+    });
+    const queued = await list_delivery_attempts.handler(ctx, {
+      destinationId,
+      eventId: 'queued',
+      since,
+    });
+    expect(queued.attempts).toMatchObject([
+      { time: since, attemptNumber: 0, deliveryStatus: 'pending' },
+    ]);
+    const box = await list_outbox_deliveries.handler(ctx, {
+      destinationId,
+      since,
+      until: '2026-11-04T00:00:00Z',
+    });
+    expect(box.deliveries.find((r) => r.id === pending.id)).toMatchObject({
+      createdAt: since,
+      updatedAt: since,
+      nextAttemptAt: since,
+    });
+  });
+
   it('rejects malformed combined cursors without passing them to a provider', async () => {
     await expect(
       list_delivery_attempts.handler(context(client()), { cursor: 'history1:invalid' }),

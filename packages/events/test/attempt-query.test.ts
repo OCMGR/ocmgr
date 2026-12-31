@@ -50,6 +50,34 @@ it('serializes supported attempt filters and ordering, and discards other tenant
   expect(JSON.stringify(result)).not.toContain('PRIVATE');
 });
 
+it('keeps precise inclusive attempt cutoffs isolated across concurrent requests', async () => {
+  const urls: URL[] = [];
+  vi.stubGlobal('fetch', async (input: Request | string | URL) => {
+    urls.push(new URL(input instanceof Request ? input.url : input));
+    return Response.json({ models: [], pagination: {} });
+  });
+  const client = createOutpostClient({ url: 'https://outpost.example', apiKey: 'test-key' });
+  await Promise.all([
+    client.attempts('workspace', { destinationId: 'a', since: '2026-11-03T15:00:00.238267+01:00' }),
+    client.attempts('workspace', { destinationId: 'b', since: '2026-11-03T14:00:00.2382671Z' }),
+    client.attempts('workspace', {
+      destinationId: 'c',
+      since: new Date('2026-11-03T14:00:00.238Z'),
+    }),
+    client.attempts('workspace', { destinationId: 'd' }),
+  ]);
+  expect(
+    Object.fromEntries(
+      urls.map(({ searchParams: q }) => [q.get('destination_id'), q.get('time[gte]')]),
+    ),
+  ).toEqual({
+    a: '2026-11-03T14:00:00.238267Z',
+    b: '2026-11-03T14:00:00.238268Z',
+    c: '2026-11-03T14:00:00.238Z',
+    d: null,
+  });
+});
+
 it('bounds held-page attempt reads to the named event IDs and recording window', async () => {
   const fetcher = vi.fn(async () => Response.json({ models: [], pagination: {} }));
   vi.stubGlobal('fetch', fetcher);

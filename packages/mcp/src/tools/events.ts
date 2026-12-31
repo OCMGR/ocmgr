@@ -7,6 +7,7 @@ import {
   AttemptView,
   AUTOMATION_TYPES,
   auditedEventsClient,
+  COMMONROOM_TOPIC_BY_NATIVE,
   createRoutine,
   DestinationConfigError,
   DestinationCreated,
@@ -554,11 +555,6 @@ async function withAttemptTopics(
   return attempts.map((a) => {
     const originalEventId = nativeId(a.eventId);
     const topic = topics.get(originalEventId ?? '') ?? null;
-    const compat: Record<string, string> = {
-      'member.created': 'commonroom.contact',
-      'organisation.created': 'commonroom.organization',
-      'activity.created': 'commonroom.activity',
-    };
     // Expanding a receipt or reading its attempt directly must enforce
     // the same access to the Claude session as the receipt itself.
     const { sessionUrl, ...metadata } = a;
@@ -566,7 +562,9 @@ async function withAttemptTopics(
       ...metadata,
       ...(ctx.adminEnabled && sessionUrl ? { sessionUrl } : {}),
       ...(originalEventId === undefined ? {} : { originalEventId }),
-      topic: a.eventId.endsWith('.commonroom') ? (compat[topic ?? ''] ?? null) : topic,
+      topic: a.eventId.endsWith('.commonroom')
+        ? (COMMONROOM_TOPIC_BY_NATIVE[topic ?? ''] ?? null)
+        : topic,
     };
   });
 }
