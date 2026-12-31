@@ -27,11 +27,14 @@ import {
   createTag,
   deleteTag,
   evaluateSegmentsFor,
+  getSegment,
   getSegmentMemberStatus,
   memberLabels,
+  mergeMembers,
   recomputeProfiles,
   redactMember,
   removeFromSegment,
+  segmentHistory,
   sendLabelsHome,
   setCustomField,
   setSegmentMemberStatus,
@@ -770,6 +773,206 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     const linkId = await p.merge(0, 1);
     await p.undo(linkId);
     expect([await status(0), await status(1)]).toEqual(['qualified', 'qualified']);
+  });
+
+  const seen = (p: Awaited<ReturnType<typeof people>>, i: number) =>
+    p.holder(i).then((memberId) =>
+      p.run(async (tx) => {
+        const { member, kind, status, setById, snoozedUntil } = await getSegmentMemberStatus(tx, {
+          segment: 'Beta',
+          memberId,
+        });
+        return { member, kind, status, setById, snoozedUntil };
+      }),
+    );
+  /** With the evaluation that follows a merge in the product. */
+  const mergeNow = async (p: Awaited<ReturnType<typeof people>>, a: number, b: number) => {
+    const [memberId, otherMemberId] = [await p.holder(a), await p.holder(b)];
+    const { linkId } = await p.run((tx) =>
+      mergeMembers(tx, { memberId, otherMemberId, actor: by, reason: 'same' }),
+    );
+    return linkId as string;
+  };
+  const undoPinned = (p: Awaited<ReturnType<typeof people>>, linkId: string) =>
+    p.run((tx) =>
+      unmergeLink(tx, linkId, { by, allowRelink: true, allowPinned: true, reason: 'wrong' }),
+    );
+  const later = new Date(Date.now() + 86_400_000).toISOString();
+
+  it.each([false, true])(
+    'gives each person their own status when one was in by the filter (edited while merged: %s)',
+    async (edited) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(0), tag: 'keeper', actor: by });
+        await createSegment(tx, {
+          name: 'Beta',
+          definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['keeper'] } },
+        });
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(0), status: 'reviewed', snooze_until: later },
+          by,
+        );
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(1), status: 'contacted' },
+          by,
+        );
+      });
+      const [mine, theirs] = [await seen(p, 0), await seen(p, 1)];
+      const linkId = await p.merge(0, 1);
+      expect(await seen(p, 0)).toEqual({ ...mine, kind: 'both' });
+      if (edited)
+        await p.run((tx) =>
+          setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: 'called' }, by),
+        );
+      await p.undo(linkId);
+      expect(await seen(p, 0)).toEqual(edited ? { ...mine, status: 'called' } : mine);
+      expect(await seen(p, 1)).toEqual(theirs);
+      // Nobody added them by hand, so the filter alone decides.
+      await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'keeper' }));
+      expect((await seen(p, 0)).member).toBe(false);
+      expect(
+        await p.run((tx) =>
+          tx.select({ id: schema.labelDuplicates.id }).from(schema.labelDuplicates),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['latest first', [1, 0]],
+    ['oldest first', [0, 1]],
+  ] as const)('gives a filter status back through two merges, undone %s', async (_, order) => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      for (const i of [0, 1]) await tagMember(tx, { memberId: p.id(i), tag: 'keeper', actor: by });
+      await createSegment(tx, {
+        name: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['keeper'] } },
+      });
+      for (const i of [0, 1, 2])
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(i), status: `person ${i}` },
+          by,
+        );
+    });
+    const links = [await p.merge(1, 2), await p.merge(0, 1)];
+    expect((await seen(p, 0)).status).toBe('person 0');
+    for (const i of order) await p.undo(links[i] as string);
+    expect(await seen(p, 0)).toMatchObject({ kind: 'filter', status: 'person 0' });
+    expect(await seen(p, 2)).toMatchObject({ kind: 'explicit', status: 'person 2' });
+    expect(await seen(p, 1)).toMatchObject({ member: true, kind: 'filter' });
+  });
+
+  it.each(['undo', 'split', 'bulk'] as const)(
+    'takes follow-up that a merge carried to a filter match back to its person (%s)',
+    async (how) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(1), tag: 'attended', actor: by });
+        await createTag(tx, { name: 'vip' });
+        await createSegment(tx, {
+          name: 'Beta',
+          definition: {
+            filter: { field: 'contact.tags', op: 'any_of', value: ['attended', 'vip'] },
+          },
+        });
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(1), status: 'contacted', snooze_until: later },
+          by,
+        );
+      });
+      const theirs = await seen(p, 1);
+      const linkId = await mergeNow(p, 0, 1);
+      expect(await seen(p, 0)).toEqual(theirs);
+      // The first person matches by themselves now, and stays in the segment.
+      await p.run((tx) => tagMember(tx, { memberId: p.id(0), tag: 'vip', actor: by }));
+      if (how === 'undo') await undoPinned(p, linkId);
+      else if (how === 'split')
+        await p.run((tx) =>
+          splitMemberIdentity(tx, p.accounts[1]?.id as string, {
+            by,
+            allowPinned: true,
+            reason: 'wrong',
+          }),
+        );
+      else
+        await p.run((tx) =>
+          bulkUnmerge(tx, {
+            filter: { connectionId: p.connection },
+            by,
+            reason: 'wrong',
+            allowRelink: true,
+            allowPinned: true,
+          }),
+        );
+      expect(await seen(p, 0)).toMatchObject({
+        kind: 'filter',
+        status: null,
+        setById: null,
+        snoozedUntil: null,
+      });
+      expect(await seen(p, 1)).toEqual(theirs);
+      const { transitions } = await p.run(async (tx) =>
+        segmentHistory(tx, (await getSegment(tx, 'Beta')).id),
+      );
+      expect(JSON.stringify(transitions)).not.toContain('follow_up');
+    },
+  );
+
+  it('leaves a status that somebody set on the merged member with that member', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(1), tag: 'attended', actor: by });
+      await createTag(tx, { name: 'vip' });
+      await createSegment(tx, {
+        name: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['attended', 'vip'] } },
+      });
+      await setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(1), status: 'contacted' },
+        by,
+      );
+    });
+    const linkId = await mergeNow(p, 0, 1);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'vip', actor: by });
+      await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: 'won' }, by);
+    });
+    await undoPinned(p, linkId);
+    expect((await seen(p, 0)).status).toBe('won');
+    expect((await seen(p, 1)).status).toBe('contacted');
+  });
+
+  it.each([
+    ['latest first', [1, 0]],
+    ['oldest first', [0, 1]],
+  ] as const)('takes carried follow-up back through two merges, undone %s', async (_, order) => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(2), tag: 'attended', actor: by });
+      await createSegment(tx, {
+        name: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['attended'] } },
+      });
+      await setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(2), status: 'contacted' },
+        by,
+      );
+    });
+    const links = [await mergeNow(p, 1, 2), await mergeNow(p, 0, 1)];
+    expect((await seen(p, 0)).status).toBe('contacted');
+    for (const i of order) {
+      await undoPinned(p, links[i] as string);
+      expect(await seen(p, 2)).toMatchObject({ kind: 'filter', status: 'contacted' });
+    }
+    expect([(await seen(p, 0)).member, (await seen(p, 1)).member]).toEqual([false, false]);
   });
 
   it('gives a member one membership when its own waits behind one that shows', async () => {

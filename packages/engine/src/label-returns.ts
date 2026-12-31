@@ -30,22 +30,33 @@ import {
 } from './events-hooks.js';
 import { segmentPredicate } from './segment-filter.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
+import { type MergeFollowUps, returnFollowUps } from './segment-statuses.js';
 
 const { customFields, identities, segments, tags } = schema;
+
+export interface ReturnedLabelWork {
+  /** Follow-up on filter matches, for the members that the filter matches again. */
+  followUps: MergeFollowUps;
+  announce: () => Promise<void>;
+}
+export const NOTHING_RETURNED: ReturnedLabelWork = {
+  followUps: new Map(),
+  announce: async () => {},
+};
 
 /**
  * Give back what earlier merges carried onto the members that just came apart,
  * and record what the new members did not get. `before` is what
  * `captureSplitMembership` read; every removal of links was made with
  * `labelsLater`. Runs under the exclusive lock, before the profiles are
- * rebuilt, because the rebuild evaluates segments. The caller runs the function
- * that it returns after the rebuild: that writes the events.
+ * rebuilt, because the rebuild evaluates segments. The rebuild takes
+ * `followUps`, and the caller runs `announce` after it: that writes the events.
  */
 export async function returnLabels(
   tx: TenantTx,
   before: ReadonlyMap<string, string>,
   options: { now?: Date; groupId?: string } = {},
-): Promise<() => Promise<void>> {
+): Promise<ReturnedLabelWork> {
   /** New member -> the member it came out of. */
   const source = new Map<string, string>();
   for (const ids of chunk([...before.keys()])) {
@@ -58,7 +69,7 @@ export async function returnLabels(
       if (from !== undefined && from !== row.memberId) source.set(row.memberId, from);
     }
   }
-  if (source.size === 0) return async () => {};
+  if (source.size === 0) return NOTHING_RETURNED;
   const now = options.now ?? new Date();
   const members = [...new Set([...source.keys(), ...source.values()])];
   const erased = await erasedGuard(tx, members, 'drop');
@@ -75,9 +86,15 @@ export async function returnLabels(
     now,
     options.groupId,
   );
-  return async () => {
-    await recordMergedSegmentChanges(tx, segmentChanges, 'unmerged');
-    await announce(tx, returned.tags, returned.customFields, now);
+  return {
+    followUps: await returnFollowUps(
+      tx,
+      members.filter((id) => !erased.has(id)),
+    ),
+    announce: async () => {
+      await recordMergedSegmentChanges(tx, segmentChanges, 'unmerged');
+      await announce(tx, returned.tags, returned.customFields, now);
+    },
   };
 }
 

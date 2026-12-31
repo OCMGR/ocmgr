@@ -418,10 +418,6 @@ export async function setSegmentMemberStatus(
   const resolved = await resolveMemberIds(tx, requested);
   const memberIds = [...new Set(requested.map((id) => resolved.get(id) as string))];
   await erasedGuard(tx, memberIds);
-  const ids = sql.join(
-    memberIds.map((id) => sql`${id}::uuid`),
-    sql`, `,
-  );
   type StatusRow = {
     member_id: string;
     status: string | null;
@@ -429,17 +425,20 @@ export async function setSegmentMemberStatus(
     set_by_id: string | null;
     snoozed_until: Date | string | null;
   };
-  const explicit = new Map(
+  const readExplicit = async (members: string[]) =>
     (
-      await tx.execute<StatusRow>(
-        sql`select member_id,status,set_by_type,set_by_id,snoozed_until from segment_members where segment_id = ${segment.id}::uuid and member_id in (${ids})`,
-      )
-    ).rows.map((r) => [r.member_id, r]),
-  );
+      await tx.execute<StatusRow>(sql`
+      select member_id,status,set_by_type,set_by_id,snoozed_until from segment_members
+      where segment_id = ${segment.id}::uuid and member_id = any(${sql.param(members)}::uuid[])
+    `)
+    ).rows;
+  const explicit = new Map((await readExplicit(memberIds)).map((r) => [r.member_id, r]));
   const filtered = new Map(
     (
       await tx.execute<StatusRow>(
-        sql`select member_id,status,set_by_type,set_by_id,snoozed_until from segment_memberships where segment_id = ${segment.id}::uuid and left_at is null and member_id in (${ids})`,
+        sql`select member_id,status,set_by_type,set_by_id,snoozed_until from segment_memberships
+          where segment_id = ${segment.id}::uuid and left_at is null
+            and member_id = any(${sql.param(memberIds)}::uuid[])`,
       )
     ).rows
       .filter((r) => !explicit.has(r.member_id))
@@ -448,14 +447,9 @@ export async function setSegmentMemberStatus(
   const outside = memberIds.filter((id) => !explicit.has(id) && !filtered.has(id));
   if (outside.length && input.status != null) {
     await addToSegment(tx, { segment: segment.id, memberIds: outside, actor });
-    for (const id of outside)
-      explicit.set(id, {
-        member_id: id,
-        status: null,
-        set_by_type: null,
-        set_by_id: null,
-        snoozed_until: null,
-      });
+    // Adding a member can already have assigned a status by rule. The manual
+    // transition starts at that value, just as it does in two separate calls.
+    for (const row of await readExplicit(outside)) explicit.set(row.member_id, row);
   } else if (outside.length && input.snooze_until != null)
     throw new SegmentStatusError('snooze_until: only current segment members can be snoozed');
   const snooze =

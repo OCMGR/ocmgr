@@ -8,7 +8,7 @@ export { activityTaggedWithSql } from './activity-tag-predicate.js';
 import { QUESTION_EVENT_TYPES } from './activity-types.js';
 import { erasedGuard, erasedTwinIdentities } from './erasedGuard.js';
 import { ActivityTagError, TagNotFoundError } from './errors.js';
-import { actorColumns } from './label-helpers.js';
+import { actorColumns, UUID } from './label-helpers.js';
 import { createTag, getTag, getTagReference } from './labels.js';
 
 /**
@@ -22,7 +22,17 @@ import { createTag, getTag, getTagReference } from './labels.js';
  * Flarum's reply.
  */
 const THREAD_ROOT_TYPES = [
-  ...new Set([...QUESTION_EVENT_TYPES, 'issue_opened', 'pull_request', 'pr', 'post', 'article']),
+  ...new Set([
+    ...QUESTION_EVENT_TYPES,
+    'issue_opened',
+    'pull_request',
+    'pr',
+    'post',
+    'article',
+    'gainsight-cc.article.created',
+    'gainsight-cc.idea.created',
+    'gainsight-cc.productUpdate.created',
+  ]),
 ].sort();
 
 /** A thread is scoped to its connection. In incomplete history the earliest
@@ -43,6 +53,10 @@ export function activityRootSql(event: SQL = sql`a`): SQL {
         when root.thread_ref like 'discourse:topic:%' then root.external_id = substring(root.thread_ref from 11)
         when root.thread_ref like 'discord:message:%' then root.external_id = 'message:' || split_part(root.thread_ref, ':', 4)
         when root.thread_ref like 'discord:thread:%' then root.external_id in ('thread:' || substring(root.thread_ref from 16), 'message:' || substring(root.thread_ref from 16))
+        when root.thread_ref like 'circle:event:%' then
+          root.external_id = 'event_created:' || substring(root.thread_ref from 14)
+          or (root.external_id ~ '^[0-9]+:event_created:[0-9]+$'
+            and split_part(root.external_id, ':', 3) = substring(root.thread_ref from 14))
         when root.thread_ref like 'circle:post:%' then
           root.external_id = 'post_created:' || substring(root.thread_ref from 13)
           or (root.external_id ~ '^[0-9]+:post_created:[0-9]+$'
@@ -174,7 +188,7 @@ export async function tagActivity(
   try {
     tag = await getTag(tx, input.tag);
   } catch (error) {
-    if (!(error instanceof TagNotFoundError) || input.remove || /^[0-9a-f-]{36}$/i.test(input.tag))
+    if (!(error instanceof TagNotFoundError) || input.remove || UUID.test(input.tag.trim()))
       throw error;
   }
   if (input.remove && tag?.deletedAt) throw new TagNotFoundError(input.tag);
