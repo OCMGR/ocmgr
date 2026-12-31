@@ -213,6 +213,66 @@ describe.skipIf(databaseUrl() === null)('derived usage meter', () => {
       `${day}T11:00:00.000Z`,
     );
   });
+  it('moves late successes across closed days and months, including the partial seventh day', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const eventId = randomUUID();
+    const writer = createUsageWriter(t.pool);
+    // Cross a month boundary without aging out of the database's receipt retention.
+    const clock = (await t.pool.query<{ now: Date }>('select now()')).rows[0]?.now;
+    if (!clock) throw new Error('Missing database clock');
+    const now = new Date(Date.UTC(clock.getUTCFullYear(), clock.getUTCMonth() - 1, 3, 12, 40));
+    const at = (days: number) => new Date(+now - days * 86400000);
+    const date = (days: number) => at(days).toISOString().slice(0, 10);
+    await t.db.tenant(workspace, async (tx) => {
+      await tx
+        .insert(schema.outboundEvents)
+        .values({ id: eventId, topic: 'member.updated', payload: {} });
+      await tx.insert(schema.auditEvents).values({
+        actorType: 'system',
+        action: 'routing.card_sent',
+        subjects: {},
+        createdAt: at(7),
+      });
+    });
+    const receipt = (destinationId: string, days: number) => ({
+      eventId,
+      destinationId,
+      sentAt: at(days),
+    });
+    await writer.rollup(workspace, at(7));
+    await writer.recordDestinationSuccesses(workspace, [receipt('closed', 3)]);
+    await writer.rollup(workspace, at(3));
+    await writer.recordDestinationSuccesses(workspace, [receipt('current', 0)]);
+    await writer.rollup(workspace, now);
+    const read = async () =>
+      t.db.tenant(workspace, async (tx) =>
+        Object.fromEntries(
+          (
+            await tx
+              .select()
+              .from(schema.usageDays)
+              .where(eq(schema.usageDays.metric, 'events_out'))
+          ).map((r) => [r.day, r.count]),
+        ),
+      );
+    expect(await read()).toMatchObject({ [date(7)]: 1, [date(3)]: 1, [date(0)]: 1 });
+    // A fresh writer must also see the changed days after a collection restart.
+    await writer.recordDestinationSuccesses(workspace, [
+      receipt('closed', 7),
+      receipt('current', 4),
+    ]);
+    const restart = createUsageWriter(t.pool);
+    for (let i = 0; i < 2; i++) {
+      await restart.rollup(workspace, now);
+      expect(await read()).toMatchObject({
+        [date(7)]: 2,
+        [date(4)]: 1,
+        [date(3)]: 0,
+        [date(0)]: 0,
+      });
+    }
+  });
+
   it('prunes destination receipts after 90 days in bounded batches and keeps the counts', async () => {
     expect(USAGE_RECEIPT_RETENTION_DAYS).toBe(90);
     const id = await seedWorkspace(t.system);
@@ -403,6 +463,49 @@ describe.skipIf(databaseUrl() === null)('derived usage meter', () => {
       });
     },
   );
+
+  it('keeps the first complete run in backfill even when its last writes have finer precision than its finish time', async () => {
+    const workspace = await seedWorkspace(t.system);
+    await t.db.tenant(workspace, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const identity = await seedIdentity(tx, connectionId);
+      const first = await seedIngestRun(tx, connectionId, 'backfill');
+      const second = await seedIngestRun(tx, connectionId, 'poll');
+      const hook = await seedIngestRun(tx, connectionId, 'webhook');
+      for (const [id, ms] of [
+        [first, 123],
+        [second, 124],
+      ] as const) {
+        await tx
+          .update(schema.ingestRuns)
+          .set({
+            status: 'succeeded',
+            completedIngest: true,
+            finishedAt: new Date(`${day}T10:00:00.${ms}Z`),
+          })
+          .where(eq(schema.ingestRuns.id, id));
+      }
+      for (const ingestRunId of [first, second, hook]) {
+        const stamp = ingestRunId === hook ? `${day}T09:00:00Z` : `${day}T10:00:00.123374Z`;
+        const row = { ingestRunId, identityId: identity.id, createdAt: sql`${stamp}::timestamptz` };
+        await tx.insert(schema.activityEvents).values({
+          ...row,
+          connectionId,
+          externalId: ingestRunId,
+          type: 'message',
+          occurredAt: new Date(stamp),
+        });
+        await tx
+          .insert(schema.observations)
+          .values({ ...row, field: 'name', value: 'Example', observedAt: new Date(stamp) });
+      }
+      const usage = await countUsageDay(tx, day);
+      expect(Object.fromEntries(usage.map((r) => [r.metric, r.count]))).toMatchObject({
+        events_in: 4,
+        events_in_backfill: 2,
+      });
+    });
+  });
 
   it('keeps a poll walk free until completion and bills the next poll', async () => {
     const id = await seedWorkspace(t.system);

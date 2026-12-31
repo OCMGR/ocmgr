@@ -734,13 +734,7 @@ export async function redactMember(
       scope,
       new Set(identityIds),
     );
-    await eraseEphemeralReferences(
-      tx,
-      identityIds,
-      scope,
-      labels.customValues,
-      provenanceObservations,
-    );
+    await eraseEphemeralReferences(tx, identityIds, scope, labels, provenanceObservations);
     // A journal lives longer than an ephemeral contact. Once the sweeper has
     // removed its ciphertext we cannot rule out this member. Check after the
     // contact scan so a concurrent sweep cannot remove evidence between them.

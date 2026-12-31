@@ -43,6 +43,8 @@ export const inboundEvents = pgTable(
     processedAt: timestamptz('processed_at'),
     dispatchedAt: timestamptz('dispatched_at'),
     error: text('error'),
+    /** When it failed for good, which can be hours after a later one did. */
+    failedAt: timestamptz('failed_at'),
     // Vendor Retry-After survives queue loss, worker restarts and operator replay.
     nextAttemptAt: timestamptz('next_attempt_at'),
     /** How many times the source did not answer while this delivery was processed. */

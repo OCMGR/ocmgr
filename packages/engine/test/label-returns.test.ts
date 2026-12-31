@@ -431,35 +431,8 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     expect(await p.events(since, ['segment.member_left'])).toEqual([]);
   });
 
-  it('a value that its source sends again is still its own person’s', async () => {
-    const p = await people(2);
-    const at = new Date(Date.now() - 60_000);
-    const send = (value: string, receivedAt: Date) =>
-      p.run((tx) =>
-        applyLabelAssertions(
-          tx,
-          [{ kind: 'custom', externalId: 'one', key: 'city', value }],
-          new Map([['one', p.accounts[1]?.id as string]]),
-          { receivedAt },
-        ),
-      );
-    await send('Paris', at);
-    const linkId = await p.merge(0, 1);
-    await send('Paris', at); // a replay
-    await send('Paris', new Date()); // the next sync
-    await p.undo(linkId);
-    expect(await cities(p, 2)).toEqual([null, 'Paris']);
-    // Its time went with it, so an older delivery is still older, and a newer one newer.
-    await send('Rome', new Date(at.getTime() + 1000));
-    expect(await cities(p, 2)).toEqual([null, 'Paris']);
-    await send('Milan', new Date());
-    expect(await cities(p, 2)).toEqual([null, 'Milan']);
-  });
-
-  it('a value that waited does not become newer than a delivery that came since', async () => {
-    const p = await people(2);
-    const at = new Date(Date.now() - 60_000);
-    const send = (i: number, value: string, receivedAt: Date) =>
+  const importCity =
+    (p: Awaited<ReturnType<typeof people>>) => (i: number, value: string, receivedAt: Date) =>
       p.run((tx) =>
         applyLabelAssertions(
           tx,
@@ -468,6 +441,111 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
           { receivedAt },
         ),
       );
+
+  it('a value that its source sends again is still its own person’s', async () => {
+    const p = await people(2);
+    const at = new Date(Date.now() - 60_000);
+    const send = importCity(p);
+    await send(1, 'Paris', at);
+    const linkId = await p.merge(0, 1);
+    await send(1, 'Paris', at); // a replay
+    await send(1, 'Paris', new Date()); // the next sync
+    await p.undo(linkId);
+    expect(await cities(p, 2)).toEqual([null, 'Paris']);
+    // Its time went with it, so an older delivery is still older, and a newer one newer.
+    await send(1, 'Rome', new Date(at.getTime() + 1000));
+    expect(await cities(p, 2)).toEqual([null, 'Paris']);
+    await send(1, 'Milan', new Date());
+    expect(await cities(p, 2)).toEqual([null, 'Milan']);
+  });
+
+  it.each([1, 2])(
+    'replaying a saved city from account %i leaves the visible city and its events alone',
+    async (sender) => {
+      const p = await people(3);
+      // Both accounts leave the same member together when it merges into the first.
+      await p.merge(1, 2);
+      const send = importCity(p);
+      const at = Date.now() - 60_000;
+      const original = new Date(at + 1000);
+      await send(0, 'London', new Date(at));
+      await send(sender, 'Paris', original);
+      const linkId = await p.merge(0, 1);
+      const updates = () => p.events(new Date(0), ['member.updated']);
+      const before = await updates();
+      await send(sender, 'Paris', original);
+      expect((await p.held(0)).values.city).toBe('London');
+      expect(await updates()).toHaveLength(before.length);
+      await p.undo(linkId);
+      expect(await cities(p, 2)).toEqual(['London', 'Paris']);
+    },
+  );
+
+  it('a refresh of a shared city advances only the sender’s observation time', async () => {
+    const p = await people(2);
+    const send = importCity(p);
+    const at = Date.now() - 60_000;
+    await send(0, 'Paris', new Date(at));
+    await send(1, 'Paris', new Date(at + 1000));
+    const linkId = await p.merge(0, 1);
+    await send(1, 'Paris', new Date(at + 3000));
+    await p.undo(linkId);
+    // Both deliveries arrived before the refresh but were processed after undo.
+    await send(0, 'London', new Date(at + 2000));
+    await send(1, 'Rome', new Date(at + 2000));
+    expect(await cities(p, 2)).toEqual(['London', 'Paris']);
+  });
+
+  it('refreshes the sender’s own city before considering other accounts from the same merge', async () => {
+    const p = await people(3);
+    const send = importCity(p);
+    const at = Date.now() - 60_000;
+    await send(0, 'London', new Date(at));
+    await send(1, 'Paris', new Date(at));
+    await send(2, 'Paris', new Date(at));
+    const pair = await p.merge(1, 2);
+    const all = await p.merge(0, 1);
+    await send(2, 'Paris', new Date(at + 2000));
+    await p.undo(all);
+    await p.undo(pair);
+    await send(1, 'Rome', new Date(at + 1000));
+    await send(2, 'Madrid', new Date(at + 1000));
+    expect(await cities(p, 3)).toEqual(['London', 'Rome', 'Paris']);
+  });
+
+  it('allows a different value from the same receipt time as a waiting city', async () => {
+    const p = await people(2);
+    const send = importCity(p);
+    const at = new Date(Date.now() - 60_000);
+    await send(0, 'London', at);
+    await send(1, 'Paris', at);
+    await p.merge(0, 1);
+    await send(1, 'Rome', at);
+    expect((await p.held(0)).values.city).toBe('Rome');
+  });
+
+  it('shows a city that its source changes back while the accounts are together', async () => {
+    const p = await people(2);
+    const send = importCity(p);
+    const at = Date.now() - 60_000;
+    await send(0, 'London', new Date(at));
+    await send(1, 'Paris', new Date(at));
+    const linkId = await p.merge(0, 1);
+    await send(1, 'Rome', new Date(at + 1000));
+    await send(1, 'Paris', new Date(at)); // a replay
+    expect((await p.held(0)).values.city).toBe('Rome');
+    await send(1, 'Paris', new Date(at + 3000));
+    expect((await p.held(0)).values.city).toBe('Paris');
+    // The value that waits has the time of the last delivery as well.
+    await p.undo(linkId);
+    await send(1, 'Madrid', new Date(at + 2000));
+    expect((await p.held(1)).values.city).toBe('Paris');
+  });
+
+  it('a value that waited does not become newer than a delivery that came since', async () => {
+    const p = await people(2);
+    const at = new Date(Date.now() - 60_000);
+    const send = importCity(p);
     await send(0, 'London', at);
     await send(1, 'Paris', at);
     await p.undo(await p.merge(0, 1));

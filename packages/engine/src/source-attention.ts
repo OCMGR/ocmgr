@@ -2,6 +2,7 @@ import { isShownSource } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { journal, type NewSourceIssue, openSourceIssues, recoverAttention } from './attention.js';
+import { failedAt, replayedAfterFailure } from './inbound-replays.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import {
   type ConnectionHealthDescriptor,
@@ -61,9 +62,10 @@ export async function projectSources(
     signed_intake: Date | null;
     last_sync: Date | null;
     intake: string | null;
+    intake_failed: Date | null;
   }>(sql`
  select c.id,coalesce(v.revision,0) verify,coalesce(p.revision,0) presence,h.enabled,h.failing_since is not null failing,h.last_success_at polled,
- runs.failed,runs.last_sync,intake.id intake,case when c.kind='generic' then
+ runs.failed,runs.last_sync,intake.id intake,intake.failed intake_failed,case when c.kind='generic' then
  (select received_at from inbound_events e where e.connection_id=c.id and e.workspace_id=c.workspace_id and e.verified and e.status='processed' and e.replayed_from is null order by received_at desc limit 1) end signed_intake
  from connections c
  left join attention_signals v on v.source='source_verify' and v.delivery=c.id::text
@@ -71,11 +73,9 @@ export async function projectSources(
  left join presence_sources h on h.connection_id=c.id
  left join lateral(select count(*) filter(where status='failed')=2 failed,max(finished_at) filter(where status='succeeded') last_sync from (
  select r.status,r.finished_at from ingest_runs r where r.connection_id=c.id and r.workspace_id=c.workspace_id and r.kind<>'webhook' and (r.status='failed' or (r.status='succeeded' and ${NOT_ZERO_PAGE_CLOSE})) order by r.started_at desc,r.id desc limit 2) recent) runs on true
- left join lateral(select e.id from inbound_events e where e.connection_id=c.id and e.workspace_id=c.workspace_id and e.status='failed' and e.received_at>=coalesce((select min(o.created_at)-interval '7 days' from attention_items i join issue_occurrences o on o.item_id=i.id and i.episode=o.episode where i.source='source_connection' and i.source_key=c.id::text||':intake' and i.closed_at is null),now()-interval '7 days')
- and not exists(select 1 from inbound_events r where r.workspace_id=e.workspace_id and r.connection_id=e.connection_id and r.status='processed' and r.replayed_from is not null and r.provider_event_id like '%#replay-%'
- and r.provider_event_id collate "C">=regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay-'
- and r.provider_event_id collate "C"<regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay.')
- order by e.received_at desc,e.id desc limit 1) intake on true where c.id=any(${keys})`);
+ left join lateral(select e.id,${failedAt} failed from inbound_events e where e.connection_id=c.id and e.workspace_id=c.workspace_id and e.status='failed' and ${failedAt}>=coalesce((select min(o.created_at)-interval '7 days' from attention_items i join issue_occurrences o on o.item_id=i.id and i.episode=o.episode where i.source='source_connection' and i.source_key=c.id::text||':intake' and i.closed_at is null),now()-interval '7 days')
+ and not exists(select 1 from inbound_events r where ${replayedAfterFailure})
+ order by ${failedAt} desc,e.id desc limit 1) intake on true where c.id=any(${keys})`);
   const byId = new Map(facts.rows.map((r) => [r.id, r]));
   const previous = await tx.execute<{
     id: string;
@@ -86,8 +86,12 @@ export async function projectSources(
     opened: Date;
     operation: string;
     disposition: string;
+    known: Date | null;
   }>(sql`
- select i.id,i.source_key,i.reason,i.closed_at,i.episode,o.created_at opened,o.operation,o.state disposition from attention_items i
+ select i.id,i.source_key,i.reason,i.closed_at,i.episode,o.created_at opened,o.operation,o.state disposition,
+ case when i.closed_at is not null and i.source_key like '%:intake' then coalesce(
+ (select ${failedAt} from inbound_events e where e.workspace_id=i.workspace_id and e.id=nullif(split_part(o.operation,':',5),'')::uuid),i.closed_at) end known
+ from attention_items i
  join issue_occurrences o on o.item_id=i.id and i.episode=o.episode
  where i.source='source_connection' and split_part(i.source_key,':',1)=any(${sql.param(ids)}::text[])`);
   const prior = new Map(previous.rows.map((r) => [r.source_key, r]));
@@ -104,7 +108,7 @@ export async function projectSources(
       cap: string,
       failed: string | undefined,
       recovered: boolean | Date | null,
-      proof?: string,
+      proof?: { id: string; failed: Date },
     ) {
       const key = `${c.id}:${cap}`;
       const old = prior.get(key);
@@ -119,15 +123,17 @@ export async function projectSources(
             sql`update issue_occurrences set state='recovered' where operation=${old.operation} and state='reviewed'`,
           );
         }
-        if (!proof || old.operation.endsWith(`:${proof}`)) return;
+        // By the time of the failure: one that waited for its source can fail after a
+        // delivery that came later. What had failed by then was reviewed with it.
+        if (!proof || (old.known && new Date(proof.failed) <= new Date(old.known))) return;
       }
       if (failed) {
         if (old && !old.closed_at) {
-          if (cap === 'intake' && proof && !old.operation.endsWith(`:${proof}`)) {
+          if (cap === 'intake' && proof && !old.operation.endsWith(`:${proof.id}`)) {
             intakeChanges.push({
               id: old.id,
               previous: old.operation,
-              operation: `source:${key}:${old.episode}:${proof}`,
+              operation: `source:${key}:${old.episode}:${proof.id}`,
             });
           }
           if (old.reason !== failed) {
@@ -155,7 +161,7 @@ export async function projectSources(
           }
           return;
         }
-        const operation = `source:${key}:${(old?.episode ?? 0) + 1}:${proof ?? ''}`;
+        const operation = `source:${key}:${(old?.episode ?? 0) + 1}:${proof?.id ?? ''}`;
         newIssues.push({
           key,
           reason: failed,
@@ -243,9 +249,7 @@ export async function projectSources(
       const target = priorIntake.operation.split(':').at(-1);
       replayed = !!(
         await tx.execute(
-          sql`select 1 from inbound_events e join inbound_events r on r.connection_id=e.connection_id and r.replayed_from is not null and r.status='processed' and r.provider_event_id like '%#replay-%'
- and r.provider_event_id collate "C">=regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay-'
- and r.provider_event_id collate "C"<regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay.' where e.id=${target}::uuid and e.connection_id=${c.id} limit 1`,
+          sql`select 1 from inbound_events e join inbound_events r on ${replayedAfterFailure} where e.id=${target}::uuid and e.connection_id=${c.id} limit 1`,
         )
       ).rows.length;
     }
@@ -253,7 +257,7 @@ export async function projectSources(
       'intake',
       f.intake ? 'delivery_failed' : undefined,
       replayed,
-      f.intake ?? undefined,
+      f.intake && f.intake_failed ? { id: f.intake, failed: f.intake_failed } : undefined,
     );
   }
   // A connection has one intake issue even when several deliveries fail.

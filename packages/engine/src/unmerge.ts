@@ -55,6 +55,7 @@ import { isProvenanceConnection } from './fragments.js';
 import { assertGraphMembersNotErased } from './graph-erasure.js';
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
 import { gatewayRotationStatus } from './hookdeck.js';
+import { failedAt, replayedAfterFailure } from './inbound-replays.js';
 import { parseInstantBound } from './instant.js';
 import { returnLabels } from './label-returns.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
@@ -1282,18 +1283,14 @@ export async function listConnections(
         select c.id as "connectionId", f.bucket, f.failed as total, f.failed, f.unresolved
         from ${ids}
         cross join lateral (
-          select ${dayIndex(sql`e.received_at`)} as bucket, count(*)::int as failed,
+          select ${dayIndex(failedAt)} as bucket, count(*)::int as failed,
             count(*) filter (where not exists (
               select 1 from inbound_events r
-              where r.workspace_id = e.workspace_id and r.connection_id = e.connection_id
-                and r.status = 'processed' and r.replayed_from is not null
-                and r.provider_event_id like '%#replay-%'
-                and r.provider_event_id collate "C" >= regexp_replace(e.provider_event_id, '#replay-.*$', '') || '#replay-'
-                and r.provider_event_id collate "C" < regexp_replace(e.provider_event_id, '#replay-.*$', '') || '#replay.'
+              where ${replayedAfterFailure}
             ))::int as unresolved
           from inbound_events e
           where e.workspace_id = ${tx.workspaceId}::uuid and e.connection_id = c.id
-            and e.status = 'failed' and e.received_at >= ${since.toISOString()}::timestamptz
+            and e.status = 'failed' and ${failedAt} >= ${since.toISOString()}::timestamptz
           group by bucket
         ) f`)
   ).rows;

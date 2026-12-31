@@ -1,11 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { schema } from '@ocmgr/db';
+import { link, schema } from '@ocmgr/db';
 import { rotateWorkspace } from '@ocmgr/vault';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  linkMeta,
   seedConnection,
   seedIdentity,
   seedIngestRun,
@@ -266,13 +267,14 @@ describe.skipIf(databaseUrl() === null)('Phase 4 ephemeral lifecycle', () => {
       expect((await tx.select().from(schema.actJournal))[0]?.result).toBeNull();
     });
   });
-  it.each(['profile', 'custom'] as const)(
+  it.each(['profile', 'custom', 'waiting'] as const)(
     'erases canonical matches from %s values across servers, including expired references',
     async (source) => {
       const f = await fixture();
       const untouched = await fixture();
       const member = await t.db.tenant(f.ws, async (tx) => {
-        const person = await seedIdentity(tx, await seedConnection(tx));
+        const connection = await seedConnection(tx);
+        const person = await seedIdentity(tx, connection);
         const contact = 'UNKNOWN@example.test / +44-20-1234-5678';
         if (source === 'profile') {
           await tx.insert(schema.memberProfiles).values({
@@ -287,6 +289,18 @@ describe.skipIf(databaseUrl() === null)('Phase 4 ephemeral lifecycle', () => {
           await tx
             .insert(schema.memberCustomValues)
             .values({ memberId: person.memberId, fieldId, value: contact });
+          if (source === 'waiting') {
+            // Merged into somebody with another value: theirs shows.
+            const other = await seedIdentity(tx, connection, {
+              memberCreatedAt: new Date(Date.now() - 86_400_000),
+            });
+            await tx
+              .insert(schema.memberCustomValues)
+              .values({ memberId: other.memberId, fieldId, value: 'nothing' });
+            await link(tx, other.id, person.id, linkMeta());
+            expect(await tx.select().from(schema.labelDuplicates)).toHaveLength(1);
+            person.memberId = other.memberId;
+          }
         }
         await storeEphemeralReferences(tx, f.other, f.values);
         await tx
