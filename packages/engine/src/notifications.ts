@@ -101,6 +101,8 @@ export async function savePreferences(
       ['events', 'daily'],
       (key, v) => (key === 'timezone' && typeof v === 'string' ? databaseTimeZone(v) : v),
     );
+  if (q.enabled && q.summary && q.target === 'workspace')
+    return forbidden('Weekday summaries are personal. Turn off the summary for workspace alerts.');
   if (
     q.enabled &&
     ((q.first_failure && q.target !== 'workspace') ||

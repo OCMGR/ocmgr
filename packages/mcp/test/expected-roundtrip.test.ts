@@ -577,7 +577,6 @@ describe.skipIf(databaseUrl() === null)('conditional edits from public reads', (
         await run('set_attention_preferences', {
           ...input,
           first_failure: true,
-          summary: true,
           time: '13:24',
           timezone: 'Europe/Paris',
         });

@@ -185,6 +185,29 @@ describe('the morning summary', () => {
     expect(saved[0]).toMatchObject({ enabled: true, summary: false, daily: [] });
   });
 
+  it('clears an old personal summary flag when saving workspace alerts', async () => {
+    const { user, saved } = open('Europe/London');
+    server.use(
+      http.get('/v1/attention-notifications', () =>
+        HttpResponse.json({
+          settings: { ...settings, target: 'workspace', destination: 'CTEAM', daily: [] },
+        }),
+      ),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Workspace alerts' }));
+    await screen.findByText('Team alerts');
+    await user.click(await screen.findByRole('button', { name: 'Save preferences' }));
+    await vi.waitFor(() =>
+      expect(saved[0]).toMatchObject({
+        target: 'workspace',
+        destination: 'CTEAM',
+        summary: false,
+        daily: [],
+        expected: { summary: true },
+      }),
+    );
+  });
+
   it('never submits workspace first-failure alerts for a personal target', async () => {
     const { user, saved } = open('Europe/London');
     server.use(

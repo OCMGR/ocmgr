@@ -12,7 +12,7 @@ import { directMessageChannel, postPrepared } from './routing/slack.js';
 import type { RoutingRuntime } from './routing-jobs.js';
 
 import { claimSources, projectSources, type SourceReader } from './source-attention.js';
-import { databaseTimeZone } from './time-zones.js';
+import { isDatabaseAbbreviation } from './time-zones.js';
 
 const signals = schema.attentionSignals;
 export async function projectAttention(tx: TenantTx) {
@@ -209,33 +209,68 @@ const stillVisible =
   () => sql`(${process.env.OCMGR_WORKFLOWS !== 'off'} or i.source='source_connection') and (i.source<>'source_connection' or exists(select 1 from connections c where c.id::text=split_part(i.source_key,':',1) and (c.status<>'paused' or i.source_key like '%:rotation'))) and (i.principal='workspace' or ((i.source not in ('workflow','gateway_call') or ${visibleWorkflowItem(sql`i`)}) and (i.source<>'remote' or exists(
  select 1 from mcp_subscriptions s where s.id=split_part(i.source_key,':',1) and s.principal=i.principal and coalesce(s.client_id,'')=i.client_id
  and s.expires_at>now() and mcp_subscription_authorized(s.id)))))`;
+
+// Use the worker's Intl rules for named zones. Postgres can have a different
+// tzdata release, so pass it a wall time with no further zone conversion.
+async function summaryWallTime(tx: TenantTx, zone: string, at: Date) {
+  if (isDatabaseAbbreviation(zone)) {
+    // Preserve the fixed offset of existing settings such as CST.
+    const { rows } = await tx.transaction((savepoint) =>
+      savepoint.execute<{ stamp: string }>(
+        sql`select to_char(${at.toISOString()}::timestamptz at time zone ${zone}, 'YYYY-MM-DD HH24:MI') as stamp`,
+      ),
+    );
+    return rows[0]?.stamp;
+  }
+  const formatter = new Intl.DateTimeFormat('en', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  const parts = Object.fromEntries(
+    formatter.formatToParts(at).map(({ type, value }) => [type, value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
 export async function scheduleSummaries(tx: TenantTx, at?: Date) {
-  const saved = await tx.execute<{ zone: string }>(
-    sql`select distinct settings->>'timezone' as zone from attention_preferences
+  const saved = await tx.execute<{ zone: string | null; epoch_ms: string }>(
+    sql`select distinct settings->>'timezone' as zone,
+        floor(extract(epoch from now()) * 1000)::bigint as epoch_ms
+ from attention_preferences
  where recipient like 'user:%' and settings->>'summary'='true' and settings->>'enabled'='true'`,
   );
-  if (!saved.rows.length) return;
-  // A zone saved before the database stopped knowing it would fail the whole
-  // statement, and with it every other alert this workspace is owed. Only the
-  // summaries in that zone are left out.
-  const known: Record<string, string> = {};
+  const first = saved.rows[0];
+  if (!first) return;
+  const instant = at ?? new Date(Number(first.epoch_ms));
+  const times: Record<string, string> = {};
   for (const { zone } of saved.rows) {
+    if (!zone) continue;
     try {
-      const name = databaseTimeZone(zone);
-      await tx.transaction((savepoint) =>
-        savepoint.execute(sql`select now() at time zone ${name}`),
-      );
-      known[zone] = name;
+      const stamp = await summaryWallTime(tx, zone, instant);
+      if (stamp) times[zone] = stamp;
     } catch (error) {
+      // A retired zone must not prevent reminders in the remaining zones.
       if (!(error instanceof RangeError) && !unknownTimeZone(error)) throw error;
     }
   }
-  const zones = JSON.stringify(known);
+  const clocks = JSON.stringify(times);
   await tx.execute(sql`insert into attention_notifications(recipient,key,kind)
- select p.recipient,'summary:'||local_time::date::text,'summary' from attention_preferences p
- cross join lateral(select coalesce(${at?.toISOString() ?? null}::timestamptz,now()) at time zone (${zones}::jsonb->>(p.settings->>'timezone')) local_time) t
+ select p.recipient,'summary:'||to_char(local_time,'YYYY-MM-DD'),'summary' from attention_preferences p
+ cross join lateral(select (${clocks}::jsonb->>(p.settings->>'timezone'))::timestamp local_time) t
  where p.recipient like 'user:%' and p.settings->>'summary'='true' and p.settings->>'enabled'='true'
  and extract(isodow from local_time)<6 and local_time::time>=(p.settings->>'time')::time
+ -- Honor pre-upgrade DateStyle keys. Within the 14-day retention window
+ -- a swapped month and day cannot be a different reminder still in scope.
+ and not exists (select 1 from attention_notifications n where n.recipient=p.recipient
+   and n.kind='summary' and n.created_at >= now() - interval '14 days' and n.key in (
+     'summary:'||to_char(local_time,'DD/MM/YYYY'), 'summary:'||to_char(local_time,'MM/DD/YYYY'),
+     'summary:'||to_char(local_time,'DD-MM-YYYY'), 'summary:'||to_char(local_time,'MM-DD-YYYY'),
+     'summary:'||to_char(local_time,'DD.MM.YYYY')))
  and exists(select 1 from attention_items i where i.closed_at is null and ${stillVisible()} and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=p.recipient and f.muted_until>now()) and ((i.assignee=p.recipient and i.principal in (p.recipient,'workspace') and (coalesce(jsonb_array_length(p.settings->'daily'),0)=0 or (p.settings->'daily') ? (case when i.kind='request' then 'opened' else 'assign' end))) or (i.source='gateway' and attention_owner(substr(p.recipient,6)) and (coalesce(jsonb_array_length(p.settings->'daily'),0)=0 or (p.settings->'daily') ? 'opened'))))
  on conflict do nothing`);
 }
