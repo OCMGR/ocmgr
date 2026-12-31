@@ -21,6 +21,7 @@
  * (`erasure-labels.ts`).
  */
 import { type SQL, sql } from 'drizzle-orm';
+import { identityWindows, SKEW_MS } from './erasure-subjects.js';
 import { auditEvents } from './schema/index.js';
 import type { TenantTx } from './tenant.js';
 
@@ -162,9 +163,71 @@ export async function replaceCustomValues(
 }
 
 /**
+ * A status that a rule of the segment set while these memberships were on
+ * another person's member is about that member. Put back what was there before
+ * their account came to it.
+ */
+async function withoutLaterRules(
+  tx: TenantTx,
+  going: readonly Pick<LabelRow, 'member' | 'key' | 'origin' | 'label'>[],
+): Promise<void> {
+  const ruled = going.filter(
+    (r) => r.origin !== null && r.label.set_by_type === 'system' && r.label.status != null,
+  );
+  if (ruled.length === 0) return;
+  const windows = (await identityWindows(tx, [...new Set(ruled.map((r) => r.origin as string))]))
+    .map((w) => ({
+      ...w,
+      from: w.from === null ? Number.NEGATIVE_INFINITY : w.from.getTime() + SKEW_MS,
+      to: w.to === null ? Number.POSITIVE_INFINITY : w.to.getTime() - SKEW_MS,
+    }))
+    .sort((a, b) => a.from - b.from);
+  /** Where the account was since it left the member that the row was written on. */
+  const away = (r: (typeof ruled)[number]) => {
+    const spans = windows.filter((w) => w.identityId === r.origin);
+    const on = spans.map((w) => w.memberId);
+    const last = on.lastIndexOf(r.member);
+    if (last < 0) return [];
+    const written = on.slice(0, last).lastIndexOf(r.label.origin_member_id as string);
+    return spans.slice(written < 0 ? last : written + 1, last + 1);
+  };
+  const spans = new Map(ruled.map((r) => [r, away(r)]));
+  const on = [...new Set([...spans.values()].flatMap((all) => all.map((w) => w.memberId)))];
+  const { rows } = await tx.execute<{
+    member: string;
+    key: string;
+    before: string | null;
+    after: string | null;
+    at: Date;
+  }>(sql`
+    select a.subjects ->> 'memberId' as member, a.subjects ->> 'segmentId' as key,
+      a.before ->> 'status' as before, a.after ->> 'status' as after, a.created_at as at
+    from audit_events a
+    where a.action = 'segment.member_status_changed' and a.actor_type = 'system'
+      and a.subjects ->> 'memberId' = any(${sql.param(on)}::text[])
+    order by a.created_at desc, a.id desc`);
+  for (const [r, there] of spans) {
+    let status = r.label.status as string | null;
+    for (const change of rows) {
+      const at = new Date(change.at).getTime();
+      if (
+        change.key === r.key &&
+        change.after === status &&
+        status !== null &&
+        there.some((w) => w.memberId === change.member && at >= w.from && at <= w.to)
+      )
+        status = change.before;
+    }
+    if (status === null) r.label = { ...r.label, status, set_by_type: null, set_by_id: null };
+    else r.label = { ...r.label, status };
+  }
+}
+
+/**
  * Somebody is about to set a status on these members of a segment. A status is
  * about the member, so where a membership shows that came with another person,
- * the member gets its own in front of it. That one goes back with its person.
+ * the member gets its own in front of it. That one goes back with its person,
+ * without a status that a rule set for this member.
  */
 export async function ownMemberships(
   tx: TenantTx,
@@ -173,8 +236,12 @@ export async function ownMemberships(
   actor: { type: string; id?: string | null | undefined },
   now: Date,
 ): Promise<void> {
-  const others = await tx.execute<{ member_id: string }>(sql`
-    select s.member_id from segment_members s join members m on m.id = s.member_id
+  const others = await tx.execute<{
+    member_id: string;
+    origin: string;
+    label: Record<string, unknown>;
+  }>(sql`
+    select s.member_id, s.origin_identity_id as origin, to_jsonb(s) as label from segment_members s join members m on m.id = s.member_id
     where s.segment_id = ${segmentId}::uuid and s.member_id = any(${sql.param([...memberIds])}::uuid[])
       and s.origin_identity_id is distinct from m.anchor_identity_id and s.origin_identity_id is not null`);
   if (others.rows.length === 0) return;
@@ -187,6 +254,18 @@ export async function ownMemberships(
     select member_id, segment_id, to_jsonb(l), origin_identity_id,
       coalesce(origin_member_id, member_id), ${now}::timestamptz, 1
     from segment_members l where ${which}`);
+  const theirs = others.rows.map((r) => ({
+    member: r.member_id,
+    key: segmentId,
+    origin: r.origin,
+    label: r.label,
+  }));
+  await withoutLaterRules(tx, theirs);
+  for (const [i, r] of theirs.entries())
+    if (r.label !== others.rows[i]?.label)
+      await tx.execute(sql`
+        update label_duplicates set label = ${JSON.stringify(r.label)}::jsonb
+        where segment_id = ${segmentId}::uuid and member_id = ${r.member}::uuid and rank = 1`);
   // Its own can wait already, behind the one that shows. The snooze stays: it
   // says when to look at this member again.
   const own = await tx.execute<{ member_id: string }>(sql`
@@ -355,34 +434,6 @@ async function arrange(
       select member_id, ${sql.raw(key)}, label, origin_identity_id, from_member_id, merged_at, rank
       from jsonb_populate_recordset(null::label_duplicates, ${json(rows)})`);
   return { gone, written };
-}
-
-/**
- * A status that a rule of the segment set while these memberships were on
- * another person's member is about that member. Put back what was there before.
- */
-async function withoutLaterRules(tx: TenantTx, going: readonly LabelRow[]): Promise<void> {
-  const ruled = going.filter((r) => r.label.set_by_type === 'system' && r.label.status != null);
-  if (ruled.length === 0) return;
-  const { rows } = await tx.execute<{
-    place: string;
-    before: string | null;
-    after: string | null;
-  }>(sql`
-    select concat(a.subjects ->> 'memberId', '|', a.subjects ->> 'segmentId') as place,
-      a.before ->> 'status' as before, a.after ->> 'status' as after
-    from audit_events a
-    where a.action = 'segment.member_status_changed' and a.actor_type = 'system'
-      and a.subjects ->> 'memberId' = any(${sql.param([...new Set(ruled.map((r) => r.member))])}::text[])
-    order by a.created_at desc, a.id desc`);
-  for (const r of ruled) {
-    let status = r.label.status as string | null;
-    for (const change of rows)
-      if (change.place === placeOf(r) && change.after === status && status !== null)
-        status = change.before;
-    if (status === null) r.label = { ...r.label, status, set_by_type: null, set_by_id: null };
-    else r.label = { ...r.label, status };
-  }
 }
 
 /**

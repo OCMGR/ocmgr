@@ -714,8 +714,8 @@ export function earlierHolders(
  * membership away: then it can be about the person when any of them was. An edit
  * of the snooze alone carries the status on.
  *
- * With `guest`, the question is about the status of the member's own membership,
- * while one that came with another person shows or waits there.
+ * `apart` leaves out the arrivals of memberships that show or wait on the member
+ * beside its own: the question is about the status of its own then.
  *
  * `quoted` has the edits that were not about the person, but that name a status
  * which was, without it.
@@ -726,7 +726,12 @@ export async function statusHistory(
   carried: readonly CarriedMove[],
 ): Promise<{
   quoted: QuotedStatus[];
-  quotes: (member: string, segment: string, at: Date, guest?: boolean) => boolean;
+  quotes: (
+    member: string,
+    segment: string,
+    at: Date,
+    apart?: (arrival: CarriedMove) => boolean,
+  ) => boolean;
 }> {
   const members = [...new Set([...scope.memberIds, ...carried.flatMap((m) => [m.from, m.to])])];
   const { rows } = await tx.execute<{
@@ -756,7 +761,7 @@ export async function statusHistory(
     strict = false,
     followed: ReadonlySet<CarriedMove> = new Set(),
     held = false,
-    guest = false,
+    apart: (arrival: CarriedMove) => boolean = () => false,
   ): boolean => {
     const last = (edits.get(`${member}|${segment}`) ?? []).filter((e) => e.at <= until).at(-1);
     const earlier = arrivals.filter(
@@ -769,15 +774,15 @@ export async function statusHistory(
     );
     // Each membership that went home from here takes its own arrival with it. One
     // that somebody took off here did not go: its status stayed.
-    const into: CarriedMove[] = [];
+    const came: CarriedMove[] = [];
     for (const m of earlier
       .filter((m) => m.to === member || (m.returned && m.from === member))
       .sort((a, b) => a.at - b.at || Number(a.to === member) - Number(b.to === member)))
       if (m.to === member) {
-        if (m.replaced) into.pop();
-        into.push(m);
-      } else into.pop();
-    if (guest) into.pop();
+        if (m.replaced) came.pop();
+        came.push(m);
+      } else came.pop();
+    const into = came.filter((m) => !apart(m));
     const latest = into.reduce((max, m) => Math.max(max, m.at), Number.NEGATIVE_INFINITY);
     if (last !== undefined && last.at >= latest && last.copy) return true;
     if (last !== undefined && last.at > latest) return false;
@@ -819,8 +824,8 @@ export async function statusHistory(
   }
   return {
     quoted,
-    quotes: (member, segment, at, guest = false) =>
-      quotes(member, segment, at.getTime(), false, new Set(), false, guest),
+    quotes: (member, segment, at, apart) =>
+      quotes(member, segment, at.getTime(), false, new Set(), false, apart),
   };
 }
 

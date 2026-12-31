@@ -39,10 +39,18 @@ import {
   undoGroup,
   unmergeLink,
   untagMember,
+  updateSegment,
 } from '../src/index.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 
 const by = userActor;
+/** A status that a rule sets on everybody with the tag. */
+const qualified = {
+  key: 'qualified',
+  label: 'Qualified',
+  tone: 'accent' as const,
+  filter: { field: 'contact.tags', op: 'any_of', value: ['gold'] },
+};
 
 describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
   let t: TestDatabase;
@@ -639,6 +647,57 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       expect(await status(1)).toBe(own);
     },
   );
+
+  it.each([null, 'by hand'] as const)(
+    'takes back a status that a rule set, also when somebody then set %s',
+    async (then) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(0), tag: 'gold', actor: by });
+        await createSegment(tx, { name: 'Beta', statuses: [qualified] });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+        await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+      });
+      const linkId = await p.merge(0, 1);
+      await p.run(async (tx) => {
+        await evaluateSegmentsFor(tx, [p.id(0)]);
+        await updateSegment(tx, { segment: 'Beta', statuses: [] });
+        await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: then }, by);
+      });
+      await p.undo(linkId);
+      const memberId = await p.holder(1);
+      expect(
+        await p.run((tx) => getSegmentMemberStatus(tx, { segment: 'Beta', memberId })),
+      ).toMatchObject({ status: null });
+    },
+  );
+
+  it('gives back a status that a rule set before the merge', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      for (const i of [0, 1]) await tagMember(tx, { memberId: p.id(i), tag: 'gold', actor: by });
+      await tagMember(tx, { memberId: p.id(0), tag: 'in', actor: by });
+      await createSegment(tx, {
+        name: 'Beta',
+        statuses: [qualified],
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['in'] } },
+      });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+      await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+      await untagMember(tx, { memberId: p.id(1), tag: 'gold' });
+      await evaluateSegmentsFor(tx, [p.id(1)]);
+    });
+    const status = async (i: number) => {
+      const memberId = await p.holder(i);
+      return p.run(
+        async (tx) => (await getSegmentMemberStatus(tx, { segment: 'Beta', memberId })).status,
+      );
+    };
+    expect([await status(0), await status(1)]).toEqual(['qualified', 'qualified']);
+    const linkId = await p.merge(0, 1);
+    await p.undo(linkId);
+    expect([await status(0), await status(1)]).toEqual(['qualified', 'qualified']);
+  });
 
   it('gives a member one membership when its own waits behind one that shows', async () => {
     const p = await people(3);

@@ -38,6 +38,7 @@ import {
 import {
   type ErasureScope,
   erasureSubjects,
+  identityWindows,
   scopeOverlapsWhere,
   scopeWhere,
 } from './erasure-subjects.js';
@@ -521,22 +522,42 @@ async function quotedStatuses(
     member: string;
     segment: string;
     at: Date | null;
-    guest: boolean;
+    guests: string[] | null;
   }>(sql`
     select s.id, s.member_id as member, s.segment_id as segment, s.left_at as at,
-      s.left_at is null and (
-        exists (select 1 from segment_members e where e.segment_id = s.segment_id
-          and e.member_id = s.member_id and e.origin_identity_id is not null)
-        or exists (select 1 from label_duplicates d where d.segment_id = s.segment_id
-          and d.member_id = s.member_id)) as guest
+      case when s.left_at is null then (
+        select jsonb_agg(g.origin_identity_id) from (
+          select origin_identity_id from segment_members
+          where segment_id = s.segment_id and member_id = s.member_id
+          union all
+          select origin_identity_id from label_duplicates
+          where segment_id = s.segment_id and member_id = s.member_id
+        ) g where g.origin_identity_id is not null) end as guests
     from segment_memberships s
     where (s.status is not null or s.snoozed_until is not null or s.set_by_type is not null)
       and s.member_id = any(${sql.param(reached)}::uuid[])`);
   if (rows.length === 0) return [];
   const { quotes } = await statusHistory(tx, scope, moves);
   const now = new Date();
+  const windows = await identityWindows(tx, [...new Set(rows.flatMap((r) => r.guests ?? []))]);
+  /** Whether the account came to the member with this move, or before it. */
+  const moved = (account: string, m: { from: string; to: string; at: number }) => {
+    const on = (memberId: string, still: boolean) =>
+      windows.some(
+        (w) =>
+          w.identityId === account &&
+          w.memberId === memberId &&
+          (w.from === null || w.from.getTime() <= m.at) &&
+          (!still || w.to === null || w.to.getTime() >= m.at),
+      );
+    return on(m.from, false) && on(m.to, true);
+  };
   return rows
-    .filter((r) => quotes(r.member, r.segment, r.at === null ? now : new Date(r.at), r.guest))
+    .filter((r) =>
+      quotes(r.member, r.segment, r.at === null ? now : new Date(r.at), (m) =>
+        (r.guests ?? []).some((account) => moved(account, m)),
+      ),
+    )
     .map((r) => r.id);
 }
 
