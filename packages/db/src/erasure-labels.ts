@@ -114,6 +114,8 @@ export interface CarriedMove {
   tracked: boolean;
   /** To the member that has the row's account, after an undone merge. */
   returned: boolean;
+  /** It shows in the place of a row that came with another merge, which an erasure took. */
+  replaced: boolean;
 }
 
 /**
@@ -188,6 +190,7 @@ function carriedMove(
     legacy,
     tracked: m.tracked === true,
     returned: m.returned === true,
+    replaced: m.replaced === true,
   };
 }
 
@@ -711,6 +714,9 @@ export function earlierHolders(
  * membership away: then it can be about the person when any of them was. An edit
  * of the snooze alone carries the status on.
  *
+ * With `guest`, the question is about the status of the member's own membership,
+ * while one that came with another person shows or waits there.
+ *
  * `quoted` has the edits that were not about the person, but that name a status
  * which was, without it.
  */
@@ -720,7 +726,7 @@ export async function statusHistory(
   carried: readonly CarriedMove[],
 ): Promise<{
   quoted: QuotedStatus[];
-  quotes: (member: string, segment: string, at: Date) => boolean;
+  quotes: (member: string, segment: string, at: Date, guest?: boolean) => boolean;
 }> {
   const members = [...new Set([...scope.memberIds, ...carried.flatMap((m) => [m.from, m.to])])];
   const { rows } = await tx.execute<{
@@ -750,17 +756,28 @@ export async function statusHistory(
     strict = false,
     followed: ReadonlySet<CarriedMove> = new Set(),
     held = false,
+    guest = false,
   ): boolean => {
     const last = (edits.get(`${member}|${segment}`) ?? []).filter((e) => e.at <= until).at(-1);
-    const into = arrivals.filter(
+    const earlier = arrivals.filter(
       (m) =>
-        m.to === member &&
         !followed.has(m) &&
         // One undo makes its moves together: no row makes two of them.
         !(m.returned && [...followed].some((f) => f.auditId === m.auditId)) &&
         (strict ? m.at < until : m.at <= until) &&
         m.ids.segments?.has(segment),
     );
+    // Each membership that went home from here takes its own arrival with it. One
+    // that somebody took off here did not go: its status stayed.
+    const into: CarriedMove[] = [];
+    for (const m of earlier
+      .filter((m) => m.to === member || (m.returned && m.from === member))
+      .sort((a, b) => a.at - b.at || Number(a.to === member) - Number(b.to === member)))
+      if (m.to === member) {
+        if (m.replaced) into.pop();
+        into.push(m);
+      } else into.pop();
+    if (guest) into.pop();
     const latest = into.reduce((max, m) => Math.max(max, m.at), Number.NEGATIVE_INFINITY);
     if (last !== undefined && last.at >= latest && last.copy) return true;
     if (last !== undefined && last.at > latest) return false;
@@ -800,7 +817,11 @@ export async function statusHistory(
       reason: row.reason,
     });
   }
-  return { quoted, quotes: (member, segment, at) => quotes(member, segment, at.getTime()) };
+  return {
+    quoted,
+    quotes: (member, segment, at, guest = false) =>
+      quotes(member, segment, at.getTime(), false, new Set(), false, guest),
+  };
 }
 
 /** Rows to move off an erased member, by id, and the member they go to. */

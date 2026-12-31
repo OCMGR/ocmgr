@@ -505,6 +505,42 @@ export async function recordLabelsNotCarried(
 }
 
 /**
+ * The memberships with a status that can be about the person although it was
+ * set before them, or on another member (`statusHistory`). Read before any
+ * label goes: what shows on a member says whose the status is.
+ */
+async function quotedStatuses(
+  tx: TenantTx,
+  scope: ErasureScope,
+  { moves }: AttributedLabels,
+): Promise<string[]> {
+  if (scope.memberIds.length === 0) return [];
+  const reached = [...new Set([...scope.memberIds, ...moves.flatMap((m) => [m.from, m.to])])];
+  const { rows } = await tx.execute<{
+    id: string;
+    member: string;
+    segment: string;
+    at: Date | null;
+    guest: boolean;
+  }>(sql`
+    select s.id, s.member_id as member, s.segment_id as segment, s.left_at as at,
+      s.left_at is null and (
+        exists (select 1 from segment_members e where e.segment_id = s.segment_id
+          and e.member_id = s.member_id and e.origin_identity_id is not null)
+        or exists (select 1 from label_duplicates d where d.segment_id = s.segment_id
+          and d.member_id = s.member_id)) as guest
+    from segment_memberships s
+    where (s.status is not null or s.snoozed_until is not null or s.set_by_type is not null)
+      and s.member_id = any(${sql.param(reached)}::uuid[])`);
+  if (rows.length === 0) return [];
+  const { quotes } = await statusHistory(tx, scope, moves);
+  const now = new Date();
+  return rows
+    .filter((r) => quotes(r.member, r.segment, r.at === null ? now : new Date(r.at), r.guest))
+    .map((r) => r.id);
+}
+
+/**
  * Every label row that is a copy of an erased person, removed. Erasure only
  * (ADR 0016).
  *
@@ -536,6 +572,7 @@ export async function clearMemberLabels(
   const ids = [...memberIds];
   const scope = erasure?.scope ?? (await erasureSubjects(tx, ids));
   const labels = erasure?.labels ?? (await attributedLabels(tx, scope, ids));
+  const quoted = await quotedStatuses(tx, scope, labels);
   const own = new Set(ids);
   const removedTags = await tx
     .delete(memberTags)
@@ -708,26 +745,10 @@ export async function clearMemberLabels(
    * from the membership before it (`statusHistory`).
    */
   if (scope.memberIds.length > 0) {
-    const reached = [
-      ...new Set([...scope.memberIds, ...labels.moves.flatMap((m) => [m.from, m.to])]),
-    ];
-    const statuses = (
-      await tx.execute<{ id: string; member: string; segment: string; at: Date | null }>(sql`
-        select id, member_id as member, segment_id as segment, left_at as at from segment_memberships
-        where (status is not null or snoozed_until is not null or set_by_type is not null)
-          and member_id = any(${sql.param(reached)}::uuid[])`)
-    ).rows;
-    if (statuses.length > 0) {
-      const { quotes } = await statusHistory(tx, scope, labels.moves);
-      const now = new Date();
-      const about = statuses.filter((r) =>
-        quotes(r.member, r.segment, r.at === null ? now : new Date(r.at)),
-      );
-      if (about.length > 0)
-        await tx.execute(sql`
-          update segment_memberships set status = null, set_by_type = null, set_by_id = null, snoozed_until = null
-          where id = any(${sql.param(about.map((r) => r.id))}::uuid[])`);
-    }
+    if (quoted.length > 0)
+      await tx.execute(sql`
+        update segment_memberships set status = null, set_by_type = null, set_by_id = null, snoozed_until = null
+        where id = any(${sql.param(quoted)}::uuid[])`);
     const written = sql`(select max(a.created_at) from ${auditEvents} a
       where a.action = 'segment.member_status_changed'
         and a.subjects ->> 'segmentId' = sm.segment_id::text

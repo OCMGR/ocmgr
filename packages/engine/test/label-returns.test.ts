@@ -26,6 +26,8 @@ import {
   createSegment,
   createTag,
   deleteTag,
+  evaluateSegmentsFor,
+  getSegmentMemberStatus,
   memberLabels,
   recomputeProfiles,
   redactMember,
@@ -567,6 +569,74 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       );
       expect((await p.held(1)).segments).toEqual(['Beta:explicit']);
       expect((await p.held(2)).segments).toEqual(['Beta:explicit']);
+    },
+  );
+
+  it.each([{}, { snooze_until: new Date(Date.now() + 86_400_000).toISOString() }])(
+    "leaves the other person's status when somebody clears it while merged: %o",
+    async (extra) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await createSegment(tx, { name: 'Beta' });
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(1), status: 'contacted' },
+          by,
+        );
+      });
+      const linkId = await p.merge(0, 1);
+      const status = async (i: number) => {
+        const memberId = await p.holder(i);
+        return p.run(
+          async (tx) => (await getSegmentMemberStatus(tx, { segment: 'Beta', memberId })).status,
+        );
+      };
+      await p.run((tx) =>
+        setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(0), status: null, ...extra },
+          by,
+        ),
+      );
+      expect(await status(0)).toBeNull();
+      await p.undo(linkId);
+      expect(await status(0)).toBeNull();
+      expect(await status(1)).toBe('contacted');
+    },
+  );
+
+  it.each([null, 'known'] as const)(
+    'takes back a status that a rule set for the merged member, over %s',
+    async (own) => {
+      const p = await people(2);
+      const rule = (key: string, tag: string) => ({
+        key,
+        label: key,
+        tone: 'accent' as const,
+        filter: { field: 'contact.tags', op: 'any_of', value: [tag] },
+      });
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(0), tag: 'gold', actor: by });
+        await tagMember(tx, { memberId: p.id(1), tag: 'silver', actor: by });
+        await createSegment(tx, {
+          name: 'Beta',
+          statuses: [rule('qualified', 'gold'), ...(own === null ? [] : [rule(own, 'silver')])],
+        });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+        await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+      });
+      const status = async (i: number) => {
+        const memberId = await p.holder(i);
+        return p.run(async (tx) => {
+          await evaluateSegmentsFor(tx, [memberId]);
+          return (await getSegmentMemberStatus(tx, { segment: 'Beta', memberId })).status;
+        });
+      };
+      expect(await status(1)).toBe(own);
+      const linkId = await p.merge(0, 1);
+      expect(await status(0)).toBe('qualified');
+      await p.undo(linkId);
+      expect(await status(1)).toBe(own);
     },
   );
 

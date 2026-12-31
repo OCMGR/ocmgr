@@ -358,6 +358,34 @@ async function arrange(
 }
 
 /**
+ * A status that a rule of the segment set while these memberships were on
+ * another person's member is about that member. Put back what was there before.
+ */
+async function withoutLaterRules(tx: TenantTx, going: readonly LabelRow[]): Promise<void> {
+  const ruled = going.filter((r) => r.label.set_by_type === 'system' && r.label.status != null);
+  if (ruled.length === 0) return;
+  const { rows } = await tx.execute<{
+    place: string;
+    before: string | null;
+    after: string | null;
+  }>(sql`
+    select concat(a.subjects ->> 'memberId', '|', a.subjects ->> 'segmentId') as place,
+      a.before ->> 'status' as before, a.after ->> 'status' as after
+    from audit_events a
+    where a.action = 'segment.member_status_changed' and a.actor_type = 'system'
+      and a.subjects ->> 'memberId' = any(${sql.param([...new Set(ruled.map((r) => r.member))])}::text[])
+    order by a.created_at desc, a.id desc`);
+  for (const r of ruled) {
+    let status = r.label.status as string | null;
+    for (const change of rows)
+      if (change.place === placeOf(r) && change.after === status && status !== null)
+        status = change.before;
+    if (status === null) r.label = { ...r.label, status, set_by_type: null, set_by_id: null };
+    else r.label = { ...r.label, status };
+  }
+}
+
+/**
  * Give each label and note on these members to the member that has its account
  * now. `members` are the ones that just came apart and the ones that came out
  * of them; a row whose account is on any other member stays. Segment
@@ -396,6 +424,11 @@ export async function returnMemberLabels(
   for (const kind of KINDS) {
     const before = await labelRows(tx, kind, members);
     const goes = (r: LabelRow) => (inside.has(r.holder) ? r.holder : r.member);
+    if (kind.kind === 'segments')
+      await withoutLaterRules(
+        tx,
+        before.filter((r) => r.id === null && goes(r) !== r.member),
+      );
     const touched = new Set(before.filter((r) => goes(r) !== r.member).map((r) => r.key));
     if (touched.size === 0) continue;
     // Whole keys, because a row can arrive where another one shows already.
@@ -484,6 +517,9 @@ export async function uncoverLabels(
   for (const row of before)
     if (row.id !== null) after.set(placeOf(row), [...(after.get(placeOf(row)) ?? []), row]);
   const { written } = await arrange(tx, kind, before, after, now);
+  const guests = new Set(
+    before.filter((r) => r.id === null && r.origin !== null).map((r) => placeOf(r)),
+  );
   // A later erasure has to know whose the row is that shows now.
   if (written.length > 0)
     await tx.insert(auditEvents).values({
@@ -499,6 +535,7 @@ export async function uncoverLabels(
           notes: [],
           [kindName]: [place.key],
           returned: true,
+          replaced: guests.has(`${place.memberId}|${place.key}`),
           tracked: true,
         })),
       },

@@ -836,6 +836,36 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     expect(await blue()).toHaveLength(1);
   }, 300_000);
 
+  it('has a waiting value once when the merge was undone and made again after the nightly', async () => {
+    const s = await stage();
+    const { a, b } = await pair(s);
+    const merge = () =>
+      s.source.db.tenant(
+        s.ws,
+        async (tx) =>
+          (
+            await mergeMembers(tx, {
+              memberId: await memberOf(tx, a.id),
+              otherMemberId: await memberOf(tx, b.id),
+              reason: 'same',
+              actor: { type: 'user', id: 'u1' },
+            })
+          ).linkId as string,
+      );
+    const first = await merge();
+    const nightly = await s.nightly();
+    await undoOf(s.source, s.ws, first);
+    await merge();
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    for (let run = 0; run < 2; run++) {
+      await s.overlay(target.url, hourly);
+      const rows = await labelsOf(target.pool);
+      expect(rows.filter((row) => /^(value|waits) .*(London|Paris)/.test(row))).toHaveLength(2);
+      expect(rows).toHaveLength(6);
+    }
+  }, 300_000);
+
   it('leaves out the labels of an account that the nightly never had', async () => {
     const s = await stage();
     const { c, a } = await pair(s);

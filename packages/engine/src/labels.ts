@@ -1568,7 +1568,7 @@ async function writeCustomAssertions(
           fieldId: labelDuplicates.fieldId,
           identityId: labelDuplicates.originIdentityId,
           writtenOn: sql<string>`coalesce(${labelDuplicates.label} ->> 'origin_member_id', ${labelDuplicates.fromMemberId}::text)`,
-          mergedAt: labelDuplicates.mergedAt,
+          writtenAt: sql<string>`${labelDuplicates.label} ->> 'updated_at'`,
           observedAt: sql<string>`${labelDuplicates.label} ->> 'observed_at'`,
         })
         .from(labelDuplicates)
@@ -1587,23 +1587,27 @@ async function writeCustomAssertions(
           outdated.set(key, [...(outdated.get(key) ?? []), w]);
         }
       const behind = (r: CustomValueAssertion) => outdated.get(`${r.memberId}:${r.fieldId}`) ?? [];
-      // A person can have more accounts than the one that the value follows.
-      const others = [
-        ...new Set(
-          batch.flatMap((r) =>
-            behind(r).some((w) => w.identityId !== r.identityId) ? [r.identityId] : [],
+      // A person can have more accounts than the one that the value follows. Those
+      // left the member that it was written on together with that one.
+      const others = new Set<string>();
+      for (const r of batch)
+        for (const w of behind(r))
+          if (w.identityId !== null && w.identityId !== r.identityId)
+            others.add(r.identityId).add(w.identityId);
+      const spans = await identityWindows(tx, [...others]);
+      const same = (r: CustomValueAssertion, w: (typeof waiting)[number]) => {
+        if (w.identityId === r.identityId) return true;
+        const on = (identityId: string | null) =>
+          spans.filter((s) => s.identityId === identityId && s.memberId === w.writtenOn);
+        return on(w.identityId).some((a) =>
+          on(r.identityId).some(
+            (b) =>
+              a.to?.getTime() === b.to?.getTime() &&
+              // Both are there now: whoever came after the value is another person.
+              (a.to !== null || b.from === null || b.from <= new Date(w.writtenAt)),
           ),
-        ),
-      ];
-      const spans = await identityWindows(tx, others);
-      const same = (r: CustomValueAssertion, w: (typeof waiting)[number]) =>
-        w.identityId === r.identityId ||
-        spans.some(
-          (s) =>
-            s.identityId === r.identityId &&
-            s.memberId === w.writtenOn &&
-            (s.from === null || s.from <= w.mergedAt),
         );
+      };
       batch = batch.filter((r) => {
         const stored = previous.get(`${r.memberId}:${r.fieldId}`);
         return !(

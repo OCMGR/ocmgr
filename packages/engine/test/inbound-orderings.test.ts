@@ -14,6 +14,7 @@ import {
   seedConnection,
   seedWorkspace,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import { connectionActivated } from '../src/connection-activation.js';
 import {
@@ -24,6 +25,7 @@ import {
   replayInbound,
 } from '../src/inbound.js';
 import { setCustomField } from '../src/labels.js';
+import { unmergeLink } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to its end', () => {
   let t: TestDatabase;
@@ -516,6 +518,34 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       // Ada's own older value is no reason to keep a newer one out.
       await ada(newest);
       expect(await f.plan()).toEqual(['newest']);
+    });
+
+    it("does not hold a person's delivery back for the value of somebody they were merged with", async () => {
+      const f = await fixture();
+      const [first, second, third] = [
+        await f.receive('first'),
+        await f.receive('second'),
+        await f.receive('third'),
+      ];
+      const [late, last] = [await f.receive('late'), await f.receive('last')];
+      const [ada, bea, cy] = [person(f, 'ada'), person(f, 'bea'), person(f, 'cy')];
+      await ada(first);
+      await bea(second);
+      await cy(third);
+      const accounts = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.identities));
+      const of = (name: string) => accounts.find((row) => row.externalId === name)?.id ?? '';
+      const merge = (a: string, b: string) =>
+        t.db.tenant(f.ws, (tx) => link(tx, of(a), of(b), linkMeta()));
+      const { linkId } = await merge('bea', 'cy');
+      await t.db.tenant(f.ws, (tx) =>
+        unmergeLink(tx, linkId, { by: userActor, allowRelink: true }),
+      );
+      await bea(last);
+      await merge('ada', 'bea');
+      await merge('ada', 'cy');
+      expect(await f.plan()).toEqual(['first']);
+      await cy(late);
+      expect(await f.plan()).toEqual(['late']);
     });
 
     it('a replay on a machine whose clock is behind still has the time of the original', async () => {

@@ -447,6 +447,44 @@ describe.skipIf(databaseUrl() === null)('an erasure after an undone merge', () =
     },
   );
 
+  it.each([false, true])(
+    "keeps a member's own status after somebody else's membership was there: uncovered %s",
+    async (uncovered) => {
+      const p = await people('ann', 'bea', 'cy', 'dan');
+      await p.on('ann', (tx, memberId) => tagMember(tx, { memberId, tag: 'in', actor: by }));
+      await p.run((tx) =>
+        updateSegment(tx, {
+          segment: 'Beta',
+          definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['in'] } },
+        }),
+      );
+      await p.on('ann', status('about ann'));
+      if (uncovered) {
+        const wrong = await p.merge('bea', 'dan');
+        await p.on('bea', join);
+        await p.undo(wrong);
+      }
+      await p.on('cy', status('about cy'));
+      if (uncovered) await p.merge('ann', 'bea');
+      const second = await p.merge('ann', 'cy');
+      if (uncovered) await p.erase('dan');
+      await p.undo(second);
+      await p.erase('cy');
+      const left = await p.everywhere();
+      expect(left).not.toContain('about cy');
+      const ann = await p.id('ann');
+      const [open] = await p.run((tx) =>
+        tx
+          .select({ status: schema.segmentMemberships.status })
+          .from(schema.segmentMemberships)
+          .where(
+            sql`${schema.segmentMemberships.memberId} = ${ann}::uuid and ${schema.segmentMemberships.leftAt} is null`,
+          ),
+      );
+      expect(open).toEqual({ status: 'about ann' });
+    },
+  );
+
   it('erases a closed status that an earlier erasure brought into view', async () => {
     const p = await people('ann', 'bea', 'cy', 'dan');
     // Dan's accounts were on Bea's member when somebody wrote this.

@@ -814,12 +814,12 @@ async function dropMovedLabels(
     if (stagedTables.has(name))
       places.push(`select coalesce(m.target, s.member_id) as member_id, s.${ident(key)} as key,
           coalesce(s.origin_member_id, s.member_id) as written_on, s.created_at,
-          s.origin_member_id is null as own, true as shown
+          s.origin_member_id is null as own
         from ${stage(name)} s left join ${MEMBER_MAP} m on m.id = s.member_id`);
     if (stagedTables.has('label_duplicates'))
       places.push(`select coalesce(m.target, d.member_id), d.${ident(key)},
           coalesce((d.label ->> 'origin_member_id')::uuid, d.from_member_id),
-          (d.label ->> 'created_at')::timestamptz, false, false
+          (d.label ->> 'created_at')::timestamptz, false
         from ${stage('label_duplicates')} d left join ${MEMBER_MAP} m on m.id = d.member_id
         where d.${ident(key)} is not null`);
     if (places.length === 0) return 'false';
@@ -827,7 +827,10 @@ async function dropMovedLabels(
     return `exists (select 1 from (${archived}) a
         join public.members at on at.id = a.member_id
        where a.key = ${t}.key and a.created_at = ${t}.created_at
-         and (a.member_id <> ${t}.member_id${table === 'label_duplicates' ? ' or a.shown' : ''})
+         ${
+           // A new merge gives a waiting label another id.
+           table === 'label_duplicates' ? '' : `and a.member_id <> ${t}.member_id`
+}
          and not exists (select 1 from ${ERASED_MEMBERS} e where e.id = a.member_id)
          and (a.written_on = ${t}.written_on${
            name === 'member_custom_values'
