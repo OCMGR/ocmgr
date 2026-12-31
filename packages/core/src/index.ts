@@ -69,6 +69,7 @@ export * from './normalise/index.js';
 export * from './oauth-failures.js';
 export * from './organisation-filter.js';
 export * from './outcome-milestones.js';
+export { percentChange } from './percent-change.js';
 export * from './presence.js';
 export * from './presence-cohorts.js';
 export * from './quiz-results.js';

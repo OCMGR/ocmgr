@@ -1,6 +1,6 @@
 /** The closed-period digest, shared with the CLI and MCP. */
 
-import { isQuietSourceDrop } from '@ocmgr/core';
+import { isQuietSourceDrop, percentChange } from '@ocmgr/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -774,10 +774,7 @@ function Kpis({
         {metrics.map(([key, label, tip]) => {
           const metric = kpis?.[key];
           const delta = metric ? metric.value - metric.previous : 0;
-          // Scale the integer count first so half points round symmetrically.
-          const percent = metric?.previous
-            ? Math.round((Math.abs(delta) * 100) / metric.previous)
-            : 0;
+          const percent = metric ? percentChange(metric.value, metric.previous) : null;
           // A source check can fail while activity is still arriving. Only the
           // metric carries evidence that a particular source has gone quiet.
           const drop = metric && isQuietSourceDrop(metric);
@@ -787,7 +784,7 @@ function Kpis({
             ? ''
             : unavailable
               ? 'Couldn’t check sources'
-              : metric.previous === 0
+              : percent === null
                 ? metric.value === 0
                   ? 'flat'
                   : 'new'
@@ -795,7 +792,7 @@ function Kpis({
                   ? 'flat'
                   : key === 'new_members'
                     ? `${delta > 0 ? '▲' : '▼'} ${grouped(Math.abs(delta))} vs ${comparison}`
-                    : `${delta > 0 ? '▲' : '▼'} ${percent}% · ${grouped(metric.previous)} ${comparison}`;
+                    : `${delta > 0 ? '▲' : '▼'} ${Math.abs(percent)}% · ${grouped(metric.previous)} ${comparison}`;
           return (
             <div
               key={key}

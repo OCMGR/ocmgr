@@ -8,6 +8,7 @@
  * Emails are masked to `j***@domain` in cards and evidence: the file is meant
  * to be shared for hand-checking, not to be a data export.
  */
+
 import {
   buildProfile,
   type Identity,
@@ -20,6 +21,7 @@ import {
 } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { and, asc, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
+import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { maskEmail, maskEmailsIn, maskEmailValues } from './email-masking.js';
@@ -394,7 +396,10 @@ async function recentActivity(
         and(
           inArray(activityEvents.identityId, slice),
           sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
-          sql`${activityEvents.occurredAt} between ${since.toISOString()}::timestamptz and ${now.toISOString()}::timestamptz`,
+          activityWindow(
+            { since: sql`${since.toISOString()}::timestamptz` },
+            sql`${now.toISOString()}::timestamptz`,
+          ).includes(activityEvents.occurredAt),
         ),
       )
       .groupBy(activityEvents.identityId);

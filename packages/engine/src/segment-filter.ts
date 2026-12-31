@@ -67,6 +67,7 @@ import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql } from './activity-types.js';
+import { activityWindow } from './activity-window.js';
 import {
   isContributionSql,
   liveActivitySql,
@@ -164,10 +165,6 @@ const paren = (parts: SQL[], joiner: string): SQL =>
 
 const TRUE = sql`true`;
 const FALSE = sql`false`;
-
-/** `statement_timestamp() - interval` with the number as a bind parameter rather than in the string. */
-const daysAgo = (days: number): SQL =>
-  sql`(statement_timestamp() - make_interval(days => ${days}::int))`;
 
 /**
  * A text comparison over `expr`, positive operators only.
@@ -293,7 +290,9 @@ function dateCompare(expr: SQL, op: SegmentOperator, value: unknown): SQL {
     case 'after':
       return sql`${expr} >= ${instantParam(value, 'ceil')}::timestamptz`;
     case 'within_last':
-      return sql`${expr} between ${daysAgo((value as { days: number }).days)} and statement_timestamp()`;
+      return activityWindow((value as { days: number }).days, sql`statement_timestamp()`).includes(
+        expr,
+      );
     case 'within_next':
       return sql`${expr} between statement_timestamp() and statement_timestamp() + ${(value as { days: number }).days} * interval '1 day'`;
     case 'is_not_empty':
@@ -599,7 +598,9 @@ async function activityWhereSql(
     // activity stamped in the future (a pushed row, a scheduled event) has not
     // happened in the last N days.
     parts.push(
-      sql`a.occurred_at between ${daysAgo(where.within_last_days)} and statement_timestamp()`,
+      activityWindow(where.within_last_days, sql`statement_timestamp()`).includes(
+        sql`a.occurred_at`,
+      ),
     );
   }
   if (where.needs_reply !== undefined) {

@@ -263,18 +263,16 @@ describe.skipIf(databaseUrl() === null)('loadReviewQueue', () => {
           frag('slack', sl, U3, 'location_city', 'Leeds', slRun),
           frag('slack', sl, U3, 'company', 'Marvel', slRun),
         ],
-        activities: [
-          {
-            source: 'slack',
-            connectionId: sl,
-            externalId: 'msg:1',
-            identityExternalId: U3,
-            type: 'message',
-            occurredAt: new Date().toISOString(),
-            payload: {},
-            ingestRunId: slRun,
-          },
-        ],
+        activities: [90 * 86400000 - 60000, 90 * 86400000 + 60000, -86400000].map((age, index) => ({
+          source: 'slack' as const,
+          connectionId: sl,
+          externalId: `msg:${index}`,
+          identityExternalId: U3,
+          type: 'message',
+          occurredAt: new Date(Date.now() - age).toISOString(),
+          payload: {},
+          ingestRunId: slRun,
+        })),
       });
       await rebuildKeys(tx, 'all');
       await refreshKeyCounts(tx);
@@ -296,6 +294,7 @@ describe.skipIf(databaseUrl() === null)('loadReviewQueue', () => {
     expect(item.tier).toBe('probabilistic');
     expect(item.score).toBeGreaterThanOrEqual(0.6);
     expect(item.score).toBeLessThan(0.92);
+    expect(item.activityValue).toBeCloseTo(1 + Math.log1p(1), 6);
     expect(item.priority).toBeCloseTo(item.score * item.activityValue, 6);
     const sides = [item.a, item.b].sort((x, y) => x.source.localeCompare(y.source));
     const [ghCard, slCard] = sides;
@@ -314,12 +313,12 @@ describe.skipIf(databaseUrl() === null)('loadReviewQueue', () => {
     expect(slCard?.label).toBe('slack:primary_email:c***@x.io');
     expect(slCard?.activity90d).toBe(1);
     const before = await t.db.tenant(ws, (tx) =>
-      loadReviewQueue(tx, { now: new Date(Date.now() - 86400000) }),
+      loadReviewQueue(tx, { now: new Date(Date.now() - 91 * 86400000) }),
     );
     const card = [before.items[0]?.a, before.items[0]?.b].find((side) => side?.source === 'slack');
     expect(card?.activity90d).toBe(0);
-    expect(card?.memberActivity).toBe(1);
-    expect(slCard?.memberActivity).toBe(1);
+    expect(card?.memberActivity).toBe(3);
+    expect(slCard?.memberActivity).toBe(3);
     const signalNames = item.signals.map((s) => `${s.signal}:${s.outcome}`);
     expect(signalNames).toContain('name:agree');
     expect(signalNames).toContain('location:agree');

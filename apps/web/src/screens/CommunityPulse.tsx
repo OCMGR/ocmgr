@@ -1,5 +1,6 @@
 /** Pulse: an analytical overview over one adaptive, tenant-scoped snapshot. */
 
+import { percentChange } from '@ocmgr/core';
 import { Link } from '@tanstack/react-router';
 import { lazy, Suspense, useState } from 'react';
 import type { Stats } from '../api/client.js';
@@ -71,10 +72,7 @@ export function CommunityPulse() {
       return { kind, count: recent?.events ?? 0, lastEvent: recent?.lastEventAt, lastRun };
     })
     .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
-  const change =
-    pulse && pulse.previousEvents > 0
-      ? Math.round(((pulse.events - pulse.previousEvents) / pulse.previousEvents) * 100)
-      : undefined;
+  const change = pulse ? percentChange(pulse.events, pulse.previousEvents) : null;
 
   return (
     <>
@@ -147,7 +145,7 @@ export function CommunityPulse() {
             <Fact
               label="Events"
               value={pulse ? grouped(pulse.events) : '—'}
-              {...(change === undefined
+              {...(change === null
                 ? {}
                 : { note: `${change > 0 ? '+' : ''}${change}% vs previous ${span}` })}
             />

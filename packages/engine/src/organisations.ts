@@ -1,3 +1,4 @@
+import { activityWindow } from './activity-window.js';
 import { boundPage } from './bound-cursor.js';
 import { carrierIdentitySql } from './carriers.js';
 import { hasLogoSql } from './entity-images.js';
@@ -38,6 +39,7 @@ import {
   type LinkSettings,
   type OrganisationLinkRow,
   organisationLegacyToFilter,
+  percentChange,
   type SourceKind,
 } from '@ocmgr/core';
 import {
@@ -70,7 +72,7 @@ import {
   RequestRefusedError,
   TagNotFoundError,
 } from './errors.js';
-import { impactWeight } from './impact.js';
+import { impactWeight, impactWindow } from './impact.js';
 import { UUID } from './label-helpers.js';
 import { organisationLinks } from './link-reads.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
@@ -1200,7 +1202,8 @@ function withOrganisationActivity(
   // For broad lists, aggregate once per person before expanding memberships.
   const byOrganisation = scope === 'accounts' || scope === 'single';
   const group = byOrganisation ? sql`om.organisation_id, i.member_id` : sql`i.member_id`;
-  const window = sql`a.occurred_at >= now() - interval '180 days' and a.occurred_at < now()`;
+  const window = activityWindow(sql`interval '180 days'`).includes(sql`a.occurred_at`);
+  const split = activityWindow(sql`interval '90 days'`).start;
   // Most of a community can belong to no organisation. Read activity only for
   // people who can appear in the result, on the full list too.
   const selectedPeople = byOrganisation
@@ -1230,8 +1233,8 @@ function withOrganisationActivity(
     with selected as materialized (select * from ${relation} o ${predicate ? sql`where ${predicate}` : sql``}),
     contributions as materialized (
       select ${group},
-        bool_or(a.occurred_at >= now() - interval '90 days') as recent,
-        bool_or(a.occurred_at < now() - interval '90 days') as previous
+        bool_or(a.occurred_at >= ${split}) as recent,
+        bool_or(a.occurred_at < ${split}) as previous
       ${people} ${accounts}
       where m.status = 'active' and a.type not in ${NON_CONTRIBUTION_SQL}
         ${selectedPeople}
@@ -1375,8 +1378,7 @@ function iso(v: Date | string | null): string | undefined {
 function orgView(r: OrgRow, trend: number[] = Array(12).fill(0)): OrganisationView {
   const firstSeen = iso(r.first_seen);
   const lastSeen = iso(r.last_seen);
-  const prior = r.prev_members_12w;
-  const change = r.new_members_12w - prior;
+  const growthPercent = percentChange(r.new_members_12w, r.prev_members_12w);
   return {
     id: r.id,
     hasLogo: r.has_logo === true,
@@ -1390,9 +1392,7 @@ function orgView(r: OrgRow, trend: number[] = Array(12).fill(0)): OrganisationVi
     growth12w: r.new_members_12w,
     // No prior joiners means no percentage — "+5 (+∞%)" is not a number a
     // person can act on, and "+5 (+100%)" would be a lie about the denominator.
-    ...(prior > 0
-      ? { growthPercent: Math.sign(change) * Math.round((Math.abs(change) * 100) / prior) }
-      : {}),
+    ...(growthPercent === null ? {} : { growthPercent }),
     sources: r.source_counts ?? {},
     activity90d: r.activity_90d,
     activeMembers90d: r.active_members_90d ?? 0,
@@ -1652,11 +1652,11 @@ async function listOrganisationsPage(
         ? sql`cross join lateral (
       select ae.type from activity_events ae
       where ae.workspace_id=ai.workspace_id and ae.identity_id=ai.id
-        and ae.occurred_at >= now() - interval '90 days' and ae.occurred_at <= now()
+        and ${impactWindow}
       offset 0
     ) ae`
         : sql`join activity_events ae on ae.identity_id = ai.id
-      and ae.occurred_at >= now() - interval '90 days' and ae.occurred_at <= now()`
+      and ${impactWindow}`
     }
     where ${notErasedIdentitySql(sql`ai.id`)}
       ${options.team === false && settings ? sql`and not ${isOutsideCommunitySetSql(settings, sql`oi.member_id`)}` : sql``}

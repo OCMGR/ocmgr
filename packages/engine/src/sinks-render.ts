@@ -26,6 +26,7 @@ import { normaliseEmail } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eventProfile, eventsIncludePersonalData } from '@ocmgr/events';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { readEmailTrust, verifiedSightingSql } from './email-trust.js';
@@ -82,6 +83,8 @@ export interface SinkSubject extends Record<string, unknown> {
 }
 
 export const SINK_ACTIVITY_WINDOW_DAYS = 90;
+export const sinkActivityInterval = sql`${`${SINK_ACTIVITY_WINDOW_DAYS} days`}::interval`;
+export const sinkActivityWindow = activityWindow(sinkActivityInterval);
 
 /** Shared by the delivery renderer and the bounded activity refresh comparison. */
 export async function memberActivityFields(
@@ -109,7 +112,7 @@ export async function memberActivityFields(
              min(a.occurred_at) as first_at,
              max(a.occurred_at) as last_at,
              count(*) filter (
-               where a.occurred_at between now() - ${`${SINK_ACTIVITY_WINDOW_DAYS} days`}::interval and now()
+               where ${sinkActivityWindow.includes(sql`a.occurred_at`)}
              )::int as recent
       from ${activityEvents} a
       join ${identities} i on i.id = a.identity_id

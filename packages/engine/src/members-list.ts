@@ -30,6 +30,7 @@
  * the histogram is counts, and `title` — the only personal field on the screen
  * — is behind `include`, like every other opt-in projection in this API.
  */
+
 import type { SegmentFilter, SourceKind } from '@ocmgr/core';
 import {
   anyEstimateDisproved,
@@ -57,7 +58,7 @@ import {
   notErasureTombstoneSql,
 } from './erasedGuard.js';
 import { SegmentStatusError } from './errors.js';
-import { impactWeight } from './impact.js';
+import { impactWeight, impactWindow } from './impact.js';
 import { parseInstantBound } from './instant.js';
 import { workspaceMemberEstimate, workspaceMemberWitness } from './member-plan-estimate.js';
 import {
@@ -868,13 +869,13 @@ async function listMembersPage(
         ) ai cross join lateral (
           select ae.type, ae.occurred_at from activity_events ae
           where ae.workspace_id = ai.workspace_id and ae.identity_id = ai.id
-            and ae.occurred_at >= now() - interval '90 days' and ae.occurred_at <= now()
+            and ${impactWindow}
           offset 0
         ) ae`
             : sql`join identities ai on ai.member_id = s.id
         join activity_events ae on ae.identity_id = ai.id`
         }
-        where ae.occurred_at >= now() - interval '90 days' and ae.occurred_at <= now()
+        where ${impactWindow}
         and ${notErasedActivitySetSql(sql`ai.member_id`, sql`ai.id`)}
         group by ai.member_id
       ),`

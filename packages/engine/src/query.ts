@@ -17,6 +17,7 @@
  * Tombstoned members are followed to their survivor (`merged_into`) rather than
  * returned, so an id an agent cached before a merge keeps working.
  */
+
 import type {
   FirstCameVia,
   GamificationView,
@@ -44,6 +45,7 @@ import {
   initiatedByMemberSql,
   PASSIVE_EVENT_TYPES,
 } from './activity-types.js';
+import { activityWindow } from './activity-window.js';
 import { assertPersonalSelectionAllowed } from './agent-privacy.js';
 import { isContributionSql, RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
@@ -1195,10 +1197,11 @@ export async function activityDaily(
   // midnight using the preceding day's offset. The date join drops any
   // earlier rows, and on ordinary days the indexed range stays unchanged.
   const first = sql`(${today} - ${days - 1}::int)`;
-  const window = sql`a.occurred_at >= least(
+  const start = sql`least(
       ${first}::timestamp at time zone ${tz},
       ((${first} - 1)::timestamp at time zone ${tz}) + interval '24 hours'
-    ) and a.occurred_at < ((${today} + 1)::timestamp at time zone ${tz})`;
+    )`;
+  const window = activityWindow({ since: start }, clock).includes(sql`a.occurred_at`);
   return (
     await tx.execute<{ date: string; count: number }>(sql`
     with counts as (
@@ -1248,8 +1251,22 @@ export async function activityWhere(
   }
   if (options.source !== undefined) parts.push(sql`i.source_kind = ${options.source}`);
   if (options.type !== undefined) parts.push(sql`a.type = ${options.type}`);
-  if (options.since !== undefined)
-    parts.push(sql`a.occurred_at >= ${parseInstantBound('since', options.since)}::timestamptz`);
+  const { since, until, untilInclusive } = options;
+  if (since !== undefined && until !== undefined && untilInclusive) {
+    parts.push(
+      activityWindow(
+        { since: sql`${parseInstantBound('since', since)}::timestamptz` },
+        sql`${parseInstantBound('until', until)}::timestamptz`,
+      ).includes(sql`a.occurred_at`),
+    );
+  } else {
+    if (since !== undefined)
+      parts.push(sql`a.occurred_at >= ${parseInstantBound('since', since)}::timestamptz`);
+    if (until !== undefined)
+      parts.push(
+        sql`a.occurred_at ${untilInclusive ? sql`<=` : sql`<`} ${parseInstantBound(untilInclusive ? 'until' : 'since', until, 'until')}::timestamptz`,
+      );
+  }
   if (options.ids !== undefined) {
     parts.push(
       options.ids.length === 0
@@ -1260,10 +1277,6 @@ export async function activityWhere(
           )})`,
     );
   }
-  if (options.until !== undefined)
-    parts.push(
-      sql`a.occurred_at ${options.untilInclusive ? sql`<=` : sql`<`} ${parseInstantBound(options.untilInclusive ? 'until' : 'since', options.until, 'until')}::timestamptz`,
-    );
   if (options.activeOnly === true) {
     // A selected member reduces the parent check to one PK lookup. Broad
     // reads need the set shape only when the tenant's member estimate is
@@ -1394,7 +1407,7 @@ export async function activityTotals(
   const [row] = (
     await tx.execute<{ total: number; recent: number }>(sql`
       select count(*)::int as total,
-             count(*) filter (where a.occurred_at >= now() - interval '28 days')::int as recent
+             count(*) filter (where ${activityWindow(sql`interval '28 days'`).includes(sql`a.occurred_at`)})::int as recent
       ${activityFrom(boundedActivity, options.memberId !== undefined, where)}
       where ${where}
     `)

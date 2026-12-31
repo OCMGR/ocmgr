@@ -3,7 +3,7 @@ import { loadSinkCatalogue } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
 import { RECORDED_MILESTONE_SQL } from '../analytics-contribution.js';
 import { notErasedActivitySql } from '../erasedGuard.js';
-import { memberActivityFields, SINK_ACTIVITY_WINDOW_DAYS } from '../sinks-render.js';
+import { memberActivityFields, sinkActivityInterval, sinkActivityWindow } from '../sinks-render.js';
 import type { PendingSinkDelivery } from './queue.js';
 import { deterministicId, type SinkRow, sinks } from './shared.js';
 
@@ -40,12 +40,16 @@ export type WindowCrossing = NonNullable<SinkRow['activityExpiryPosition']> & {
  * here as occurred_at - window) and expires one window later. Ordinary rows
  * get their own activity.created and only advance the entry scan. Applying
  * the page limit before dropping those rows bounds the work on quiet sinks.
- * Both streams keep the exact timestamp and UUID, including ties. */
+ * The inclusive lower bound expires one PostgreSQL tick after it is
+ * reached. Order that crossing one microsecond later so an entry at now
+ * cannot advance the cursor past a still-counted expiry with a lower UUID.
+ * Keep the inverse adjustment on the parameter for the index walk. */
 export function windowPage(sink: SinkRow, limit: number) {
   const cursor = sink.activityExpiryPosition;
-  const window = sql`${`${SINK_ACTIVITY_WINDOW_DAYS} days`}::interval`;
+  const window = sinkActivityInterval;
+  const tick = sql`interval '1 microsecond'`;
   const lower = cursor
-    ? sql`(occurred_at, id) > (${cursor.at}::timestamptz, ${cursor.id}::uuid)`
+    ? sql`(occurred_at, id) > (${cursor.at}::timestamptz - ${tick}, ${cursor.id}::uuid)`
     : sql`occurred_at >= ${sink.activityRefreshFrom.toISOString()}::timestamptz - ${window}`;
   const start = sql`${sink.activityRefreshFrom.toISOString()}::timestamptz`;
   const entryLower = cursor
@@ -53,8 +57,8 @@ export function windowPage(sink: SinkRow, limit: number) {
     : sql`occurred_at >= ${start}`;
   return sql`to_jsonb(array(
     select jsonb_build_object('at',boundary::text,'id',id,'kind',kind) from (
-      (select occurred_at as boundary, id, 'expiry' as kind from ${schema.activityEvents}
-       where type not in ${RECORDED_MILESTONE_SQL} and ${lower} and occurred_at < now() - ${window}
+      (select occurred_at + ${tick} as boundary, id, 'expiry' as kind from ${schema.activityEvents}
+       where type not in ${RECORDED_MILESTONE_SQL} and ${lower} and occurred_at < ${sinkActivityWindow.start}
        order by occurred_at,id limit ${limit})
       union all
       (select occurred_at - ${window} as boundary, id,
@@ -62,7 +66,7 @@ export function windowPage(sink: SinkRow, limit: number) {
                when created_at < ${start} then 'historical'
                else 'entry' end as kind
        from ${schema.activityEvents}
-       where ${entryLower} and occurred_at < now()
+       where ${entryLower} and occurred_at <= ${sinkActivityWindow.end}
        order by occurred_at,id limit ${limit})
     ) crossings order by boundary,id limit ${limit}))`;
 }
