@@ -10,8 +10,8 @@
 (* All of these writers hold the graph lock alone, so each one is one step.*)
 (* A member is a number. Its anchor is the account that its id names. Each *)
 (* row says whose it is: 0 is the member that it is on, and a merge writes *)
-(* the account of the member that it takes the row from. A note is one     *)
-(* row. A member shows one tag and one value of a custom field. The rows   *)
+(* the account of the member that it takes the row from, and that member.  *)
+(* A note is one row. A member shows one tag and one value of a custom field. The rows   *)
 (* of the other people who are merged there wait behind it, in order.      *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
@@ -19,6 +19,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS
   Accounts,    \* 1..n; account i starts alone on member i
   Notes,       \* notes that people write
+  Edits,       \* changes of a note
   TagSteps,    \* how often people add or remove the tag
   Values,      \* values that people write in one custom field
   Undos,       \* merges that people undo
@@ -32,8 +33,9 @@ CONSTANTS
   Uncover,     \* when the row that shows goes away, the next one shows
   TakeAll,     \* taking a tag off removes the rows that wait behind it
   Replace,     \* a new value also replaces one that waits for the same person
-  EndCarry,    \* a return ends what earlier moves say about a row
-  OwnSpans     \* a row that left a member is dated by who was on it then
+  MoveNoWrite, \* an erasure does not take a move of a row for a write of it
+  WrittenOn,   \* a row keeps the member that it was written on
+  Trail        \* an edit is dated by where the note's account was then
 
 Members == 1..(Cardinality(Accounts) + Undos)
 
@@ -46,18 +48,17 @@ VARIABLES
   notes,    \* note -> its row
   tag,      \* member -> its rows of the tag; the first one shows
   value,    \* member -> its rows of the custom field; the first one shows
-  log,      \* the audit rows of moved notes
   erased,   \* accounts of erased people
   \* What people meant, which the code does not store:
   had,      \* accounts whose person has the tag
   own,      \* account -> the value that its person has, 0 for none
   left      \* steps left of each kind
 
-vars == <<now, owner, anchor, links, past, notes, tag, value, log, erased, had, own, left>>
+vars == <<now, owner, anchor, links, past, notes, tag, value, erased, had, own, left>>
 
 Of(o, m) == {i \in Accounts : o[i] = m}
 Live == {i \in Accounts : i \notin erased}
-Unwritten == [on |-> 0, whose |-> 0, first |-> 0, at |-> 0, beside |-> {}]
+Unwritten == [on |-> 0, whose |-> 0, first |-> 0, at |-> 0, edits |-> {}, moves |-> {}, beside |-> {}]
 \* Only the erasure of notes reads the past, so a run without notes does not keep it.
 Tick(o) == IF Notes = {} THEN UNCHANGED <<now, past>> ELSE now' = now + 1 /\ past' = Append(past, o)
 
@@ -65,28 +66,36 @@ RECURSIVE Reach(_, _)
 Reach(S, L) == LET T == S \cup UNION {p \in L : p \cap S # {}} IN IF T = S THEN S ELSE Reach(T, L)
 
 Init ==
-  /\ now = 1 /\ owner = [i \in Accounts |-> i] /\ links = {} /\ log = <<>>
+  /\ now = 1 /\ owner = [i \in Accounts |-> i] /\ links = {}
   /\ anchor = [m \in Members |-> IF m \in Accounts THEN m ELSE 0]
   /\ past = <<[i \in Accounts |-> i]>>
   /\ notes = [n \in Notes |-> Unwritten] /\ tag = [m \in Members |-> <<>>]
   /\ value = [m \in Members |-> <<>>] /\ own = [i \in Accounts |-> 0]
   /\ erased = {} /\ had = {}
-  /\ left = [tag |-> TagSteps, value |-> Values, undo |-> Undos, merge |-> Merges, erase |-> Erasures]
+  /\ left = [edit |-> Edits, tag |-> TagSteps, value |-> Values, undo |-> Undos, merge |-> Merges, erase |-> Erasures]
 
 (* -------------------------------- people -------------------------------- *)
 Write(n, m) ==
   /\ notes[n] = Unwritten /\ \A x \in Notes : x < n => notes[x] # Unwritten
   /\ notes' = [notes EXCEPT ![n] =
-       [on |-> m, whose |-> 0, first |-> m, at |-> now + 1, beside |-> Of(owner, m)]]
+       [on |-> m, whose |-> 0, first |-> m, at |-> now + 1, edits |-> {}, moves |-> {},
+        beside |-> Of(owner, m)]]
   /\ Tick(owner)
-  /\ UNCHANGED <<owner, anchor, links, tag, value, log, erased, had, own, left>>
+  /\ UNCHANGED <<owner, anchor, links, tag, value, erased, had, own, left>>
+
+\* What somebody writes on a merged member is about everybody on it.
+Edit(n) ==
+  /\ left.edit > 0 /\ notes[n].on # 0 /\ left' = [left EXCEPT !.edit = @ - 1]
+  /\ notes' = [notes EXCEPT ![n].edits = @ \cup {now + 1}, ![n].beside = @ \cup Of(owner, notes[n].on)]
+  /\ Tick(owner)
+  /\ UNCHANGED <<owner, anchor, links, tag, value, erased, had, own>>
 
 AddTag(m) ==
   /\ left.tag > 0 /\ tag[m] = <<>> /\ left' = [left EXCEPT !.tag = @ - 1]
   /\ tag' = [tag EXCEPT ![m] = <<[whose |-> 0]>>]
   /\ had' = had \cup {anchor[m]}
   /\ Tick(owner)
-  /\ UNCHANGED <<owner, anchor, links, notes, value, log, erased, own>>
+  /\ UNCHANGED <<owner, anchor, links, notes, value, erased, own>>
 
 \* Somebody who takes the tag off a merged member takes it off everybody there.
 RemoveTag(m) ==
@@ -94,7 +103,7 @@ RemoveTag(m) ==
   /\ tag' = [tag EXCEPT ![m] = IF TakeAll THEN <<>> ELSE Tail(@)]
   /\ had' = had \ Of(owner, m)
   /\ Tick(owner)
-  /\ UNCHANGED <<owner, anchor, links, notes, value, log, erased, own>>
+  /\ UNCHANGED <<owner, anchor, links, notes, value, erased, own>>
 
 \* The person whose value somebody replaces does not have it any more.
 SetValue(m) ==
@@ -108,7 +117,7 @@ SetValue(m) ==
   /\ own' = [i \in Accounts |-> IF i = anchor[m] THEN id
                                 ELSE IF gone # 0 /\ own[i] = gone THEN 0 ELSE own[i]]
   /\ Tick(owner)
-  /\ UNCHANGED <<owner, anchor, links, notes, tag, log, erased, had>>
+  /\ UNCHANGED <<owner, anchor, links, notes, tag, erased, had>>
 
 \* `s` keeps its id. The code picks the older member; here it is either.
 Merge(i, j) ==
@@ -122,11 +131,9 @@ Merge(i, j) ==
   IN /\ left.merge > 0 /\ s # l /\ left' = [left EXCEPT !.merge = @ - 1]
      /\ owner' = o /\ links' = links \cup {{i, j}} /\ Tick(o)
      /\ notes' = [n \in Notes |-> IF n \in M
-                    THEN [Mark(notes[n]) EXCEPT !.on = s, !.beside = @ \cup Of(o, s)] ELSE notes[n]]
+                    THEN [Mark(notes[n]) EXCEPT !.on = s, !.moves = @ \cup {now + 1}] ELSE notes[n]]
      /\ tag' = [tag EXCEPT ![l] = <<>>, ![s] = Join(tag[s], tag[l])]
      /\ value' = [value EXCEPT ![l] = <<>>, ![s] = Join(value[s], value[l])]
-     /\ log' = IF Notes = {} THEN log
-               ELSE Append(log, [from |-> l, to |-> s, at |-> now + 1, returned |-> FALSE, moved |-> M])
      /\ UNCHANGED <<anchor, erased, had, own>>
 
 \* The part with the anchor keeps the id. The other part gets a new member.
@@ -144,36 +151,21 @@ Undo(p) ==
      /\ links' = links \ {p} /\ owner' = o /\ Tick(o)
      /\ \E a \in out : anchor' = [anchor EXCEPT ![new] = a]
      /\ notes' = [n \in Notes |-> IF n \in Back
-                    THEN [notes[n] EXCEPT !.on = new, !.beside = Of(past[notes[n].at], notes[n].first)]
+                    THEN [notes[n] EXCEPT !.on = new]
                     ELSE notes[n]]
      /\ tag' = [tag EXCEPT ![new] = SelectSeq(Known(tag[m]), Goes), ![m] = SelectSeq(Known(@), Stays)]
      /\ value' = [value EXCEPT ![new] = SelectSeq(Known(value[m]), Goes), ![m] = SelectSeq(Known(@), Stays)]
-     /\ log' = IF Back = {} THEN log
-               ELSE Append(log, [from |-> m, to |-> new, at |-> now + 1, returned |-> TRUE, moved |-> Back])
      /\ UNCHANGED <<erased, had, own>>
 
 (* ------------------------------- erasures -------------------------------- *)
-\* The moves that carried a note to where it is, newest first (`labelHistory`).
-RECURSIVE Chain(_, _, _, _)
-Chain(n, member, created, bound) ==
-  LET K == {k \in 1..Len(log) : /\ k < bound /\ log[k].to = member /\ log[k].at >= created
-                                /\ n \in log[k].moved}
-  IN IF K = {} THEN <<>>
-     ELSE LET k == CHOOSE k \in K : \A x \in K : x <= k
-          IN <<k>> \o Chain(n, log[k].from, created, k)
-
-\* Does the audit say that `n` is about somebody in X (`decide`)?
+\* Was `n` written while the member that it was on had an account of X
+\* (`attributedLabels`)? The history of the note's account says where it was.
 Copy(n, X) ==
   LET r == notes[n]
-      c == Chain(n, r.on, r.at, Len(log) + 1)
-      B == {x \in 1..Len(c) : log[c[x]].returned}
-      end == IF EndCarry /\ B # {} THEN (CHOOSE x \in B : \A y \in B : x <= y) - 1 ELSE Len(c)
-      \* The accounts that the first member had when it lost its id.
-      died == UNION {Of(past[log[k].at - 1], r.first) :
-                       k \in {k \in 1..Len(log) : log[k].from = r.first /\ ~log[k].returned}}
-  IN \/ X \cap Of(past[r.at], r.first) # {}
-     \/ ~OwnSpans /\ r.on # r.first /\ X \cap died # {}
-     \/ \E x \in 1..end : X \cap Of(past[log[c[x]].at], log[c[x]].to) # {}
+      Where(t) == IF Trail /\ r.whose # 0 THEN past[t][r.whose] ELSE r.on
+      later == r.edits \cup (IF MoveNoWrite THEN {} ELSE r.moves)
+  IN \/ X \cap Of(past[r.at], IF WrittenOn THEN r.first ELSE r.on) # {}
+     \/ \E t \in later : X \cap Of(past[t], Where(t)) # {}
 
 Erase(m) ==
   LET X == Of(owner, m) IN
@@ -185,13 +177,14 @@ Erase(m) ==
   /\ had' = had \ X /\ own' = [i \in Accounts |-> IF i \in X THEN 0 ELSE own[i]]
   /\ links' = {p \in links : p \cap X = {}}
   /\ Tick(owner)
-  /\ UNCHANGED <<owner, anchor, log>>
+  /\ UNCHANGED <<owner, anchor>>
 
 Next ==
   \/ \E m \in {owner[i] : i \in Live} :
        \/ AddTag(m) \/ RemoveTag(m) \/ SetValue(m) \/ Erase(m) \/ \E n \in Notes : Write(n, m)
   \/ \E i, j \in Live : Merge(i, j)
   \/ \E p \in links : Undo(p)
+  \/ \E n \in Notes : Edit(n)
 
 Spec == Init /\ [][Next]_vars
 
@@ -209,7 +202,7 @@ ValueWithItsPerson ==
   \A i \in Live :
     LET theirs == {own[x] : x \in Of(owner, owner[i])} \ {0}
     IN IF value[owner[i]] = <<>> THEN theirs = {} ELSE Head(value[owner[i]]).id \in theirs
-\* Nothing about an erased person stays, also not beside somebody else.
+\* Nothing written about an erased person stays, also not beside somebody else.
 NothingStays == \A n \in Written : notes[n].on # 0 => notes[n].beside \cap erased = {}
 \* An erasure takes no note about other people only.
 OthersKeepTheirs == \A n \in Written : notes[n].on = 0 => notes[n].beside \cap erased # {}

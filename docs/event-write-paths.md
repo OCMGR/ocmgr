@@ -16,7 +16,7 @@ personal-data gate changes are part of destination management.
 | Pieces poll | `piece-jobs.ts` &rarr; `ingest` | Existing dedupe keys |
 | Profile recompute | `profiles.ts` &rarr; `recordMembersUpdated` | Unchanged attributes |
 | Merge and split | `review-decide.ts` / `unmerge.ts` &rarr; member hooks | No-op link changes |
-| Erasure | `redact.ts` &rarr; `recordMemberRedacted` | Already erased |
+| Erasure | `redact.ts` &rarr; `recordMemberRedacted`, and `member.updated` for another member that loses a tag or a custom value | Already erased |
 | Tags, explicit segments and custom fields | `labels.ts` / `segments.ts` &rarr; shared membership event helpers | An idempotent re-tag |
 | Segment membership | `segment-membership.ts` &rarr; `recordEvents` | No membership transition |
 | Organisations | `organisations.ts` &rarr; `recordOrganisationEvents` | Unchanged rebuilds; historical refreshes |
@@ -39,7 +39,7 @@ classified here with a reason.
 | `packages/engine/src/manual-activity.ts` | `identity.created` once when a manual actor is created on the existing member. No phantom member or merge event; ingest announces `activity.created`. |
 | `packages/engine/src/ingest.ts` | `member.created`, `identity.created`, `activity.created` |
 | `packages/engine/src/labels.ts` | `member.updated` |
-| `packages/engine/src/label-returns.ts` | `member.updated`, `segment.member_entered`, `segment.member_left`, for what an undone merge gives back |
+| `packages/engine/src/label-returns.ts` | `member.updated`, `segment.member_entered`, `segment.member_left`, for what an undone merge gives back, and for what `sendLabelsHome` sends to its person each hour |
 | `packages/engine/src/segments.ts` | `segment.member_entered`, `segment.member_left`, `member.updated` through `segment-membership.ts`, for actual transitions only |
 | `packages/engine/src/segment-membership.ts` | `segment.member_entered`, `segment.member_left`, `member.updated` |
 | `packages/engine/src/organisations.ts` | `organisation.created`, `organisation.updated`, `organisation.dissolved`, for organisations a non-historical rebuild or refresh actually created, changed or dissolved; changed enrichment headcounts also emit `organisation.updated`. |
