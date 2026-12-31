@@ -124,6 +124,12 @@ describe('GitHub App authentication', () => {
     expect([...events].sort()).toEqual([...GITHUB_APP_EVENTS].sort());
   });
   it('bounds long app names while distinguishing organisations with the same prefix', () => {
+    const boundary = renderGitHubManifest(
+      'https://ocmgr.test',
+      'connection',
+      `${'a'.repeat(16)}🙂${'b'.repeat(12)}`,
+    ).name;
+    expect(boundary).toMatch(/^Datum for a{16}-[0-9a-f]{6}$/);
     const first = renderGitHubManifest('https://ocmgr.test', 'connection', 'a'.repeat(39)).name;
     const second = renderGitHubManifest(
       'https://ocmgr.test',
@@ -496,6 +502,15 @@ describe('GitHub signed webhook', () => {
       ).activities,
     ).toEqual([]);
   });
+  it('accepts a signed issue with no seconds in its creation time', async () => {
+    const result = await parseGitHubWebhook(
+      ctx(),
+      delivery({ ...issue, issue: { ...issue.issue, created_at: '2026-02-20T09:10Z' } }),
+    );
+    expect(result.activities).toMatchObject([
+      { externalId: 'issue:example/repo#3', occurredAt: '2026-02-20T09:10:00.000Z' },
+    ]);
+  });
   it('matches backfill activity keys, preserves provenance, excludes body', async () => {
     const result = await parseGitHubWebhook(ctx(), delivery(issue));
     expect(result.activities[0]).toMatchObject({
@@ -536,6 +551,60 @@ describe('GitHub signed webhook', () => {
     );
     expect(result.activities[0]?.identityExternalId).toBe('7');
     expect(result.activities[0]?.externalId).toBe(`commit:${sha}`);
+  });
+  it('keeps author observations when the commit lookup supplies no date', async () => {
+    const sha = 'a'.repeat(40);
+    const connector = createGitHubConnector({
+      fetch: async () =>
+        Response.json({
+          author: null,
+          commit: { author: { name: 'Ada', email: 'ada@example.test' } },
+        }),
+    });
+    const result = await connector.handleWebhook?.(
+      { ...ctx(), credentials: { token: 'token', webhook_secret: 'hook' } },
+      delivery(
+        { ...issue, commits: [{ id: sha, url: `https://github.com/example/repo/commit/${sha}` }] },
+        'push',
+      ),
+    );
+    expect(result?.activities).toEqual([]);
+    expect(result?.fragments).toContainEqual(
+      expect.objectContaining({
+        field: 'commit_email',
+        value: 'ada@example.test',
+        observedAt: ctx().now(),
+      }),
+    );
+  });
+  it('skips only the wrongly dated commit and its author fields in a push', async () => {
+    const bad = 'a'.repeat(40);
+    const good = 'b'.repeat(40);
+    const commits = [bad, good].map((id) => ({
+      id,
+      url: `https://github.com/example/repo/commit/${id}`,
+    }));
+    const log = vi.fn();
+    const result = await parseGitHubWebhook(
+      { ...ctx(), log },
+      delivery({ ...issue, commits }, 'push'),
+      async (_repo, sha) => ({
+        user: null,
+        name: 'Author',
+        email: '123+author@users.noreply.github.com',
+        date: sha === bad ? '2026-02-30T09:10:11Z' : '2026-02-28T14:40:11.123456+05:30',
+      }),
+    );
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('skipped commit'), {
+      externalId: `commit:${bad}`,
+    });
+    expect(result.activities).toMatchObject([
+      { externalId: `commit:${good}`, occurredAt: '2026-02-28T09:10:11.123456Z' },
+    ]);
+    expect(result.fragments.length).toBeGreaterThan(0);
+    expect(result.fragments.every((f) => f.originActivityExternalId === `commit:${good}`)).toBe(
+      true,
+    );
   });
   it.each([
     ['123+former@users.noreply.github.com', 'noreply:123+former'],

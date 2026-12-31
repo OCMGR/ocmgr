@@ -400,6 +400,18 @@ describe('Vanilla', () => {
       expect(page.fragments.find((f) => f.field === 'joined_at')?.value).toBe(dateInserted);
     },
   );
+  it('retains a profile without inventing a join on an impossible date', async () => {
+    const connector = createVanillaConnector({
+      fetch: mock(() => [{ userID: 7, name: 'Ada', dateInserted: '2026-02-30T10:00:00Z' }]),
+    });
+    const page = await connector.backfill(context(), null);
+    expect(page.fragments).toContainEqual(
+      expect.objectContaining({ field: 'handle', value: 'Ada' }),
+    );
+    expect(page.fragments.some((f) => f.field === 'joined_at')).toBe(false);
+    expect(page.activities).toEqual([]);
+    expect(page.stats.invalidJoinDates).toBe(1);
+  });
   it('hydrates updated users and uses canonical email confirmation', async () => {
     const connector = createVanillaConnector({
       fetch: mock((url) => {
@@ -887,8 +899,7 @@ describe('Vanilla', () => {
 
   /**
    * A reaction has no id of its own, so its `externalId` carries
-   * the timestamp — and `DateValue` only checks that `Date.parse` is finite, it
-   * does not normalise. Without normalisation, a serialisation change between
+   * the timestamp. `DateValue` validates the date and preserves its spelling. Without normalisation, a serialisation change between
    * `fullSyncHours` re-walks would give the same reaction a different
    * `externalId`: a duplicate activity row and double-counted engagement.
    */
@@ -922,7 +933,9 @@ describe('Vanilla', () => {
     };
     const iso = (await run('2024-01-01T09:30:00.000Z'))?.externalId;
     expect(iso).toBe('reaction:discussion:4:7:2:2024-01-01T09:30:00.000Z');
-    // The same instant, three spellings a provider might switch between.
+    const shortOffset = await run('2024-01-01T09:30:00+00');
+    expect(shortOffset?.externalId).toBe(iso);
+    expect(shortOffset).not.toHaveProperty('previousExternalIds');
     expect((await run('2024-01-01T09:30:00Z'))?.externalId).toBe(iso);
     expect((await run('2024-01-01T09:30:00+00:00'))?.externalId).toBe(iso);
     expect(await run('2024-01-01T11:30:00.000123+02:00')).toMatchObject({

@@ -50,7 +50,7 @@ it('only asks for selected Tightknit outcomes, walks a fixed creation window and
     .mockResolvedValueOnce(Response.json({ object: 'list', data: [] }));
   const p = await tk.backfill(tkctx, null);
   expect(p.outcomes).toMatchObject([
-    { kind: 'milestone_completed', at: log.occurred_at, externalId: member.id },
+    { kind: 'milestone_completed', at: '2026-12-18T08:00:00.000Z', externalId: member.id },
   ]);
   expect(p.fragments).toMatchObject([{ field: 'name', value: 'Ada', verified: false }]);
   expect(p.activities).toEqual([]);

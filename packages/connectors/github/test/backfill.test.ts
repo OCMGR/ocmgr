@@ -243,7 +243,7 @@ describe('backfill', () => {
     const star = activities.find((a) => a.externalId === 'star:acme/widgets:1001');
     expect(star).toMatchObject({
       identityExternalId: '1001',
-      occurredAt: '2026-01-05T10:00:00Z',
+      occurredAt: '2026-01-05T10:00:00.000Z',
       ref: 'https://github.com/acme/widgets',
     });
     expect(activities.find((a) => a.externalId === 'pr:acme/widgets#2')?.identityExternalId).toBe(
@@ -276,6 +276,42 @@ describe('backfill', () => {
     expect(logins.sort()).toEqual(['alice', 'bob', 'carol']);
     expect(connector.profileCache.get('carol')).toBeNull();
   });
+
+  it.each([
+    { date: '2026-02-30T09:10:11Z', emails: [] },
+    { date: undefined, emails: ['alice@acme.io'] },
+  ])(
+    'counts and skips a commit dated $date without losing the next commit',
+    async ({ date, emails }) => {
+      const fake = fakeGitHub();
+      const connector = createGitHubConnector({
+        fetch: async (input, init) => {
+          const response = await fake.fetch(input, init);
+          const url = new URL(
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+          );
+          if (url.pathname !== '/repos/acme/widgets/commits') return response;
+          const commits = (await response.json()) as {
+            commit: { author: { date: string | undefined } };
+          }[];
+          if (commits[0]) commits[0].commit.author.date = date;
+          return Response.json(commits, { headers: response.headers });
+        },
+      });
+      const pages = await walk(connector, ctxFor());
+      const ids = pages.flatMap((p) => p.activities.map((a) => a.externalId));
+      expect(ids).not.toContain('commit:aaa111');
+      expect(ids).toContain('commit:bbb222');
+      expect(
+        field(
+          pages.flatMap((p) => p.fragments),
+          '1001',
+          'commit_email',
+        ),
+      ).toEqual(emails);
+      expect(pages.some((p) => p.stats.skippedActivityDates === 1)).toBe(true);
+    },
+  );
 
   it('does not merge a commit into whoever holds the login now', async () => {
     const { connector } = harness();

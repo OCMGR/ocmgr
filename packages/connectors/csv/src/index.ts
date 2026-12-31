@@ -46,7 +46,12 @@ import type {
   LabelAssertion,
   VerifyResult,
 } from '@ocmgr/core';
-import { ConnectorCheckpointError, ConnectorSetupError, MULTI_VALUED_FIELDS } from '@ocmgr/core';
+import {
+  ConnectorCheckpointError,
+  ConnectorSetupError,
+  MULTI_VALUED_FIELDS,
+  textPrefix,
+} from '@ocmgr/core';
 import {
   activeProposal,
   assertAcceptedFiles,
@@ -360,7 +365,7 @@ export function createCsvConnector(
           return values.flatMap((column) => {
             if (!unknown.has(column.header)) return [column];
             if (remaining-- <= 0) return [];
-            return [{ ...column, header: column.header.slice(0, 200) }];
+            return [{ ...column, header: textPrefix(column.header, 200) }];
           });
         };
         return {

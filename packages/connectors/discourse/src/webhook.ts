@@ -28,6 +28,7 @@ import type {
 } from '@ocmgr/core';
 import {
   canonicalInstanceValue,
+  providerTimestamp,
   stripTrailingCharacters,
   URL_SECRET_MIN_LENGTH,
 } from '@ocmgr/core';
@@ -366,7 +367,8 @@ export function parseEvent(
           ? row.created_by.id
           : topicAuthorId(row);
       if (authorId === null) break;
-      activities.push(topicActivity(ctx, row, authorId, options));
+      if (providerTimestamp(row.created_at))
+        activities.push(topicActivity(ctx, row, authorId, options));
       break;
     }
     case 'post_created': {
@@ -391,12 +393,9 @@ export function parseEvent(
       const likerId = user?.id;
       if (post === undefined || typeof post.id !== 'number') break;
       if (typeof likerId !== 'number' || likerId <= 0) break;
-      activities.push(
-        likeActivity(ctx, post, likerId, {
-          ...options,
-          occurredAt: typeof created_at === 'string' ? created_at : null,
-        }),
-      );
+      const occurredAt = created_at == null ? null : providerTimestamp(created_at);
+      if (occurredAt !== undefined)
+        activities.push(likeActivity(ctx, post, likerId, { ...options, occurredAt }));
       break;
     }
     case 'user_badge_granted': {

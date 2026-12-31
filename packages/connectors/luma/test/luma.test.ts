@@ -60,7 +60,7 @@ it('allowlists every fragment and payload field; prefers the earliest check-in o
       attendance_basis: 'checked_in',
     },
   ]);
-  expect(parsed.activities[1]?.occurredAt).toBe('2026-09-21T18:00:00Z');
+  expect(parsed.activities[1]?.occurredAt).toBe('2026-09-21T18:00:00.000Z');
   expect(JSON.stringify(parsed)).not.toContain('PRIVATE');
   expect(
     parsed.fragments.every(
@@ -76,7 +76,9 @@ it('uses the first ticket check-in even when two tickets share a millisecond', (
     event_tickets: [{ checked_in_at: '2026-09-21T18:00:00.000302Z' }, { checked_in_at: first }],
   });
   const parsed = parseGuest(ctx(), communityEvent(eventRow('e')), guest);
-  expect(parsed.activities.find((a) => a.type === 'event_attended')?.occurredAt).toBe(first);
+  expect(parsed.activities.find((a) => a.type === 'event_attended')?.occurredAt).toBe(
+    '2026-09-21T18:00:00.000101Z',
+  );
 });
 it("maps Luma's location_type to a venue as Luma defines it: unknown is online, missing is unknown", () => {
   // EventForManage.location_type: `unknown` is an online event whose meeting

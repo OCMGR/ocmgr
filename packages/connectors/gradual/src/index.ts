@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   ActivityEvent,
   BackfillPage,
@@ -6,7 +7,7 @@ import type {
   ConnectorSetup,
   IdentityFragment,
 } from '@ocmgr/core';
-import { sameInstanceValue, verificationFailure } from '@ocmgr/core';
+import { compareInstants, sameInstanceValue, verificationFailure } from '@ocmgr/core';
 import { z } from 'zod';
 import { GradualApiError, GradualClient, type GradualOptions } from './client.js';
 import {
@@ -293,13 +294,11 @@ export function createGradualConnector(
         raw = await api.get(`incremental/${cursor.feed}`, query);
       }
       const page = FeedPage.parse(raw);
-      // Check duplicates only among rows with an ID. Missing IDs would collide
-      // as `undefined`; those rows are dropped below as missing their envelope.
-      const rowIds = page.results.flatMap((row) => string(row, 'id') ?? []);
+      // Validate the raw page before collapsing identical rows. A row can
+      // change between reads. Keep the newest version, including tombstones.
       if (
         page.size !== page.results.length ||
         page.results.length > ctx.config.pageSize ||
-        new Set(rowIds).size !== rowIds.length ||
         (page.hasMore && (!page.nextCursor || page.nextCursor === resume))
       )
         throw new Error('Gradual returned an inconsistent or non-advancing change-feed page');
@@ -323,13 +322,26 @@ export function createGradualConnector(
       // An event whose details cannot yield a URL, remembered so the attendees
       // behind it are not each re-fetched only to be dropped again.
       const unusableEvents = new Set<string>();
+      const latest = new Map<string, { row: Row; updated: string }>();
       for (const row of page.results) {
-        const updatedAt = time(row, 'updatedAt');
-        if (!string(row, 'id') || typeof row.removed !== 'boolean' || !updatedAt) {
+        const id = string(row, 'id');
+        const updated = time(row, 'updatedAt')?.occurredAt;
+        if (!id || !updated || typeof row.removed !== 'boolean') {
           drop('Gradual change row is missing its envelope');
           continue;
         }
-        if (ctx.config.startTime && Date.parse(updatedAt) < Date.parse(ctx.config.startTime)) {
+        const previous = latest.get(id);
+        if (previous) {
+          const order = compareInstants(updated, previous.updated);
+          if (order === 0 && !isDeepStrictEqual(previous.row, row))
+            throw new Error('Gradual returned conflicting versions at the same update time');
+          if (order <= 0) continue;
+        }
+        latest.set(id, { row, updated });
+      }
+      let invalidTimes = 0;
+      for (const { row, updated } of latest.values()) {
+        if (ctx.config.startTime && compareInstants(updated, ctx.config.startTime) < 0) {
           skipped++;
           continue;
         }
@@ -392,6 +404,7 @@ export function createGradualConnector(
           drop('Gradual resource lacks the immutable userId or resource ID it is keyed by');
           continue;
         }
+        invalidTimes += parsed.invalidTimes;
         fragments.push(...parsed.fragments);
         activities.push(...parsed.activities);
       }
@@ -423,7 +436,12 @@ export function createGradualConnector(
           [STATE_KEY]: saved,
           'gradual:nextRequestAt': api.checkpoint(),
         },
-        stats: { rows: page.results.length, tombstones, ...(skipped ? { skipped } : {}) },
+        stats: {
+          rows: page.results.length,
+          tombstones,
+          ...(invalidTimes ? { invalidTimes } : {}),
+          ...(skipped ? { skipped } : {}),
+        },
         warnings: [
           coverage.historicalLimit,
           ...(tombstones
@@ -467,9 +485,11 @@ export function parseFeedRow(ctx: ConnectorContext<GradualConfig>, feed: Feed, r
   const userId = string(row, 'userId');
   if (!userId) return null;
   const activities: ActivityEvent[] = [];
+  let invalidTimes = 0;
   const push = (type: string, dateField: string, resource: string) => {
     const at = time(row, dateField);
     if (at) activities.push(activity(ctx, type, userId, at, resource, row));
+    else if (row[dateField] != null) invalidTimes++;
   };
   if (feed === 'users') {
     push('user_signed_up', 'signUpAt', '');
@@ -513,9 +533,9 @@ export function parseFeedRow(ctx: ConnectorContext<GradualConfig>, feed: Feed, r
       field: 'handle',
       value: userId,
       verified: false,
-      observedAt: time(row, 'updatedAt') ?? ctx.now(),
+      observedAt: time(row, 'updatedAt')?.occurredAt ?? ctx.now(),
       ingestRunId: ctx.ingestRunId,
     });
-  return { fragments, activities };
+  return { fragments, activities, invalidTimes };
 }
 export const gradualConnector = createGradualConnector();

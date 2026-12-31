@@ -72,6 +72,7 @@ export * from './outcome-milestones.js';
 export { percentChange } from './percent-change.js';
 export * from './presence.js';
 export * from './presence-cohorts.js';
+export * from './provider-values.js';
 export * from './quiz-results.js';
 export * from './request-refused.js';
 export * from './review.js';

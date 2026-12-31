@@ -57,6 +57,30 @@ it('skips an RSVP whose member is gone and still emits the live one beside it', 
   expect(page.warnings?.join(' ')).toContain('no usable member');
 });
 
+it('accepts an event start without seconds and keeps its offset when checking the cutoff', async () => {
+  const node = {
+    id: 'e1',
+    title: 'Meetup',
+    dateTime: '2026-02-20T09:10-07:00',
+    eventUrl: 'https://m/e1',
+    eventHosts: [{ member: { id: '5', name: 'Ada' } }],
+  };
+  const connector = responding({
+    groupByUrlname: {
+      events: { edges: [{ node }], pageInfo: { hasNextPage: false, endCursor: null } },
+    },
+  });
+  const cursor = MeetupCursor.parse({
+    scope: JSON.stringify([ctx.config.baseUrl, ctx.config.urlname]),
+    stream: 'events',
+  });
+  const read = (at: string) => connector.backfill({ ...ctx, now: () => at }, cursor);
+  expect((await read('2026-02-20T16:09:59Z')).activities).toEqual([]);
+  expect((await read('2026-02-20T16:10:00Z')).activities).toMatchObject([
+    { externalId: 'host:e1:5', occurredAt: '2026-02-20T16:10:00.000Z' },
+  ]);
+});
+
 it('skips an event host with no member id and still hosts the event beside it', async () => {
   const connector = responding({
     groupByUrlname: {

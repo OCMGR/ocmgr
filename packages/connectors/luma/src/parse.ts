@@ -8,6 +8,7 @@ import {
   copiesClickId,
   type IdentityFragment,
   instantMillis,
+  preciseIsoTimestamp,
 } from '@ocmgr/core';
 import { z } from 'zod';
 import type { LumaConfig } from './config.js';
@@ -93,7 +94,7 @@ export function communityEvent(raw: unknown): CommunityEvent {
   return {
     externalId: e.id,
     threadRef: `luma:event:${e.id}`,
-    title: e.name,
+    title: e.name.trim() ? e.name : e.id,
     startsAt: e.start_at,
     endsAt: e.end_at ?? null,
     timezone: e.timezone ?? null,
@@ -194,7 +195,7 @@ export function parseGuest(
           : `guest:${g.id}:${kind}`,
       identityExternalId: identity,
       type: `event_${kind}`,
-      occurredAt,
+      occurredAt: preciseIsoTimestamp(occurredAt),
       ...(event.url ? { ref: event.url } : {}),
       ...(kind === 'registered' && attribution ? { attribution } : {}),
       payload: {

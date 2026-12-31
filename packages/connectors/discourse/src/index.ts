@@ -43,6 +43,7 @@ import type {
 } from '@ocmgr/core';
 import {
   ConnectorRateLimitError,
+  providerTimestamp,
   transientBody,
   verificationFailure,
   verificationGuidance,
@@ -617,6 +618,7 @@ export function createDiscourseConnector(
       skippedUsers: rows.length - people.length,
       emails: 0,
       verifiedEmails: 0,
+      invalidJoinDates: 0,
       stagedUsers: 0,
       notActivated: 0,
       roleMailboxes: 0,
@@ -636,6 +638,7 @@ export function createDiscourseConnector(
     let othersOnPage = 0;
     let emailKeySeen = false;
     for (const user of people) {
+      if (user.created_at != null && !providerTimestamp(user.created_at)) stats.invalidJoinDates++;
       fragments.push(...userFragments(ctx, user, { baseUrl }));
       if (ctx.config.presenceEnabled && user.staged !== true && user.last_seen_at !== null) {
         const at = typeof user.last_seen_at === 'string' ? Date.parse(user.last_seen_at) : NaN;
@@ -736,6 +739,7 @@ export function createDiscourseConnector(
     const topics = listedRows(res.data.topic_list?.topics, 'topic');
     const activities: ActivityEvent[] = [];
     let unattributed = 0;
+    let undated = 0;
     for (const topic of topics) {
       // A category list may include topics in its subcategories.
       if (
@@ -749,11 +753,19 @@ export function createDiscourseConnector(
         unattributed += 1;
         continue;
       }
+      if (!providerTimestamp(topic.created_at)) {
+        undated++;
+        continue;
+      }
       activities.push(topicActivity(ctx, topic, authorId, activityOptions));
     }
     return {
       activities,
-      stats: { topics: activities.length, unattributedTopics: unattributed },
+      stats: {
+        topics: activities.length,
+        unattributedTopics: unattributed,
+        undatedTopics: undated,
+      },
       // `more_topics_url` is only serialised when there *is* another page
       // (`TopicListSerializer#include_more_topics_url?`), so its presence is the
       // paging signal and the topic count is not.

@@ -598,6 +598,24 @@ describe('Gradual review regressions', () => {
     await quota.get('spaces');
     expect(quota.checkpoint()).toBe(now + 86400_000);
   });
+  it('keeps the newest change even within a millisecond and refuses a conflicting tie', async () => {
+    const old = { ...row, updatedAt: '2026-09-13T12:00:00.123456Z' };
+    const newer = { ...row, displayName: 'New', updatedAt: '2026-09-13T12:00:00.123457Z' };
+    const run = (rows: unknown[]) =>
+      createGradualConnector({ fetch: async () => response(feed(rows)) }).backfill(ctx(), null);
+    for (const rows of [
+      [old, newer],
+      [newer, old],
+    ]) {
+      const result = await run(rows);
+      expect(result.fragments.filter((f) => f.field === 'name').map((f) => f.value)).toEqual([
+        'New',
+      ]);
+    }
+    await expect(run([old, { ...old, displayName: 'Other' }])).rejects.toThrow(
+      'conflicting versions',
+    );
+  });
   it('rejects duplicate or oversized feed pages before advancing a checkpoint', async () => {
     for (const rows of [
       [row, row],
@@ -946,6 +964,39 @@ describe('Gradual: dedupe keys, degradation and the webhook anchor', () => {
     expect(parsed.fragments.filter((f) => f.field === 'email').map((f) => f.value)).toEqual([
       'ada@example.com',
     ]);
+  });
+
+  it('keeps the original signup key and join spelling for dates without seconds', () => {
+    const signup = (signUpAt?: string) =>
+      parseFeedRow(ctx(), 'users', { ...row, id: '701', userId: '701', signUpAt });
+    const parsed = signup('2026-02-20T09:10Z');
+    // The key returned by the pre-precision reader for this user and minute.
+    const externalId = '143fe1e7ed0f57ff29844df4d538086ee7b8604e575a948b811708d2c42825df';
+    expect(parsed?.activities).toMatchObject([
+      { externalId, occurredAt: '2026-02-20T09:10:00.000Z' },
+    ]);
+    expect(parsed?.fragments.find((f) => f.field === 'joined_at')?.value).toBe(
+      '2026-02-20T09:10:00.000Z',
+    );
+    expect(
+      parseGradualEvent(ctx(), {
+        type: 'newUserIsCreated',
+        userId: '701',
+        dateOfSignUp: '2026-02-20T09:10Z',
+      }).activities[0]?.externalId,
+    ).toBe(externalId);
+    expect(signup('2026-02-20T09:10:00+0000')?.activities).toEqual([]);
+    expect(signup()).toMatchObject({ activities: [], invalidTimes: 0 });
+  });
+
+  it('hashes the original signup milliseconds before trimming long fractions', () => {
+    const signUpAt = '2026-02-20T09:10:11.00123000000000Z';
+    const parsed = parseFeedRow(ctx(), 'users', { ...row, signUpAt });
+    const legacy = new Date(signUpAt).toISOString();
+    const control = parseFeedRow(ctx(), 'users', { ...row, signUpAt: legacy });
+    expect(parsed?.activities[0]?.occurredAt).toBe('2026-02-20T09:10:11.00123Z');
+    expect(parsed?.activities[0]?.externalId).toBe(control?.activities[0]?.externalId);
+    expect(parsed?.fragments.find((f) => f.field === 'joined_at')?.value).toBe(legacy);
   });
 
   /** A `javascript:` LinkedIn slot is not a URL and is not stored as one. */

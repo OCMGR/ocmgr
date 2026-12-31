@@ -5,13 +5,19 @@ import type {
   IdentityFragment,
   ObservationField,
 } from '@ocmgr/core';
-import { gradualQueryEventKey, transientBody, urlKey } from '@ocmgr/core';
+import {
+  gradualQueryEventKey,
+  preciseIsoTimestamp,
+  providerMilliseconds,
+  providerText,
+  transientBody,
+  urlKey,
+} from '@ocmgr/core';
 import type { GradualConfig } from './config.js';
 
 export type Row = Record<string, unknown>;
 export function string(row: Row, key: string): string | undefined {
-  const value = row[key];
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  return providerText(row[key]);
 }
 /**
  * One timestamp field, or `undefined` when Gradual did not write a usable one.
@@ -21,12 +27,14 @@ export function string(row: Row, key: string): string | undefined {
  * missing or unusable time as "invent no activity"; the envelope check in the
  * backfill loop decides whether the row survives.
  */
-export function time(row: Row, key: string): string | undefined {
-  const value = string(row, key);
-  if (!value) return undefined;
-  if (!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value) || !Number.isFinite(Date.parse(value)))
-    return undefined;
-  return new Date(value).toISOString();
+export function time(row: Row, key: string) {
+  const raw = string(row, key);
+  if (!raw || !/^\d{4}-\d\d-\d\dT/.test(raw)) return;
+  const keyTime = providerMilliseconds(raw, 'zoned');
+  if (!keyTime) return;
+  // Derive both spellings from the original text. Trimming trailing zeros
+  // before the legacy Date conversion can change its millisecond reading.
+  return { keyTime, occurredAt: preciseIsoTimestamp(raw, keyTime) };
 }
 export function accountId(ctx: ConnectorContext<GradualConfig>, id: string): string {
   return `${new URL(ctx.config.baseUrl).host}:${id}`;
@@ -43,7 +51,7 @@ export function resourceDisplayName(row: Row): string | undefined {
 export function profile(ctx: ConnectorContext<GradualConfig>, row: Row): IdentityFragment[] {
   const id = string(row, 'userId');
   if (!id) return [];
-  const observedAt = time(row, 'updatedAt') ?? ctx.now();
+  const observedAt = time(row, 'updatedAt')?.occurredAt ?? ctx.now();
   const values: Partial<Record<ObservationField, string | undefined>> = {
     name:
       string(row, 'displayName') ??
@@ -55,7 +63,7 @@ export function profile(ctx: ConnectorContext<GradualConfig>, row: Row): Identit
     // from the matching *key* only; the golden record and UI carry the raw value.
     avatar_url: safeUrl(string(row, 'userAvatarUrl')),
     url: safeUrl(string(row, 'userLinkedIn')),
-    joined_at: time(row, 'signUpAt'),
+    joined_at: time(row, 'signUpAt')?.keyTime,
   };
   // Email visibility, approval and onboarding are not proof of email ownership.
   return Object.entries(values).flatMap(([field, value]) =>
@@ -141,14 +149,14 @@ export function activity(
   ctx: ConnectorContext<GradualConfig>,
   type: string,
   userId: string,
-  occurredAt: string,
+  { occurredAt, keyTime }: { occurredAt: string; keyTime: string },
   resource: string,
   row: Row,
 ): ActivityEvent {
   // Same resource + actor + occurrence has the same key in polls, retries and webhooks.
   const key = resourceKey(resource, type.startsWith('event_'));
   const externalId = createHash('sha256')
-    .update(JSON.stringify([type, accountId(ctx, userId), key, occurredAt]))
+    .update(JSON.stringify([type, accountId(ctx, userId), key, keyTime]))
     .digest('hex');
   const ref = ['eventUrl', 'courseUrl', 'forumPostUrl']
     .map((key) => safeUrl(string(row, key)))

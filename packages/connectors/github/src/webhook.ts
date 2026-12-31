@@ -1,5 +1,5 @@
 import type { ActivityEvent, ConnectorContext, WebhookRequest, WebhookResult } from '@ocmgr/core';
-import { transientBody } from '@ocmgr/core';
+import { providerTimestamp, transientBody } from '@ocmgr/core';
 import { z } from 'zod';
 import { verifyGitHubSignature } from './app.js';
 import type { GitHubConfig } from './config.js';
@@ -118,8 +118,8 @@ export async function parseGitHubWebhook(
   ) => {
     const user = remember(raw);
     if (!user) return;
-    if (typeof at !== 'string' || !Number.isFinite(Date.parse(at)))
-      throw new Error('GitHub webhook activity timestamp is invalid');
+    const occurredAt = providerTimestamp(at);
+    if (!occurredAt) throw new Error('GitHub webhook activity timestamp is invalid');
     result.activities.push({
       ...transientBody(words),
       source: 'github',
@@ -128,7 +128,7 @@ export async function parseGitHubWebhook(
       externalId: id,
       identityExternalId: userExternalId(user.id),
       type,
-      occurredAt: at,
+      occurredAt,
       ref: typeof url === 'string' ? url : String(repo.html_url ?? ''),
       payload: { repo: fullName, ...payload },
     } satisfies ActivityEvent);
@@ -153,7 +153,7 @@ export async function parseGitHubWebhook(
       value.html_url,
       {
         number: value.number,
-        ...(typeof value.title === 'string' ? { title: value.title } : {}),
+        ...(typeof value.title === 'string' && value.title.trim() ? { title: value.title } : {}),
       },
       value.body,
     );
@@ -194,7 +194,10 @@ export async function parseGitHubWebhook(
       'discussion',
       value.created_at,
       value.html_url,
-      { number: value.number, ...(typeof value.title === 'string' ? { title: value.title } : {}) },
+      {
+        number: value.number,
+        ...(typeof value.title === 'string' && value.title.trim() ? { title: value.title } : {}),
+      },
       value.body,
     );
   } else if (event === 'discussion_comment' && body.action === 'created') {
@@ -240,9 +243,15 @@ export async function parseGitHubWebhook(
     for (const commit of commits.data) {
       const author = await resolveCommit(fullName, commit.id);
       const externalId = `commit:${commit.id}`;
+      const occurredAt = providerTimestamp(author.date);
+      if (!occurredAt) {
+        ctx.log?.('github: skipped commit without a valid author date', { externalId });
+        if (author.date != null) continue;
+      }
       const parsed = commitAuthorFragments(ctx, author, externalId);
       if (!parsed) continue;
       result.fragments.push(...parsed.fragments);
+      if (!occurredAt) continue;
       result.activities.push({
         source: 'github',
         connectionId: ctx.connectionId,
@@ -250,7 +259,7 @@ export async function parseGitHubWebhook(
         externalId,
         identityExternalId: parsed.externalId,
         type: 'commit',
-        occurredAt: author.date,
+        occurredAt,
         ref: commit.url,
         payload: { repo: fullName },
       });

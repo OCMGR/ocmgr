@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  boundedHeaders,
   DEFAULT_MAX_COLUMNS,
   inspectCsvUpload,
   MAX_PAGE_BYTES,
@@ -13,6 +14,11 @@ import {
   readRows,
   scanRows,
 } from '../src/read.js';
+
+it('never cuts the last character in a reported CSV header in half', () => {
+  const prefix = 'a'.repeat(199);
+  expect(boundedHeaders([`${prefix}🙂tail`])).toEqual([prefix]);
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();

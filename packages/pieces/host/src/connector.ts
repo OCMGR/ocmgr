@@ -314,7 +314,13 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
     if (id !== null && spec.id_transform === 'last_segment') id = parentResourceId(m, id);
     const title = jsonPointer(record, spec.title);
     const start = jsonPointer(record, spec.starts_at);
-    if (id === null || !/^[A-Za-z0-9._~-]{1,128}$/.test(id) || typeof title !== 'string') continue;
+    if (
+      id === null ||
+      !/^[A-Za-z0-9._~-]{1,128}$/.test(id) ||
+      typeof title !== 'string' ||
+      !title.trim()
+    )
+      continue;
     // A time with no zone is UTC, whatever zone this process runs in.
     const startsAt = filterInstant(start);
     if (startsAt === undefined) continue;
@@ -334,7 +340,7 @@ export function pieceEvents(m: PieceMapping, stream: string, records: unknown): 
       platform:
         spec.platform === undefined
           ? null
-          : (eventValue(spec.platform, record)?.slice(0, 64) ?? null),
+          : textPrefix(eventValue(spec.platform, record) ?? '', 64) || null,
       // No join link: a meeting URL can carry its passcode, and the table's
       // `url` is a public page, which none of these sources has.
       url: null,
