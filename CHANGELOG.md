@@ -20,6 +20,59 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.9.0] - 2026-12-31
+
+### Breaking changes
+
+- **Fix Calendly attribution and timing, keep YouTube titles and prevent Mixpanel group conflicts** ([#293](https://github.com/OCMGR/ocmgr/pull/293))
+
+  - If a Calendly or YouTube backfill was interrupted before the upgrade, start it again with `ocmgr ingest <connectionId> --cursor null --json`. A completed backfill needs no restart. Titles and times that are already stored don't change.
+  - If a Mixpanel sink sends groups, check its group type. Datum now refuses a type that is also an event property, such as `time`, `Community Source` (descriptive events) or `source` (classic events), and Mixpanel's own names, such as `$user_id`. Use a distinct name, such as `ocmgr_organisation`. If the sink has already tried to send groups, you can't change its type: turn groups off, or create a new sink with the new type. Check the sink's skipped deliveries for events that a conflict held back.
+
+- **Correct Zoom attendance and names, PostHog visits and Reddit activity times** ([#288](https://github.com/OCMGR/ocmgr/pull/288))
+
+  - If a Zoom backfill was interrupted before the upgrade, start it again with `ocmgr ingest <connectionId> --cursor null --json`. A completed backfill needs no restart.
+
+- **Correct organisation counts and growth, Network reply order, bridge rankings and name labels** ([#284](https://github.com/OCMGR/ocmgr/pull/284))
+
+  - Network evidence (`GET /v1/network/evidence`, `list_network_evidence` and `ocmgr network evidence`) now comes newest first. If a script is part-way through the pages, start again from the first page. A cursor that names no activity is now refused with `USAGE`. Before, Datum accepted it.
+
+- **Keep review decisions, judgment evidence and member exports accurate** ([#291](https://github.com/OCMGR/ocmgr/pull/291))
+
+  - In the review queue, `rank` is now an item's position in priority order across the whole filtered queue, not its row on the page. It stays the same when you sort by judgment. If a script uses `rank` as a row number, change it. To pick an item, use its ID.
+
+### Fixed
+
+- Replay, backfill and bulk undo only what the preview showed ([#280](https://github.com/OCMGR/ocmgr/pull/280)). In the web app, a bulk undo is refused if its merges changed since the preview, and a sink backfill if the sink's settings or audience changed. The backfill checks this when it starts or resumes, and then reads the current audience. A replay leaves out events that came after the preview. In REST, MCP and the CLI, these checks are optional: send `through_position` (`--through`) with a batch replay or `scope_version` (`--scope-version`) with a sink backfill. For a bulk undo, send the preview's `scope_version`, and its `until` as `filter.until` (`--scope-version` and `--until`). A refusal is `CONFLICT` (HTTP 409, CLI exit code 6).
+- Fix lost webhooks, stale Slack names and analytics left behind when work overlaps ([#282](https://github.com/OCMGR/ocmgr/pull/282)). Run `ocmgr sink verify <sink>` once for each Postgres and Snowflake activity sink. If it names a `NOT NULL` column, make that column nullable and run the command again.
+- Erase a person completely or not at all, and clear every stored copy of a replayed webhook about them ([#283](https://github.com/OCMGR/ocmgr/pull/283)). If an earlier version was stopped in the middle of an erasure, erase the same member again to finish it. Preview it first with `ocmgr members redact <memberId> --json`. If the member was merged since then, the erasure also covers the surviving member. Then run it with the `memberId` that the preview returns, and `--confirm --scope-version <scopeVersion> --reason <text>`.
+- **Breaking:** Correct organisation counts and growth, Network reply order, bridge rankings and name labels ([#284](https://github.com/OCMGR/ocmgr/pull/284)). Activity dated in the future no longer counts in an organisation's 90 days, and growth leaves out members first seen in the future. Stored counts change when Datum next refreshes each organisation. To refresh them now, run `ocmgr organisations rebuild` in each workspace.
+- Correct DEV authors, Flarum text, Vanilla reactions and event timing across imports ([#285](https://github.com/OCMGR/ocmgr/pull/285)). Activity that you already imported does not change.
+- Fix Outcomes forecasts, success rate comparisons and CSV exports ([#286](https://github.com/OCMGR/ocmgr/pull/286))
+- Prevent duplicate Discord joins and Bettermode replies, and fix Gainsight CC and Verint imports ([#287](https://github.com/OCMGR/ocmgr/pull/287)). Duplicates that are already stored stay.
+- **Breaking:** Correct Zoom attendance and names, PostHog visits and Reddit activity times ([#288](https://github.com/OCMGR/ocmgr/pull/288)). Activity that you already imported does not change.
+- Empty HubSpot and Salesforce fields left behind when a wrong merge is undone ([#289](https://github.com/OCMGR/ocmgr/pull/289)). Datum empties a field only if it still matches what Datum last sent. A value that your team typed can still be lost if it matches, or if they type it while Datum updates the contact. For a contact last sent before the upgrade, the email, city, country and profile link stay until Datum has sent a full update.
+- Keep HubSpot profiles, company links and CRM history consistent across replays ([#290](https://github.com/OCMGR/ocmgr/pull/290)). This applies to new imports.
+- **Breaking:** Keep review decisions, judgment evidence and member exports accurate ([#291](https://github.com/OCMGR/ocmgr/pull/291)). A member's 90-day activity count in a CRM or warehouse no longer includes activity dated in the future. Existing records change when Datum next sends them.
+- Keep saved report chart labels, ranges and previews accurate ([#292](https://github.com/OCMGR/ocmgr/pull/292))
+- **Breaking:** Fix Calendly attribution and timing, keep YouTube titles and prevent Mixpanel group conflicts ([#293](https://github.com/OCMGR/ocmgr/pull/293))
+- Preserve exact CLI analytics and report values, warn on partial exports and fix table formatting ([#294](https://github.com/OCMGR/ocmgr/pull/294)). `ocmgr reports run <id>` with `--format json` or `--format vega` now prints JSON. Before, it printed the summary, which you still get without `--format`. Analytics tables now escape tabs, line breaks and backslashes, so use `--json` in scripts.
+- Credit the right account on routing cards, exclude future activity and preserve Slack and Teams titles ([#295](https://github.com/OCMGR/ocmgr/pull/295)). If a member has no name, the card uses the handle of the account that acted. If there is none, it says "Somebody". Automatic summaries leave out activity dated in the future.
+- Correct dashboard comparisons, daily Presence windows and activity timestamps ([#297](https://github.com/OCMGR/ocmgr/pull/297))
+- Preserve human activity in Slack exports and fix Slack and Discourse import details ([#298](https://github.com/OCMGR/ocmgr/pull/298)). A Slack export now keeps posts made through an app if the export's user list shows the author as a person. It also keeps people's reactions to bot posts. To add them for an export that you already imported, import the same file again into the same source.
+- Keep Tightknit history out of live polls and fix Slack analytics and delivery retries ([#299](https://github.com/OCMGR/ocmgr/pull/299)). The new history cutoff applies to feeds that Datum first polls after the upgrade.
+- Keep signup credit, Outcomes, enrichment and analytics right when a merge, split or erasure happens at the same time ([#300](https://github.com/OCMGR/ocmgr/pull/300)). If tracked links are on, `ocmgr profiles rebuild` for all members now also works out signup credit again. It can take longer, and past credit can change.
+- Preserve imported names, countries and LinkedIn profiles and correct enrichment matches and headcounts ([#301](https://github.com/OCMGR/ocmgr/pull/301)). This applies to new imports and lookups.
+- Correct source counts, sync times and quiet-source warnings in Home and the digest ([#302](https://github.com/OCMGR/ocmgr/pull/302))
+- Keep unanswered questions accurate across duplicate imports, late replies and pagination ([#303](https://github.com/OCMGR/ocmgr/pull/303)). The upgrade builds one index on past GitHub activity without blocking writes, so a large instance can take longer to start.
+- Correct tracked-link campaign and event credit and preserve accurate timestamps ([#304](https://github.com/OCMGR/ocmgr/pull/304)). Datum checks stored link credit again in the background after the upgrade, so some signups can move to another link or lose their credit. If you changed the event of a link before the upgrade, run `ocmgr attribution rebuild` once. This also checks signups that Datum stored more than a week ago and that never had credit.
+- Tell people that they already joined when they accept an invitation late ([#305](https://github.com/OCMGR/ocmgr/pull/305)). This is for somebody who joined another way while the invitation was pending. They get HTTP 409, where before they got a server error.
+- Preserve Common Room memberships, recognize CSV activity headers and correct migration dates ([#306](https://github.com/OCMGR/ocmgr/pull/306)). A contact who is in several segment exports now keeps every segment. This applies to new imports. If you import an old export again, activity whose ID Datum did not recognise before can appear a second time.
+
+### Security
+
+- Check access again when a change is saved, and close workflow questions that nobody can answer ([#296](https://github.com/OCMGR/ocmgr/pull/296)). When you lower somebody's role, Datum now revokes the API keys they issued that can do more than the new role: a member loses `admin` keys, and a viewer loses `admin` and `write` keys. Replace a key that an integration uses before you lower the role of the person who issued it. When somebody leaves a workspace, their agents are disconnected, and they must connect them again if they come back. An invitation now works only while the person who sent it is an owner, so ask a current owner to cancel the others and send new ones. The upgrade doesn't repair past changes. If somebody's role was lowered before, revoke in **Settings** the keys they issued that can do more than their current role. Agents of people who left before can't act, but they work again if the person comes back: compare `ocmgr admin agent list --json` with `ocmgr admin user list --json` to find them, and end them with `ocmgr admin agent disconnect --client-id <id> --user-id <id>`.
+
 ## [0.8.1] - 2026-12-30
 
 ### Added
@@ -545,6 +598,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.9.0]: https://github.com/OCMGR/ocmgr/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/OCMGR/ocmgr/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/OCMGR/ocmgr/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/OCMGR/ocmgr/compare/v0.6.1...v0.7.0
