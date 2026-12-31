@@ -81,6 +81,7 @@ export * from './segment-change.js';
 export { publicSegmentDefinition, type SegmentDefinition } from './segment-definition.js';
 export { describeCondition, describeDefinition, describeFilter } from './segment-description.js';
 export * from './segment-filter.js';
+export * from './source-health.js';
 export * from './sso-routing.js';
 export * from './survivorship.js';
 export * from './text.js';

@@ -1,5 +1,6 @@
 /** The closed-period digest, shared with the CLI and MCP. */
 
+import { isQuietSourceDrop } from '@ocmgr/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -736,7 +737,6 @@ const metrics = [
     'Posts, replies, issues, commits and other activity. Joins and account events don’t count.',
   ],
 ] as const;
-const QUIET = 'source quiet';
 function Kpis({
   data,
   requestedPeriod,
@@ -748,7 +748,6 @@ function Kpis({
 }) {
   const kpis = data?.kpis;
   const sourceItem = data?.needs_you?.items.find((item) => item.kind === 'sources');
-  const problem = sourceItem && 'problems' in sourceItem ? sourceItem.problems[0] : undefined;
   const sourcesUnknown = sourceItem && 'error' in sourceItem;
   const kind = data?.period.kind ?? requestedPeriod;
   const comparison = comparisonName[kind];
@@ -779,14 +778,15 @@ function Kpis({
           const percent = metric?.previous
             ? Math.round((Math.abs(delta) * 100) / metric.previous)
             : 0;
-          const disrupted =
-            metric && metric.value * 2 <= metric.previous && (problem || sourcesUnknown);
+          // A source check can fail while activity is still arriving. Only the
+          // metric carries evidence that a particular source has gone quiet.
+          const drop = metric && isQuietSourceDrop(metric);
+          const quiet = drop ? metric.quiet_source : undefined;
+          const unavailable = drop && sourcesUnknown;
           const change = !metric
             ? ''
-            : disrupted
-              ? problem
-                ? QUIET
-                : 'Couldn’t check sources'
+            : unavailable
+              ? 'Couldn’t check sources'
               : metric.previous === 0
                 ? metric.value === 0
                   ? 'flat'
@@ -815,25 +815,23 @@ function Kpis({
                   <span
                     className={cx(
                       'text-fine',
-                      disrupted
+                      quiet || unavailable || metric.previous === 0 || change === 'flat'
                         ? 'text-muted'
-                        : metric.previous === 0 || change === 'flat'
-                          ? 'text-muted'
-                          : delta > 0
-                            ? 'text-healthy'
-                            : 'text-danger',
+                        : delta > 0
+                          ? 'text-healthy'
+                          : 'text-danger',
                     )}
                   >
-                    {change === QUIET ? (
+                    {quiet ? (
                       /*
                        * Name the source and the drop neutrally: "No data" would
                        * imply nothing was measured, while the digest reports a
                        * falling count and the last event.
                        */
                       <Tooltip
-                        content={`${sourceDisplayName(metric.quiet_source?.name ?? problem?.name ?? 'Source')} has not sent recent data.${metric.previous > 0 ? ` ${grouped(metric.previous)} ${comparison}.` : ''}${metric.quiet_source?.last_event_at ? ` Last activity: ${new Date(metric.quiet_source.last_event_at).toLocaleDateString('en-GB')}.` : ' No activity recorded for this source.'}`}
+                        content={`${sourceDisplayName(quiet.name)} has not sent recent data.${metric.previous > 0 ? ` ${grouped(metric.previous)} ${comparison}.` : ''}${quiet.last_event_at ? ` Last activity: ${new Date(quiet.last_event_at).toLocaleDateString('en-GB')}.` : ' No activity recorded for this source.'}`}
                       >
-                        <span>{`${sourceDisplayName(metric.quiet_source?.name ?? problem?.name ?? 'Source')} quiet`}</span>
+                        <span>{`${sourceDisplayName(quiet.name)} quiet`}</span>
                       </Tooltip>
                     ) : (
                       change
