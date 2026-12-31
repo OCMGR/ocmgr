@@ -321,7 +321,7 @@ export const GetAttributionReportInput = z.strictObject({
       'One community event: its registrations, and clicks on links to it. Otherwise every conversion.',
     ),
   since: InstantInput.optional().describe(
-    `Conversions and clicks at or after this instant. Defaults to the last ${ATTRIBUTION_REPORT_DEFAULT_DAYS} days unless event_id is given, which reads that event's whole history. Use UTC midnight if the cutoff falls inside a day with compacted anonymous clicks in scope.`,
+    `Conversions and clicks at or after this instant, up to now unless event_id is given. Defaults to the last ${ATTRIBUTION_REPORT_DEFAULT_DAYS} days unless event_id is given, which reads that event's whole history. Use UTC midnight if the cutoff falls inside a day with compacted anonymous clicks in scope.`,
   ),
   types: z
     .enum(['all', 'events_and_forms'])

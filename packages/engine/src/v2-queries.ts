@@ -12,6 +12,7 @@
  */
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { notErasureTombstoneSql } from './erasedGuard.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
@@ -148,6 +149,15 @@ export interface MemberActivityCounts {
   activityCountAll: number;
 }
 
+const windows = sql.join(
+  Object.entries(ACTIVITY_WINDOWS).map(
+    ([column, interval]) => sql`
+        count(*) filter (where ${activityWindow(sql`interval '${sql.raw(interval)}'`).includes(sql`a.occurred_at`)})::int
+          as ${sql.raw(`"${column}"`)}`,
+  ),
+  sql`, `,
+);
+
 /**
  * The seven counts for the members on one page.
  *
@@ -170,14 +180,6 @@ export async function memberActivityCounts(
   const out = new Map<string, MemberActivityCounts>();
   const ids = [...new Set(memberIds)];
   if (ids.length === 0) return out;
-  const windows = sql.join(
-    Object.entries(ACTIVITY_WINDOWS).map(
-      ([column, interval]) => sql`
-        count(*) filter (where a.occurred_at >= now() - interval '${sql.raw(interval)}')::int
-          as ${sql.raw(`"${column}"`)}`,
-    ),
-    sql`, `,
-  );
   const rows = (
     await tx.execute<Record<string, unknown> & { member_id: string }>(sql`
       select i.member_id, ${windows},
@@ -218,14 +220,7 @@ export async function memberActivityCounts(
 export const activityCountsJoin = sql`
   left join (
     select i.member_id,
-           ${sql.join(
-             Object.entries(ACTIVITY_WINDOWS).map(
-               ([column, interval]) => sql`
-                 count(*) filter (where a.occurred_at >= now() - interval '${sql.raw(interval)}')::int
-                   as ${sql.raw(`"${column}"`)}`,
-             ),
-             sql`, `,
-           )},
+           ${windows},
            count(*)::int as "activityCountAll",
            max(a.occurred_at) as last_activity
     from ${activityEvents} a

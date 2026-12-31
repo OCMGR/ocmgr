@@ -5,6 +5,7 @@ import { EnrichmentKey, linkedin, type ProviderId } from '@ocmgr/enrichment-core
 import { McpConfig, mcpCacheNamespace } from '@ocmgr/enrichment-mcp';
 import { and, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { chunk } from './chunk.js';
 import { storedConnectorSettings } from './connector-config.js';
@@ -179,6 +180,13 @@ export async function enrichmentCaps(tx: TenantTx) {
     .limit(1);
   return EnrichmentCaps.parse(row?.caps ?? {});
 }
+function enrichmentActivity(now: Date) {
+  return activityWindow(
+    { since: sql`${new Date(now.getTime() - CACHE_MS).toISOString()}::timestamptz` },
+    sql`${now.toISOString()}::timestamptz`,
+  ).includes(sql`a.occurred_at`);
+}
+
 /** Keep the bounded activity probe only for a witnessed stale relation (ADR 0039). */
 async function enrichmentActivityJoin(tx: TenantTx, now: Date) {
   const bounded = await anyEstimateDisproved(tx, [
@@ -189,8 +197,7 @@ async function enrichmentActivityJoin(tx: TenantTx, now: Date) {
     ? sql`cross join lateral (
         select a.id, a.identity_id, a.occurred_at from activity_events a
         where a.workspace_id=i.workspace_id and a.identity_id=i.id and a.type not in ${RECORDED_MILESTONE_SQL}
-          and a.occurred_at >= ${new Date(now.getTime() - CACHE_MS).toISOString()}::timestamptz
-          and a.occurred_at <= ${now.toISOString()}::timestamptz offset 0
+          and ${enrichmentActivity(now)} offset 0
       ) a`
     : sql`join activity_events a on a.identity_id = i.id and a.type not in ${RECORDED_MILESTONE_SQL}`;
 }
@@ -201,8 +208,7 @@ export async function hasEnrichmentActivity(tx: TenantTx, memberId: string, now:
     await tx.execute<{ id: string }>(sql`
     select a.id from identities i ${activityJoin}
     where i.member_id=${memberId}::uuid and ${activityErasure ?? sql`true`}
-      and a.occurred_at >= ${new Date(now.getTime() - CACHE_MS).toISOString()}::timestamptz
-      and a.occurred_at <= ${now.toISOString()}::timestamptz limit 3
+      and ${enrichmentActivity(now)} limit 3
   `)
   ).rows;
   return rows.length >= 3;
@@ -285,8 +291,7 @@ export async function requestEligibleEnrichment(
           select 1 from identities i ${activityJoin}
           where i.member_id = wanted.member_id
             and ${activityErasure ?? sql`true`}
-            and a.occurred_at >= ${new Date(now.getTime() - CACHE_MS).toISOString()}::timestamptz
-            and a.occurred_at <= ${now.toISOString()}::timestamptz
+            and ${enrichmentActivity(now)}
           limit 3
         ) recent
       ) activity

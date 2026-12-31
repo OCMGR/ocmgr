@@ -63,6 +63,7 @@ import {
 import { lockWorkspace, schema, type TenantDb, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
+import { activityWindow } from './activity-window.js';
 import { chunk } from './chunk.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { MemberNotFoundError, RequestRefusedError } from './errors.js';
@@ -1103,16 +1104,34 @@ export async function getAttributionReport(
     team ? sql`true` : sql`not ${isOutsideCommunitySql(ws, memberId)}`;
   const eventFilter = await eventActivityFilter(tx, input.event_id);
   const key = GROUP_KEY[by];
+  const now = new Date();
   const since =
     input.since ??
     (input.event_id === undefined
-      ? new Date(Date.now() - ATTRIBUTION_REPORT_DEFAULT_DAYS * 24 * 60 * 60 * 1000).toISOString()
+      ? new Date(
+          now.getTime() - ATTRIBUTION_REPORT_DEFAULT_DAYS * 24 * 60 * 60 * 1000,
+        ).toISOString()
       : undefined);
   const cutoff = since === undefined ? null : parseInstantBound('since', since);
+  // Signup Sources supplies the first UTC midnight. Like the rolling default,
+  // this report runs through now. An event's history has no implicit end.
+  const window =
+    cutoff && input.event_id === undefined
+      ? activityWindow(
+          { since: sql`${cutoff}::timestamptz` },
+          sql`${now.toISOString()}::timestamptz`,
+        )
+      : undefined;
+  const inPeriod = (time: SQL) =>
+    window
+      ? sql`and ${window.includes(time)}`
+      : cutoff
+        ? sql`and ${time} >= ${cutoff}::timestamptz`
+        : sql``;
   const types = input.types === 'events_and_forms' ? SIGNUP_TYPES : CONVERSION_TYPES;
   const inWindow = sql`${conversionSql(types)}
       ${input.source ? sql`and ${conversionSource} = ${input.source}` : sql``}
-      ${cutoff ? sql`and a.occurred_at >= ${cutoff}::timestamptz` : sql``}
+      ${inPeriod(sql`a.occurred_at`)}
       ${eventFilter}
       and ${notErasedIdentitySql(sql`a.identity_id`)}
       and ${community(sql`i.member_id`)}`;
@@ -1184,7 +1203,7 @@ export async function getAttributionReport(
           join tracked_links l on l.id = c.link_id
           left join identities ci on ci.id = c.identity_id
           where ${countableClick(sql`c`)} and ${linkFilter}
-            ${cutoff ? sql`and c.clicked_at >= ${cutoff}::timestamptz` : sql``}
+            ${inPeriod(sql`c.clicked_at`)}
             and (c.identity_id is null or ${community(sql`ci.member_id`)})
         ) c group by key
         union all

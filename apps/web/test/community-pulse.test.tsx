@@ -116,6 +116,22 @@ describe('Reports community pulse', () => {
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
     expect(router.state.location.search).toMatchObject({ source: 'github', view: 'all' });
   });
+  it.each([
+    [7, '-13%'],
+    [9, '+13%'],
+  ] as const)('rounds a move from eight events to %i symmetrically', async (events, label) => {
+    server.use(
+      http.get('/v1/stats', () =>
+        HttpResponse.json({
+          ...STATS,
+          pulse: { ...sample(), windowMinutes: 1440, events, previousEvents: 8 },
+        }),
+      ),
+    );
+    mountAt('/reports');
+    expect(await screen.findByText(`${label} vs previous day`)).toBeVisible();
+  });
+
   it('says "the last day" for a one-day window', async () => {
     server.use(
       http.get('/v1/stats', () =>

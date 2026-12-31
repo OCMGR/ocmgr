@@ -2,6 +2,7 @@ import { UNCLASSIFIED_ACTORS_WARNING } from '@ocmgr/connector-slack';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { activityWindow } from './activity-window.js';
 import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
 import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
@@ -127,8 +128,7 @@ export async function getConnectionStats(
         join community i on i.id = a.identity_id
         where ${hasHistory} and a.connection_id = ${id}::uuid
           and a.type not in ${NON_CONTRIBUTION_SQL}
-          and a.occurred_at >= now() - interval '30 days'
-          and a.occurred_at <= now()) contributions,
+          and ${activityWindow(sql`interval '30 days'`).includes(sql`a.occurred_at`)}) contributions,
       to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') computed_at from accounts
   `);
   const row = result.rows[0];

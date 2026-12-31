@@ -33,6 +33,7 @@ import {
 } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { activityWindow } from './activity-window.js';
 import { corporateDomainSql } from './normalise.js';
 import { resolveOrganisationKeys } from './organisation-alias-resolution.js';
 import { likeEscape } from './query-helpers.js';
@@ -90,8 +91,6 @@ const NEGATIVE_OF: Partial<Record<SegmentOperator, SegmentOperator>> = {
   not_within_last: 'within_last',
 };
 
-const daysAgo = (days: number): SQL => sql`statement_timestamp() - make_interval(days => ${days})`;
-
 function textCompare(expr: SQL, op: SegmentOperator, value: string): SQL {
   const escaped = (): string => likeEscape(value);
   switch (op) {
@@ -142,7 +141,9 @@ function dateCompare(expr: SQL, op: SegmentOperator, value: unknown): SQL {
     case 'after':
       return sql`${expr} >= ${instantParam(value, 'ceil')}::timestamptz`;
     case 'within_last':
-      return sql`${expr} between ${daysAgo((value as { days: number }).days)} and statement_timestamp()`;
+      return activityWindow((value as { days: number }).days, sql`statement_timestamp()`).includes(
+        expr,
+      );
     case 'within_next':
       return sql`${expr} between statement_timestamp() and statement_timestamp() + ${(value as { days: number }).days} * interval '1 day'`;
     case 'is_not_empty':

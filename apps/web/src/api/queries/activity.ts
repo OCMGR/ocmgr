@@ -239,9 +239,9 @@ export function activityParams(filter: FeedFilter) {
   };
 }
 
-export function useActivityCount(filter: FeedFilter, enabled = true) {
+export function useActivityCount(filter: FeedFilter, enabled = true, { throughNow = false } = {}) {
   return useQuery({
-    queryKey: ['activity-feed', 'count', filter],
+    queryKey: ['activity-feed', 'count', filter, throughNow],
     enabled,
     queryFn: async () =>
       unwrap(
@@ -251,7 +251,16 @@ export function useActivityCount(filter: FeedFilter, enabled = true) {
             actor_tags: filter.actorTags,
             exclude_activity_tags: filter.excludeActivityTags,
           }),
-          params: { query: { ...activityParams(filter), limit: 1, include: ['totals'] } },
+          params: {
+            query: {
+              ...activityParams(filter),
+              // The API excludes 'until'. Use the first PostgreSQL microsecond
+              // after this fetch's clock to include events exactly at now.
+              ...(throughNow ? { until: new Date().toISOString().replace('Z', '001Z') } : {}),
+              limit: 1,
+              include: ['totals'],
+            },
+          },
         }),
       ),
   });

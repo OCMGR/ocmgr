@@ -3,6 +3,7 @@ import type { Actor, SourceKind } from '@ocmgr/core';
 import { MessageDeliveryError, TEAMS_USER_ID } from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
+import { activityWindow } from '../activity-window.js';
 import { isContributionSql } from '../analytics-contribution.js';
 import { ROUTING_TEST_COOLDOWN_SECONDS } from '../constants.js';
 import { memberNotErasedSql, notErasedActivitySql, notErasedIdentitySql } from '../erasedGuard.js';
@@ -42,7 +43,7 @@ import type { SendRoutingTestOptions } from './test-send.js';
 export const ORGANISATION_CARD_CONTRIBUTORS = 3;
 /** The window "most recent" and "most active" are read over. */
 const CARD_WINDOW_DAYS = 90;
-const cardActivityWindow = sql`a.occurred_at between now() - make_interval(days => ${CARD_WINDOW_DAYS}) and now()`;
+const cardActivityWindow = activityWindow(CARD_WINDOW_DAYS).includes(sql`a.occurred_at`);
 /** The claim and release rows behind an organisation card's cooldown. */
 export const ORGANISATION_CARD_CLAIM = 'routing.organisation_card_claim';
 

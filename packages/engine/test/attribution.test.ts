@@ -671,6 +671,45 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
     expect(rebuilt).toMatchObject({ conversions: 1, unattributed: 1 });
   });
 
+  it('ends the rolling report and Signup Sources at now, including both linked and unlinked conversions', async () => {
+    const ws = await seedWorkspace(t.system);
+    const link = await createTrackedLink(
+      t.db,
+      ws,
+      { target_url: 'https://example.com/form', channel: 'newsletter', campaign: 'window' },
+      user,
+      on,
+    );
+    await t.db.tenant(ws, async (tx) => {
+      const conn = await seedConnection(tx);
+      const person = await seedIdentity(tx, conn);
+      for (const age of [90 * DAY - HOUR, 90 * DAY + HOUR, -DAY]) {
+        const at = new Date(Date.now() - age);
+        const clickToken = randomBytes(12).toString('base64url');
+        await anonymousClick(tx, link.id, new Date(at.getTime() - 60000), clickToken);
+        await conversion(tx, conn, person.id, {
+          type: 'form_submitted',
+          at,
+          reported: { clickToken },
+        });
+        await conversion(tx, conn, person.id, { type: 'form_submitted', at });
+      }
+    });
+    await sweep(ws);
+    for (const input of [
+      {},
+      {
+        since: new Date(Date.now() - 90 * DAY).toISOString(),
+        by: 'link' as const,
+        types: 'events_and_forms' as const,
+      },
+    ]) {
+      const report = await t.db.tenant(ws, (tx) => getAttributionReport(tx, input, on.settings));
+      expect(report.totals).toMatchObject({ conversions: 2, click_token: 1, unattributed: 1 });
+      expect(report.rows.find((row) => row.attributed)?.clicks).toBe(1);
+    }
+  });
+
   it('leaves the team out of reports unless asked, and the breakdown sums to the count', async () => {
     const ws = await seedWorkspace(t.system);
     const connectionId = await t.db.tenant(ws, (tx) => seedConnection(tx, 'github'));

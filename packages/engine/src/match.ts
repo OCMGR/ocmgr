@@ -64,6 +64,7 @@ import {
 import { tracingEnabled, withSpan } from '@ocmgr/telemetry';
 import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { carrierConnectionIds } from './carriers.js';
 import { chunk, pairKey } from './chunk.js';
@@ -830,7 +831,7 @@ async function recentActivity(
         and(
           inSet(activityEvents.identityId, slice, 'uuid'),
           sql`${activityEvents.type} not in ${RECORDED_MILESTONE_SQL}`,
-          sql`${activityEvents.occurredAt} between now() - make_interval(days => ${days}) and now()`,
+          activityWindow(days).includes(activityEvents.occurredAt),
         ),
       )
       .groupBy(activityEvents.identityId);

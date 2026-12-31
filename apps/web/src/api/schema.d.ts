@@ -7590,7 +7590,7 @@ export interface operations {
         by?: 'channel' | 'source' | 'campaign' | 'content' | 'link';
         /** @description One community event: its registrations, and clicks on links to it. Otherwise every conversion. */
         event_id?: string;
-        /** @description Conversions and clicks at or after this instant. Defaults to the last 90 days unless event_id is given, which reads that event's whole history. Use UTC midnight if the cutoff falls inside a day with compacted anonymous clicks in scope. */
+        /** @description Conversions and clicks at or after this instant, up to now unless event_id is given. Defaults to the last 90 days unless event_id is given, which reads that event's whole history. Use UTC midnight if the cutoff falls inside a day with compacted anonymous clicks in scope. */
         since?: string;
         /** @description all (default) counts every conversion, or events_and_forms only event registrations and form submissions, leaving out community joins and sign-ups. */
         types?: 'all' | 'events_and_forms';
