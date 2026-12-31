@@ -45,6 +45,24 @@ export class OutcomeDesk {
     private readonly random: () => number,
   ) {}
 
+  // Ingest records these events immediately before enrolment, under the same graph lock.
+  static async watch(t: TestDatabase) {
+    await t.superuser.query(`
+      create table far_staff_posts (event_id uuid primary key);
+      create function note_staff_post() returns trigger language plpgsql security definer
+      set search_path = pg_catalog, public as $$
+      begin
+        insert into far_staff_posts
+        select new.id from member_tags mt join tags t on t.id=mt.tag_id
+        where mt.member_id=(new.payload->>'member_id')::uuid
+          and lower(t.name)='team' and t.deleted_at is null;
+        return new;
+      end $$;
+      create trigger watch_staff_post after insert on outbound_events for each row
+        when (new.topic='activity.created') execute function note_staff_post();
+    `);
+  }
+
   private async rows<T extends object>(text: string, ...values: unknown[]): Promise<T[]> {
     return (await this.superuser.query<T>(text, [this.ws, ...values])).rows;
   }
@@ -235,7 +253,8 @@ export class OutcomeDesk {
            on x.workspace_id = $1 and x.action = 'member.redacted'
              and (x.subjects->>'memberId' = v.member_id::text
                or x.subjects->'tombstonedMemberIds' ? v.member_id::text)
-           where v.identity_id = a.identity_id)`,
+           where v.identity_id = a.identity_id)
+         and not exists(select from far_staff_posts where event_id=e.id)`,
     ))
       bad('OC-3 a post started no entry', row);
 

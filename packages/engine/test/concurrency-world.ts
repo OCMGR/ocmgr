@@ -12,6 +12,7 @@
  * Rule names (GR-1, IN-5, ...) are the ones the formal models use.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { type BackfillPage, type Connector, MessageDeliveryError } from '@ocmgr/core';
 import { lockWorkspace, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { createRoutine, deliverRoutine, scanRoutineEvents, sweepRoutines } from '@ocmgr/events';
@@ -46,10 +47,13 @@ import { buildRoutingMessage } from '../src/routing-message.js';
 import { segmentJobs, singleWorkspaceSegmentRuntime } from '../src/segment-jobs.js';
 import { createSink, type SinkRuntime, updateSink, verifySink } from '../src/sinks.js';
 import { sinkJobs } from '../src/sinks-jobs.js';
+import { AttentionDesk, REVIEWER } from './concurrency-attention.js';
 import { EnrichDesk } from './concurrency-enrich.js';
+import { checkLabels, watchLabels } from './concurrency-labels.js';
 import { LinkDesk, type Signup } from './concurrency-links.js';
 import { MigrationDesk } from './concurrency-migration.js';
 import { OutcomeDesk } from './concurrency-outcomes.js';
+import { SetDesk } from './concurrency-sets.js';
 import { FarAnalytics } from './far-analytics.js';
 import { FarCrm } from './far-crm.js';
 import { FarSlack } from './far-slack.js';
@@ -106,10 +110,18 @@ const WEIGHTS = {
   enrich: 10,
   // And this one a Common Room migration.
   migrate: 22,
+  'organisation set': 4,
+  attention: 10,
+  'hand pick remove': 1,
 };
 export type Kind = keyof typeof WEIGHTS;
 export const LINK_KINDS: readonly Kind[] = ['click', 'sign up', 'link', 'trust', 'credit'];
 export const KINDS = Object.keys(WEIGHTS) as Kind[];
+/** Six times as likely in a world about labels: elsewhere they seldom meet an undo. */
+const LABEL_KINDS: readonly Kind[] = [
+  ...(['merge', 'unmerge', 'split', 'bulk unmerge', 'undo bulk'] as const),
+  ...(['note', 'field', 'tag', 'untag', 'hand pick', 'hand pick remove'] as const),
+];
 
 /** One account. Two with one token are the same account read by two connections. */
 interface Person {
@@ -200,6 +212,10 @@ export class World {
   private outcomes: OutcomeDesk | undefined;
   private enrichment: EnrichDesk | undefined;
   private migration: MigrationDesk | undefined;
+  private sets: SetDesk | undefined;
+  private attention: AttentionDesk | undefined;
+  private handPicked = '';
+  private labelled = false;
   private sinks: ReturnType<typeof sinkJobs> | undefined;
   /** Every start a Claude routine accepted, by the event it was for. */
   private runs: Map<string, { answered: boolean }[]> | undefined;
@@ -386,6 +402,9 @@ export class World {
       outcomes?: boolean;
       enrichment?: boolean;
       migration?: boolean;
+      labels?: boolean;
+      sets?: boolean;
+      attention?: boolean;
     } = {},
   ): Promise<World> {
     const ws = await seedWorkspaceWithPersonalData(t.system);
@@ -426,7 +445,7 @@ export class World {
     }
     await world.tenant(async (tx) => {
       await E.createTag(tx, { name: 'vip', actor: by });
-      await E.createSegment(tx, { name: 'Hand picked' });
+      world.handPicked = (await E.createSegment(tx, { name: 'Hand picked' })).id;
       const filters: [string, unknown][] = [
         ['Busy', { field: 'activity.count', op: 'gte', value: 2, where: { types: ['message'] } }],
         ['Two accounts', { field: 'contact.identity_count', op: 'gte', value: 2 }],
@@ -466,6 +485,10 @@ export class World {
       `select id, coalesce(config->>'connector', kind::text) as name from connections
        where workspace_id = $1 order by created_at, id`,
     );
+    if (options.attention) {
+      world.attention = new AttentionDesk(i.db, ws, `zq${tag}reviewz`);
+      await world.attention.open();
+    }
     // Most people are known before the run; the rest arrive during it.
     for (const person of world.people)
       if (world.random() < 0.8) await world.deliver(person, world.below(3)).run();
@@ -480,7 +503,65 @@ export class World {
       for (let n = 0; n < 6; n++) await (n % 2 ? await world.signUp() : world.links.click()).run();
       await world.settle();
     }
+    if (options.labels) await world.seedLabels();
+    world.labelled = options.labels ?? false;
+    if (options.sets) {
+      world.sets = new SetDesk(i.db, ws);
+      await world.sets.create(1).run();
+    }
+    await world.attention?.cycle(
+      () => world.evaluateAttention(),
+      (rule, detail) => world.problems.push({ rule, detail }),
+    );
     return world;
+  }
+
+  /** Most people have labels, and one merge hides some, before the first burst. */
+  private async seedLabels() {
+    const people = await this.rows<{ member_id: string }>(
+      `
+      select member_id from identities where workspace_id=$1
+      group by member_id having bool_and(external_id<>$2) order by min(external_id)`,
+      REVIEWER,
+    );
+    for (const [n, { member_id: memberId }] of people.entries()) {
+      const token = `before ${this.tag} ${n}`;
+      // Both merging members get a note, a tag and a hand-picked membership.
+      const has = () => n < 2 || this.random() < 0.5;
+      const [note, tag, picked] = [has(), has(), has()];
+      // Sample custom values independently for each member.
+      const field = this.random() < 0.6;
+      await this.tenant(async (tx) => {
+        const target = { targetType: 'member' as const, targetId: memberId };
+        if (note)
+          await E.addNote(tx, { ...target, body: `note ${token}`, requestId: randomUUID() }, by);
+        if (tag) await E.tagMember(tx, { memberId, tag: 'vip', actor: by });
+        if (field)
+          await E.setCustomField(tx, { memberId, field: 'plan', value: `cv ${token}`, actor: by });
+        if (picked)
+          await E.addToSegment(tx, { segment: this.handPicked, memberIds: [memberId], actor: by });
+      });
+    }
+    // An erasure allows for clocks 100 ms apart. Labels from just before the
+    // merge would count as written during it.
+    await sleep(150);
+    const [memberId, otherMemberId] = people.map((p) => p.member_id);
+    if (!memberId || !otherMemberId) return;
+    const { memberId: joined } = await this.changed(
+      await this.tenant((tx) =>
+        E.mergeMembers(tx, { memberId, otherMemberId, overrideAssertion: true, actor: by }),
+      ),
+    );
+    // A new value replaces the one that shows, and never the one that waits.
+    if (this.random() < 0.5)
+      await this.tenant((tx) =>
+        E.setCustomField(tx, {
+          memberId: joined,
+          field: 'plan',
+          value: `cv after ${this.tag}`,
+          actor: by,
+        }),
+      );
   }
 
   /** Somebody else's systems, written by the real statements and requests. */
@@ -779,6 +860,15 @@ export class World {
     });
   }
 
+  /** Members with the team tag: the reviewer, and whoever is merged with them. */
+  private async staff(): Promise<Set<string>> {
+    const rows = await this.rows<{ id: string }>(
+      `select mt.member_id as id from member_tags mt join tags t on t.id = mt.tag_id
+       where t.workspace_id = $1 and lower(t.name) = 'team' and t.deleted_at is null`,
+    );
+    return new Set(rows.map((r) => r.id));
+  }
+
   /**
    * SK-2, SK-4, SK-5 in product analytics: everybody who is here has the
    * properties a fresh copy gives them, only an erased person's users were
@@ -824,8 +914,10 @@ export class World {
           have: live.users.get(member),
           want,
         });
+    // Staff are not sent. One who was sent before a merge made them staff stays there.
+    const staff = await this.staff();
     for (const [member, have] of live.users)
-      if (!fresh.users.has(member) && !have.ocmgr_merged_into)
+      if (!fresh.users.has(member) && !have.ocmgr_merged_into && !staff.has(member))
         bad('SK-6 a member who is not here is still a live analytics user', { member, have });
     // An activity sent under a user who was deleted went with that user: two
     // people merged by mistake share one, and the vendor deletes all of it.
@@ -1124,6 +1216,19 @@ export class World {
         await error.requeue();
         return;
       }
+      // The product retries this obsolete refresh for nothing today. Pull request 324 ends that.
+      if (
+        job.name === 'organisation_set.refresh' &&
+        error instanceof E.OrganisationSetNotFoundError &&
+        error.id === (entry.payload as { setId: string }).setId &&
+        (
+          await this.rows(
+            'select 1 from organisation_sets where workspace_id=$1 and id=$2 and deleted_at is not null',
+            error.id,
+          )
+        ).length
+      )
+        return;
       const limit = job.queue?.retryLimit ?? 2;
       if (this.i.stopped() || entry.attempts < limit) {
         this.log.push(`  job ${job.name} attempt ${entry.attempts}: ${message(error)}`);
@@ -1142,6 +1247,15 @@ export class World {
     }
   }
 
+  /** An idle worker can take this tick now. Otherwise it waits for the worker. */
+  private async evaluateAttention() {
+    if (!this.attention) return;
+    const { job } = this.attention;
+    await this.context().enqueue(job, {});
+    const at = this.queue.findIndex((q) => q.job.name === job.name && !this.blocked(q));
+    if (at >= 0) await this.work(this.queue.splice(at, 1)[0] as Queued);
+  }
+
   /** Run every job and sweep until nothing is left, moving the clock on. */
   async settle(): Promise<void> {
     this.calm = true;
@@ -1155,6 +1269,7 @@ export class World {
       await this.links.sweep();
       await this.links.age();
     }
+    await this.attention?.settle(() => this.evaluateAttention());
   }
 
   /** The import is over: match, rebuild and refresh, as its guide says. */
@@ -1195,6 +1310,7 @@ export class World {
           await this.segments.sweep.run({}, this.context());
           this.clock = before;
         }
+        if (this.queue.length === 0) await this.sets?.sweep(this.context());
         if (this.queue.length === 0 && this.enrichment) {
           await this.sweepEnrichment();
           const [next] = await this.enrichment.waiting(this.now());
@@ -1423,8 +1539,16 @@ export class World {
   async ops(count: number, turn: number): Promise<Op[]> {
     this.calm = false;
     this.staffEdit();
-    const known = await this.rows<{ id: string; member_id: string; external_id: string }>(
-      'select id, member_id, external_id from identities where workspace_id = $1 order by external_id',
+    const known = await this.rows<{
+      id: string;
+      member_id: string;
+      external_id: string;
+      picked: boolean;
+    }>(
+      `select id, member_id, external_id, exists(select from segment_members s
+        where s.member_id=i.member_id and s.segment_id=$2) as picked
+       from identities i where workspace_id = $1 order by external_id`,
+      this.handPicked,
     );
     const open = await this.rows<{ id: string }>(
       `select l.id from links l where l.workspace_id = $1 and l.removed_at is null
@@ -1433,11 +1557,8 @@ export class World {
     const review = await this.rows<{ id: string }>(
       `select id from review_items where workspace_id = $1 and status = 'open' order by created_at`,
     );
-    const segment = (
-      await this.rows<{ id: string }>(
-        `select id from segments where workspace_id = $1 and name = 'Hand picked'`,
-      )
-    )[0]?.id as string;
+    const segment = this.handPicked;
+    const sets = (await this.sets?.choices()) ?? [];
     const write = (name: string, fn: (tx: TenantTx) => Promise<unknown>): Op => ({
       name,
       run: () => this.tenant(fn),
@@ -1475,6 +1596,10 @@ export class World {
         return this.random() < 0.8 ? this.outcomes?.measure() : this.outcomes?.edit();
       if (kind === 'sign up') return signups.pop();
       if (kind === 'migrate') return migrate;
+      if (kind === 'organisation set')
+        return this.sets?.op(sets, this.below(sets.length), this.random());
+      if (kind === 'attention')
+        return this.attention?.op(this.below(9), this.below(2), () => this.evaluateAttention());
       if (kind === 'credit') {
         const { links } = this;
         if (links === undefined) return undefined;
@@ -1484,8 +1609,8 @@ export class World {
       }
       if (kind === 'enrich') {
         const { enrichment } = this;
+        if (enrichment === undefined || known.length === 0) return undefined;
         const { member_id } = this.pick(known);
-        if (enrichment === undefined) return undefined;
         return this.random() < 0.7
           ? enrichment.ask(member_id, label(member_id))
           : { name: 'enrich sweep', run: () => this.sweepEnrichment() };
@@ -1626,13 +1751,22 @@ export class World {
             E.tagMember(tx, { memberId, tag: 'vip', actor: by }),
           );
         case 'untag':
-          return write(`untag ${label(memberId)}`, (tx) =>
-            E.untagMember(tx, { memberId, tag: 'vip' }),
-          );
+          return write(`untag ${label(memberId)}`, async (tx) => {
+            // Only this request's delete is an untag. A merge deletes rows too.
+            await tx.execute(sql`select set_config('world.untag','yes',true)`);
+            return E.untagMember(tx, { memberId, tag: 'vip' });
+          });
         case 'hand pick':
-          return write(`hand pick ${label(memberId)}`, (tx) =>
-            E.addToSegment(tx, { segment, memberIds: [memberId], actor: by }),
-          );
+        case 'hand pick remove': {
+          const remove = kind === 'hand pick remove';
+          const target = this.pick(known.filter((i) => i.picked === remove));
+          if (!target) return undefined;
+          const change = remove ? E.removeFromSegment : E.addToSegment;
+          return write(`${kind} ${label(target.member_id)}`, async (tx) => {
+            const result = await change(tx, { segment, memberIds: [target.member_id], actor: by });
+            return 'added' in result ? result.added : result.removed;
+          });
+        }
         case 'fact':
           return { name: `fact ${label(memberId)}`, run: fact };
         case 'lend': {
@@ -1710,11 +1844,16 @@ export class World {
     if (this.lenders.length && this.random() < 0.6) ops.push(build('erase') as Op);
     const often = process.env.CONCURRENCY_OFTEN as Kind | undefined;
     if (often) ops.push(...[build(often)].filter((op) => op !== undefined));
-    const chances = KINDS.flatMap((kind) => Array<Kind>(WEIGHTS[kind]).fill(kind));
+    const chances = KINDS.flatMap((kind) =>
+      Array<Kind>(WEIGHTS[kind] * (this.labelled && LABEL_KINDS.includes(kind) ? 6 : 1)).fill(kind),
+    );
     while (ops.length < count) {
       const op = build(this.pick(chances));
       if (op) ops.push(op);
     }
+    // A refresh already offered to a worker can race a change or a deletion.
+    if (sets[0] && ops.some((op) => op.name.startsWith('worker ')))
+      await this.sets?.enqueue(this.context(), sets[0].id);
     return ops;
   }
 
@@ -1780,7 +1919,8 @@ export class World {
         return;
       }
       if (result.status === 'fulfilled') {
-        this.log.push(`${name}: done`);
+        const noop = name.startsWith('hand pick ') && result.value === 0;
+        this.log.push(`${name}: ${noop ? 'unchanged' : 'done'}`);
         return;
       }
       const code = (E.classifyError(result.reason) as { code?: string } | undefined)?.code;
@@ -1815,6 +1955,9 @@ export class World {
     );
     const erased = new Set(erasures.map((e) => e.subjects.memberId));
     const memberOf = new Map(all.map((i) => [i.id, i.member_id]));
+
+    await checkLabels(this.t, this.ws, this.handPicked, memberOf, erased, bad);
+    await this.sets?.check(bad);
 
     // GR-1: the members are exactly the groups the open links make.
     const parent = new Map(all.map((i) => [i.id, i.id]));
@@ -1931,6 +2074,8 @@ export class World {
         this.log.push(`enrichment ${what}: ${n}`);
     }
     const tokens = gone.map((p) => p.token);
+    if (this.attention && all.some((i) => i.external_id === REVIEWER && erased.has(i.member_id)))
+      tokens.push(this.attention.token);
     if (this.migration) {
       for (const { external, token } of this.migration.tokens())
         if (all.some((i) => i.external_id === external && erased.has(i.member_id)))
@@ -1944,6 +2089,12 @@ export class World {
       for (const [what, n] of Object.entries(await this.migration.imported()))
         this.log.push(`migration ${what}: ${n}`);
     }
+    // The scan covers the stored attention rows too. Also check what a reader sees.
+    await this.attention?.check(bad, [
+      ...tokens,
+      ...erased,
+      ...all.flatMap((i) => (erased.has(i.member_id) ? [i.id, i.external_id] : [])),
+    ]);
     if (tokens.length) await this.scan(tokens);
     await this.checkFacts();
     await this.checkBystanders(erased, new Set(gone.map((p) => p.externalId)));
@@ -2116,11 +2267,11 @@ export class World {
   static async watch(t: TestDatabase): Promise<void> {
     await t.superuser.query(`
       create table identity_moves
-        (n bigserial, identity_id uuid, member_id uuid, began timestamptz, at timestamptz);
+        (n bigserial, workspace_id uuid, identity_id uuid, member_id uuid, began timestamptz, at timestamptz);
       create function note_move() returns trigger language plpgsql security definer as $$
       begin
-        insert into public.identity_moves (identity_id, member_id, began, at)
-        values (new.id, new.member_id, now(), clock_timestamp());
+        insert into public.identity_moves (workspace_id, identity_id, member_id, began, at)
+        values (new.workspace_id, new.id, new.member_id, now(), clock_timestamp());
         return new;
       end $$;
       create trigger note_first after insert on identities for each row
@@ -2128,6 +2279,9 @@ export class World {
       create trigger note_move after update of member_id on identities for each row
         when (old.member_id is distinct from new.member_id) execute function note_move();
     `);
+    await watchLabels(t);
+    await OutcomeDesk.watch(t);
+    await SetDesk.watch(t);
   }
 
   /** Walk every filter. One naming a deleted tag cannot be, and keeps who was in it. */
