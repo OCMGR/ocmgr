@@ -24,6 +24,11 @@ export const USAGE_RECEIPT_RETENTION_DAYS = 90;
 export const USAGE_RECEIPT_PRUNE_BATCH = 1000;
 export const USAGE_RECEIPT_PRUNE_BATCHES = 20;
 
+// Outpost filters by event time. Allow for retries days after publication.
+// A rolling seven-day scan can change counts on eight distinct UTC dates.
+export const USAGE_ATTEMPT_WINDOW_DAYS = 7;
+const FULL_ROLLUP_DAYS = 3;
+
 /** Every new run kind must explicitly choose its usage boundary (ADR 0034). */
 export const INGEST_USAGE_CLASSIFICATION = {
   backfill: 'completion',
@@ -47,6 +52,28 @@ async function underestimatedUsageRuns(tx: TenantTx): Promise<boolean> {
   });
 }
 
+function outgoingMovement(ws: string, start: string, end: string) {
+  return sql`
+      select 'events_out' as metric, d.posted_at as sent_at from deliveries d
+      where d.workspace_id = ${ws}::uuid and d.status = 'sent'
+        and d.posted_at >= ${start}::timestamptz and d.posted_at < ${end}::timestamptz
+      union all
+      select 'events_out', a.created_at from audit_events a
+      where a.workspace_id = ${ws}::uuid and a.action = 'routing.card_sent'
+        and a.created_at >= ${start}::timestamptz and a.created_at < ${end}::timestamptz
+      union all
+      select case when coalesce(d.usage_backfill, not exists (
+        select 1 from outbound_events e where e.workspace_id = d.workspace_id and e.id = d.event_id
+      )) then 'events_out_backfill' else 'events_out' end, d.sent_at
+      from sink_deliveries d where d.workspace_id = ${ws}::uuid and d.status = 'sent'
+        and d.sent_at >= ${start}::timestamptz and d.sent_at < ${end}::timestamptz
+      union all
+      select 'events_out', d.sent_at from destination_usage_receipts d
+      where d.workspace_id = ${ws}::uuid
+        and d.sent_at >= ${start}::timestamptz and d.sent_at < ${end}::timestamptz
+  `;
+}
+
 export async function countUsageDay(tx: TenantTx, day: string): Promise<UsageCount[]> {
   const start = `${day}T00:00:00.000Z`;
   const end = new Date(new Date(start).getTime() + 86400000).toISOString();
@@ -68,11 +95,15 @@ export async function countUsageDay(tx: TenantTx, day: string): Promise<UsageCou
     : sql`join ingest_runs r on r.workspace_id = o.workspace_id and r.id = o.ingest_run_id`;
   const rows = await tx.execute<{ metric: UsageMetric; count: string }>(sql`
     with boundaries as materialized (
-      select c.id, c.kind, c.config,
-        (select min(r.finished_at) from ingest_runs r
-         where r.workspace_id = ${ws}::uuid and r.connection_id = c.id
-           and r.status = 'succeeded' and r.completed_ingest) as completed_at
-      from connections c where c.workspace_id = ${ws}::uuid
+      select c.id, c.kind, c.config, first_run.id as first_run_id, first_run.finished_at as completed_at
+      from connections c
+      left join lateral (
+        select r.id, r.finished_at from ingest_runs r
+        where r.workspace_id = c.workspace_id and r.connection_id = c.id
+          and r.status = 'succeeded' and r.completed_ingest and r.finished_at is not null
+        order by r.finished_at, r.started_at, r.id limit 1
+      ) first_run on true
+      where c.workspace_id = ${ws}::uuid
     ), incoming as (
       select a.created_at, a.connection_id, a.ingest_run_id, ar.kind as run_kind
       from activity_events a
@@ -114,29 +145,15 @@ export async function countUsageDay(tx: TenantTx, day: string): Promise<UsageCou
           LIVE_INGEST_KINDS.map((kind) => sql`${kind}`),
           sql`, `,
         )}) then 'events_in'
-        when b.config->>'connector' = 'commonroom' or b.completed_at is null or i.created_at <= b.completed_at
+        -- A run's JS finish timestamp can round down past its own last PostgreSQL write.
+        when b.config->>'connector' = 'commonroom' or b.completed_at is null
+          or i.ingest_run_id = b.first_run_id or i.created_at <= b.completed_at
           then 'events_in_backfill'
         else 'events_in' end as metric
       from incoming i join boundaries b on b.id = i.connection_id
       where b.kind <> 'enrichment' and not (b.config ? 'provenance')
       union all
-      select 'events_out' from deliveries d
-      where d.workspace_id = ${ws}::uuid and d.status = 'sent'
-        and d.posted_at >= ${start}::timestamptz and d.posted_at < ${end}::timestamptz
-      union all
-      select 'events_out' from audit_events a
-      where a.workspace_id = ${ws}::uuid and a.action = 'routing.card_sent'
-        and a.created_at >= ${start}::timestamptz and a.created_at < ${end}::timestamptz
-      union all
-      select case when coalesce(d.usage_backfill, not exists (
-        select 1 from outbound_events e where e.workspace_id = d.workspace_id and e.id = d.event_id
-      )) then 'events_out_backfill' else 'events_out' end
-      from sink_deliveries d where d.workspace_id = ${ws}::uuid and d.status = 'sent'
-        and d.sent_at >= ${start}::timestamptz and d.sent_at < ${end}::timestamptz
-      union all
-      select 'events_out' from destination_usage_receipts d
-      where d.workspace_id = ${ws}::uuid
-        and d.sent_at >= ${start}::timestamptz and d.sent_at < ${end}::timestamptz
+      select metric from (${outgoingMovement(ws, start, end)}) outgoing
     ) select metric, count(*)::text as count from movement group by metric
   `);
   return USAGE_METRICS.map((metric) => ({
@@ -197,6 +214,42 @@ export function usageRollupTenant(tx: Tx, workspaceId: string): Pick<TenantDb, '
   };
 }
 
+const utcDay = (today: number, offset: number) =>
+  new Date(today - offset * 86400000).toISOString().slice(0, 10);
+
+// A late first success can move a receipt between two already rolled-up days.
+// Recheck both sides from durable evidence, including days left with zero sends.
+// Only live outgoing totals can change this way. Avoid scanning old ingests.
+async function outgoingCorrections(tx: TenantTx, today: number) {
+  const ws = tx.workspaceId;
+  const from = utcDay(today, USAGE_ATTEMPT_WINDOW_DAYS);
+  const until = utcDay(today, FULL_ROLLUP_DAYS - 1);
+  const start = `${from}T00:00:00Z`;
+  const end = `${until}T00:00:00Z`;
+  const { rows } = await tx.execute<{ day: string; n: string }>(sql`
+    with actual as (
+      select (sent_at at time zone 'UTC')::date as day, count(*) as n
+      from (${outgoingMovement(ws, start, end)}) movement
+      where metric = 'events_out'
+      group by 1
+    ), previous as (
+      select day, count as n from usage_days
+      where workspace_id = ${ws}::uuid and metric = 'events_out'
+        and day >= ${from}::date and day < ${until}::date
+    )
+    select day::text, coalesce(actual.n, 0)::text as n
+    from actual full join previous using (day)
+    where coalesce(actual.n, 0) <> coalesce(previous.n, 0)
+      and exists (select 1 from destination_usage_receipts
+        where workspace_id = ${ws}::uuid
+          and sent_at >= ${start}::timestamptz and sent_at < ${end}::timestamptz)
+  `);
+  return rows.map(({ day, n }) => ({
+    day,
+    counts: [{ metric: 'events_out' as const, count: Number(n) }],
+  }));
+}
+
 export function createUsageWriter(pool: Pool) {
   const owner = createSystemDb(pool);
   const db = createDb(pool);
@@ -216,9 +269,12 @@ export function createUsageWriter(pool: Pool) {
       await scoped(workspaceId, async (tx) => {
         const db = usageRollupTenant(tx, workspaceId);
         const days = await db.tenant(workspaceId, async (inner) => {
-          const days: { day: string; counts: UsageCount[] }[] = [];
-          for (let offset = 2; offset >= 0; offset--) {
-            const day = new Date(today - offset * 86400000).toISOString().slice(0, 10);
+          const days: { day: string; counts: UsageCount[] }[] = await outgoingCorrections(
+            inner,
+            today,
+          );
+          for (let offset = FULL_ROLLUP_DAYS - 1; offset >= 0; offset--) {
+            const day = utcDay(today, offset);
             days.push({ day, counts: await countUsageDay(inner, day) });
           }
           return days;
