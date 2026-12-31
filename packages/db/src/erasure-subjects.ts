@@ -146,6 +146,12 @@ export interface ErasureScope {
   memberIds: string[];
   /** Member ids every row of which is a copy, whatever its date. */
   whole: string[];
+  /**
+   * For each `whole` tombstone with a recorded death: the spans it held one of
+   * the accounts. A row that has left the tombstone is dated by these, because
+   * the tombstone was frozen without it.
+   */
+  recorded?: ReadonlyMap<string, ErasureWindow[]>;
   legacy: {
     /** Split rows written before `moves` that this erasure read accounts back through. */
     derived: string[];
@@ -636,6 +642,16 @@ export async function erasureSubjects(
     .filter((w) => !whole.has(w.memberId))
     .map(({ memberId, from, to }) => ({ memberId, from, to }));
   for (const id of whole) kept.push({ memberId: id, from: null, to: null });
+  const recorded = new Map<string, ErasureWindow[]>();
+  if (!fallback)
+    for (const id of dying)
+      if (whole.has(id) && !legacyLosers.has(id))
+        recorded.set(
+          id,
+          windows
+            .filter((w) => w.memberId === id)
+            .map(({ memberId, from, to }) => ({ memberId, from, to })),
+        );
   const ids = [...new Set(kept.map((w) => w.memberId))].sort();
   return {
     erased,
@@ -643,6 +659,7 @@ export async function erasureSubjects(
     windows: kept,
     memberIds: ids,
     whole: [...whole].sort(),
+    recorded,
     legacy: { derived: [...derived].sort(), unattributable, creations },
   };
 }
@@ -883,6 +900,17 @@ export function wholeScope(memberIds: readonly string[]): ErasureScope {
 /** True when a row written against `memberId` at `at` is a copy of the erased person. */
 export function scopeCovers(scope: ErasureScope, memberId: string, at: Date | null): boolean {
   return scopeOverlaps(scope, memberId, at, at);
+}
+
+/**
+ * `scopeCovers` for a row that was written on `memberId` and is on another
+ * member now: a tombstone's own spans count, not the whole of its life.
+ */
+export function scopeCoversMoved(scope: ErasureScope, memberId: string, at: Date): boolean {
+  const windows = scope.recorded?.get(memberId);
+  return windows === undefined
+    ? scopeCovers(scope, memberId, at)
+    : scopeOverlaps({ windows }, memberId, at, at);
 }
 
 /** True when a row alive against `memberId` from `start` to `end` may be a copy. */

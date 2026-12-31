@@ -350,11 +350,9 @@ async function readJson(response: Response): Promise<unknown> {
   try {
     text = await readTextBounded(response, { maxBytes: 8 * 1024 * 1024 });
   } catch (error) {
-    throw new Error(
-      error instanceof ResponseBodyLimitError
-        ? 'Gainsight CC response exceeds 8 MiB; reduce pageSize and restart.'
-        : 'Gainsight CC response stream failed',
-    );
+    if (error instanceof ResponseBodyLimitError)
+      throw new Error('Gainsight CC response exceeds 8 MiB; reduce pageSize and restart.');
+    throw new ConnectorRequestError('network', 'Gainsight CC response stream failed');
   }
   try {
     return JSON.parse(text);

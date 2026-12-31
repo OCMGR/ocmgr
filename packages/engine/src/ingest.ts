@@ -117,6 +117,8 @@ export interface IngestInput {
    * to, in this transaction, once the identities exist.
    */
   labels?: readonly LabelAssertion[];
+  /** When the delivery of a run was received. A custom field set after that keeps its value. */
+  labelsReceivedAt?: (runId: string) => Date;
   /** Historical migration: persist facts without automation or segment evaluation. */
   historical?: boolean;
   deferDerived?: boolean;
@@ -1399,6 +1401,7 @@ export async function ingest(
         historical: input.historical === true,
         deferDerived: input.deferDerived === true,
         lockedMembers,
+        ...(input.labelsReceivedAt ? { receivedAt: input.labelsReceivedAt(runId) } : {}),
       });
       if (!input.receiptRuns) result.labels = applied;
       else {

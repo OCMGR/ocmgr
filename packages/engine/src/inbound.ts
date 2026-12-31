@@ -28,6 +28,7 @@ import {
   gainsightWebhookReferences,
   IngestValidationError,
   preciseIsoTimestamp,
+  providerUnavailable,
   WebhookResult,
 } from '@ocmgr/core';
 import {
@@ -168,6 +169,7 @@ function automaticDelivery(
 async function deferStoppedDelivery(
   tx: TenantTx,
   row: Pick<InboundRow, 'id' | 'adapter' | 'replayedFrom' | 'providerEventId' | 'connectionId'>,
+  at: Date,
 ): Promise<boolean> {
   if (!automaticDelivery(row)) return false;
   const status = await lockedConnectionStatus(tx, row.connectionId);
@@ -175,7 +177,16 @@ async function deferStoppedDelivery(
   await tx
     .update(e)
     .set({ status: 'received', error: STOPPED_DELIVERY, nextAttemptAt: HELD_UNTIL_ACTIVE })
-    .where(and(eq(e.id, row.id), isNull(e.dispatchedAt), isNull(e.effects)));
+    .where(
+      and(
+        eq(e.id, row.id),
+        isNull(e.dispatchedAt),
+        isNull(e.effects),
+        // Another job for this delivery was told to wait. The resume would
+        // cancel that, so let the wait end first; the next try holds it.
+        or(isNull(e.nextAttemptAt), lte(e.nextAttemptAt, at)),
+      ),
+    );
   return true;
 }
 
@@ -1125,7 +1136,9 @@ export async function replayInbound(tx: TenantTx, id: string) {
       : row.headers,
     verified: true,
     adapter: row.adapter,
-    observedAt: row.observedAt,
+    // A browser's clock can be ahead. Its time is later than the values that
+    // came after the original, and before this copy's own arrival.
+    observedAt: arrivedAt(row),
     replayedFrom: row.id,
     historicalGitHubInstallation: entry.historicalGitHubInstallation,
     // A replay is explicit, so a pause's hold does not carry over to it; a
@@ -2290,6 +2303,14 @@ class DiscardPreparedDelivery extends Error {}
 const ERASED_DELIVERY = 'Delivery erased on a redaction request.';
 
 /**
+ * When a delivery came, by our clock: a browser sends the time of its own. A
+ * replay has the time of its original, which can come from another machine's
+ * clock: this copy's own arrival says nothing about it.
+ */
+const arrivedAt = (row: Pick<InboundRow, 'observedAt' | 'receivedAt' | 'replayedFrom'>) =>
+  row.replayedFrom !== null || row.observedAt < row.receivedAt ? row.observedAt : row.receivedAt;
+
+/**
  * A late duplicate job must not write its own retry note over a hold: resuming
  * the connection finds held receipts by {@link STOPPED_DELIVERY}, so one that
  * lost it would wait until retention expired it.
@@ -2701,7 +2722,7 @@ async function processInboundOnce(
   if (
     STOPPED_STATUSES.includes(loaded.connection.status) &&
     automaticDelivery(loaded.row) &&
-    (await db.tenant(workspaceId, (tx) => deferStoppedDelivery(tx, loaded.row)))
+    (await db.tenant(workspaceId, (tx) => deferStoppedDelivery(tx, loaded.row, now())))
   )
     return null;
   const previous = dispatch?.preparation;
@@ -2843,7 +2864,7 @@ async function processInboundOnce(
       }
       // Paused while the delivery was being fetched: nothing is ingested and no
       // piece state advances; the receipt waits for the resume.
-      if (await deferStoppedDelivery(tx, row)) return null;
+      if (await deferStoppedDelivery(tx, row, now())) return null;
       if (
         current.kind === 'generic' &&
         current.config.manual !== true &&
@@ -2941,6 +2962,7 @@ async function processInboundOnce(
             toneEvents = events;
           },
           crmAssertions: result.page.crmAssertions,
+          labelsReceivedAt: () => arrivedAt(row),
         },
         lockedMembers,
       );
@@ -3105,8 +3127,14 @@ async function processInboundOnce(
     // after: as good a delivery as before, under what is stored now.
     if (error instanceof ConnectionConfigChangedError) throw new PieceStateConflictError();
     // The outer handler records contention after the transaction has ended.
-    if (error instanceof PieceStateConflictError || transientDatabaseError(error)) throw error;
+    if (error instanceof PieceStateConflictError) throw error;
     const retry = inboundRetryAfter(error);
+    // Before the database: a refused connection to the source has the same code.
+    if (providerUnavailable(error)) {
+      await deferUnavailable(db, loaded.row, { now, after: retry?.seconds ?? 0 });
+      return null;
+    }
+    if (transientDatabaseError(error)) throw error;
     if (retry !== null) {
       const { seconds, capacity } = retry;
       const nextAttemptAt = new Date(Math.min(8.64e15, now().getTime() + seconds * 1000));
@@ -3565,6 +3593,10 @@ export async function mergeInboundFetch(
                       toneByRun.set(runId, result.toneEvents ?? []);
                     },
                   },
+                  labelsReceivedAt: (runId) => {
+                    const page = pages.find((p) => p.runId === runId);
+                    return page ? arrivedAt(page.row) : options.now();
+                  },
                   onToneEvents: () => {}, // receiptRuns reports tones including deduplicated activity.
                 },
                 lockedMembers,
@@ -3738,6 +3770,67 @@ const DATABASE_BUSY_EXHAUSTED =
 function contentionDelaySeconds(attempt: number): number {
   const base = 15 * 2 ** (attempt - 1);
   return base + Math.random() * base;
+}
+const SOURCE_UNAVAILABLE_RETRIES = 10;
+const SOURCE_UNAVAILABLE_EXHAUSTED =
+  'The source did not answer for several hours; replay the delivery when it answers again.';
+/**
+ * An outage at the source says nothing about the delivery. Try again for about
+ * six hours, from one minute, doubling to an hour. Then it shows as failed.
+ */
+async function deferUnavailable(
+  db: TenantDb,
+  { workspaceId, id, outages: before }: InboundRow,
+  { now, after }: { now: () => Date; after: number },
+): Promise<void> {
+  await db.tenant(workspaceId, async (tx) => {
+    const [receipt] = await tx
+      .select({ outages: e.outages })
+      .from(e)
+      .where(
+        and(
+          eq(e.id, id),
+          eq(e.status, 'received'),
+          isNull(e.processedAt),
+          isNull(e.dispatchedAt),
+          notHeld,
+        ),
+      )
+      .for('no key update');
+    if (!receipt) return;
+    const later = (at: number) =>
+      sql`greatest(${e.nextAttemptAt}, ${new Date(Math.min(8.64e15, at))}::timestamptz)`;
+    if (receipt.outages !== before) {
+      // Another job for this delivery counted this try. The source can have
+      // asked only this one for a longer wait.
+      if (after > 0)
+        await tx
+          .update(e)
+          .set({ nextAttemptAt: later(now().getTime() + after * 1000) })
+          .where(eq(e.id, id));
+      return;
+    }
+    // Its own count: a rate limit or a busy database in between changes `error`.
+    const outages = before + 1;
+    if (outages > SOURCE_UNAVAILABLE_RETRIES) {
+      await tx
+        .update(e)
+        .set({ status: 'failed', error: SOURCE_UNAVAILABLE_EXHAUSTED, nextAttemptAt: null })
+        .where(eq(e.id, id));
+      return;
+    }
+    // A source that names a longer wait gets it.
+    const minutes = Math.max(Math.min(60, 2 ** (outages - 1)), after / 60);
+    const next = now().getTime() + minutes * (1 + Math.random() / 4) * 60_000;
+    await tx
+      .update(e)
+      .set({
+        outages,
+        error: `The source did not answer (attempt ${outages} of ${SOURCE_UNAVAILABLE_RETRIES}); processing will retry.`,
+        nextAttemptAt: later(next),
+      })
+      .where(eq(e.id, id));
+  });
 }
 /** Copy only the delay, never a provider exception that may contain credentials. */
 function inboundRetryAfter(error: unknown): { seconds: number; capacity: boolean } | null {

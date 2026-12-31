@@ -323,6 +323,14 @@ async function populate(tx: TenantTx, rnd: () => number): Promise<{ identityIds:
     await tx
       .insert(schema.memberCustomValues)
       .values({ memberId: seeded.memberId, fieldId: field.id, value: 'Python' });
+    await tx.insert(schema.labelDuplicates).values({
+      memberId: seeded.memberId,
+      fieldId: field.id,
+      label: { value: 'TypeScript' },
+      fromMemberId: seeded.memberId,
+      mergedAt: new Date(),
+      rank: 1,
+    });
     // The organisations aggregate. It is derived rather than ingested, but the
     // rows are as tenant-scoped as any other and this sweep counts every table
     // in `public` — so it has to be populated here or the sweep says a table

@@ -221,6 +221,19 @@ it('requires explicit confirmation from control before granting GitHub access', 
     await expect(brokerGitHub(request, async () => json({}, 502))).rejects.toThrow(
       /try again later/i,
     );
+    const answer = (status: number, headers: Record<string, string> = {}) =>
+      brokerGitHub(request, async () => new Response('{}', { status, headers })).catch(
+        (error: unknown) => error,
+      );
+    expect(await answer(408)).toMatchObject({ unavailable: true });
+    expect(await answer(429, { 'retry-after': '90' })).toMatchObject({
+      unavailable: false,
+      retryAfterSeconds: 90,
+    });
+    expect(await answer(503, { 'retry-after': '90' })).toMatchObject({
+      unavailable: true,
+      retryAfterSeconds: 90,
+    });
     await expect(brokerGitHub(request, async () => json({}, 403))).rejects.toThrow(/refused/i);
     await expect(brokerGitHub(request, async () => json({ ok: true }))).resolves.toEqual({
       ok: true,

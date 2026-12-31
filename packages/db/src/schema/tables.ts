@@ -1189,6 +1189,14 @@ export const memberTags = pgTable(
     createdByType: actorType('created_by_type').notNull().default('system'),
     createdById: text('created_by_id'),
     createdAt: writeStamp('created_at'),
+    /**
+     * The account that this row was written about, once a merge has moved it:
+     * the original account of the member that it was on. Null means the member
+     * that it is on (`label_duplicates`, ADR 0023).
+     */
+    originIdentityId: uuid('origin_identity_id'),
+    /** The member that it was written on, when `origin_identity_id` is set. */
+    originMemberId: uuid('origin_member_id'),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.memberId, t.tagId] }),
@@ -1324,6 +1332,10 @@ export const segmentMembers = pgTable(
     createdByType: actorType('created_by_type').notNull().default('system'),
     createdById: text('created_by_id'),
     createdAt: writeStamp('created_at'),
+    /** As on `member_tags`. */
+    originIdentityId: uuid('origin_identity_id'),
+    /** The member that it was written on, when `origin_identity_id` is set. */
+    originMemberId: uuid('origin_member_id'),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.segmentId, t.memberId] }),
@@ -1502,10 +1514,13 @@ export const memberCustomValues = pgTable(
     fieldId: uuid('field_id').notNull(),
     value: text('value'),
     observedAt: timestamptz('observed_at').notNull().defaultNow(),
-    // A write stamp too: a value a later merge carries keeps it, and the carry
-    // rewrites `updated_at`, so it is what the erasure dates the content by.
     createdAt: writeStamp('created_at'),
+    // When the content was written here: a merge that moves the value keeps it.
     updatedAt: writeStamp('updated_at'),
+    /** As on `member_tags`. */
+    originIdentityId: uuid('origin_identity_id'),
+    /** The member that it was written on, when `origin_identity_id` is set. */
+    originMemberId: uuid('origin_member_id'),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.memberId, t.fieldId] }),

@@ -44,6 +44,7 @@ export const PERMANENT_CODES: ReadonlySet<string> = new Set([
 // out of those surfaces while preserving every code used for routing or reads.
 export const SLACK_ERROR_CODES: ReadonlySet<string> = new Set([
   ...PERMANENT_CODES,
+  'fatal_error',
   'internal_error',
   'invalid_arguments',
   'invalid_cursor',

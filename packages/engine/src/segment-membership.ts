@@ -681,7 +681,6 @@ async function diff(
     segment.id,
     sql`select member_id from (${scope}) candidates where ${memberNotErasedSql(sql`candidates.member_id`)}`,
     segment.automatic,
-    now,
     groupId,
   );
   return { entered, left };

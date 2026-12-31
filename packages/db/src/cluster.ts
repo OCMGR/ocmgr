@@ -74,6 +74,8 @@ export interface UnlinkMeta extends AuditStamp {
   by: Actor;
   reason?: string;
   now?: Date;
+  /** The caller runs `returnLabels` and records what the new members did not get. */
+  labelsLater?: boolean;
 }
 
 export interface SplitMeta extends UnlinkMeta {
@@ -156,6 +158,10 @@ const stampOf = (meta: AuditStamp): AuditStamp => ({
 // Mutations
 // ---------------------------------------------------------------------------
 
+/** No account to name the member by, or one that an older split moved away. */
+const withoutAnchor = sql`not exists (select 1 from identities i
+  where i.id = members.anchor_identity_id and i.member_id = members.id)`;
+
 /**
  * Link two identities. Across two members this merges them (survivor = higher
  * activity, tie older); within one member it only records the link. Rejected by
@@ -204,7 +210,7 @@ export async function link(
     await tx
       .update(members)
       .set({ anchorIdentityId: account.id })
-      .where(and(eq(members.id, account.memberId), isNull(members.anchorIdentityId)));
+      .where(and(eq(members.id, account.memberId), withoutAnchor));
   }
   const state = await loadMembers(tx, [ia.memberId, ib.memberId]);
   const now = meta.now ?? new Date();
@@ -268,7 +274,7 @@ export async function unlink(
     ids: idsOption(),
     ...(meta.reason !== undefined ? { reason: meta.reason } : {}),
   });
-  const persisted = await persistDelta(tx, delta, now, stampOf(meta));
+  const persisted = await persistDelta(tx, delta, now, stampOf(meta), meta.labelsLater);
   return { events: delta.events, audit: delta.audit, ...persisted };
 }
 
@@ -335,7 +341,7 @@ export async function splitIdentity(
     ...(meta.reason !== undefined ? { reason: meta.reason } : {}),
     ...(negativeGroupId !== undefined ? { negativeGroupId } : {}),
   });
-  const persisted = await persistDelta(tx, delta, now, stampOf(meta));
+  const persisted = await persistDelta(tx, delta, now, stampOf(meta), meta.labelsLater);
   // A per-registration connection can contribute thousands of identities to
   // one account. Each assertion binds seven values, so bound the write as
   // well as the identity reads while retaining this transaction and group.
@@ -478,6 +484,31 @@ export async function rebuildMemberCache(
       }
     }
   }
+  // While each account is still where it was: the one that a member's labels
+  // go with. A member that ends here does not get it, because a guess there
+  // would pass for evidence of which account the id named (`rebuiltAnchor`).
+  // One that takes accounts does, as in `link`: later nothing says any more
+  // which of its accounts keeps the id when they part.
+  const origins = new Map<string, string>();
+  for (const chunk of inChunks([...new Set([...lostTo.keys(), ...moves.keys()])])) {
+    const rows = await tx
+      .select({
+        id: members.id,
+        account: sql<string | null>`(select i.id from identities i where i.member_id = members.id
+          order by i.id is not distinct from members.anchor_identity_id desc, i.first_seen, i.id limit 1)`,
+      })
+      .from(members)
+      .where(inArray(members.id, chunk));
+    for (const r of rows) if (r.account !== null) origins.set(r.id, r.account);
+  }
+  for (const canonical of moves.keys()) {
+    const account = origins.get(canonical);
+    if (account !== undefined)
+      await tx
+        .update(members)
+        .set({ anchorIdentityId: account })
+        .where(and(eq(members.id, canonical), withoutAnchor));
+  }
   for (const [canonical, ids] of moves) {
     for (const chunk of inChunks(ids)) {
       await tx.update(identities).set({ memberId: canonical }).where(inArray(identities.id, chunk));
@@ -533,7 +564,7 @@ export async function rebuildMemberCache(
     // tags to a row that no longer resolves.
     const adopted = await adoptMemberLabels(
       tx,
-      ids.map((from) => ({ from, to: target })),
+      ids.map((from) => ({ from, to: target, origin: origins.get(from) })),
       now,
     );
     result.tagChanges.push(...adopted.tagChanges);

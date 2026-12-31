@@ -282,12 +282,13 @@ describe.skipIf(databaseUrl() === null)('migration reconciliation on Postgres', 
               // ADR 0047's gateway adds nullable `oauth_states.gateway_server_id`;
               // every legacy row targets a connection, so it is null after.
               // ADR 0053 adds nullable `members.derived_dirty_at`, null for legacy rows.
+              // 0405 adds `inbound_events.outages`, zero for legacy rows.
               // Key derivation completion adds nullable `identities.keys_version`.
               const added =
                 table === 'inbound_events'
                   ? idx === 72
-                    ? ['next_attempt_at', 'redacted_at']
-                    : ['redacted_at']
+                    ? ['next_attempt_at', 'redacted_at', 'outages']
+                    : ['redacted_at', 'outages']
                   : table === 'members'
                     ? ['last_seen', 'anchor_identity_id', 'derived_dirty_at']
                     : table === 'connections'

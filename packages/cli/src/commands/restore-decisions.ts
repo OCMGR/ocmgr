@@ -20,6 +20,8 @@
  *    one. Nothing in `public` changes while the archive is read, so an archive
  *    that is not a decisions archive (a full dump carries observations) or that
  *    names a column this database does not have is refused before any write.
+ *    Before that, a database from an earlier release is migrated to this one,
+ *    as its next start would do.
  * 2. Refuse, with no override, a database that holds any activity newer than
  *    the archive (its manifest's `startedAt`): an `audit_events` or
  *    `outbound_events` row created after it, in any workspace the archive
@@ -62,7 +64,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { createDb, REDACTOR_ROLE, rebuildMemberCache, schema } from '@ocmgr/db';
+import { createDb, REDACTOR_ROLE, rebuildMemberCache, runMigrations, schema } from '@ocmgr/db';
 import {
   followJourneyAccounts,
   HELD_UNTIL_ACTIVE,
@@ -70,6 +72,7 @@ import {
   ROUTING_RELEASED,
   STOPPED_DELIVERY,
   STOPPED_STATUSES,
+  sendLabelsHome,
 } from '@ocmgr/engine';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
@@ -131,17 +134,45 @@ const CHUNK = 1000;
  * when a decision table gains such a column and it is not listed here.
  */
 export const ERASURE_COLUMNS: Readonly<
-  Record<string, { members?: readonly string[]; identities?: readonly string[] }>
+  Record<
+    string,
+    {
+      members?: readonly string[];
+      identities?: readonly string[];
+      /** Only says where a row about somebody was first: never filtered or mapped. */
+      writtenOn?: readonly string[];
+    }
+  >
 > = {
   links: { identities: ['a_identity_id', 'b_identity_id'] },
   negative_assertions: { identities: ['a_identity_id', 'b_identity_id'] },
   profile_overrides: { members: ['member_id'] },
   review_items: { identities: ['a_identity_id', 'b_identity_id'] },
-  member_tags: { members: ['member_id'] },
-  segment_members: { members: ['member_id'] },
+  member_tags: {
+    members: ['member_id'],
+    identities: ['origin_identity_id'],
+    writtenOn: ['origin_member_id'],
+  },
+  segment_members: {
+    members: ['member_id'],
+    identities: ['origin_identity_id'],
+    writtenOn: ['origin_member_id'],
+  },
   segment_memberships: { members: ['member_id'] },
-  member_custom_values: { members: ['member_id'] },
-  notes: { members: ['member_id'] },
+  member_custom_values: {
+    members: ['member_id'],
+    identities: ['origin_identity_id'],
+    writtenOn: ['origin_member_id'],
+  },
+  notes: {
+    members: ['member_id'],
+    identities: ['origin_identity_id'],
+    writtenOn: ['origin_member_id'],
+  },
+  label_duplicates: {
+    members: ['member_id', 'from_member_id'],
+    identities: ['origin_identity_id'],
+  },
 };
 
 /**
@@ -705,6 +736,9 @@ const HISTORY_ROWS: Readonly<Record<string, string>> = {
   segment_memberships: 's.left_at is not null',
 };
 
+/** Columns that say where a row was before a merge: the member that was merged away. */
+const HISTORY_COLUMNS: Readonly<Record<string, string>> = { label_duplicates: 'from_member_id' };
+
 /**
  * Drop an archived open membership whose place this database's own row holds.
  *
@@ -720,6 +754,165 @@ async function yieldOpenMemberships(client: pg.Client, staged: string): Promise<
         and t.member_id = s.member_id
         and not exists (select 1 from ${staged} a where a.id = t.id)`,
   );
+}
+
+/** The labels a member has once, and the column that says which one. */
+const LABEL_KEYS: Readonly<Record<string, string>> = {
+  member_tags: 'tag_id',
+  segment_members: 'segment_id',
+  member_custom_values: 'field_id',
+};
+
+/**
+ * A row about a member that this database merged away goes on the survivor,
+ * and still says whose it is. The archive did not merge that member, so its row
+ * does not say so: this database's own row does after an earlier run, and the
+ * member that was merged away does before one.
+ */
+async function keepOrigins(client: pg.Client, table: string, staged: string): Promise<void> {
+  const key = LABEL_KEYS[table];
+  const waits = table === 'label_duplicates';
+  if (key === undefined && !waits && table !== 'notes') return;
+  if (!(await liveColumns(client, table)).has('origin_identity_id')) return;
+  const same =
+    key === undefined
+      ? 't.id = s.id'
+      : `t.member_id = m.target and t.${ident(key)} = s.${ident(key)} and t.origin_member_id = m.id`;
+  await client.query(
+    `update ${staged} s set
+        origin_identity_id = coalesce(s.origin_identity_id,
+          (select t.origin_identity_id from public.${ident(table)} t where ${same} limit 1),
+          (select anchor_identity_id from public.members where id = m.id)),
+        ${
+          waits
+            ? `label = s.label || jsonb_build_object('origin_member_id',
+                coalesce(s.label ->> 'origin_member_id', m.id::text))`
+            : 'origin_member_id = coalesce(s.origin_member_id, m.id)'
+        }
+      from ${MEMBER_MAP} m where m.id = s.member_id`,
+  );
+}
+
+/**
+ * Take off the nightly's copy of a label that the archive has in another place,
+ * because a merge moved it after the nightly. The member rebuild makes that
+ * merge again, and would put the copy behind the row that the archive brings.
+ * A row is the same one when the same member got it at the same time. A value
+ * that somebody replaced on the merged member kept only the time, and one that
+ * an import wrote for another person can have that time too: that one is still
+ * in its place in the archive. A label that waited and shows now, on the same
+ * member, has moved as well.
+ */
+async function dropMovedLabels(
+  client: pg.Client,
+  table: string,
+  stagedTables: StagedTables,
+): Promise<void> {
+  if (!(await liveColumns(client, 'label_duplicates')).has('label')) return;
+  const moved = (name: string, key: string, t: string) => {
+    const places: string[] = [];
+    if (stagedTables.has(name))
+      places.push(`select coalesce(m.target, s.member_id) as member_id, s.${ident(key)} as key,
+          coalesce(s.origin_member_id, s.member_id) as written_on, s.created_at,
+          s.origin_member_id is null as own
+        from ${stage(name)} s left join ${MEMBER_MAP} m on m.id = s.member_id`);
+    if (stagedTables.has('label_duplicates'))
+      places.push(`select coalesce(m.target, d.member_id), d.${ident(key)},
+          coalesce((d.label ->> 'origin_member_id')::uuid, d.from_member_id),
+          (d.label ->> 'created_at')::timestamptz, false
+        from ${stage('label_duplicates')} d left join ${MEMBER_MAP} m on m.id = d.member_id
+        where d.${ident(key)} is not null`);
+    if (places.length === 0) return 'false';
+    const archived = places.join(' union all ');
+    return `exists (select 1 from (${archived}) a
+        join public.members at on at.id = a.member_id
+       where a.key = ${t}.key and a.created_at = ${t}.created_at
+         ${
+           // A new merge gives a waiting label another id.
+           table === 'label_duplicates' ? '' : `and a.member_id <> ${t}.member_id`
+}
+         and not exists (select 1 from ${ERASED_MEMBERS} e where e.id = a.member_id)
+         and (a.written_on = ${t}.written_on${
+           name === 'member_custom_values'
+             ? ` or (a.own and a.member_id <> ${t}.member_id
+                  and not exists (select 1 from public.member_custom_values o
+                    where o.member_id = a.member_id and o.field_id = a.key
+                      and o.created_at = a.created_at)
+                  and not exists (select 1 from (${archived}) still
+                    where still.member_id = ${t}.member_id and still.key = a.key
+                      and still.created_at = a.created_at))`
+             : ''
+}))`;
+  };
+  const key = LABEL_KEYS[table];
+  if (key !== undefined) {
+    await client.query(
+      `delete from public.${ident(table)} l using (
+          select member_id, ${ident(key)} as key, coalesce(origin_member_id, member_id) as written_on,
+            created_at from public.${ident(table)}) t
+        where l.member_id = t.member_id and l.${ident(key)} = t.key and ${moved(table, key, 't')}`,
+    );
+  } else if (table === 'label_duplicates') {
+    for (const [name, column] of Object.entries(LABEL_KEYS))
+      await client.query(
+        `delete from public.label_duplicates l using (
+            select id, member_id, ${ident(column)} as key,
+              coalesce((label ->> 'origin_member_id')::uuid, from_member_id) as written_on,
+              (label ->> 'created_at')::timestamptz as created_at
+            from public.label_duplicates where ${ident(column)} is not null) t
+          where l.id = t.id and ${moved(name, column, 't')}
+            and not exists (select 1 from ${stage('label_duplicates')} s where s.id = l.id)`,
+      );
+  }
+}
+
+/**
+ * Write an archived label where the member rebuild after an earlier run put it.
+ *
+ * When that rebuild chose another survivor, the archive's row for the member
+ * it merged away waits behind the survivor's own (`label_duplicates`). It must
+ * not go over the survivor's row, which is about another person.
+ */
+async function settleWaitingLabels(
+  client: pg.Client,
+  table: string,
+  staged: string,
+  columns: readonly string[],
+): Promise<number> {
+  // A database from before there was such a table, in a dry run.
+  if (!(await liveColumns(client, 'label_duplicates')).has('label')) return 0;
+  const key = LABEL_KEYS[table];
+  if (key === undefined) {
+    if (table === 'label_duplicates')
+      // The merge gave it a new place in the order as well.
+      await client.query(
+        `update ${staged} s set rank = t.rank from public.label_duplicates t, ${MEMBER_MAP} m
+          where t.id = s.id and m.id = s.member_id`,
+      );
+    return 0;
+  }
+  const live = [...(await liveColumns(client, table)).keys()];
+  const placed = `m.id = s.member_id and d.member_id = m.target and d.from_member_id = s.member_id
+      and d.${ident(key)} = s.${ident(key)}
+      and not exists (select 1 from ${ERASED_MEMBERS} e where e.id in (m.id, m.target))`;
+  const kept = [
+    'member_id',
+    'origin_identity_id',
+    'origin_member_id',
+    ...live.filter((c) => !columns.includes(c)),
+  ];
+  const updated = await client.query(
+    `update public.label_duplicates d set label = d.label || (to_jsonb(s) - $1::text[])
+       from ${staged} s, ${MEMBER_MAP} m
+      where ${placed}
+        and to_jsonb(jsonb_populate_record(null::public.${ident(table)}, d.label)) - $1::text[]
+          is distinct from to_jsonb(s) - $1::text[]`,
+    [kept],
+  );
+  await client.query(
+    `delete from ${staged} s using public.label_duplicates d, ${MEMBER_MAP} m where ${placed}`,
+  );
+  return updated.rowCount ?? 0;
 }
 
 /** What `rebuildMemberCache` records; see {@link refuseNewerThanArchive}. */
@@ -865,6 +1058,35 @@ async function stageErased(client: pg.ClientBase): Promise<void> {
 }
 
 /**
+ * The nightly can be from before this release. The member rebuild and the
+ * columns of the archive are this release's, so the schema has to be too.
+ */
+async function migrateFirst(targetUrl: string): Promise<void> {
+  const pool = new pg.Pool({
+    connectionString: targetUrl,
+    max: 1,
+    connectionTimeoutMillis: 10_000,
+  });
+  pool.on('error', () => {});
+  try {
+    const { rows } = await pool.query<{ at: string | null }>(
+      `select to_regclass('drizzle.__drizzle_migrations')::text as at`,
+    );
+    // Not a restored Datum database: the overlay says what is wrong with it.
+    if (rows[0]?.at) await runMigrations(pool);
+  } catch (error) {
+    if ((error as { code?: string }).code === undefined) throw error;
+    throw new CliError(
+      'DATABASE',
+      'could not bring the restored database to this release before applying the archive',
+      error instanceof Error ? error.message : String(error),
+    );
+  } finally {
+    await pool.end().catch(() => undefined);
+  }
+}
+
+/**
  * Stage the archive and apply it. The caller owns the archive file and its
  * cleanup; this owns the database connection.
  */
@@ -878,6 +1100,7 @@ export async function overlayDecisions(
     rebuildMemberCache?: typeof rebuildMemberCache;
   } = {},
 ): Promise<DecisionOverlayResult> {
+  if (options.dryRun !== true) await migrateFirst(targetUrl);
   const client = new pg.Client({ connectionString: targetUrl, connectionTimeoutMillis: 10_000 });
   // pg emits idle failures independently of query promises. The next query
   // rejects on the dead client; keep the event from terminating the process.
@@ -1050,8 +1273,10 @@ export async function overlayDecisions(
       // A member this database has merged away is the member it was merged
       // into (step 3): an archive row about it applies to the survivor, and
       // two rows that become one are one.
-      for (const column of (ERASURE_COLUMNS[table]?.members ?? []).filter((c) =>
-        columns.includes(c),
+      const settled = await settleWaitingLabels(client, table, S, columns);
+      await keepOrigins(client, table, S);
+      for (const column of (ERASURE_COLUMNS[table]?.members ?? []).filter(
+        (c) => columns.includes(c) && c !== HISTORY_COLUMNS[table],
       )) {
         await client.query(
           `update ${S} s set ${ident(column)} = m.target
@@ -1066,6 +1291,7 @@ export async function overlayDecisions(
           );
       }
       if (table === 'segment_memberships') await yieldOpenMemberships(client, S);
+      await dropMovedLabels(client, table, staged);
       const resolves = (keys.get(table) ?? []).map((fk) => {
         const anyNull = fk.columns.map((c) => `s.${ident(c)} is null`).join(' or ');
         const match = fk.columns
@@ -1073,6 +1299,11 @@ export async function overlayDecisions(
           .join(' and ');
         return `(${anyNull} or exists (select 1 from public.${ident(fk.parent)} p where ${match}))`;
       });
+      // A label that came with an account the nightly never had would stay with
+      // the member it was merged into for good.
+      if (columns.includes('origin_identity_id'))
+        resolves.push(`(s.origin_identity_id is null or exists
+          (select 1 from public.identities i where i.id = s.origin_identity_id))`);
       const ok = resolves.length === 0 ? 'true' : resolves.join(' and ');
       const samePk = pk.map((c) => `t.${ident(c)} = s.${ident(c)}`).join(' and ');
       const list = columns.map(ident).join(', ');
@@ -1085,10 +1316,10 @@ export async function overlayDecisions(
       const erasedRef = [
         ...(named.members ?? [])
           .filter((c) => columns.includes(c))
-          .map((c) => `s.${ident(c)} in (select id from ${ERASED_MEMBERS})`),
+          .map((c) => `coalesce(s.${ident(c)} in (select id from ${ERASED_MEMBERS}), false)`),
         ...(named.identities ?? [])
           .filter((c) => columns.includes(c))
-          .map((c) => `s.${ident(c)} in (select id from ${ERASED_IDENTITIES})`),
+          .map((c) => `coalesce(s.${ident(c)} in (select id from ${ERASED_IDENTITIES}), false)`),
       ];
       const aboutErased = erasedRef.length === 0 ? 'false' : erasedRef.join(' or ');
       const erased =
@@ -1146,7 +1377,7 @@ export async function overlayDecisions(
         table,
         inArchive: rows,
         inserted: inserted.rowCount ?? 0,
-        updated: updated.rowCount ?? 0,
+        updated: (updated.rowCount ?? 0) + settled,
         unchanged: 0,
         skipped: skipped.rows[0]?.n ?? 0,
         notInArchive: notInArchive.rows[0]?.n ?? 0,
@@ -1200,11 +1431,13 @@ export async function overlayDecisions(
               workspaceId,
               { apply: true },
             );
-            // This also restores into a database from before journeys were stored.
+            // Also restores into a database that has no such table.
             const { rows } = await tx.execute<{ stored: boolean }>(
               sql`select to_regclass('public.provider_workflows') is not null as stored`,
             );
             if (rows[0]?.stored) await followJourneyAccounts(tx, result.repointed);
+            // Without events: a second run would take them for later activity.
+            await sendLabelsHome(tx, { announce: false });
             return result;
           });
           membership.push({

@@ -3,7 +3,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Connector, type ProviderOutcome, RECORDED_MILESTONE_TYPES } from '@ocmgr/core';
-import { link, MIGRATIONS_FOLDER, runMigrations, type TenantTx } from '@ocmgr/db';
+import { link, MIGRATIONS_FOLDER, runMigrations, type TenantTx, unlink } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tightknitConnector } from '../../connectors/registry/src/community-outcomes.js';
@@ -542,7 +542,8 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
         writeProviderOutcomes(tx, split.tightknit, 'tightknit', outcomes),
       );
       await old.db.tenant(split.ws, (tx) =>
-        unmergeLink(tx, merged.linkId, { by: userActor, reason: 'different people' }),
+        // The engine's undo reads columns that this older database does not have.
+        unlink(tx, merged.linkId, { by: userActor, reason: 'different people' }),
       );
       const bulk = await community(old);
       const externalId = '42:user:MiXeD:"\\雪';

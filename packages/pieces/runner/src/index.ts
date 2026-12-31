@@ -119,6 +119,8 @@ export const PieceOutcome = z.discriminatedUnion('ok', [
     vendorCodes: z.array(VendorErrorCode).max(16).optional(),
     httpStatus: z.number().int().min(400).max(599).optional(),
     retryAfterSeconds: z.number().int().positive().optional(),
+    /** With `failed`: the connection to the vendor could not be made, or broke. */
+    unreachable: z.literal(true).optional(),
     /**
      * The tail of the child's stderr, attached by the host on a failure so an
      * install-time check can say *why* a piece did not load — never the

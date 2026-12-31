@@ -1,23 +1,30 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   connectorCallbackPath,
+  connectorRetryAfterMs,
   OAUTH_FAILURES,
   type OAuth2Auth,
+  providerUnavailable,
   SalesforceInstanceUrl,
 } from '@ocmgr/core';
-import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import { policyFetch, readJsonBounded, refusedDestination } from '@ocmgr/egress';
 import { z } from 'zod';
 import { ZOOM_OAUTH_HINTS, type ZoomOAuthHint, zoomOAuthHint } from './zoom-errors.js';
 export class OAuthClientError extends Error {
-  /** `busy` only: what makes every path that defers a wait defer this one too. */
+  /** `busy`, or the provider limits our requests: every path that defers a wait defers this. */
   declare readonly retryAfterSeconds?: number;
   constructor(
     readonly reason: 'invalid_grant' | 'provider' | 'config' | 'refresh_required' | 'busy',
     readonly zoomHint?: ZoomOAuthHint,
+    /** `provider` only: it did not answer, or cannot serve now. A refusal is not that. */
+    readonly unavailable = false,
+    options?: ErrorOptions & { retryAfterSeconds?: number },
   ) {
-    super(zoomHint ? ZOOM_OAUTH_HINTS[zoomHint] : OAUTH_FAILURES[reason]);
+    super(zoomHint ? ZOOM_OAUTH_HINTS[zoomHint] : OAUTH_FAILURES[reason], options);
     this.name = 'OAuthClientError';
     if (reason === 'busy') this.retryAfterSeconds = 30 + Math.floor(Math.random() * 31);
+    else if (options?.retryAfterSeconds !== undefined)
+      this.retryAfterSeconds = options.retryAfterSeconds;
   }
 }
 
@@ -211,21 +218,31 @@ export async function requestTokens(
       redirect: 'error',
       signal,
     });
-  } catch {
-    throw new OAuthClientError('provider');
+  } catch (error) {
+    throw new OAuthClientError('provider', undefined, true, refusedDestination(error));
   }
+  if (response.status === 429) {
+    void response.body?.cancel().catch(() => undefined);
+    const wait = connectorRetryAfterMs(response.headers.get('retry-after'), Date.now()) ?? 60_000;
+    throw new OAuthClientError('provider', undefined, false, { retryAfterSeconds: wait / 1000 });
+  }
+  const down = response.status >= 500 || response.status === 408;
+  const asked = down
+    ? connectorRetryAfterMs(response.headers.get('retry-after'), Date.now())
+    : null;
+  const wait = asked === null ? {} : { retryAfterSeconds: asked / 1000 };
   let raw: unknown;
   try {
     raw = await readJsonBounded(response, { signal });
-  } catch {
-    throw new OAuthClientError('provider');
+  } catch (error) {
+    throw new OAuthClientError('provider', undefined, down || providerUnavailable(error), wait);
   }
   options.onPayload?.(raw);
   const error = typeof raw === 'object' && raw !== null && 'error' in raw ? raw.error : undefined;
   if (typeof error === 'string' && DEAD_GRANT.has(error))
     throw new OAuthClientError('invalid_grant', zoomOAuthHint(url, raw));
   if (!response.ok || error !== undefined)
-    throw new OAuthClientError('provider', zoomOAuthHint(url, raw));
+    throw new OAuthClientError('provider', zoomOAuthHint(url, raw), down, wait);
   const parsed = TokenResponse.safeParse(raw);
   if (!parsed.success) throw new OAuthClientError('provider');
   const token = parsed.data;

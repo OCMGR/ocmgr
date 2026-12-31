@@ -34,6 +34,9 @@ export const notes = pgTable(
     redactedAt: timestamptz('redacted_at'),
     editedAt: timestamptz('edited_at'),
     deletedAt: timestamptz('deleted_at'),
+    /** As on `member_tags`: whose note this is, once a merge has moved it. */
+    originIdentityId: uuid('origin_identity_id'),
+    originMemberId: uuid('origin_member_id'),
   },
   (t) => [
     tenantPolicy(),

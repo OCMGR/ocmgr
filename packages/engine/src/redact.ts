@@ -54,11 +54,13 @@ import {
   type AttributedLabels,
   adoptMemberLabels,
   attributedLabels,
+  type CarriedMove,
   clearMemberLabels,
   closeScopeAt,
   closeWindowsAt,
   type ErasureScope,
   type ErasureWindow,
+  earlierHolders,
   emptiedFactWindows,
   erasureSubjects,
   type LabelRestoration,
@@ -68,8 +70,10 @@ import {
   type StoredFactWindow,
   schema,
   scopeCovers,
+  scopeOverlaps,
   scopeOverlapsWhere,
   scopeWhere,
+  statusHistory,
   storedFactWindows,
   type TenantDb,
   type TenantTx,
@@ -895,7 +899,7 @@ export async function redactMember(
                 isNull(schema.notes.redactedAt),
               ),
             )
-            .returning({ id: schema.notes.id });
+            .returning({ id: schema.notes.id, memberId: schema.notes.memberId });
     if (labels.notes.length > 0)
       await tx
         .update(schema.noteRevisions)
@@ -1133,7 +1137,7 @@ export async function redactMember(
     // database and its backups. Preserve each event's actor, subjects and graph
     // history; blank only these personal-label payloads, including pre-merge
     // aliases.
-    await eraseLabelSnapshots(tx, scope);
+    await eraseLabelSnapshots(tx, scope, labels.moves);
 
     /*
      * Golden records. The erased member's goes, and a holder tombstoned with
@@ -1328,6 +1332,14 @@ export async function redactMember(
       labels,
       activeOthers,
       restorations,
+      labelHolders: [
+        ...new Set([
+          ...erasedNotes.flatMap((n) => (n.memberId === null ? [] : [n.memberId])),
+          ...labels.tags.map((r) => r.memberId),
+          ...labels.segments.map((r) => r.memberId),
+          ...labels.customValues.map((r) => r.memberId),
+        ]),
+      ],
       twinMembers,
       windowedProvenance,
       tombstoned,
@@ -1466,6 +1478,13 @@ export async function redactMember(
       held.filter((id) => !rebuild.includes(id)),
       { by: 'organisations.refresh' },
     );
+    // A copy that a merge carried further can go from a member that never held
+    // the person's accounts, and a filter can ask about it.
+    const others = result.labelHolders.filter(
+      (id) => !erasedIds.includes(id) && !held.includes(id),
+    );
+    if (others.length > 0) await evaluateSegmentsFor(tx, others, { by: 'labels.erased' });
+    await announceErasedLabels(tx, labels.others, now);
     for (const id of held) {
       coworkers.delete(id);
       renamedCoworkers.delete(id);
@@ -2023,6 +2042,37 @@ export async function rewriteActivityEventRefs(
 }
 
 /**
+ * Members who lost a tag or a value that was a copy of the person, or who show
+ * another value since, are different for a destination. It says which kind
+ * changed and which field, and never what went.
+ */
+async function announceErasedLabels(
+  tx: TenantTx,
+  others: Awaited<ReturnType<typeof clearMemberLabels>>['others'],
+  now: Date,
+): Promise<void> {
+  const changed = new Map<string, Set<string>>();
+  const deltas = new Map<string, MemberUpdateDeltas>();
+  const kind = (memberId: string, name: string) =>
+    changed.set(memberId, (changed.get(memberId) ?? new Set<string>()).add(name));
+  for (const c of others.tags) kind(c.memberId, 'tags');
+  const keys = new Map<string, string>();
+  for (const ids of chunk([...new Set(others.customFields.map((c) => c.key))]))
+    for (const f of await tx
+      .select({ id: schema.customFields.id, key: schema.customFields.key })
+      .from(schema.customFields)
+      .where(inArray(schema.customFields.id, ids)))
+      keys.set(f.id, f.key);
+  for (const c of others.customFields) {
+    kind(c.memberId, 'custom_fields');
+    addMemberDeltas(deltas, c.memberId, {
+      custom_fields: [keys.get(c.key) ?? ''].filter(Boolean),
+    });
+  }
+  await recordMembersUpdatedByKind(tx, changed, now, deltas);
+}
+
+/**
  * Give back what the redactor found on the erased id written about
  * somebody else (`labelRestorations`): notes with their
  * revisions and authors, tags, explicit memberships and custom values, moved
@@ -2051,7 +2101,6 @@ async function restoreLabels(
   if (moves.length === 0) return;
   const adopted = await adoptMemberLabels(tx, moves, now, {
     reason: 'restored by an erasure: written about the accounts this member holds',
-    quoteClashes: false,
   });
   const targets = new Set(moves.map((m) => m.to));
   // Arrivals on the members given their rows back; the erased id's own
@@ -2140,7 +2189,7 @@ const LABEL_SNAPSHOT_ACTIONS = sql.raw(
   `('segment.member_status_changed', 'member.labels_adopted', 'member.labels_not_carried')`,
 );
 
-type Move = { from?: unknown; to?: unknown };
+type Move = { from?: unknown; to?: unknown; tracked?: unknown };
 type Payload = (typeof auditEvents.$inferSelect)['after'];
 
 /**
@@ -2163,8 +2212,16 @@ type Payload = (typeof auditEvents.$inferSelect)['after'];
  *   Rows whose entries do not name their move cannot be split that way, so
  *   their unattributed entries are removed — over-erasing a copy is the error
  *   an erasure can afford. The counts stay: they are not labels.
+ *
+ * A row can also quote what was written earlier: a status edit names the status
+ * that it replaced, and an old merge row quotes values that were dropped. Such a
+ * quote goes when the earlier write was a copy of the person (`statusHistory`).
  */
-async function eraseLabelSnapshots(tx: TenantTx, scope: ErasureScope): Promise<void> {
+async function eraseLabelSnapshots(
+  tx: TenantTx,
+  scope: ErasureScope,
+  carried: readonly CarriedMove[],
+): Promise<void> {
   const erased = scope.memberIds;
   if (erased.length === 0) return;
   const probes = erased.flatMap((id) => [
@@ -2188,7 +2245,13 @@ async function eraseLabelSnapshots(tx: TenantTx, scope: ErasureScope): Promise<v
       and ${auditEvents.subjects} @> any(array(select jsonb_array_elements(${JSON.stringify(probes)}::jsonb)))
       and (${auditEvents.before} is not null or ${auditEvents.after} is not null or ${auditEvents.reason} is not null)`);
   const blank = { before: null, after: null, reason: null };
-  const changes: { id: string; before: Payload; after: Payload; reason: string | null }[] = [];
+  const changes: { id: string; before: Payload; after: Payload; reason: string | null }[] = (
+    await statusHistory(tx, scope, carried)
+  ).quoted.map((row) => ({
+    ...row,
+    before: row.before as Payload,
+    after: row.after as Payload,
+  }));
   for (const row of rows) {
     const subjects = (row.subjects ?? {}) as Record<string, unknown>;
     const gone = {
@@ -2202,10 +2265,18 @@ async function eraseLabelSnapshots(tx: TenantTx, scope: ErasureScope): Promise<v
     } else {
       const moves = (Array.isArray(subjects.moves) ? subjects.moves : []) as Move[];
       const touches = (m: Move) => gone.has(m.from as string) || gone.has(m.to as string);
-      if (!moves.some(touches)) continue;
-      next = moves.every(touches)
-        ? blank
-        : { before: row.before, after: pruneAdopted(row.after, touches), reason: row.reason };
+      // An older release quoted the values, which can be older than the merge and
+      // than the merges before it.
+      const quotes = (m: Move) =>
+        moves.every((move) => move.tracked === true)
+          ? touches(m)
+          : earlierHolders(carried, [m.from as string, m.to as string], row.createdAt).some((id) =>
+              scopeOverlaps(scope, id, null, row.createdAt),
+            );
+      next =
+        moves.length > 0 && moves.every(touches)
+          ? blank
+          : { before: row.before, after: pruneAdopted(row.after, quotes), reason: row.reason };
     }
     if (next === null) continue;
     if (

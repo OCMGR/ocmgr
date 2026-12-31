@@ -2650,6 +2650,7 @@ function transitionFallback(t: SegmentTransition): string {
   )
     return 'no longer matches the filter';
   if (by === 'merged') return 'linked accounts';
+  if (by === 'unmerged') return 'accounts unmerged';
   if (t.direction === 'entered') {
     if (t.kind === 'explicit') return 'added by hand';
     if (t.kind === 'filter') return 'matched the filter';

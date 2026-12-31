@@ -7,6 +7,7 @@ import { upgradeDefaultReports } from './default-reports.js';
 import { prepareEmployerCounts } from './employer-counts.js';
 import { failureIdentity } from './errors.js';
 import { sweepGatewayRotations } from './hookdeck.js';
+import { sendLabelsHome } from './label-returns.js';
 import { refreshMemberActivityRanks, refreshMemberViewSizes } from './members-list.js';
 import { sweepOrphanedOrganisations } from './organisation-dissolution.js';
 export const ANALYTICS_REFRESH_CRON = '17 * * * *';
@@ -87,6 +88,14 @@ export function analyticsRefreshJob(
             await refreshMemberActivityRanks(tx);
             await refreshMemberViewSizes(tx);
           });
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+      // A worker of the release before can still be at work after a migration.
+      for (const id of ids) {
+        try {
+          await db.tenant(id, (tx) => sendLabelsHome(tx));
         } catch (error) {
           failure ??= error;
         }
