@@ -116,10 +116,14 @@ export function requireUuid(id: string, what: string, hint?: string): string {
   return id;
 }
 
-export function parseJsonFlag(raw: string | undefined, what: string): unknown {
+export function parseJsonFlag(
+  raw: string | undefined,
+  what: string,
+  reviver?: Parameters<typeof JSON.parse>[1],
+): unknown {
   if (raw === undefined) return undefined;
   try {
-    return JSON.parse(raw);
+    return JSON.parse(raw, reviver);
   } catch (err) {
     throw new CliError(
       'USAGE',
