@@ -53,6 +53,7 @@ import {
   reviewMergePreview,
   reviewSegmentSnapshot,
 } from './review-preview.js';
+import { type MergeFollowUps, mergeFollowUps } from './segment-statuses.js';
 
 const { auditEvents, identities, matchDecisions, negativeAssertions, reviewItems } = schema;
 
@@ -293,6 +294,7 @@ export async function writeMergeLink(
   const auditIds: string[] = [];
   let linkId: string | undefined;
   let memberId = input.a.memberId;
+  let followUps: MergeFollowUps | undefined;
   if (input.a.memberId !== input.b.memberId) {
     // The review item already names exact account endpoints. Record stable
     // representatives for its members too, so undo keeps their ids with them.
@@ -308,6 +310,7 @@ export async function writeMergeLink(
       ...(input.groupId === undefined ? {} : { groupId: input.groupId }),
     });
     await recordMergedSegmentChanges(tx, applied.segmentChanges);
+    if (applied.segmentChanges) followUps = mergeFollowUps(applied.segmentChanges);
     await recordMergedTagChanges(tx, applied.tagChanges);
     auditIds.push(...applied.auditIds);
     linkId = applied.linkId;
@@ -316,6 +319,7 @@ export async function writeMergeLink(
   const rebuilt = await recomputeProfiles(tx, [memberId], {
     membershipChanged: true,
     accountChange: { before: accountCounts, cause: 'link' },
+    ...(followUps ? { mergeFollowUps: followUps } : {}),
     ...(input.groupId === undefined ? {} : { groupId: input.groupId }),
   });
   if (input.a.memberId !== input.b.memberId) {

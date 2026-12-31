@@ -106,3 +106,15 @@ it('keeps contribution qualifiers visible in a first-activity filter', () => {
   expect(describeWhere({ initiated_by_member: true })).toBe(' (started by the member)');
   expect(describeWhere({ initiated_by_member: false })).toBe(' (not started by the member)');
 });
+
+it('shows a custom date cutoff at the precision used by the saved filter', () => {
+  const field = 'contact.custom.81a06541-0a08-4b70-aee2-f74f5269fa3c';
+  expect(
+    describeFilter(
+      { field, op: 'before', value: '2026-01-01T23:59:59.9999999Z' },
+      SEGMENT_FIELDS,
+      0,
+      { [field]: 'Renewal' },
+    ),
+  ).toBe('Renewal is before 1 Jan 2026 at 23:59:59.9999999 UTC');
+});

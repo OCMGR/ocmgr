@@ -76,6 +76,15 @@ type KindOf = (typeof KINDS)[number];
 const SEGMENTS = KINDS[1];
 export type Kind = (typeof KINDS)[number]['kind'];
 
+/**
+ * `created_by_id` of an explicit membership that nobody made: a merge put it in
+ * front of the other person's, to show the status that the member had in the
+ * segment by its filter. It goes when no other membership is left beside it.
+ */
+export const MADE_BY_MERGE = 'merge';
+const madeByMerge = (r: LabelRow) =>
+  r.label.created_by_type === 'system' && r.label.created_by_id === MADE_BY_MERGE;
+
 /** The original account of a member, for a row that a merge takes off it. */
 export const originOf = (
   column: string,
@@ -442,6 +451,32 @@ async function arrange(
 }
 
 /**
+ * Take away the memberships that merges made, where the ones they stood in front
+ * of have gone. The status goes back on the filter's membership, with what
+ * somebody changed since.
+ */
+async function dropMadeByMerge(tx: TenantTx, after: Map<string, LabelRow[]>): Promise<void> {
+  const dropped: LabelRow[] = [];
+  for (const [place, rows] of after)
+    if (rows.length > 0 && rows.every(madeByMerge)) {
+      dropped.push(...rows);
+      after.set(place, []);
+    }
+  const shown = dropped.filter((r) => r.id === null);
+  for (const rows of batches(shown))
+    await tx.execute(sql`
+      update segment_memberships sm set status = r.status, set_by_type = r.set_by_type,
+        set_by_id = r.set_by_id, snoozed_until = r.snoozed_until
+      from jsonb_populate_recordset(null::segment_members, ${json(rows.map((r) => r.label))}) r
+      join members m on m.id = r.member_id
+      where sm.segment_id = r.segment_id and sm.member_id = r.member_id and sm.left_at is null
+        and (r.origin_identity_id is null or r.origin_identity_id = m.anchor_identity_id)`);
+  const waited = dropped.flatMap((r) => (r.id === null ? [] : [r.id]));
+  for (const ids of batches(waited))
+    await tx.execute(sql`delete from label_duplicates where id = any(${sql.param(ids)}::uuid[])`);
+}
+
+/**
  * Give each label and note on these members to the member that has its account
  * now. `members` are the ones that just came apart and the ones that came out
  * of them; a row whose account is on any other member stays. Segment
@@ -497,6 +532,7 @@ export async function returnMemberLabels(
         const place = `${to}|${row.key}`;
         after.set(place, [...(after.get(place) ?? []), row]);
       }
+    if (kind.kind === 'segments') await dropMadeByMerge(tx, after);
     const { gone, written } = await arrange(tx, kind, rows, after, now);
     const had = new Map(rows.filter((r) => r.id === null).map((r) => [placeOf(r), r]));
     for (const { place, row } of written) record(kind.kind, row.from, place.memberId, place.key);

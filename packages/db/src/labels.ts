@@ -47,6 +47,7 @@ import {
   type Kind,
   keepDuplicates,
   type LabelChange,
+  MADE_BY_MERGE,
   originOf,
   uncoverLabels,
   writtenOn,
@@ -126,6 +127,8 @@ export interface MergedSegmentChange {
   kind: 'explicit' | 'filter' | 'both';
   direction: 'entered' | 'left';
   at: Date;
+  /** Only a filter departure with follow-up to carry if this merge creates a match. */
+  followUpFor?: string;
 }
 
 type MembershipRow = {
@@ -253,9 +256,23 @@ export async function adoptMemberLabels(
       .returning({ id: notes.id });
     notesMoved += movedNotes.length;
     move.notes = movedNotes.map((n) => n.id).sort();
+    // A blank filter match has no choice to protect against an incoming
+    // explicit row. A deliberate clear still has a setter and must stand.
+    const hasFollowUp = sql`(f.status is not null or f.set_by_type is not null or f.snoozed_until is not null)`;
+    // Use the same explicit-first precedence as the status reader. A mirror
+    // can still carry the status that preceded a later manual edit.
     const conflicts = await tx.execute<{ segment_id: string }>(sql`
+      with effective as materialized (
+        select member_id, segment_id, status from ${segmentMembers}
+        where member_id in (${from}::uuid, ${to}::uuid)
+        union all
+        select f.member_id, f.segment_id, f.status from ${segmentMemberships} f
+        where f.member_id in (${from}::uuid, ${to}::uuid) and f.left_at is null and ${hasFollowUp}
+          and not exists (select 1 from ${segmentMembers} em
+            where em.segment_id = f.segment_id and em.member_id = f.member_id)
+      )
       select a.segment_id
-      from ${segmentMembers} a join ${segmentMembers} b on a.segment_id = b.segment_id
+      from effective a join effective b on a.segment_id = b.segment_id
       where a.member_id = ${from}::uuid and b.member_id = ${to}::uuid
         and (a.status is not null or b.status is not null)
         and ${among(sql`a.segment_id`, 'segments')}
@@ -283,13 +300,33 @@ export async function adoptMemberLabels(
       })),
     );
     move.tags = movedTags.rows.map((r) => r.tag_id).sort();
+    // The status of a filter match is about this person. It gets a membership of
+    // its own to show, and the one that arrives waits behind it as it was
+    // (`keepDuplicates`). An undone merge takes the made one away again. An
+    // erasure that gives a row back keeps nothing behind: only the status changes.
     const movedSegments = await tx.execute<{ segment_id: string }>(sql`
-      with moved as (
+      with followed as materialized (
+        select f.* from ${segmentMemberships} f
+        where f.member_id = ${to}::uuid and f.left_at is null and f.kind = 'filter' and ${hasFollowUp}
+          and f.segment_id in (select segment_id from ${segmentMembers} where member_id = ${from}::uuid)
+      ), made as (
+        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until)
+        select f.workspace_id, f.segment_id, f.member_id, 'system', ${MADE_BY_MERGE}, ${now}::timestamptz,
+          f.status, f.set_by_type, f.set_by_id, f.snoozed_until
+        from followed f where ${only === undefined}::boolean
+        on conflict do nothing
+      ), moved as (
         insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until, origin_identity_id, origin_member_id)
-        select s.workspace_id, s.segment_id, ${to}::uuid, s.created_by_type, s.created_by_id, s.created_at, s.status, s.set_by_type, s.set_by_id, s.snoozed_until,
+        select s.workspace_id, s.segment_id, ${to}::uuid, s.created_by_type, s.created_by_id, s.created_at,
+          case when f.id is null then s.status else f.status end,
+          case when f.id is null then s.set_by_type else f.set_by_type end,
+          case when f.id is null then s.set_by_id else f.set_by_id end,
+          case when f.id is null then s.snoozed_until else f.snoozed_until end,
           ${origin('s.origin_identity_id')}, ${writtenOn('s.origin_member_id', from)}
         from ${segmentMembers} s
+        left join followed f on f.segment_id = s.segment_id
         where s.member_id = ${from}::uuid and ${among(sql`s.segment_id`, 'segments')}
+          and (f.id is null or ${only !== undefined}::boolean)
         on conflict do nothing
         returning segment_id
       )
@@ -308,13 +345,18 @@ export async function adoptMemberLabels(
      * which is what the union means here and leaves the merge legible in the
      * segment's history.
      */
-    const left = await tx.execute<MembershipRow>(sql`
+    const left = await tx.execute<MembershipRow & { follow_up: boolean }>(sql`
       update ${segmentMemberships} sm
       set left_at = ${now}::timestamptz,
           left_reason = jsonb_build_object('by', 'merged', 'into', ${to}::text)
       where sm.member_id = ${from}::uuid and sm.left_at is null
         and ${among(sql`sm.segment_id`, 'segments')}
-      returning sm.id, sm.segment_id, sm.member_id, sm.kind
+      returning sm.id, sm.segment_id, sm.member_id, sm.kind,
+        sm.kind = 'filter' and (sm.snoozed_until is not null or
+          (sm.status is not null and sm.set_by_type in ('user','api','operator')))
+          and not exists (select 1 from ${segmentMemberships} existing
+            where existing.member_id = ${to}::uuid and existing.segment_id = sm.segment_id
+              and existing.left_at is null) as follow_up
     `);
     for (const row of left.rows)
       adopted.segmentChanges.push({
@@ -323,6 +365,7 @@ export async function adoptMemberLabels(
         memberId: row.member_id,
         kind: row.kind,
         direction: 'left',
+        ...(row.follow_up && !only ? { followUpFor: to } : {}),
         at: now,
       });
     // A merge may add an explicit reason to an existing filter membership.

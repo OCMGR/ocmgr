@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { bodyOf, recorded, reset } from './server.js';
+import { bodyOf, recorded, reset, SEGMENTS } from './server.js';
 
 beforeEach(() => reset());
 it('saves a member filter on a status without changing the segment filter', async () => {
@@ -37,6 +37,35 @@ it('saves a member filter on a status without changing the segment filter', asyn
     ]),
   );
   expect(body).not.toHaveProperty('definition');
+});
+
+it('edits an automatic filter on a saved custom field under its name', async () => {
+  const field = 'contact.custom.7c6ac7f3-2f77-4ab8-b677-516dfa032857';
+  const filter = { all: [{ field, op: 'is', value: 'EMEA' }] };
+  const { server, http, HttpResponse } = await import('./failing.js');
+  server.use(
+    http.get('/v1/segments/seg-1', () =>
+      HttpResponse.json({
+        ...SEGMENTS[0],
+        referenceLabels: { [field]: 'Region' },
+        statuses: [{ key: 'contacted', label: 'Contacted', tone: 'accent', filter }],
+      }),
+    ),
+  );
+  const { user } = mountAt('/segments?open=seg-1&tab=filter');
+  await user.click(await screen.findByRole('button', { name: /Workflow statuses/ }));
+  await user.click(await screen.findByRole('button', { name: 'Set Contacted automatically' }));
+  const panel = screen.getByRole('region', { name: 'Automatic filter for Contacted' });
+  const value = await within(panel).findByLabelText('Value for Region');
+  await user.clear(value);
+  await user.type(value, 'APAC');
+  await user.click(within(panel).getByRole('button', { name: 'Use status filter' }));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  const saved = () => recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/segments/seg-1');
+  await waitFor(() => expect(saved()).toBeDefined());
+  expect(bodyOf(saved()).statuses).toEqual([
+    expect.objectContaining({ filter: { all: [{ field, op: 'is', value: 'APAC' }] } }),
+  ]);
 });
 
 it('shows snoozed rows by request and snoozes the selection without overwriting status', async () => {

@@ -9,11 +9,26 @@ import {
   seedIdentity,
   seedWorkspace,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
-import { createTag, tagMember, updateTag } from '../src/labels.js';
-import { evaluateSegmentsFor } from '../src/segment-membership.js';
+import { archiveCustomField } from '../src/custom-field-archive.js';
+import {
+  createTag,
+  setCustomField,
+  tagMember,
+  updateCustomField,
+  updateTag,
+} from '../src/labels.js';
+import { segmentFields } from '../src/segment-filter.js';
+import { evaluateSegmentsFor, refreshSegment } from '../src/segment-membership.js';
 import { getSegment, listSegments } from '../src/segment-store.js';
-import { addToSegment, createSegment, segmentStatus, updateSegment } from '../src/segments.js';
+import {
+  addToSegment,
+  createSegment,
+  segmentMemberIds,
+  segmentStatus,
+  updateSegment,
+} from '../src/segments.js';
 
 describe.skipIf(databaseUrl() === null)('saved filter ids', () => {
   let t: TestDatabase;
@@ -22,6 +37,107 @@ describe.skipIf(databaseUrl() === null)('saved filter ids', () => {
   });
   afterAll(async () => {
     await t?.close();
+  });
+
+  it('pins custom field names and keys in definitions and automatic statuses, including legacy saves', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const a = await seedIdentity(tx, connection);
+      const b = await seedIdentity(tx, connection);
+      const original = await setCustomField(tx, {
+        memberId: a.memberId,
+        field: 'cohort',
+        name: 'Programme',
+        value: 'yes',
+      });
+      const condition = (name: string) => ({
+        field: `contact.custom.${name}`,
+        op: 'is' as const,
+        value: 'yes',
+      });
+      const byName = { filter: condition('Programme') };
+      const saved = await createSegment(tx, {
+        name: 'Speakers',
+        definition: byName,
+        statuses: [
+          { key: 'active', label: 'Active', tone: 'healthy', filter: condition('cohort') },
+        ],
+      });
+      const pinned = condition(original.fieldId);
+      expect(saved.definition.filter).toEqual(pinned);
+      expect(saved.statuses[0]?.filter).toEqual(pinned);
+      // Simulate a row saved before custom references were pinned.
+      await tx
+        .update(schema.segments)
+        .set({ definition: byName })
+        .where(eq(schema.segments.id, saved.id));
+      await updateCustomField(tx, { field: 'cohort', name: 'Current name' }, userActor);
+      await setCustomField(tx, {
+        memberId: b.memberId,
+        field: 'other',
+        name: 'Programme',
+        value: 'yes',
+      });
+      // Simulate an older status which still refers to the key when a
+      // competing display name first appears.
+      await tx
+        .update(schema.segments)
+        .set({
+          statuses: [
+            { key: 'active', label: 'Active', tone: 'healthy', filter: condition('cohort') },
+          ],
+        })
+        .where(eq(schema.segments.id, saved.id));
+      await setCustomField(tx, {
+        memberId: b.memberId,
+        field: 'rival',
+        name: 'cohort',
+        value: 'yes',
+      });
+      await refreshSegment(tx, saved.id);
+      expect(await segmentMemberIds(tx, saved.id)).toEqual([a.memberId]);
+      const view = await segmentStatus(tx, saved.id);
+      expect(view.memberCount).toBe(1);
+      expect(view.referenceLabels[pinned.field]).toBe('Current name');
+      expect(view.sentence).toContain('Current name');
+      expect(view.statuses[0]?.filter).toEqual(pinned);
+    });
+  });
+
+  it('distinguishes names shared by two fields before and after archiving one', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const a = await seedIdentity(tx, connection);
+      const b = await seedIdentity(tx, connection);
+      const first = await setCustomField(tx, {
+        memberId: a.memberId,
+        field: 'one',
+        name: 'Event',
+        value: 'example',
+      });
+      const second = await setCustomField(tx, {
+        memberId: b.memberId,
+        field: 'two',
+        name: 'Event',
+        value: 'example',
+      });
+      const choices = async () => (await segmentFields(tx)).filter((f) => f.label === 'Event');
+      const fields = await choices();
+      expect(fields.map((f) => f.id)).toEqual(
+        [first, second].map((f) => `contact.custom.${f.fieldId}`),
+      );
+      const ids = [];
+      for (const f of fields) {
+        const segment = await createSegment(tx, { name: f.id, definition: { filter: f.example } });
+        ids.push(segment.id);
+      }
+      await archiveCustomField(tx, { field: first.fieldId }, userActor);
+      expect((await choices()).map((f) => f.id)).toEqual([fields[1]?.id]);
+      expect(await segmentMemberIds(tx, ids[0] ?? '')).toEqual([a.memberId]);
+      expect(await segmentMemberIds(tx, ids[1] ?? '')).toEqual([b.memberId]);
+    });
   });
 
   it('keeps membership, status and events unchanged through segment and tag renames, with current names on reads', async () => {

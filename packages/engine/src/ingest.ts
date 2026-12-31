@@ -33,6 +33,7 @@ import {
   nextMicrosecond,
   type ObservationField,
   type PresenceSignal,
+  postgresMicrosecondBound,
   preciseIsoTimestamp,
   type QuizResultSnapshot,
   RECORDED_MILESTONE_TYPES,
@@ -65,7 +66,12 @@ import { valueNorm } from './normalise.js';
 import { enrolActivities } from './outcomes.js';
 import { presenceIdentityIds, recordPresence } from './presence.js';
 import { recordQuizResults } from './quiz-results.js';
-import { circleMilestones, previousMilestones } from './recorded-milestones.js';
+import {
+  circleMilestones,
+  openQuizKey,
+  previousMilestones,
+  returningQuizKeys,
+} from './recorded-milestones.js';
 import { retainedActivityContext } from './retained-activity-context.js';
 import { shownExternalId } from './review-export.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
@@ -313,13 +319,13 @@ const MATCHER_FIELDS: ReadonlySet<ObservationField> = new Set<ObservationField>(
  * Metadata takes the last current reading, and replays still update updated_at. */
 async function writeCommunityEvents(
   tx: TenantTx,
-  connectionId: string,
+  connection: Pick<typeof connections.$inferSelect, 'id' | 'kind'>,
   input: readonly CommunityEvent[],
 ): Promise<void> {
   const pending = new Map<
     string,
     {
-      row: typeof schema.communityEvents.$inferInsert;
+      row: CommunityEvent;
       preserveCancellation: boolean;
       preserveMetadata: boolean;
     }
@@ -330,14 +336,7 @@ async function writeCommunityEvents(
     const unknown = cancellationKnown === false && event.status === 'scheduled';
     pending.set(event.externalId, {
       row: {
-        ...(metadataCurrent === false && prior
-          ? prior.row
-          : {
-              ...event,
-              startsAt: parseDate(event.startsAt, 'startsAt'),
-              endsAt: event.endsAt ? parseDate(event.endsAt, 'endsAt') : null,
-            }),
-        connectionId,
+        ...(metadataCurrent === false && prior ? prior.row : event),
         status: unknown && prior ? prior.row.status : event.status,
       },
       preserveCancellation: unknown && (prior?.preserveCancellation ?? true),
@@ -345,6 +344,12 @@ async function writeCommunityEvents(
     });
   }
   const t = schema.communityEvents;
+  // Only Circle reconciles absence against the event start. Keep its clock
+  // at PostgreSQL precision and preserve other sources' millisecond timestamps.
+  const eventTime = (value: string, field: string) =>
+    connection.kind === 'circle'
+      ? sql`${postgresMicrosecondBound(preciseIsoTimestamp(value), 'floor')}::timestamptz`
+      : parseDate(value, field);
   // ON CONFLICT reads the locked row. Take keys in one order across all
   // cancellation/metadata combinations, including overlapping multi-event pages.
   const ordered = [...pending.values()].sort((a, b) =>
@@ -361,7 +366,14 @@ async function writeCommunityEvents(
     };
     await tx
       .insert(t)
-      .values(batch.map((p) => p.row))
+      .values(
+        batch.map(({ row }) => ({
+          ...row,
+          connectionId: connection.id,
+          startsAt: eventTime(row.startsAt, 'startsAt'),
+          endsAt: row.endsAt ? eventTime(row.endsAt, 'endsAt') : null,
+        })),
+      )
       .onConflictDoUpdate({
         target: [t.connectionId, t.externalId],
         set: {
@@ -752,7 +764,7 @@ export async function ingest(
   for (const memberId of memberOfIdentity.values()) lockedMembers.add(memberId);
   for (const row of known.values()) row.memberId = memberOfIdentity.get(row.id) ?? row.memberId;
   // Member locks precede observations, activity, labels, bounds and segment rows.
-  await writeCommunityEvents(tx, input.connectionId, input.events ?? []);
+  await writeCommunityEvents(tx, connection, input.events ?? []);
   result.identitiesSeen = known.size;
   result.touchedIdentityIds = [...known.values()].map((k) => k.id);
   if (input.receiptRuns)
@@ -936,7 +948,12 @@ export async function ingest(
       recorded.has(a) ||
       (connection.config.connector === 'tightknit' && milestoneTypes.has(a.type)),
   );
-  const historical = await previousMilestones(tx, input.connectionId, copies);
+  const historical = await previousMilestones(tx, input.connectionId, [
+    ...copies,
+    ...copies
+      .filter((a) => a.type.startsWith('circle.quiz_'))
+      .map((a) => ({ ...a, externalId: openQuizKey(a.externalId) })),
+  ]);
   if (input.quizResults?.length) {
     result.quizResults = await recordQuizResults(tx, input.connectionId, input.quizResults);
     result.erasedDropped += result.quizResults.erased;
@@ -944,9 +961,13 @@ export async function ingest(
     // contain an older attempt or correction that the snapshot writer refused.
     const quizzes = copies.filter((a) => a.type.startsWith('circle.quiz_'));
     const current = await previousMilestones(tx, input.connectionId, quizzes);
-    activities = activities.filter(
-      (a) => !recorded.has(a) || !a.type.startsWith('circle.quiz_') || current.has(a.externalId),
-    );
+    const returns = await returningQuizKeys(tx, input.connectionId, historical, current);
+    activities = activities.flatMap((a) => {
+      if (!recorded.has(a) || !a.type.startsWith('circle.quiz_')) return [a];
+      if (!current.has(a.externalId)) return [];
+      const externalId = returns.get(a.externalId);
+      return [externalId ? { ...a, externalId } : a];
+    });
   }
 
   // -- activity -------------------------------------------------------------

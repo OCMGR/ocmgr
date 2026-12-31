@@ -17,12 +17,21 @@ import {
 import { recordMergedSegmentChanges } from '../src/events-hooks.js';
 import {
   addIdentityFragment,
+  addToSegment,
   bulkUnmerge,
+  createSegment,
+  getSegmentMemberStatus,
+  listMembers,
   matchIdentities,
   rebuildKeys,
   refreshKeyCounts,
+  refreshSegment,
+  removeFromSegment,
   resolveReviewItem,
+  setSegmentMemberStatus,
+  tagMember,
   undoGroup,
+  untagMember,
 } from '../src/index.js';
 
 const NOW = new Date('2026-09-13T12:00:00Z');
@@ -202,6 +211,146 @@ describe.skipIf(databaseUrl() === null)('segment merge notifications (lane B)', 
     },
   );
 
+  it.each(['filter', 'explicit', 'both'] as const)(
+    'keeps the effective survivor status and audits a conflict with a %s member',
+    async (kind) => {
+      const p = await pair();
+      await t.db.tenant(p.ws, async (tx) => {
+        const { id: segment } = await createSegment(tx, {
+          name: 'Follow-up',
+          definition: {
+            filter: {
+              field: 'contact.sources',
+              op: 'any_of',
+              value: kind === 'explicit' ? ['github'] : ['github', 'slack'],
+            },
+          },
+        });
+        const target = { segment, memberId: p.a.memberId };
+        const before = await setSegmentMemberStatus(
+          tx,
+          { ...target, status: 'reviewed', snooze_until: '2040-03-21' },
+          userActor,
+        );
+        if (kind === 'explicit') await addToSegment(tx, { segment, memberIds: [p.b.memberId] });
+        if (kind === 'both') {
+          await setSegmentMemberStatus(
+            tx,
+            { segment, memberId: p.b.memberId, status: 'old' },
+            userActor,
+          );
+          await addToSegment(tx, { segment, memberIds: [p.b.memberId] });
+        }
+        await setSegmentMemberStatus(
+          tx,
+          { segment, memberId: p.b.memberId, status: 'contacted' },
+          userActor,
+        );
+        await resolveReviewItem(tx, { reviewItemId: p.itemId, decision: 'merge' });
+        expect(await getSegmentMemberStatus(tx, target)).toMatchObject({
+          kind: kind === 'filter' ? 'filter' : 'both',
+          status: 'reviewed',
+          snoozedUntil: before.snoozedUntil,
+          enteredAt: before.enteredAt,
+          setById: userActor.id,
+        });
+        const audits = await tx
+          .select()
+          .from(schema.auditEvents)
+          .where(eq(schema.auditEvents.action, 'member.labels_adopted'));
+        expect(audits.map((a) => a.after)).toContainEqual(
+          expect.objectContaining({
+            statusesKept: expect.arrayContaining([
+              { from: p.b.memberId, to: p.a.memberId, segment_id: segment },
+            ]),
+          }),
+        );
+        await removeFromSegment(tx, { segment, memberIds: [p.a.memberId] });
+        expect(await getSegmentMemberStatus(tx, target)).toMatchObject({
+          kind: 'filter',
+          status: 'reviewed',
+          snoozedUntil: before.snoozedUntil,
+        });
+      });
+    },
+  );
+
+  it.each([false, true])(
+    'distinguishes a blank filter match from a manual clear (cleared %s)',
+    async (cleared) => {
+      const p = await pair();
+      await t.db.tenant(p.ws, async (tx) => {
+        const { id: segment } = await createSegment(tx, {
+          name: 'Calls',
+          definition: { source: 'github' },
+        });
+        const target = { segment, memberId: p.a.memberId };
+        if (cleared) await setSegmentMemberStatus(tx, { ...target, status: null }, userActor);
+        await setSegmentMemberStatus(
+          tx,
+          { segment, memberId: p.b.memberId, status: 'called', snooze_until: '2040-03-21' },
+          userActor,
+        );
+        await resolveReviewItem(tx, { reviewItemId: p.itemId, decision: 'merge' });
+        expect(await getSegmentMemberStatus(tx, target)).toMatchObject({
+          kind: 'both',
+          status: cleared ? null : 'called',
+          snoozedUntil: cleared ? null : '2040-03-21T00:00:00.000Z',
+        });
+        const [adoption] = await tx
+          .select()
+          .from(schema.auditEvents)
+          .where(eq(schema.auditEvents.action, 'member.labels_adopted'));
+        expect(adoption?.after).toBeDefined();
+        expect(Object.hasOwn(adoption?.after ?? {}, 'statusesKept')).toBe(cleared);
+      });
+    },
+  );
+
+  it('carries follow-up only to an immediate filter match and never pins the survivor', async () => {
+    const p = await pair();
+    await t.db.tenant(p.ws, async (tx) => {
+      await tagMember(tx, { memberId: p.b.memberId, tag: 'attended' });
+      const { id: segment } = await createSegment(tx, {
+        name: 'Attendees',
+        definition: { tags: ['attended'] },
+        statuses: [
+          { key: 'done', label: 'Done', tone: 'healthy' },
+          {
+            key: 'new',
+            label: 'New',
+            tone: 'accent',
+            filter: { field: 'contact.sources', op: 'any_of', value: ['github'] },
+          },
+        ],
+      });
+      await setSegmentMemberStatus(
+        tx,
+        { segment, memberId: p.b.memberId, status: 'done', snooze_until: '2040-05-05' },
+        userActor,
+      );
+      await resolveReviewItem(tx, { reviewItemId: p.itemId, decision: 'merge' });
+      const target = { segment, memberId: p.a.memberId };
+      await refreshSegment(tx, segment);
+      expect(await getSegmentMemberStatus(tx, target)).toMatchObject({
+        kind: 'filter',
+        status: 'done',
+        setByType: 'user',
+        setById: userActor.id,
+        snoozedUntil: '2040-05-05T00:00:00.000Z',
+      });
+      expect((await listMembers(tx, { segment })).members).toHaveLength(0);
+      const tag = { memberId: p.a.memberId, tag: 'attended' };
+      await untagMember(tx, tag);
+      expect((await getSegmentMemberStatus(tx, target)).member).toBe(false);
+      await tagMember(tx, tag);
+      expect(await getSegmentMemberStatus(tx, target)).toMatchObject({
+        status: 'new',
+        snoozedUntil: null,
+      });
+    });
+  });
+
   it('filter-only departure does not copy a filter membership to the survivor', async () => {
     const p = await pair(undefined, 'filter');
     await decide(p);
@@ -224,30 +373,50 @@ describe.skipIf(databaseUrl() === null)('segment merge notifications (lane B)', 
     expect(await transitions(p.ws)).toHaveLength(2);
   });
 
-  it('automatic matching announces the actual moved rows and a repeated match stays silent', async () => {
-    const p = await pair();
-    await t.db.tenant(p.ws, async (tx) => {
-      const run = await seedIngestRun(tx, p.a.connectionId);
-      await tx.insert(schema.observations).values(
-        [p.a, p.b].map((i) => ({
-          identityId: i.id,
-          field: 'email' as const,
-          value: 'ada@acme.com',
-          valueNorm: 'ada@acme.com',
-          verified: true,
-          observedAt: NOW,
-          ingestRunId: run,
-        })),
-      );
-      await rebuildKeys(tx, 'all');
-      await refreshKeyCounts(tx);
-      expect((await matchIdentities(tx, 'all', { now: NOW })).links.total).toBe(1);
-    });
-    expect(await transitions(p.ws)).toHaveLength(2);
-    expect(await transitions(p.ws)).toEqual(expect.arrayContaining(expected(p, true)));
-    await t.db.tenant(p.ws, (tx) => matchIdentities(tx, 'all', { now: NOW }));
-    expect(await transitions(p.ws)).toHaveLength(2);
-  });
+  it.each([false, true])(
+    'automatic matching announces each move once (snoozed filter %s)',
+    async (snoozed) => {
+      const p = await pair();
+      await t.db.tenant(p.ws, async (tx) => {
+        if (snoozed) {
+          await tagMember(tx, { memberId: p.b.memberId, tag: 'attended' });
+          const segment = await createSegment(tx, {
+            name: 'Attendees',
+            definition: { tags: ['attended'] },
+          });
+          await setSegmentMemberStatus(
+            tx,
+            { segment: segment.id, memberId: p.b.memberId, snooze_until: '2040-02-03' },
+            userActor,
+          );
+        }
+        const run = await seedIngestRun(tx, p.a.connectionId);
+        await tx.insert(schema.observations).values(
+          [p.a, p.b].map((i) => ({
+            identityId: i.id,
+            field: 'email' as const,
+            value: 'ada@acme.com',
+            valueNorm: 'ada@acme.com',
+            verified: true,
+            observedAt: NOW,
+            ingestRunId: run,
+          })),
+        );
+        await rebuildKeys(tx, 'all');
+        await refreshKeyCounts(tx);
+        expect((await matchIdentities(tx, 'all', { now: NOW })).links.total).toBe(1);
+        if (snoozed)
+          expect(
+            await getSegmentMemberStatus(tx, { segment: 'Attendees', memberId: p.a.memberId }),
+          ).toMatchObject({ kind: 'filter', snoozedUntil: '2040-02-03T00:00:00.000Z' });
+      });
+      const count = snoozed ? 5 : 2;
+      expect(await transitions(p.ws)).toHaveLength(count);
+      expect(await transitions(p.ws)).toEqual(expect.arrayContaining(expected(p, true)));
+      await t.db.tenant(p.ws, (tx) => matchIdentities(tx, 'all', { now: NOW }));
+      expect(await transitions(p.ws)).toHaveLength(count);
+    },
+  );
 
   it('bulk undo relinking carries labels acquired by the split member, once', async () => {
     const p = await pair();

@@ -62,7 +62,12 @@ import { validCursorTimestamp } from './query-helpers.js';
 import { recordClearingDepartures } from './segment-clearing-events.js';
 import { segmentPredicate } from './segment-filter.js';
 import { type SegmentRefreshState, segmentRefreshState } from './segment-refresh-state.js';
-import { applyAutomaticStatuses, compileAutomaticStatuses } from './segment-statuses.js';
+import {
+  applyAutomaticStatuses,
+  carryFilterFollowUp,
+  compileAutomaticStatuses,
+  type MergeFollowUps,
+} from './segment-statuses.js';
 import { type AccountCountChange, recordMembershipDetails } from './segment-transition-details.js';
 import {
   getWorkspaceSettings,
@@ -118,6 +123,7 @@ export interface EvaluateSegmentsResult {
 }
 
 export interface EvaluateSegmentsOptions {
+  mergeFollowUps?: MergeFollowUps;
   accountChange?: AccountCountChange;
   groupId?: string;
   now?: Date;
@@ -277,14 +283,14 @@ async function liveSegments(
   tx: TenantTx,
   only?: readonly string[],
   broken?: string[],
-  mode: 'exclusive' | 'held' = 'exclusive',
+  mode: 'exclusive' | 'held' | 'matcher' = 'exclusive',
   newlyBroken?: string[],
 ): Promise<LiveSegment[]> {
   // This helper is used only by mutation paths. Lock before reading the filter
   // and pending marker, and before diff/defer/stamp can take membership locks.
   // Even a one-segment refresh uses the common order: its caller may touch
   // another segment later in this same transaction.
-  const rows = await lockSegmentRows(tx, mode);
+  const rows = await lockSegmentRows(tx, mode === 'matcher' ? 'held' : mode);
   const wanted = only === undefined ? null : new Set(only);
   const undeleted = rows.filter((r) => r.deletedAt === null);
   const readsOrganisation = organisationReader(undeleted);
@@ -294,6 +300,10 @@ async function liveSegments(
   for (const row of rows) {
     if (row.deletedAt !== null) continue;
     if (wanted !== null && !wanted.has(row.id)) continue;
+    // The matcher holds the shared graph fence. Leave definition recovery and
+    // pending clearings to the normal post-merge profile pass.
+    if (mode === 'matcher' && (isBrokenFilterAt(row.evaluatedAt) || row.announceLeftAt !== null))
+      continue;
     /*
      * The stored jsonb, handed to the compiler as whatever shape it accepts.
      * `Parameters<…>` rather than an imported `SegmentDefinition` deliberately: this file is downstream of the filter language and must not
@@ -310,7 +320,9 @@ async function liveSegments(
         // Membership is only ever compared for a page of named members.
         { fewMembers: true },
       );
-      automatic = await compileAutomaticStatuses(tx, row.statuses);
+      // The matcher only carries manual follow-up. The queued profile pass
+      // will compute automatic statuses from the combined record.
+      automatic = mode === 'matcher' ? null : await compileAutomaticStatuses(tx, row.statuses);
     } catch (error) {
       /*
        * A saved filter that no longer compiles — a chain of segments that grew
@@ -588,11 +600,16 @@ async function diff(
   scope: SQL,
   now: Date,
   by: string,
-  accountChange?: AccountCountChange,
-  groupId?: string,
+  options: Pick<EvaluateSegmentsOptions, 'accountChange' | 'groupId' | 'mergeFollowUps'> = {},
 ): Promise<{ entered: string[]; left: string[] }> {
   const enteredReason = { by, definition_version: segment.definitionVersion };
   const leftReason = { by, definition_version: segment.definitionVersion };
+  // The entry names the membership that its follow-up came from (`carryFilterFollowUp`).
+  const transfers = options.mergeFollowUps?.get(segment.id);
+  const cameFrom = transfers?.size
+    ? sql` || coalesce(jsonb_build_object('follow_up',
+        ${JSON.stringify(Object.fromEntries(transfers))}::jsonb -> m.member_id::text), '{}'::jsonb)`
+    : sql``;
   const rows = (
     await tx.execute<{ id: string; direction: 'entered' | 'left'; member_id: string }>(sql`
       with scope as (select member_id from (${scope}) candidates where ${memberNotErasedSql(sql`candidates.member_id`)}),
@@ -628,7 +645,7 @@ async function diff(
         insert into ${segmentMemberships}
           (segment_id, member_id, kind, entered_at, entered_reason)
         select ${segment.id}::uuid, m.member_id, 'filter', ${now}::timestamptz,
-               ${JSON.stringify(enteredReason)}::jsonb
+               ${JSON.stringify(enteredReason)}::jsonb${cameFrom}
         from matches m
         -- Both projections are NOT NULL: matches uses members.id; open_now
         -- uses segment_memberships.member_id, without outer null extension.
@@ -671,17 +688,18 @@ async function diff(
     by,
     'filter',
     segment.definition,
-    accountChange,
+    options.accountChange,
   );
   const entered: string[] = [];
   const left: string[] = [];
   for (const row of rows) (row.direction === 'entered' ? entered : left).push(row.member_id);
+  if (transfers && entered.length) await carryFilterFollowUp(tx, transfers, rows);
   await applyAutomaticStatuses(
     tx,
     segment.id,
     sql`select member_id from (${scope}) candidates where ${memberNotErasedSql(sql`candidates.member_id`)}`,
     segment.automatic,
-    groupId,
+    options.groupId,
   );
   return { entered, left };
 }
@@ -797,6 +815,29 @@ export async function evaluateSegmentsFor(
   return result;
 }
 
+/** The matcher queues profile rebuilds. Check only the filter rows with
+ * follow-up now, while the link and its member locks are still ours. Leave
+ * segment definition recovery to the normal profile pass. */
+export async function evaluateMatchedFollowUps(tx: TenantTx, followUps: MergeFollowUps, now: Date) {
+  if (!followUps.size) return;
+  const live = await liveSegments(tx, [...followUps.keys()], [], 'matcher');
+  for (const segment of live) {
+    const transfers = followUps.get(segment.id);
+    if (!transfers) continue;
+    for (const slice of chunk([...transfers.keys()], REFRESH_CHUNK)) {
+      // Never close or reclassify a survivor's existing membership using a
+      // profile that is still awaiting recomputation.
+      const scope = sql`select candidate.member_id from (${idScope(slice)}) candidate
+        where not exists (select 1 from segment_memberships sm
+          where sm.member_id = candidate.member_id and sm.segment_id = ${segment.id}::uuid
+            and sm.left_at is null)`;
+      const moved = await diff(tx, segment, scope, now, 'merged', { mergeFollowUps: followUps });
+      const entered = moved.entered.map((memberId) => ({ segmentId: segment.id, memberId }));
+      await announce(tx, new Map([[segment.id, segment.name]]), entered, [], now);
+    }
+  }
+}
+
 /** A rename changes the names searchable for every member of that employer. */
 export async function evaluateCoworkers(
   tx: TenantTx,
@@ -876,15 +917,7 @@ async function evaluateSegments(
   for (const segment of live) {
     if (segment.pendingClearing) continue;
     for (const slice of chunk(ids, REFRESH_CHUNK)) {
-      const moved = await diff(
-        tx,
-        segment,
-        idScope(slice),
-        now,
-        by,
-        options.accountChange,
-        options.groupId,
-      );
+      const moved = await diff(tx, segment, idScope(slice), now, by, options);
       for (const memberId of moved.entered) {
         result.entered.push({ segmentId: segment.id, memberId });
       }
@@ -1906,11 +1939,11 @@ export async function segmentHistory(
              ${memberNotErasedSql(sql`t.member_id`)} as not_erased
       from (
         select sm.id, sm.segment_id, sm.member_id, sm.kind, 'entered' as direction,
-               sm.entered_at as at, sm.entered_reason as reason, sm.change, sm.size_after
+               sm.entered_at as at, sm.entered_reason - 'follow_up' as reason, sm.change, sm.size_after
         from ${segmentMemberships} sm
         union all
         select sm.id, sm.segment_id, sm.member_id, sm.kind, 'left' as direction,
-               sm.left_at as at, sm.left_reason as reason, sm.left_change, sm.left_size_after
+               sm.left_at as at, sm.left_reason - 'follow_up_to' as reason, sm.left_change, sm.left_size_after
         from ${segmentMemberships} sm
         where sm.left_at is not null
         union all

@@ -32,6 +32,7 @@ import {
   evaluateSegmentsFor,
   recoverBrokenSegments,
 } from './segment-membership.js';
+import type { MergeFollowUps } from './segment-statuses.js';
 import type { AccountCountChange } from './segment-transition-details.js';
 import { teamMembershipChanged } from './team-membership-changed.js';
 
@@ -68,6 +69,7 @@ export async function recomputeProfiles(
     /** Ingest already acquired the complete set before connection/checkpoint rows. */
     lockedMembers?: ReadonlySet<string>;
     accountChange?: AccountCountChange;
+    mergeFollowUps?: MergeFollowUps;
     groupId?: string;
     /** Accounts moved between members in this transaction, so attribution may have moved too. */
     membershipChanged?: boolean;
@@ -234,6 +236,7 @@ export async function recomputeProfiles(
     if (memberIds.length)
       await evaluateSegmentsFor(tx, memberIds, {
         by: 'profile.recompute',
+        ...(options.mergeFollowUps ? { mergeFollowUps: options.mergeFollowUps } : {}),
         ...(options.accountChange ? { accountChange: options.accountChange } : {}),
         ...(options.groupId === undefined ? {} : { groupId: options.groupId }),
       });

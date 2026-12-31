@@ -169,7 +169,7 @@ export function communityEvent(ctx: Ctx, r: Row): CommunityEvent | null {
   if (!space) return null;
   assertCommunity(ctx, space.community_id);
   const eventId = optionalId(r.id);
-  const startsAt = optionalTimestamp(r.starts_at);
+  const startsAt = providerTimestamp(r.starts_at, 'iso');
   const title = str(r.name);
   if (!eventId || !startsAt || !title) return null;
   const location = str(r.location_type);
@@ -178,7 +178,7 @@ export function communityEvent(ctx: Ctx, r: Row): CommunityEvent | null {
     threadRef: `circle:event:${eventId}`,
     title,
     startsAt,
-    endsAt: optionalTimestamp(r.ends_at) ?? null,
+    endsAt: providerTimestamp(r.ends_at, 'iso') ?? null,
     timezone: null, // Admin v2 supplies instants, not an IANA event timezone.
     venue:
       location === 'in_person'
@@ -269,10 +269,10 @@ export function content(
     if (typeof r[field] === 'number' && Number.isSafeInteger(r[field]) && Number(r[field]) >= 0)
       payload[field] = r[field];
   if (kind === 'events') {
-    const startsAt = optionalTimestamp(r.starts_at);
+    const startsAt = providerTimestamp(r.starts_at, 'iso');
     if (startsAt === undefined) return null;
     payload.startsAt = startsAt;
-    const endsAt = r.ends_at ? optionalTimestamp(r.ends_at) : undefined;
+    const endsAt = providerTimestamp(r.ends_at, 'iso');
     if (endsAt) payload.endsAt = endsAt;
   }
   const type =

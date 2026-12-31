@@ -957,12 +957,52 @@ describe('a complete RSVP roster', () => {
     expect(last.activities).toHaveLength(1);
   });
 
+  it.each([true, false])('checks RSVP IDs across nonadjacent pages (repeat %s)', async (repeat) => {
+    const h = harness();
+    known(h);
+    h.responses.push(
+      { ...h.page([attendee], true), count: 3 },
+      { ...h.page([second], true, 2), count: 3 },
+      { ...h.page([repeat ? attendee : { ...attendee, id: 11 }], false, 3), count: 3 },
+    );
+    const first = await h.step(start(h));
+    const middle = await h.step(CircleCursor.parse(first.nextCursor));
+    const last = await h.step(CircleCursor.parse(JSON.parse(JSON.stringify(middle.nextCursor))));
+    expect(last.activities).toHaveLength(1);
+    if (repeat) expect(last.eventRosters).toBeUndefined();
+    else expect(last.eventRosters?.[0]?.listed).toHaveLength(2);
+  });
+
+  it('keeps activity but cannot prove absence from a legacy cursor missing earlier IDs', async () => {
+    const h = harness();
+    known(h);
+    const cursor = CircleCursor.parse({
+      ...start(h),
+      page: 3,
+      previousIds: ['10'],
+      roster: {
+        listed: [
+          ['1:user:30', 'yes'],
+          ['1:user:31', 'yes'],
+        ],
+        rows: 2,
+        total: 3,
+        partial: false,
+      },
+    });
+    h.responses.push({ ...h.page([attendee], false, 3), count: 3 });
+    const last = await h.step(cursor);
+    expect(last.activities).toHaveLength(1);
+    expect(last.eventRosters).toBeUndefined();
+  });
+
   it('resumes legacy conflicting undated answers as listed with unknown status', async () => {
     const h = harness();
     known(h);
     const cursor = CircleCursor.parse({
       ...start(h),
       page: 2,
+      previousIds: ['8', '9'],
       roster: {
         listed: [
           ['1:user:30', 'yes'],

@@ -1,16 +1,87 @@
 /** Saved filter references are ids; names are an input and display vocabulary. */
-import { type Expected, ExpectedConflictError, SegmentFilterError } from '@ocmgr/core';
+import {
+  CUSTOM_FIELD_PREFIX,
+  customFieldName,
+  type Expected,
+  ExpectedConflictError,
+  SegmentFilterError,
+} from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { MemberNotFoundError, SegmentNotFoundError } from './errors.js';
+import { UUID } from './label-helpers.js';
 import { lowerNames } from './lower-names.js';
 import { UnrecoverableMemberReferenceError } from './member-anchor.js';
+
+interface CustomFieldRef {
+  id: string;
+  name: string;
+  valueType: string;
+  archived: boolean;
+}
+
+export async function resolveCustomField(
+  tx: TenantTx,
+  needle: string,
+): Promise<CustomFieldRef | undefined> {
+  const exact = needle.trim();
+  const lowered = sql`lower(${exact}::text)`;
+  /*
+   * Neither a name nor a key is unique case-insensitively — keys are unique
+   * as written, so a CSV header `Plan` and a push's `plan` are two fields —
+   * and `segmentFields` offers each as `contact.custom.<its name>`. Without an
+   * order, `limit 1` would return one at the heap's whim, so a filter built on
+   * one field could be evaluated against the other's values and type.
+   * The id, then the name as `segmentFields` spells it, then the key as
+   * written, then the case-insensitive matches, oldest first.
+   */
+  const [row] = (
+    await tx.execute<{ id: string; name: string; value_type: string; archived: boolean }>(sql`
+      select cf.id, cf.name, cf.value_type, cf.archived_at is not null archived from ${schema.customFields} cf
+      where cf.subject in ('member', 'both') and (lower(cf.name) = ${lowered} or lower(cf.key) = ${lowered} or cf.id::text = ${lowered})
+      order by (cf.id::text = ${lowered}) desc, (cf.name = ${exact}) desc, (cf.key = ${exact}) desc,
+        (lower(cf.name) = ${lowered}) desc, cf.created_at, cf.id
+      limit 1
+    `)
+  ).rows;
+  return row === undefined
+    ? undefined
+    : { id: row.id, name: row.name, valueType: row.value_type, archived: row.archived };
+}
 
 type Ref = { id: string; name: string; lowered: string; deletedAt: Date | null };
 type Mode = 'save' | 'read' | 'legacy';
 
 /** A mapper is shared across a page; it queries each vocabulary only if used. */
 export function filterReferences(tx: TenantTx, mode: Mode, labels?: Record<string, string>) {
+  const customFields = new Map<string, CustomFieldRef | undefined>();
+  let loadedIds = false;
+  async function customReference(needle: string) {
+    // A list of saved segments can reference many different field ids.
+    // Load their labels once per page, including archived fields.
+    if (mode === 'legacy' && UUID.test(needle)) {
+      if (!loadedIds) {
+        const fields = schema.customFields;
+        const rows = await tx
+          .select({
+            id: fields.id,
+            name: fields.name,
+            valueType: fields.valueType,
+            archived: sql<boolean>`${fields.archivedAt} is not null`,
+          })
+          .from(fields)
+          .where(sql`${fields.subject} in ('member','both')`);
+        for (const row of rows) customFields.set(row.id, row);
+        loadedIds = true;
+      }
+      const known = customFields.get(needle.toLowerCase());
+      if (known?.id === needle.toLowerCase()) return known;
+    }
+    // A UUID-shaped key can still be a literal key when no field has that id.
+    if (!customFields.has(needle)) customFields.set(needle, await resolveCustomField(tx, needle));
+    return customFields.get(needle);
+  }
+
   let tags: Ref[] | undefined;
   let segments: Ref[] | undefined;
   const values = async (
@@ -89,7 +160,16 @@ export function filterReferences(tx: TenantTx, mode: Mode, labels?: Record<strin
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(record)) {
       const at = path ? `${path}.${key}` : key;
-      if (
+      const custom = key === 'field' && typeof child === 'string' ? customFieldName(child) : null;
+      if (custom !== null) {
+        const field = await customReference(custom);
+        // Leave unknown names to the compiler, which distinguishes missing
+        // definitions from organisation-only fields and reports their path.
+        const id = field ? CUSTOM_FIELD_PREFIX + field.id : undefined;
+        out[key] = id ?? child;
+        if (field && id && outputLabels)
+          outputLabels[id] = field.archived ? `${field.name} (archived)` : field.name;
+      } else if (
         key === 'value' &&
         Array.isArray(child) &&
         ['contact.tags', 'organisation.tags', 'contact.segments'].includes(String(record.field))

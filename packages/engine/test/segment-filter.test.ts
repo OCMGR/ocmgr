@@ -47,6 +47,7 @@ import {
   classifyError,
   createSegment,
   createTag,
+  defineCustomField,
   ingest,
   legacyToFilter,
   memberFilters,
@@ -765,6 +766,78 @@ describe.skipIf(databaseUrl() === null)('the segment filter language', () => {
       expect(
         await selects({ field: 'contact.custom.padded_flag', op: 'is', value: false }),
       ).toEqual([]);
+    });
+
+    it('reads exact imported exponents and ignores non-integral values on integer fields', async () => {
+      await t.db.tenant(ws, async (tx) => {
+        for (const [field, valueType, values] of [
+          ['places', 'int', ['23.5', '12.0', '2.5e1']],
+          ['weight', 'number', ['4e2', '-2.50E-1', '1e999999']],
+        ] as const) {
+          const { id: fieldId } = await defineCustomField(tx, { key: field, valueType });
+          await tx.insert(schema.memberCustomValues).values(
+            (['bob', 'cleo', 'ada'] as const).map((handle, index) => ({
+              fieldId,
+              memberId: memberOf.get(handle) as string,
+              value: values[index] ?? '',
+            })),
+          );
+        }
+      });
+      const matches = (name: string, value: number) =>
+        selects({ field: `contact.custom.${name}`, op: 'eq', value });
+      expect(await matches('places', 23.5)).toEqual([]);
+      expect(await matches('places', 12)).toEqual(['cleo']);
+      expect(await matches('places', 25)).toEqual(['ada']);
+      expect(await matches('weight', 400)).toEqual(['bob']);
+      expect(await matches('weight', -0.25)).toEqual(['cleo']);
+    });
+
+    it('compares stored GMT offsets and sub-microsecond dates without rounding either side', async () => {
+      await t.db.tenant(ws, async (tx) => {
+        for (const [handle, value] of [
+          ['ada', '2026-05-10 15:15:00 GMT+0600'],
+          ['bob', '2026-05-10T09:15:00.650696123Z'],
+          ['cleo', '2026-05-10T08:15:00.650696874-01:00'],
+        ] as const)
+          await setCustomField(tx, {
+            field: 'renewed',
+            valueType: 'date',
+            memberId: memberOf.get(handle) as string,
+            value,
+          });
+      });
+      const matches = (op: 'before' | 'after', time: string) =>
+        selects({ field: 'contact.custom.renewed', op, value: `2026-05-10T09:15:00${time}Z` });
+      expect(await matches('before', '')).toEqual([]);
+      expect(await matches('before', '.000001')).toEqual(['ada']);
+      expect(await matches('after', '.6506961230')).toEqual(['bob', 'cleo']);
+      expect(await matches('before', '.650696124')).toEqual(['ada', 'bob']);
+      expect(await matches('after', '.650697')).toEqual([]);
+    });
+
+    it.each([
+      '2026-05-10 09:15:00 UT+0600',
+      '2026-05-10 09:15:00.5GMT+0600',
+      '2026-05-10T09:15:00UTC+6',
+    ])('reads %s as six hours ahead of UTC', async (value) => {
+      await t.db.tenant(ws, async (tx) => {
+        await setCustomField(tx, {
+          field: 'visited',
+          valueType: 'date',
+          memberId: memberOf.get('ada') as string,
+          value: '2026-05-10',
+        });
+        // An import keeps the source's spelling.
+        await tx
+          .update(schema.memberCustomValues)
+          .set({ value })
+          .where(sql`field_id = (select id from custom_fields where key = 'visited')`);
+      });
+      const on = (op: 'before' | 'after', cutoff: string) =>
+        selects({ field: 'contact.custom.visited', op, value: cutoff });
+      expect(await on('after', '2026-05-10T03:15:00Z')).toEqual(['ada']);
+      expect(await on('before', '2026-05-10T03:15:01Z')).toEqual(['ada']);
     });
 
     it('skips imported numbers outside the database range when comparing a field', async () => {
