@@ -199,7 +199,8 @@ export function linkedin(v: unknown): string | undefined {
   const url = enrichmentUrl(v);
   if (!url || canonicalHost(url) !== 'linkedin.com') return;
   const path = /^\/in\/([^/]+)\/?$/.exec(url.pathname);
-  if (path) return `https://www.linkedin.com/in/${path[1]}`;
+  // Percent encoding can expand a short Unicode slug past the fragment limit.
+  if (path) return textValue(`https://www.linkedin.com/in/${path[1]}`);
 }
 export function companyDomain(v: unknown): string | undefined {
   const url = enrichmentUrl(v);

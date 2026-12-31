@@ -58,6 +58,17 @@ export function grants(scopes: readonly string[], needed: ApiScope): boolean {
   return scopes.some((s) => isApiScope(s) && IMPLIES[s].includes(needed));
 }
 
+/** The widest scopes a person with this role may use, by session, agent or API key. An unknown role only reads. */
+export function scopesForRole(role: string): ApiScope[] {
+  return role === 'owner' ? ['admin'] : role === 'member' ? ['read', 'write'] : ['read'];
+}
+
+/** Whether a key with these scopes can do more than somebody with this role. */
+export function exceedsRole(scopes: readonly string[], role: string): boolean {
+  const allowed = scopesForRole(role);
+  return scopes.some((scope) => isApiScope(scope) && !grants(allowed, scope));
+}
+
 export function hashApiKeySecret(secret: string): string {
   return createHash('sha256').update(secret, 'utf8').digest('hex');
 }
@@ -185,6 +196,35 @@ export class ApiKeyIssuerMembershipError extends Error {
   }
 }
 
+export class ApiKeyIssuerRoleError extends Error {
+  constructor() {
+    super('Only a workspace owner can create an API key.');
+    this.name = 'ApiKeyIssuerRoleError';
+  }
+}
+
+/**
+ * Somebody's role in this workspace, or null, held as it is until `tx` commits:
+ * a removal or a change of role waits. `tx` is handed back as `ocmgr_app`.
+ */
+export async function lockedWorkspaceRole(tx: TenantTx, userId: string): Promise<string | null> {
+  await setRole(tx, AUTH_ROLE);
+  // Match membership writers' lock order: organisation, then member. The
+  // organisation lock also keeps SCIM's user lock ahead of a key's user FK.
+  await tx
+    .select({ id: authOrganization.id })
+    .from(authOrganization)
+    .where(eq(authOrganization.id, tx.workspaceId))
+    .for('share');
+  const [member] = await tx
+    .select({ role: authMember.role })
+    .from(authMember)
+    .where(and(eq(authMember.organizationId, tx.workspaceId), eq(authMember.userId, userId)))
+    .for('share');
+  await setRole(tx, APP_ROLE);
+  return member?.role ?? null;
+}
+
 /**
  * Insert a key and return its token. The row id is minted client-side so the
  * prefix can name it, which keeps the token self-describing without a second
@@ -197,28 +237,12 @@ export async function createApiKey(
   MintedApiKey & { name: string; purpose: ApiKeyPurpose; scopes: string[]; createdAt: Date }
 > {
   if (input.createdByUserId != null) {
-    await setRole(tx, AUTH_ROLE);
-    // Match membership writers' lock order: organisation, then member. The
-    // organisation lock also keeps SCIM's user lock ahead of the key's user FK.
-    await tx
-      .select({ id: authOrganization.id })
-      .from(authOrganization)
-      .where(eq(authOrganization.id, tx.workspaceId))
-      .for('share');
-    const [member] = await tx
-      .select({ id: authMember.id })
-      .from(authMember)
-      .where(
-        and(
-          eq(authMember.organizationId, tx.workspaceId),
-          eq(authMember.userId, input.createdByUserId),
-        ),
-      )
-      .for('share');
-    await setRole(tx, APP_ROLE);
-    if (!member) throw new ApiKeyIssuerMembershipError();
-    // Keep the locks until this transaction commits. A removal must either
-    // see this key when it revokes, or finish before the membership check.
+    const role = await lockedWorkspaceRole(tx, input.createdByUserId);
+    if (role === null) throw new ApiKeyIssuerMembershipError();
+    // Only an owner creates keys, whatever the key may do.
+    if (role !== 'owner') throw new ApiKeyIssuerRoleError();
+    // The locks stay until this transaction commits. A removal or demotion must
+    // either see this key when it revokes, or finish before these checks.
   }
   const [settings] = await tx
     .select({ mode: workspaceSettings.agentPrivacy })

@@ -261,18 +261,19 @@ export async function loadMemberCard(
   const [event] = (
     await tx.execute<{
       type: string;
+      identity_id: string;
       source_kind: SourceKind;
       ref: string | null;
       payload: unknown;
       occurred_at: Date | string;
       fact_title: string | null;
     }>(sql`
-      select a.type, i.source_kind, a.ref, a.payload, a.occurred_at,
+      select a.type, a.identity_id, i.source_kind, a.ref, a.payload, a.occurred_at,
              (${titleWithFactSql('a')} #>> '{}') as fact_title
       from ${activityEvents} a
       join ${identities} i on i.id = a.identity_id
       where i.member_id = ${resolved}::uuid
-        ${options.activityId === undefined ? sql`` : sql`and a.id = ${options.activityId}::uuid`}
+        ${options.activityId === undefined ? sql`and a.occurred_at <= now()` : sql`and a.id = ${options.activityId}::uuid`}
         and ${notErasedIdentitySql(sql`i.id`)}
       order by a.occurred_at desc
       limit 1
@@ -285,7 +286,7 @@ export async function loadMemberCard(
   const person = await memberCardOf(
     tx,
     resolved,
-    options.activityId ? event?.source_kind : undefined,
+    options.activityId ? event?.identity_id : undefined,
   );
   const [fallback] = await tx
     .select({ source: identities.sourceKind, firstSeen: identities.firstSeen })

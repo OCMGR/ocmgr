@@ -353,8 +353,12 @@ async function mixpanelProfiles(
       ...(i.unset?.length ? [{ id, valid, body: { ...base, $unset: i.unset } }] : []),
     ];
   });
+  // A profile set and unset are separate writes under the same lease.
+  const deadlines = ctx.admissionDeadlines;
   const outcomes = await sendAnalyticsItems({
-    ctx,
+    ctx: deadlines
+      ? { ...ctx, admissionDeadlines: writeItemIndices.map((i) => deadlines[i] ?? 0) }
+      : ctx,
     vendor: 'Mixpanel',
     items: writes,
     maxItems: 2000,
@@ -379,11 +383,13 @@ async function mixpanelProfiles(
     itemOutcomes[writeItemIndices[writeIndex] as number]?.push(outcome);
   });
   return itemOutcomes.map((results) => {
+    const retry = results.find((o) => o.status === 'retry');
+    // A split can write the set and then hold the unset. The held outcome says
+    // nothing was sent, which would leave an erasure with no copy to clear.
+    if (retry && results.some((o) => o.status === 'ok'))
+      return { ...retry, mayHaveWritten: true as const };
     return (
-      results.find((o) => o.status === 'retry') ??
-      results.find((o) => o.status === 'skipped') ??
-      results[0] ??
-      invalid('Mixpanel')
+      retry ?? results.find((o) => o.status === 'skipped') ?? results[0] ?? invalid('Mixpanel')
     );
   });
 }

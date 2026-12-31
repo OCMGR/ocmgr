@@ -6931,8 +6931,7 @@
       },
       {
         "flags": "--format <format>",
-        "description": "json, csv, svg, png or vega (validated spec + rows)",
-        "default": "json"
+        "description": "json, csv, svg, png or vega (spec and rows as JSON). Omit for a terminal summary"
       },
       {
         "flags": "--theme <theme>",
@@ -7060,7 +7059,7 @@
       },
       {
         "flags": "--format <format>",
-        "description": "json, csv or table",
+        "description": "json, csv or table (escaped tabs, newlines and backslashes, JSON arrays)",
         "default": "table"
       }
     ],

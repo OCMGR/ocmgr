@@ -134,6 +134,28 @@ it('preserves ordinary scalar analytics parameters', () => {
   });
 });
 
+it('binds exact digits when converting a numeric parameter would change its value', () => {
+  expect(
+    analyticsParams([
+      '1=9007199254740993',
+      '2=-19486283.19523802063',
+      '3=1.234567890123456789e-9',
+      '4=1e-350',
+      '5=1.00',
+      '6=2.5e2',
+      '7="42"',
+    ]),
+  ).toEqual({
+    1: '9007199254740993',
+    2: '-19486283.19523802063',
+    3: '1.234567890123456789e-9',
+    4: '1e-350',
+    5: 1,
+    6: 250,
+    7: '42',
+  });
+});
+
 it('keeps programmer TypeErrors distinct from invalid user input', () => {
   expect(toCliError(new TypeError('programmer defect'))).toMatchObject({
     code: 'INTERNAL',

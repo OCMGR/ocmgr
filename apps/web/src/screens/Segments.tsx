@@ -79,7 +79,7 @@ import {
   toBuilderRoot,
   toFilter,
 } from '../lib/segment-filter.js';
-import { localFormatter, localHourMinute, shortAgo } from '../lib/since.js';
+import { ago, localFormatter, localHourMinute, shortAgo } from '../lib/since.js';
 import { Field, Select, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -1608,9 +1608,7 @@ function Hero({
             <p className="text-base text-muted">
               {grouped(status.memberCount)} {team && 'community '}
               {status.memberCount === 1 ? 'member' : 'members'}
-              {status.evaluatedAt
-                ? ` · counted ${shortAgo(status.evaluatedAt)} ago`
-                : ' · not checked yet'}
+              {status.evaluatedAt ? ` · counted ${ago(status.evaluatedAt)}` : ' · not checked yet'}
             </p>
           )}
           {status.description ? (

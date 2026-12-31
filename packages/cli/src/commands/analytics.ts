@@ -2,7 +2,45 @@ import { describeAnalytics, getMetric, MetricInput, resultCsv, runQuery } from '
 import type { Command } from 'commander';
 import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
+import type { Output } from '../output.js';
 import { type GlobalOptions, withOutput } from './shared.js';
+
+// Compare decimal digits and scale, allowing equivalent spellings like 1.00 and 1e0.
+function decimalKey(text: string): string {
+  const [mantissa = '', exponent = '0'] = text.split(/[eE]/);
+  const [whole = '', fraction = ''] = mantissa.split('.');
+  const digits = (whole + fraction).replace(/^-?0*/, '');
+  return digits
+    ? `${digits.replace(/0+$/, '')}e${digits.length - fraction.length + Number(exponent)}`
+    : '0';
+}
+
+// Node 22 supplies the original token to JSON revivers. PostgreSQL accepts text
+// parameters, so bind the original digits when JS would send a different value.
+export function reviveParameter(_key: string, value: unknown, context?: { source?: string }) {
+  const source = context?.source;
+  if (typeof value !== 'number' || source === undefined || source === String(value)) return value;
+  return Number.isFinite(value) && decimalKey(source) === decimalKey(String(value))
+    ? value
+    : source;
+}
+
+export function warnIfTruncated(out: Output, result: { truncated: boolean; rows: unknown[] }) {
+  if (result.truncated) {
+    const count = result.rows.length;
+    out.note(`Results truncated after ${count} ${count === 1 ? 'row' : 'rows'}.`);
+  }
+}
+
+function tableCell(value: unknown): string {
+  if (Array.isArray(value)) return JSON.stringify(value);
+  return String(value ?? '')
+    .replaceAll('\\', '\\\\')
+    .replaceAll('\t', '\\t')
+    .replaceAll('\r', '\\r')
+    .replaceAll('\n', '\\n');
+}
+
 export function analyticsParams(
   values: string[] = [],
 ): Record<string, string | number | boolean | null> {
@@ -13,7 +51,7 @@ export function analyticsParams(
     const raw = value.slice(at + 1);
     let parsed: unknown = raw;
     try {
-      parsed = JSON.parse(raw);
+      parsed = JSON.parse(raw, reviveParameter);
     } catch {}
     if (parsed !== null && !['string', 'number', 'boolean'].includes(typeof parsed))
       throw new CliError('USAGE', 'Parameters must be scalar');
@@ -82,7 +120,11 @@ export function registerAnalytics(program: Command) {
     .option('--param <k=v...>')
     .option('--include-non-persons', 'Include classified bots')
     .option('--limit <n>', 'Maximum rows', '10000')
-    .option('--format <format>', 'json, csv or table', 'table')
+    .option(
+      '--format <format>',
+      'json, csv or table (escaped tabs, newlines and backslashes, JSON arrays)',
+      'table',
+    )
     .action(
       withOutput(
         async (
@@ -105,16 +147,17 @@ export function registerAnalytics(program: Command) {
               params: analyticsParams(opts.param),
               limit: Number(opts.limit),
             });
-            if (opts.format === 'csv' && !opts.json) out.raw(resultCsv(r));
-            else if (opts.format === 'json' || opts.json)
-              out.raw(`${JSON.stringify(r, null, 2)}\n`);
+            if (opts.format === 'json' || opts.json) {
+              out.result(r, 'json');
+              return;
+            }
+            warnIfTruncated(out, r);
+            if (opts.format === 'csv') out.raw(resultCsv(r));
             else
               out.raw(
                 `${[
-                  r.columns.map((c) => c.name).join('\t'),
-                  ...r.rows.map((row) =>
-                    r.columns.map((c) => String(row[c.name] ?? '')).join('\t'),
-                  ),
+                  r.columns.map((c) => tableCell(c.name)).join('\t'),
+                  ...r.rows.map((row) => r.columns.map((c) => tableCell(row[c.name])).join('\t')),
                 ].join('\n')}\n`,
               );
           } finally {

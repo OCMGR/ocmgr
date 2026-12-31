@@ -40,6 +40,36 @@ it('uses the source positions of nested or quoted references', () => {
   expect(markdownUrls(bio)).toEqual(['https://github.com/ada']);
 });
 
+it('keeps emphasized bare links and resolves neighbouring destinations at the original offsets', () => {
+  const text = [
+    '👋 **https://github.com/ada** and _github.com/grace_, ***github.com/lin***',
+    '[**github.com/label**][home] [github.com/other](https://github.com/river)',
+    '',
+    '[home]: https://github.com/sam',
+  ].join('\n');
+  expect(markdownUrls(text)).toEqual([
+    'https://github.com/ada',
+    'github.com/grace',
+    'github.com/lin',
+    'https://github.com/sam',
+    'https://github.com/river',
+  ]);
+});
+
+it('keeps emphasis-like characters inside an ordinary URL intact', () => {
+  for (const url of [
+    'https://docs.example.org/?q=*github.com/ada*',
+    'https://docs.example.org/(*github.com/ada*)',
+  ]) {
+    expect(markdownUrls(url)).toEqual([url]);
+  }
+  expect(markdownUrls('**github.com/ada**/notes')).not.toContain('github.com/ada');
+  expect(markdownUrls('**github.com/ada**lovelace')).not.toContain('github.com/ada');
+  expect(markdownUrls(`See github.com/ada and another_name.${PADDING}`)).toEqual([
+    'github.com/ada',
+  ]);
+});
+
 it.each(['1. ', '*a_', '\n=', '[a](b (', '[\r', '[a]: b (\n\n', '- [a]: b (\n', '_ ', '> a\n'])(
   'reads a long post of repeated %j in linear time',
   (chunk) =>

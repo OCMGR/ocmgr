@@ -47,17 +47,35 @@ const isBot = (user: Row) => user.is_bot === true || user.id === 'USLACKBOT';
  * `reactions[].users` is bare ids. The server filters these too, from the users
  * batches it has seen; dropping them here means they are never sent at all.
  */
-function withoutBots(records: Row[], bots: ReadonlySet<unknown>): Row[] {
-  return records.flatMap((row) => {
-    if (bots.has(row.user)) return [];
-    if (!Array.isArray(row.reactions)) return [row];
-    const reactions = (row.reactions as unknown[]).flatMap((reaction) => {
-      const users = (reaction as { users?: unknown } | null)?.users;
-      if (!Array.isArray(users)) return [reaction];
-      const people = users.filter((user) => !bots.has(user));
-      return people.length ? [{ ...(reaction as Row), users: people }] : [];
-    });
-    return [{ ...row, reactions }];
+function withoutBots(
+  records: Row[],
+  bots: ReadonlySet<unknown>,
+  knownPeople: ReadonlySet<unknown>,
+): Row[] {
+  return records.flatMap((row): Row[] => {
+    const bot = bots.has(row.user) || row.subtype === 'bot_message';
+    const reactions = Array.isArray(row.reactions)
+      ? row.reactions.flatMap((reaction) => {
+          const users = (reaction as { users?: unknown } | null)?.users;
+          if (!Array.isArray(users)) return [];
+          const people = users.filter((user) => !bots.has(user));
+          if (!people.length) return [];
+          const data = bot ? { name: (reaction as Row).name } : (reaction as Row);
+          return [{ ...data, users: people }];
+        })
+      : undefined;
+    if (bot) {
+      // Keep only what the importer needs to credit the people who reacted.
+      if (!reactions?.length) return [];
+      return [{ type: row.type, subtype: row.subtype, ts: row.ts, reactions }];
+    }
+    // The server stores bot exclusions only. Resolve human app authors here
+    // while the complete roster is available.
+    const humanAppPost = row.bot_id !== undefined && knownPeople.has(row.user);
+    if (!reactions && !humanAppPost) return [row];
+    const message: Row = { ...row, ...(reactions ? { reactions } : {}) };
+    if (humanAppPost) delete message.bot_id;
+    return [message];
   });
 }
 
@@ -130,10 +148,9 @@ function takeRows(
   const text = new TextDecoder('utf-8', { fatal: true }).decode(entries.get(path));
   entries.delete(path);
   let value: unknown = JSON.parse(text);
-  // parseMessages treats an empty wrapper as malformed. A flat empty array is valid.
   if (kind === 'messages' && value !== null && typeof value === 'object' && 'messages' in value) {
     const { messages } = value;
-    if (Array.isArray(messages) && messages.length > 0) value = messages;
+    if (Array.isArray(messages)) value = messages;
   }
   if (
     !Array.isArray(value) ||
@@ -181,6 +198,7 @@ async function openArchive(file: File) {
     root,
     users,
     bots,
+    knownPeople: new Set(people.filter((u) => u.is_bot === false).map((u) => u.id)),
     channels,
     people: people.length,
     ...(teamId ? { teamId } : {}),
@@ -272,7 +290,7 @@ async function* archiveBatches(
       continue;
     }
     const channel = { id: found.id as string, name: found.name as string };
-    const rows = withoutBots(takeRows(entries, path, 'messages'), bots);
+    const rows = withoutBots(takeRows(entries, path, 'messages'), bots, archive.knownPeople);
     for (const [position, row] of rows.entries()) {
       const length = encode(row).length;
       if (length > 700 * 1024)

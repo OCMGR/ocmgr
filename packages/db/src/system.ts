@@ -202,6 +202,17 @@ export async function createAdditionalWorkspace(
       // uses the login owner only in this transaction; the pool keeps its role.
       await setRole(tx, 'none');
       if (input.fromWorkspaceId && input.creatorUserId) {
+        // The lock order of a removal: the workspace, the person, the membership.
+        await tx
+          .select({ id: schema.authOrganization.id })
+          .from(schema.authOrganization)
+          .where(eq(schema.authOrganization.id, input.fromWorkspaceId))
+          .for('share');
+        await tx
+          .select({ id: schema.authUser.id })
+          .from(schema.authUser)
+          .where(eq(schema.authUser.id, input.creatorUserId))
+          .for('key share');
         const [owner] = await tx
           .select({ id: schema.authMember.id })
           .from(schema.authMember)

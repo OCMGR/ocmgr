@@ -73,7 +73,9 @@ function platformRef(
     if (ref === null || ref.platform !== platform) return null;
     return ref.ref;
   }
-  const id = v.toLowerCase();
+  // Common Room also exports relative LinkedIn profiles. Validate the slug
+  // as a bare ID so a nested URL or an extra path segment cannot qualify.
+  const id = (platform === 'linkedin' ? v.replace(/^in\//i, '') : v).toLowerCase();
   return idPattern.test(id) ? loginRef(platform, id) : null;
 }
 

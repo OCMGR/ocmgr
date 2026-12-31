@@ -304,10 +304,8 @@ export async function getDigest(
           'contributions',
         ] as const) {
           const metric = result.kpis[key];
-          const percent = metric.previous
-            ? Math.round(((metric.value - metric.previous) / metric.previous) * 100)
-            : 0;
-          if (metric.previous > 0 && (metric.value === 0 || percent <= -50))
+          // Half or less, before rounding: a 49.6% drop reads as 50% but isn't one.
+          if (metric.previous > 0 && metric.value * 2 <= metric.previous)
             metric.quiet_source = {
               connection_id: problem.id,
               name: maskEmailsIn(problem.name),

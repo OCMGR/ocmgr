@@ -3,6 +3,8 @@
 
 import { policyFetch, readJsonBounded } from '@ocmgr/egress';
 import { z } from 'zod';
+import { type AnalyticsAdmission, type SendPart, sendAdmitted } from './analytics-admission.js';
+import { analyticsRetrySeconds } from './analytics-http.js';
 import { scheduleBatchFlush } from './batch-window.js';
 import type { SinkOutcome } from './sinks.js';
 
@@ -18,7 +20,8 @@ export type AmplitudeEvent = {
   event_properties?: Record<string, unknown>;
   groups?: Record<string, string | string[]>;
 };
-export type AmplitudeContext = {
+export type AmplitudeContext = AnalyticsAdmission & {
+  now?: () => Date;
   region: 'us' | 'eu';
   apiKey: string;
   secretKey?: string;
@@ -94,7 +97,7 @@ async function request(
   form = false,
   privacy = false,
 ) {
-  if (!ctx.apiKey || (privacy && !ctx.secretKey)) return { status: 401, body: {} };
+  if (!ctx.apiKey || (privacy && !ctx.secretKey)) return { status: 401, body: {}, wait: 0 };
   try {
     const response = await (ctx.fetch ?? policyFetch)(`${host(ctx, privacy)}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
@@ -123,9 +126,13 @@ async function request(
     } catch {
       responseBody = undefined;
     }
-    return { status: response.status, body: responseBody };
+    const wait =
+      response.status === 429 || response.status >= 500
+        ? analyticsRetrySeconds(response.headers, ctx.now?.().getTime() ?? Date.now())
+        : 0;
+    return { status: response.status, body: responseBody, wait };
   } catch {
-    return { status: 503, body: {} };
+    return { status: 503, body: {}, wait: 0 };
   }
 }
 function failure(
@@ -156,7 +163,7 @@ function failure(
 async function splitRequest<T>(
   items: readonly T[],
   mid: number,
-  send: (items: readonly T[]) => Promise<SinkOutcome[]>,
+  send: SendPart<T>,
 ): Promise<SinkOutcome[]> {
   const first = await send(items.slice(0, mid));
   const held = first.find(
@@ -173,18 +180,26 @@ export async function amplitudeTrack(
   events: readonly AmplitudeEvent[],
   batch = false,
 ): Promise<SinkOutcome[]> {
-  if (!events.length) return [];
+  return sendAdmitted(ctx, events, (part, resend) => sendEvents(ctx, part, batch, resend));
+}
+
+async function sendEvents(
+  ctx: AmplitudeContext,
+  events: readonly AmplitudeEvent[],
+  batch: boolean,
+  resend: SendPart<AmplitudeEvent>,
+): Promise<SinkOutcome[]> {
   const body = JSON.stringify({ api_key: ctx.apiKey, events });
   const maxBytes = batch ? 20_000_000 : 1_000_000;
   if (events.length > 2000 || Buffer.byteLength(body) >= maxBytes) {
     if (events.length === 1) return [failure(413)];
     const mid = Math.min(2000, Math.ceil(events.length / 2));
-    return splitRequest(events, mid, (part) => amplitudeTrack(ctx, part, batch));
+    return splitRequest(events, mid, resend);
   }
   const result = await request(ctx, batch ? '/batch' : '/2/httpapi', body);
   if (result.status === 413 && events.length > 1) {
     const mid = Math.ceil(events.length / 2);
-    return splitRequest(events, mid, (part) => amplitudeTrack(ctx, part, batch));
+    return splitRequest(events, mid, resend);
   }
   if (result.status === 200)
     return events.map((event) => ({ status: 'ok', farId: event.user_id, response: {} }));
@@ -205,7 +220,7 @@ export async function amplitudeTrack(
       const good = events.filter((_, index) => !invalid.has(index));
       // A rejected request is not an ingestion receipt. Resend only the valid
       // subset with the same insert_ids; ambiguous acceptances deduplicate.
-      const remaining = await amplitudeTrack(ctx, good, batch);
+      const remaining = await resend(good);
       let next = 0;
       return events.map((_, index) =>
         invalid.has(index)
@@ -223,7 +238,7 @@ export async function amplitudeTrack(
   const perUser =
     (Array.isArray(data.throttled_users) && data.throttled_users.length > 0) ||
     Object.keys(record(data.throttled_users)).length > 0;
-  const seconds = daily ? 86400 : batch ? 15 : perUser ? 30 : 60;
+  const seconds = Math.max(result.wait, daily ? 86400 : batch ? 15 : perUser ? 30 : 60);
   return events.map(() => failure(result.status, seconds, daily || perUser ? 'user' : 'project'));
 }
 
@@ -233,7 +248,15 @@ export async function amplitudeIdentify(
   items: readonly Record<string, unknown>[],
   groups = false,
 ): Promise<SinkOutcome[]> {
-  if (!items.length) return [];
+  return sendAdmitted(ctx, items, (part, resend) => sendProfiles(ctx, part, groups, resend));
+}
+
+async function sendProfiles(
+  ctx: AmplitudeContext,
+  items: readonly Record<string, unknown>[],
+  groups: boolean,
+  resend: SendPart<Record<string, unknown>>,
+): Promise<SinkOutcome[]> {
   const body = new URLSearchParams({
     api_key: ctx.apiKey,
     identification: JSON.stringify(items),
@@ -249,13 +272,15 @@ export async function amplitudeIdentify(
         },
       ];
     const mid = Math.ceil(items.length / 2);
-    return splitRequest(items, mid, (part) => amplitudeIdentify(ctx, part, groups));
+    return splitRequest(items, mid, resend);
   }
   const result = await request(ctx, groups ? '/groupidentify' : '/identify', body, true);
+  if (result.status === 413 && items.length > 1)
+    return splitRequest(items, Math.ceil(items.length / 2), resend);
   return items.map((item) =>
     result.status === 200
       ? { status: 'ok', farId: String(groups ? item.group_value : item.user_id), response: {} }
-      : failure(result.status, 30, groups ? 'project' : 'user'),
+      : failure(result.status, Math.max(result.wait, 30), groups ? 'project' : 'user'),
   );
 }
 
@@ -292,7 +317,7 @@ export async function amplitudeDelete(
       code: 400,
       reason: 'Amplitude refused the project-scoped deletion request (400)',
     };
-  if (result.status !== 200) return failure(result.status, 1);
+  if (result.status !== 200) return failure(result.status, Math.max(result.wait, 1));
   const jobs = Array.isArray(result.body) ? result.body : [result.body];
   const parsed = jobs.map((item) => job.safeParse(item));
   const days = [
@@ -348,7 +373,7 @@ export async function amplitudeDeletionStatus(
     false,
     true,
   );
-  if (result.status !== 200) return failure(result.status, 1);
+  if (result.status !== 200) return failure(result.status, Math.max(result.wait, 1));
   const parsed = z.array(job).safeParse(result.body);
   return parsed.success
     ? { status: 'ok', response: parsed.data }
@@ -390,6 +415,7 @@ export function createAmplitudeBatcher(): AmplitudeDispatch {
         if (
           row.ctx.apiKey === head.ctx.apiKey &&
           row.ctx.region === head.ctx.region &&
+          row.ctx.admissionDeadline === head.ctx.admissionDeadline &&
           row.write.kind === head.write.kind
         ) {
           group.push(row);

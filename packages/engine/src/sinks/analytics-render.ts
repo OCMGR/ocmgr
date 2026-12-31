@@ -23,6 +23,7 @@ import {
 } from '../sinks-render.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
 import {
+  channelLabel,
   descriptiveActivity,
   descriptiveEvent,
   type Experiment,
@@ -188,7 +189,10 @@ export function analyticsActivityEvent(input: {
           type: input.type,
           payload: input.payload,
           tags,
-          ref,
+          ref:
+            input.source === 'slack' && input.ref?.startsWith('#')
+              ? channelLabel(input.ref.slice(1))
+              : ref,
           url,
           container,
           title,

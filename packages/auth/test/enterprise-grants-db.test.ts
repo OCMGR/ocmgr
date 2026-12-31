@@ -174,7 +174,9 @@ describe.skipIf(databaseUrl() === null)('enterprise grant commit and enforcement
     await f.commit();
     const [grant] = await f.rows();
     expect.assert(grant);
-    await f.access.disconnect(f.clientId, f.userId, { grantId: grant.id });
+    await (
+      await f.access.disconnect(h.auth.db, f.clientId, f.userId, { grantId: grant.id })
+    ).audit();
     const [before] = await f.rows();
     expect.assert(before);
     expect(await f.access.reconnect(f.clientId, grant.id, true)).toEqual({
@@ -264,7 +266,9 @@ describe.skipIf(databaseUrl() === null)('enterprise grant commit and enforcement
               .set({ enabled: false })
               .where(eq(schema.authTrustedIssuer.id, f.issuerId));
           if (kind === 'disconnect')
-            await f.access.disconnect(f.clientId, f.userId, { grantId: initial.id });
+            await (
+              await f.access.disconnect(h.auth.db, f.clientId, f.userId, { grantId: initial.id })
+            ).audit();
           if (kind === 'membership')
             await h.auth.db
               .update(schema.authMember)
@@ -348,7 +352,9 @@ describe.skipIf(databaseUrl() === null)('enterprise grant commit and enforcement
         return result.rows[0]?.allowed;
       });
     expect(await authorized()).toBe(true);
-    await f.access.disconnect(f.clientId, f.userId, { grantId: grant.id });
+    await (
+      await f.access.disconnect(h.auth.db, f.clientId, f.userId, { grantId: grant.id })
+    ).audit();
     expect(await authorized()).toBe(false);
     await f.access.reconnect(f.clientId, grant.id);
     await f.commit();
