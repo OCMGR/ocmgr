@@ -330,6 +330,7 @@ export async function setHosting(
       status: 'active',
       readOnlyAt: null,
       pausedAt: null,
+      endsAt: null,
       manageUrl: null,
       sentAt: new Date(),
       ...state,

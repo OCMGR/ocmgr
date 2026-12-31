@@ -25600,6 +25600,8 @@ export interface operations {
               writes: boolean;
               /** @description When writes stop, or stopped. */
               readOnlyAt: string | null;
+              /** @description When a cancelled subscription that still works will end. Null otherwise. */
+              endsAt: string | null;
               /** @description Why, in one sentence. Null when open. */
               message: string | null;
               /** @description Where a person manages payment. */

@@ -16,6 +16,7 @@ const state = (patch: Partial<HostingState> = {}): HostingState => ({
   status: 'active',
   readOnlyAt: null,
   pausedAt: null,
+  endsAt: null,
   manageUrl: 'https://polar.sh/ocmgr/portal',
   sentAt: now,
   ...patch,
@@ -25,6 +26,14 @@ describe('hostingAccess', () => {
   it('is open until the control plane says otherwise', () => {
     expect(hostingAccess(null, now)).toMatchObject({ state: 'open', writes: true, status: null });
     expect(hostingAccess(state(), now)).toMatchObject({ state: 'open', message: null });
+  });
+
+  it('stays open, with its date, while a cancelled subscription runs out', () => {
+    const endsAt = new Date(now.getTime() + 31 * day);
+    const open = { state: 'open', writes: true, message: null, endsAt };
+    expect(hostingAccess(state({ endsAt }), now)).toMatchObject(open);
+    // Only the control plane stops anything. A late message must not.
+    expect(hostingAccess(state({ endsAt }), new Date(endsAt.getTime() + day))).toMatchObject(open);
   });
 
   it('distinguishes an ended subscription from a later pause in background work', () => {
@@ -86,9 +95,16 @@ describe.skipIf(databaseUrl() === null)('the stored hosting state', () => {
     expect(await writer.write(state({ sentAt: new Date(now.getTime() - 1) }))).toBe(false);
     expect(await read()).toEqual(ended);
 
-    const paid = state({ sentAt: new Date(now.getTime() + 1) });
+    const paid = state({
+      endsAt: new Date(now.getTime() + 31 * day),
+      sentAt: new Date(now.getTime() + 1),
+    });
     expect(await writer.write(paid)).toBe(true);
     expect(await read()).toEqual(paid);
+
+    const resumed = state({ sentAt: new Date(now.getTime() + 2) });
+    expect(await writer.write(resumed)).toBe(true);
+    expect(await read()).toEqual(resumed);
   });
 
   it('pauses movement from its own date, later than read-only', async () => {

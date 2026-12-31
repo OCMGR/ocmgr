@@ -104,6 +104,18 @@ describe.skipIf(databaseUrl() === null)('a hosted instance', () => {
       expect((await write()).status).toBe(201);
     });
 
+    it('reports when a cancelled subscription ends, and stops nothing yet', async () => {
+      await setHosting(h.t, null);
+      const endsAt = new Date(Date.now() + 31 * DAY).toISOString();
+      expect(await (await send(h, body({ endsAt }))).json()).toEqual({ stored: true });
+      expect(await hosting()).toMatchObject({ status: 'active', state: 'open', endsAt });
+      expect((await write()).status).toBe(201);
+
+      // Somebody resumed it, or the control plane is older than the field.
+      await send(h, body());
+      expect(await hosting()).toMatchObject({ status: 'active', endsAt: null });
+    });
+
     it('ignores a message that a newer one overtook', async () => {
       await setHosting(h.t, null);
       const now = Date.now();

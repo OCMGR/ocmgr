@@ -28,6 +28,8 @@ export interface HostingState {
   status: HostingStatus;
   readOnlyAt: Date | null;
   pausedAt: Date | null;
+  /** When a subscription that still works will end, once somebody has cancelled it. */
+  endsAt: Date | null;
   manageUrl: string | null;
   /** When the control plane signed it. Only strictly newer timestamps replace the stored state. */
   sentAt: Date;
@@ -40,6 +42,7 @@ export async function readHostingState(tx: Tx): Promise<HostingState | null> {
       status: hostingState.status,
       readOnlyAt: hostingState.readOnlyAt,
       pausedAt: hostingState.pausedAt,
+      endsAt: hostingState.endsAt,
       manageUrl: hostingState.manageUrl,
       sentAt: hostingState.sentAt,
     })
@@ -55,6 +58,8 @@ export interface HostingAccess {
   /** `null` on a self-hosted instance, and until the control plane has sent a state. */
   status: HostingStatus | null;
   readOnlyAt: Date | null;
+  /** Set while the state is `open` too: a cancelled subscription works until this date. */
+  endsAt: Date | null;
   manageUrl: string | null;
   /** Text for a notice or the 402. `null` when open. */
   message: string | null;
@@ -65,14 +70,15 @@ export const OPEN_ACCESS: HostingAccess = {
   writes: true,
   status: null,
   readOnlyAt: null,
+  endsAt: null,
   manageUrl: null,
   message: null,
 };
 
 export function hostingAccess(state: HostingState | null, now: Date = new Date()): HostingAccess {
   if (state === null) return OPEN_ACCESS;
-  const { status, readOnlyAt, manageUrl } = state;
-  const base = { status, readOnlyAt, manageUrl };
+  const { status, readOnlyAt, endsAt, manageUrl } = state;
+  const base = { status, readOnlyAt, endsAt, manageUrl };
   if (readOnlyAt !== null && now.getTime() >= readOnlyAt.getTime()) {
     const reason =
       status === 'past_due' ? 'The last payment failed.' : 'The subscription has ended.';

@@ -1472,6 +1472,7 @@ const ROUTES: Record<string, (url: URL) => unknown> = {
       writes: fixtureHosting !== 'canceled',
       readOnlyAt:
         fixtureHosting === 'past_due' ? iso(-14) : fixtureHosting === 'canceled' ? iso(1) : null,
+      endsAt: null,
       message:
         fixtureHosting === 'past_due'
           ? 'The last payment failed. Update the payment method to keep using Datum.'

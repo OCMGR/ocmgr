@@ -514,6 +514,7 @@ export const workspace_stats = defineTool({
         ...access,
         hosted: ctx.managed === true,
         readOnlyAt: access.readOnlyAt?.toISOString() ?? null,
+        endsAt: access.endsAt?.toISOString() ?? null,
       },
       // Whether the web app shows Links, and what its domain picker offers.
       trackedLinks: { enabled: links.enabled, hosts },

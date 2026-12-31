@@ -55056,6 +55056,13 @@
                           ],
                           "description": "When writes stop, or stopped."
                         },
+                        "endsAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "When a cancelled subscription that still works will end. Null otherwise."
+                        },
                         "message": {
                           "type": [
                             "string",
@@ -55077,6 +55084,7 @@
                         "state",
                         "writes",
                         "readOnlyAt",
+                        "endsAt",
                         "message",
                         "manageUrl"
                       ],
