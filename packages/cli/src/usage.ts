@@ -1,21 +1,19 @@
-import { createUsageWriter, schema, type TenantDb, usageWorkspaces } from '@ocmgr/db';
-import { type EventsClient, mcpTenantId } from '@ocmgr/events';
+import {
+  createUsageWriter,
+  schema,
+  type TenantDb,
+  USAGE_ATTEMPT_WINDOW_DAYS,
+  usageWorkspaces,
+} from '@ocmgr/db';
+import { type EventsClient, heldOriginalId, mcpTenantId } from '@ocmgr/events';
 import { defineSystemJob } from '@ocmgr/jobs';
 import pg from 'pg';
 import { z } from 'zod';
 import { eventsClientFromEnv } from './events.js';
 
 export const USAGE_ROLLUP_CRON = '40 0,12 * * *';
-/**
- * How far back the sweep asks Outpost for successes.
- *
- * The rollup only ever recomputes three UTC days, so a receipt older than that
- * changes no count — and asking for the whole history would mean a walk that
- * grows with the workspace: twenty attempts a page, twice a day, for ever. Seven
- * days is the three the rollup uses plus slack for a retry that succeeds days
- * after its event was published, since Outpost filters on *event* time.
- */
-export const USAGE_ATTEMPT_WINDOW_DAYS = 7;
+export { USAGE_ATTEMPT_WINDOW_DAYS };
+
 const USAGE_ATTEMPT_PAGE = 500;
 const USAGE_ATTEMPT_MAX_PAGES = 2000;
 export async function collectDestinationUsage(
@@ -50,7 +48,10 @@ export async function collectDestinationUsage(
             eventId: a.eventId.startsWith(`mcp.${workspaceId.toLowerCase()}.`)
               ? (a.eventId.slice(`mcp.${workspaceId.toLowerCase()}.`.length).split('.')[0] ??
                 a.eventId)
-              : a.eventId.replace(/\.(?:commonroom|claude_routine\.cr_[a-zA-Z0-9_-]+)$/, ''),
+              : (heldOriginalId(a.eventId) ?? a.eventId).replace(
+                  /\.(?:commonroom|claude_routine\.cr_[a-zA-Z0-9_-]+)$/,
+                  '',
+                ),
             destinationId: a.destinationId,
             sentAt: new Date(a.time as string),
           })),

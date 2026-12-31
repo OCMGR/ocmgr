@@ -14,6 +14,10 @@ import {
   seedWorkspace,
 } from './harness.js';
 
+// The first-completion boundary always probes once per connection. Check
+// only the optional per-activity and per-observation probes here.
+const usesRowProbes = (q: string) =>
+  /join lateral\s*\(\s*select (?:connection_id, )?kind from ingest_runs/.test(q);
 const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 interface Plan {
   'Relation Name'?: string;
@@ -97,7 +101,7 @@ it.skipIf(databaseUrl() === null)(
             { metric: 'events_in_backfill', count: 6 },
             { metric: 'events_out_backfill', count: 0 },
           ]);
-          expect(statements.some((q) => q.includes('join lateral'))).toBe(phase !== 'current');
+          expect(statements.some(usesRowProbes)).toBe(phase !== 'current');
           if (!query || typeof query === 'string') throw Error('Missing usage query');
           if (benchmark) {
             const plan = await tx.execute<{ 'QUERY PLAN': { Plan: Plan }[] }>(
@@ -142,7 +146,7 @@ it.skipIf(databaseUrl() === null)(
           capture.mockRestore();
           expect(result.find((r) => r.metric === 'events_in')?.count).toBe(count);
           expect(queries.some((q) => q.includes('usage_run_sample'))).toBe(true);
-          expect(queries.some((q) => q.includes('join lateral'))).toBe(false);
+          expect(queries.some(usesRowProbes)).toBe(false);
         });
       }
       if (process.env.DATABASE_PERFORMANCE_BENCHMARK === '1')
