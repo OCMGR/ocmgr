@@ -45,6 +45,7 @@ export { withAuditActorVia } from './tenant.js';
 export { unnestRows } from './unnest.js';
 export * from './usage.js';
 export {
+  cancelInvitations,
   endWorkspaceAgentGrants,
   endWorkspaceMembership,
   joinDemoWorkspace,
