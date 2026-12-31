@@ -12,5 +12,6 @@
   ],
   "seconds": 300,
   "orders": 5000,
-  "communities": 20
+  "communities": 20,
+  "minutes": 90
 }

@@ -67,11 +67,6 @@ describe.skipIf(databaseUrl() === null)('thread reference repair on replay', () 
     await t.db.tenant(ws, async (tx) => {
       const connectionId = await seedConnection(tx, 'discord');
       const other = await seedConnection(tx, 'discord');
-      // Another server: a second connection to the same one would not store the message again.
-      await tx
-        .update(schema.connections)
-        .set({ config: { guildId: '2' } })
-        .where(eq(schema.connections.id, other));
       const ingestRunId = await seedIngestRun(tx, connectionId);
       const event: ActivityEvent = {
         source: 'discord',

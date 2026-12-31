@@ -667,20 +667,29 @@ async function main() {
       });
     },
     search: async () => {
-      const { projects, filters, seconds, orders, communities } = JSON.parse(
+      const { projects, filters, seconds, orders, communities, minutes } = JSON.parse(
         readFileSync(join(ROOT, 'scripts/ci-search.json'), 'utf8'),
       );
       const seeds = searchSeeds(new Date());
       const range = (count) => `${seeds}-${seeds + count - 1}`;
       console.log(`ci:local: searching from seed ${seeds}`);
-      return vitest(projects, {
-        filters,
-        env: {
-          CONCURRENCY_SEEDS: range(orders),
-          CONCURRENCY_SECONDS: String(seconds),
-          NUMBERS_SEEDS: range(communities),
-        },
-      });
+      // It gates nothing, so a search that hangs must not keep a release waiting.
+      const limit = setTimeout(() => {
+        console.error(`ci:local: the search took more than ${minutes} minutes; stopping it`);
+        interruptStep('SIGTERM');
+      }, minutes * 60_000);
+      try {
+        return await vitest(projects, {
+          filters,
+          env: {
+            CONCURRENCY_SEEDS: range(orders),
+            CONCURRENCY_SECONDS: String(seconds),
+            NUMBERS_SEEDS: range(communities),
+          },
+        });
+      } finally {
+        clearTimeout(limit);
+      }
     },
     check: async () =>
       (await step('pnpm', ['lint'])) &&

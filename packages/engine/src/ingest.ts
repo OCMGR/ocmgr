@@ -46,7 +46,6 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { fillActivityAttributions, recordActivityAttributions } from './activity-attributions.js';
 import { recordActivityContexts } from './activity-contexts.js';
-import { lockActivityTwins } from './activity-twins.js';
 import { recordAttendance } from './attendance.js';
 import { isProvenanceConnection } from './carriers.js';
 import { chunk } from './chunk.js';
@@ -1147,7 +1146,6 @@ export async function ingest(
       );
     }
   }
-  const twins = activityRows.length ? await lockActivityTwins(tx, input.connectionId) : [];
   for (const slice of chunk(activityRows)) {
     // Read the wall clock per row after the workspace fence, not at transaction
     // start. Circle RSVP rows instead share the page observation time, including
@@ -1183,13 +1181,6 @@ export async function ingest(
               : null,
         ],
       ])}
-      ${
-        twins.length
-          ? sql`where not exists (select 1 from activity_events twin
-        where twin.connection_id = any(${sql.param(twins)}::uuid[])
-          and twin.external_id = input.external_id)`
-          : sql``
-      }
       on conflict (connection_id, external_id) do nothing
       returning id, external_id as "externalId", identity_id as "identityId", type, ref,
         occurred_at::text as "occurredAt"`);

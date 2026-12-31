@@ -28,19 +28,13 @@ async function compare(t: TestDatabase, ws: string, seed: number): Promise<Compa
   const { rows } = await t.superuser.query<{
     id: string;
     kind: string;
-    config: { teamId?: string; org?: string };
+    config: { teamId?: string };
   }>('select id, kind, config from connections where workspace_id = $1', [ws]);
   // GitHub's thread names are unique everywhere, Slack's within one workspace.
   const places = new Map(
     rows.map((row) => [row.id, row.kind === 'github' ? 'github' : (row.config.teamId ?? row.id)]),
   );
   const c = new Comparison();
-  // Two connections read one Slack workspace, and two read one GitHub organisation.
-  const events = facts.stored.map((a) => {
-    const config = rows.find((row) => row.id === a.connection)?.config;
-    return `${config?.teamId ?? config?.org ?? a.connection} ${a.externalId}`;
-  });
-  c.same('activity stored once', new Set(events).size, events.length);
   await Promise.all([
     checkHome(c, ask, facts),
     checkDigest(c, ask, facts),
