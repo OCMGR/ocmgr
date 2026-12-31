@@ -20,7 +20,7 @@ import {
   memberAttendanceReadQuery,
   recordAttendance,
 } from '../src/attendance.js';
-import { exportAttendancePages } from '../src/attendance-export.js';
+import { attendanceExportChunks, exportAttendancePages } from '../src/attendance-export.js';
 import { RequestRefusedError } from '../src/errors.js';
 import {
   type InboundPrepare,
@@ -112,6 +112,34 @@ describe.skipIf(databaseUrl() === null)('observed attendance', () => {
         },
       ]);
     });
+  });
+  it('keeps the observation clock to PostgreSQL precision on rosters and member exports', async () => {
+    const { ws, connectionId, runId, identity } = await setup();
+    const run = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
+    const expected = '2026-09-01T12:00:00.123456Z';
+    await run((tx) =>
+      recordAttendance(tx, connectionId, runId, [
+        { ...observation, observedAt: '2026-09-01T14:00:00.1234569+02:00' },
+      ]),
+    );
+    const roster = await run((tx) =>
+      listAttendance(tx, {
+        connection: connectionId,
+        event_id: observation.eventId,
+        limit: 1,
+      }),
+    );
+    expect(roster.records).toMatchObject([{ observedAt: expected, occurredAt: null }]);
+    for (const format of ['json', 'csv'] as const) {
+      let text = '';
+      for await (const chunk of attendanceExportChunks(
+        run,
+        { member_id: identity.memberId, format },
+        ws,
+      ))
+        text += chunk.text;
+      expect(text).toContain(expected);
+    }
   });
   it('deduplicates rejoin/replay, retains original observation and still attributes every delivery', async () => {
     const { ws, connectionId, runId, identity } = await setup();

@@ -910,9 +910,9 @@ export interface ListActivityResult {
 }
 
 /** `https://…` is a link; `#support` is not. */
-function asUrl(ref: string | null): string | undefined {
+export function activityRefUrl(ref: string | null): string | undefined {
   if (ref === null) return undefined;
-  return /^https?:\/\//.test(ref) ? ref : undefined;
+  return /^https?:\/\//i.test(ref) ? ref : undefined;
 }
 
 /** Known source references only; fixture repo names and opaque IDs are not URLs. */
@@ -922,7 +922,7 @@ function activityLink(
   thread: string | null,
   recorded: string | null,
 ): { url?: string } {
-  const explicit = asUrl(recorded) ?? asUrl(ref);
+  const explicit = activityRefUrl(recorded) ?? activityRefUrl(ref);
   if (explicit) return { url: explicit };
   const slack =
     source === 'slack' && thread ? /^slack:([A-Z0-9]+):(\d+\.\d{6})$/.exec(thread) : null;

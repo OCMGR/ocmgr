@@ -21,6 +21,7 @@
 import type { ActivityEvent, IdentityFragment, ObservationField } from '@ocmgr/core';
 import {
   canonicalHost,
+  extractUrls,
   GITHUB_RESERVED,
   isRoleAddress,
   linkedinProfileSlug,
@@ -32,6 +33,7 @@ import {
   TWITTER_RESERVED,
   transientBody,
 } from '@ocmgr/core';
+import { activityRefUrl } from '@ocmgr/engine';
 import type { CompatConnection } from './connection.js';
 import type { ApiActivity, ApiUser } from './schemas.js';
 
@@ -262,9 +264,6 @@ export interface MappedActivity extends MappedUser {
   activity: ActivityEvent;
 }
 
-/** Bare URLs in a body of text: references, which ADR 0007 keeps, unlike the words. */
-const URL_RE = /https?:\/\/[^\s<>"')]+/g;
-
 export function mapActivity(input: ApiActivity, ctx: MapContext): MappedActivity {
   const timestamp = text(input.timestamp);
   const occurredAt = timestamp ? preciseIsoTimestamp(timestamp) : ctx.observedAt;
@@ -292,7 +291,10 @@ export function mapActivity(input: ApiActivity, ctx: MapContext): MappedActivity
       type: text(block.type) ?? 'text',
       length: body.length,
     };
-    for (const m of body.matchAll(URL_RE)) references.add(m[0]);
+    // The shared parser also recognises bare profile paths. Only keep explicit HTTP(S) links.
+    for (const url of extractUrls(body)) {
+      if (activityRefUrl(url)) references.add(url);
+    }
   }
   if (references.size > 0) payload.references = [...references];
 

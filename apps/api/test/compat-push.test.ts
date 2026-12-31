@@ -16,7 +16,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { schema } from '@ocmgr/db';
-import { memberLabels } from '@ocmgr/engine';
+import { exportActivityPages, memberLabels } from '@ocmgr/engine';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mapActivity } from '../src/compat/map.js';
@@ -64,6 +64,32 @@ it('reads a timestamp with no zone as UTC, wherever the server runs', () => {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+it('keeps complete HTTP references from message and title without prose or bare handles', () => {
+  const article = 'Https://example.test/docs/topic_(overview)/4';
+  const author = "https://example.test/docs/O'Brien/6";
+  const { activity } = mapActivity(
+    {
+      id: 'refs',
+      activityType: 'replied',
+      user: { id: 'author' },
+      content: { type: 'text', value: `Read <${article}> or follow github.com/author` },
+      activityTitle: { type: 'text', value: `See (${author}) and ${article}.` },
+    },
+    {
+      connection: {
+        id: 'connection',
+        sourceId: 'source',
+        trusted: false,
+        storeText: false,
+        created: false,
+      },
+      ingestRunId: 'run',
+      observedAt: '2026-01-01T00:00:00.000Z',
+    },
+  );
+  expect(activity.payload).toMatchObject({ references: [article, author] });
 });
 
 it('maps compatibility words transiently even with legacy storeText enabled', () => {
@@ -453,6 +479,50 @@ describe.skipIf(databaseUrl() === null)('pushing an activity', () => {
         .where(eq(schema.activityEvents.id, body.activityId as string)),
     );
     expect(runs).toEqual([{ kind: 'push' }]);
+  });
+
+  it.each([
+    { id: 'lowercase', url: 'https://example.test/post/1', name: 'announcements' },
+    { id: 'both', url: 'HTTPS://example.test/Post?Key=Value', name: 'café' },
+    { id: 'link', url: 'hTtP://example.test/Thread', name: undefined },
+    { id: 'channel', url: undefined, name: '#support' },
+  ])('keeps links and channels distinct across activity reads ($id)', async ({ id, url, name }) => {
+    const { memberId, activityId } = await h.json<Accepted>(
+      ACTIVITY,
+      post({
+        id,
+        activityType: 'created_post',
+        user: { id: `location-${id}` },
+        url,
+        subSource: name ? { name } : undefined,
+      }),
+    );
+    const cols = 'url,subSourceNames';
+    const path = `/api/v2/activities/a_${activityId}`;
+    const { data } = await h.json<{ data: { url?: string; subSourceNames: string[] } }>(
+      `${path}?cols=${cols}`,
+    );
+    expect(data.url).toBe(url);
+    expect(data.subSourceNames).toEqual(name ? [name] : []);
+    const list = await h.json<{ data: unknown[] }>(
+      `/api/v2/activities?contactId=c_${memberId}&cols=${cols}`,
+    );
+    expect(list.data).toEqual([data]);
+    const contact = await h.json<{ data: { recentActivities: unknown[] } }>(
+      `/api/v2/contacts/c_${memberId}?cols=recentActivities,${cols}`,
+    );
+    expect(contact.data.recentActivities).toEqual([data]);
+    const detail = await h.json<{ data: unknown }>(`${path}?cols=url`);
+    expect(detail.data).not.toHaveProperty('subSourceNames');
+    const channels = await h.json<{ data: unknown }>(`${path}?cols=subSourceNames`);
+    expect(channels.data).toMatchObject({ subSourceNames: data.subSourceNames });
+    expect(channels.data).not.toHaveProperty('url');
+    const exported = [];
+    for await (const page of exportActivityPages((fn) => h.t.db.tenant(h.workspaceId, fn), {
+      memberId,
+    }))
+      exported.push(...page);
+    expect(exported.map((event) => event.url)).toEqual([url]);
   });
 
   it('keeps the references in a message and discards the words (ADR 0007)', async () => {
