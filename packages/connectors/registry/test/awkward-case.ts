@@ -136,7 +136,7 @@ export default [
               id: r.id,
               contactId: r.author,
               fullName: r.name,
-              title: r.title,
+              job_title: r.title,
               activityTime: r.time,
               type: 'message',
               url: r.url,
