@@ -227,6 +227,54 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
     return cookies;
   }
 
+  it('SCIM deactivation cancels the invitation of somebody who has not joined', async () => {
+    const f = await fixture();
+    const directory = await scim(f);
+    const turn = (active: boolean) =>
+      directory.request(`/Users/${directory.id}`, 'PATCH', {
+        schemas: [PATCH],
+        Operations: [{ op: 'replace', path: 'active', value: active }],
+      });
+    // An owner removed them, and then invited them again.
+    await h.auth.db
+      .delete(schema.authMember)
+      .where(
+        and(
+          eq(schema.authMember.organizationId, f.workspaceId),
+          eq(schema.authMember.userId, f.personId),
+        ),
+      );
+    expect((await turn(false)).status).toBe(200);
+    const statuses = async () =>
+      Object.fromEntries(
+        (
+          await h.auth.db
+            .select({ id: schema.authInvitation.id, status: schema.authInvitation.status })
+            .from(schema.authInvitation)
+            .where(inArray(schema.authInvitation.id, Object.values(f.invitations)))
+        ).map((row) => [row.id, row.status]),
+      );
+    expect(await statuses()).toEqual({
+      [f.invitations.person]: 'canceled',
+      [f.invitations.somebody]: 'pending',
+      [f.invitations.elsewhere]: 'pending',
+    });
+    const history = await h.t.db.tenant(f.workspaceId, (tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'workspace_user.invitation_canceled')),
+    );
+    expect(history).toMatchObject([
+      {
+        actorType: 'scim',
+        actorId: directory.connectionId,
+        subjects: { invitationId: f.invitations.person },
+        after: { status: 'canceled', reason: 'invitee_turned_off_in_directory' },
+      },
+    ]);
+  });
+
   it('SCIM deactivation revokes the person’s keys in that workspace only', async () => {
     const f = await fixture();
     const directory = await scim(f);

@@ -4,6 +4,7 @@ import { runWithTransaction, tryGetCurrentAuthEndpointContext } from '@better-au
 import type { BetterAuthPluginDBSchema } from '@better-auth/core/db';
 import { type SCIMPlugin, scim } from '@better-auth/scim';
 import {
+  cancelInvitations,
   endWorkspaceAgentGrants,
   endWorkspaceMembership,
   recordWorkspaceUserChange,
@@ -288,6 +289,16 @@ export function createScimRuntime(
         // An owner removal may win the membership race. Still retire any
         // remaining workspace grant so later re-provisioning cannot revive it.
         await endWorkspaceAgentGrants(tx as unknown as Tx, { workspaceId, userId: user.id });
+        // Nor may they join with an invitation from before they were turned off.
+        await cancelInvitations(
+          tx as unknown as Tx,
+          {
+            workspaceId,
+            userId: user.id,
+            actor: { type: 'scim', id: request.connectionId },
+          },
+          'invitee_turned_off_in_directory',
+        );
         return;
       }
       if (member.role === 'owner') {

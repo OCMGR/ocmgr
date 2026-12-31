@@ -93,6 +93,8 @@ const WATCH = `
     for each row execute function note_access();
   create trigger note_access after insert or update on auth_invitation
     for each row execute function note_access();
+  create trigger note_access after update on auth_scim_user
+    for each row execute function note_access();
   create trigger note_access after insert on auth_oauth_consent
     for each row execute function note_access();
   create trigger note_access after insert on audit_events
@@ -210,6 +212,12 @@ class AccessWorld {
       await world.key(world.elsewhere, person, 'admin');
       await world.consent(person, world.clients[0] as string, [world.at(world.elsewhere)]);
     }
+    // Whom the directory manages can also have gone, and be invited again.
+    if (random() < 0.25)
+      await h.t.superuser.query(
+        'delete from auth_member where organization_id = $1 and user_id = $2',
+        [world.workspaceId, managed.userId],
+      );
     // Some were invited, and joined another way before they used the invitation.
     for (const [name, role] of start)
       if (role && name !== 'ada' && random() < 0.25)
@@ -676,6 +684,7 @@ class AccessWorld {
     const entries = await this.rows<Entry>(
       `select * from access_log
        where coalesce(now, was)->>'organization_id' = $1 or now->>'workspace_id' = $1
+         or now->>'provisioning_domain_id' = $1
          or (what = 'auth_oauth_consent' and now->>'resources' like $2) order by n`,
       [this.workspaceId, `%/mcp/${this.workspaceId}%`],
     );
@@ -705,6 +714,9 @@ class AccessWorld {
         }
         if (was !== now && !this.terminal.has(entry.tx) && Number(entry.n) > this.begin)
           owe(`${name(row.user_id)} from ${was ?? 'outside'} to ${now ?? 'outside'}`, 1);
+      } else if (entry.what === 'auth_scim_user') {
+        // Turned off in the directory: also out, if they had not joined yet.
+        if (entry.was?.active && !row.active) left.set(row.primary_email, Number(entry.n));
       } else if (entry.what === 'auth_invitation') {
         const at = invited.get(row.id)?.at ?? Number(entry.n);
         invited.set(row.id, { email: row.email, at, open: row.status === 'pending' });

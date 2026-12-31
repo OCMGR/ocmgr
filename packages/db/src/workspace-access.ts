@@ -143,7 +143,7 @@ export async function endWorkspaceMembership(
     )
     .returning({ role: schema.authMember.role });
   if (!ended) return { ended: false, apiKeysRevoked: 0, agentConnectionsEnded: 0 };
-  await cancelInvitations(tx, input);
+  await cancelInvitations(tx, input, 'invitee_left_workspace');
   const agentConnectionsEnded = await endWorkspaceAgentGrants(tx, input);
   const apiKeysRevoked = await revokeIssuedKeys(tx, input, 'issuer_left_workspace');
   return { ended: true, role: ended.role, apiKeysRevoked, agentConnectionsEnded };
@@ -151,16 +151,19 @@ export async function endWorkspaceMembership(
 
 /**
  * Cancel the invitations to one workspace that a person has not used, so that
- * nobody comes back with an old one. A person can have one and be in the
- * workspace: they joined another way after it was sent.
+ * nobody comes in with an old one. A person can have one and be in the
+ * workspace: they joined another way after it was sent. The company's directory
+ * can also turn off somebody who was invited and has not joined. Runs as
+ * `ocmgr_auth`, like {@link endWorkspaceMembership}.
  *
  * Accepting an invitation marks it first and adds the person in a second
  * transaction. An accepted one is therefore cancelled too: it either did its
  * work, or must not do it any more. Only a pending one is news for History.
  */
-async function cancelInvitations(
+export async function cancelInvitations(
   tx: Tx,
   input: { workspaceId: string; userId: string; actor: MembershipEndActor },
+  reason: 'invitee_left_workspace' | 'invitee_turned_off_in_directory',
 ): Promise<void> {
   const invitations = await tx
     .select({ id: schema.authInvitation.id, status: schema.authInvitation.status })
@@ -195,7 +198,7 @@ async function cancelInvitations(
         action: 'workspace_user.invitation_canceled',
         subjects: { invitationId: id },
         before: { status },
-        after: { status: 'canceled', reason: 'invitee_left_workspace' },
+        after: { status: 'canceled', reason },
       });
 }
 
