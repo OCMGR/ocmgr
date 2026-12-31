@@ -4,7 +4,7 @@ import { type Actor, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction } from './action-access.js';
 import { openAttention, recoverAttention } from './attention.js';
@@ -718,6 +718,25 @@ function needsInput(step: z.infer<typeof transition>) {
   );
 }
 
+/**
+ * The changes that say how a step stands now. An agent can report an attempt
+ * late, when a newer one of the same step already asked, failed or finished.
+ * The run's history keeps such a change, but it decides nothing any more.
+ */
+async function newestAttempts(
+  tx: TenantTx,
+  run: string,
+  changes: z.infer<typeof transition>[],
+): Promise<z.infer<typeof transition>[]> {
+  if (!changes.length) return changes;
+  const { rows } = await tx.execute<{ key: string; attempt: number }>(sql`
+    select s->>'key' as key,max((s->>'attempt')::int)::int as attempt
+    from workflow_steps cross join lateral jsonb_array_elements(detail->'steps') s
+    where run_id=${run} group by 1`);
+  const newest = new Map(rows.map((row) => [row.key, row.attempt]));
+  return changes.filter((s) => s.attempt >= (newest.get(s.key) ?? 0));
+}
+
 // Step keys are unique in each validated update. A request is local to the
 // run. A primary report can also clear a previous execution's failure on this
 // dispatch, while an executor may only clear its own exact operations.
@@ -742,6 +761,20 @@ async function recoverSteps(
             decided.map((k) => `${run}:${k}:executor:request`),
           )}`,
       'decided',
+    );
+  // A question replaces those of earlier attempts.
+  const asking = dispatch ? changes.filter(needsInput) : [];
+  if (asking.length)
+    await recoverAttention(
+      tx,
+      sql`run_id=${run} and ${inArray(
+        stepKey,
+        asking.map((s) => s.key),
+      )} and operation like '%:request' and ${notInArray(
+        sql`operation`,
+        asking.map((s) => `${run}:${s.key}:${s.attempt}:request`),
+      )}`,
+      'superseded',
     );
   if (completed.length)
     await recoverAttention(
@@ -842,9 +875,15 @@ export async function reportProgress(
       .update(dispatches)
       .set({ state: q.state, updatedAt: new Date() })
       .where(eq(dispatches.id, d.id));
-  await recoverSteps(tx, q.steps, r.id, d.id);
-  for (const step of q.steps) {
+  const changes = await newestAttempts(tx, r.id, q.steps);
+  await recoverSteps(tx, changes, r.id, d.id);
+  const ended = !['running', 'waiting'].includes(q.state);
+  // No later report can answer for this run, and nobody can close a request by hand.
+  if (ended)
+    await recoverAttention(tx, sql`run_id=${r.id} and operation like '%:request'`, 'superseded');
+  for (const step of changes) {
     const needs = needsInput(step);
+    if (needs && ended) continue;
     const prefix = `${r.id}:${step.key}:${step.attempt}:`;
     if (needs || step.state === 'failed')
       await openAttention(
@@ -859,6 +898,7 @@ export async function reportProgress(
           service: definition.name,
           reason: step.reason ?? 'workflow_failed',
           request: needs,
+          repeats: true,
           ...(needs ? { assignee: a.principal } : {}),
         },
         { operation: prefix + (needs ? 'request' : 'failure'), runId: r.id, dispatchId: d.id },
@@ -866,7 +906,8 @@ export async function reportProgress(
   }
   if (['completed', 'skipped'].includes(q.state))
     await recoverAttention(tx, sql`dispatch_id=${d.id} and operation like '%:failed'`);
-  if (q.state === 'failed' && !q.steps.some((s) => s.state === 'failed'))
+  // Only a failure that was shown above can stand for the failure of the run.
+  if (q.state === 'failed' && !changes.some((s) => s.state === 'failed'))
     await openAttention(
       tx,
       {
@@ -979,8 +1020,9 @@ async function delegatedProgress(
       }),
     trace ? { links: [trace] } : {},
   );
-  await recoverSteps(tx, q.steps, r.id);
-  for (const s of q.steps) {
+  const changes = await newestAttempts(tx, r.id, q.steps);
+  await recoverSteps(tx, changes, r.id);
+  for (const s of changes) {
     const key = `${r.id}:${s.key}:executor`;
     const needs = needsInput(s);
     if (needs || s.state === 'failed')
@@ -994,6 +1036,7 @@ async function delegatedProgress(
           service: definition.name,
           request: needs,
           reason: s.reason ?? 'workflow_failed',
+          repeats: true,
         },
         { operation: key + (needs ? ':request' : ':failure'), runId: r.id, dispatchId: d.id },
       );

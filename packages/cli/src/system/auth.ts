@@ -27,6 +27,7 @@ import {
   joinDemoWorkspace,
   needsWorkspaceFactor,
   readHostingState,
+  revokeKeysAboveRole,
   setRole,
   type TenantDb,
 } from '@ocmgr/db';
@@ -68,7 +69,14 @@ export async function changeWorkspaceUser(
       .select({ id: schema.authOrganization.id })
       .from(schema.authOrganization)
       .where(eq(schema.authOrganization.id, workspaceId))
-      .for('update');
+      .for('no key update');
+    // A two-factor reset in the browser locks the person and then the memberships.
+    if (input.action !== 'cancel-invite' && input.action !== 'invite')
+      await tx
+        .select({ id: schema.authUser.id })
+        .from(schema.authUser)
+        .where(eq(schema.authUser.email, input.email))
+        .for('update');
     const members = await tx
       .select({
         id: schema.authMember.id,
@@ -80,7 +88,8 @@ export async function changeWorkspaceUser(
       .innerJoin(schema.authUser, eq(schema.authUser.id, schema.authMember.userId))
       .where(eq(schema.authMember.organizationId, workspaceId))
       .orderBy(asc(schema.authMember.id))
-      .for('update', { of: schema.authMember });
+      // An invitation only reads them, and then refers to its sender.
+      .for(input.action === 'invite' ? 'share' : 'update', { of: schema.authMember });
     const audit = async (
       action: string,
       subjects: Record<string, string>,
@@ -195,11 +204,6 @@ export async function changeWorkspaceUser(
         'Run `ocmgr admin user list`.',
       );
     if (input.action === 'reset-two-factor') {
-      await tx
-        .select({ id: schema.authUser.id })
-        .from(schema.authUser)
-        .where(eq(schema.authUser.id, member.userId))
-        .for('update');
       const passkeys = await tx
         .select({ id: schema.authPasskey.id })
         .from(schema.authPasskey)
@@ -238,11 +242,18 @@ export async function changeWorkspaceUser(
           userId: member.userId,
           actor: { type: 'operator', id: 'terminal' },
         });
-      else
+      else {
         await tx
           .update(schema.authMember)
           .set({ role: input.role })
           .where(eq(schema.authMember.id, member.id));
+        await revokeKeysAboveRole(tx, {
+          workspaceId,
+          userId: member.userId,
+          role: input.role,
+          actor: { type: 'operator', id: 'terminal' },
+        });
+      }
       await audit(
         input.action === 'remove' ? 'workspace_user.removed' : 'workspace_user.role_changed',
         { userId: member.userId },

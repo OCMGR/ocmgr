@@ -77,6 +77,7 @@ describe('every membership ending revokes the person’s API keys', () => {
       'export async function endWorkspaceMembership',
       'eq(schema.apiKeys.createdByUserId, input.userId)',
       "action: 'api_key.revoked'",
+      'await endWorkspaceAgentGrants(tx, input)',
     ])
       expect(source).toContain(needle);
   });

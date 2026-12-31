@@ -65,6 +65,7 @@ import {
 } from './connectors.js';
 import { type AssertionRefusalLogger, enterpriseOAuth } from './enterprise-oauth.js';
 import { createFormCsrf } from './form-csrf.js';
+import { requireConsentAccess, requireInviterOwner } from './live-access.js';
 import { authLogger } from './logger.js';
 import { createMailer, type LogFn, type MagicLink } from './mailer.js';
 import {
@@ -407,9 +408,19 @@ export function createAuth(options: CreateAuthOptions) {
     // A consent decision can overlap sign-out. Lock its live session until the
     // provider writes the grant, so Require SSO either removes it afterwards
     // or has already removed the session and this decision is refused.
-    function writeConsent<T>(write: (adapter: ReturnType<typeof rawAdapter>) => Promise<T>) {
+    // The membership comes first, in the lock order of a removal.
+    function writeConsent<T>(
+      resourcesOf: (adapter: ReturnType<typeof rawAdapter>) => Promise<unknown>,
+      write: (adapter: ReturnType<typeof rawAdapter>) => Promise<T>,
+    ) {
       const session = tryGetCurrentAuthEndpointContext()?.context.session?.session;
       return db.transaction(async (tx) => {
+        const writer = drizzleAdapter(tx, { provider: 'pg', schema: authSchema })(opts);
+        if (session)
+          await requireConsentAccess(tx, options.publicUrl, {
+            userId: session.userId,
+            resources: await resourcesOf(writer),
+          });
         const [live] = session
           ? await tx
               .select({ id: authSchema.session.id })
@@ -425,7 +436,7 @@ export function createAuth(options: CreateAuthOptions) {
           : [];
         if (!live)
           throw new APIError('UNAUTHORIZED', { message: 'Sign in again to connect an agent.' });
-        return write(drizzleAdapter(tx, { provider: 'pg', schema: authSchema })(opts));
+        return write(writer);
       });
     }
     return {
@@ -465,12 +476,25 @@ export function createAuth(options: CreateAuthOptions) {
           }
         }
         return args.model === 'oauthConsent' && hasReviewedConsent()
-          ? writeConsent((tx) => tx.create<T, R>(args))
+          ? writeConsent(
+              async () => args.data.resources,
+              (tx) => tx.create<T, R>(args),
+            )
           : base.create<T, R>(args);
       },
       update: (args) =>
         args.model === 'oauthConsent' && hasReviewedConsent()
-          ? writeConsent((tx) => tx.update(args))
+          ? writeConsent(
+              async (tx) =>
+                args.update.resources ??
+                (
+                  await tx.findOne<{ resources: string[] | null }>({
+                    model: args.model,
+                    where: args.where,
+                  })
+                )?.resources,
+              (tx) => tx.update(args),
+            )
           : base.update(args),
     };
   };
@@ -1547,22 +1571,7 @@ export function createAuth(options: CreateAuthOptions) {
             return { data: { ...member, role: requireKnownRole(member.role) } };
           },
           async beforeAcceptInvitation({ invitation }) {
-            const [inviter] = await db
-              .select({ role: schema.authMember.role })
-              .from(schema.authMember)
-              .where(
-                and(
-                  eq(schema.authMember.organizationId, invitation.organizationId),
-                  eq(schema.authMember.userId, invitation.inviterId),
-                ),
-              )
-              .limit(1);
-            if (inviter?.role !== 'owner')
-              throw new APIError('FORBIDDEN', {
-                code: 'FORBIDDEN',
-                message:
-                  'An invitation must be accepted while its inviter is still a workspace owner. Ask a current owner for a new invitation.',
-              });
+            await requireInviterOwner(db, invitation.organizationId, invitation.inviterId);
           },
           async beforeCreateInvitation({ invitation }) {
             return { data: { ...invitation, role: requireKnownRole(invitation.role) } };

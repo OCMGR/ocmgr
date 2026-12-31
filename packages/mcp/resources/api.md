@@ -124,9 +124,22 @@ they still belong to keep working. Turning on Require SSO ends sessions, not
 memberships, so it leaves keys alone. Before somebody leaves, have an owner
 issue replacements for any integration that runs on their keys.
 
-Key creation rechecks and
-locks the issuer's membership until commit, so an in-flight creation cannot
-leave a working key behind a completed removal.
+**A lower role revokes the keys that can do more than that role.** When an owner
+becomes a member, the `admin` keys they issued in this workspace stop working.
+When somebody becomes a viewer, their `write` keys stop too. This is true in
+Settings → Members and for `ocmgr admin user role`. Each key gets an
+`api_key.revoked` audit row with `after.reason: "issuer_role_lowered"`. Keys that
+the new role allows keep working.
+
+Key creation checks again
+that the issuer is still an owner, and locks the membership until commit, so an
+in-flight creation cannot leave a working key behind a completed removal, or a
+key above the new role behind a demotion.
+
+**Agents that a person connected are disconnected when that person leaves the
+workspace**, in the same transaction as their keys. If the person joins again,
+they must connect each agent again. Their agents in other workspaces keep
+working.
 
 `ocmgr apikey create` at a terminal is deliberately outside that rule: on a
 fresh install there is nobody to be signed in as, and whoever runs it already

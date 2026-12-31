@@ -1,5 +1,5 @@
 import type { Actor } from '@ocmgr/core';
-import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { lockedWorkspaceRole, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { actHash } from './act-journal.js';
@@ -168,13 +168,17 @@ export async function decide(
   actor: Actor,
   q: z.infer<typeof decisionInput>,
 ) {
-  if (!a.owner) return forbidden('A signed-in workspace owner must review this request.');
+  const refuse = () => forbidden('A signed-in workspace owner must review this request.');
+  if (!a.owner || !actor.id) return refuse();
+  const reviewer = actor.id;
   const prior = await db.tenant(ws, (tx) => getRequest(tx, a, q.id));
   if (prior.state !== 'pending') return prior;
   if (q.digest !== prior.digest) return conflict('Review the latest request.');
   if (q.decision === 'approved') validateRules(await catalogue(db, ws, prior.server), prior.rules);
   return db.tenant(ws, async (tx) => {
     const server = await gatewayServerRow(tx, prior.server, 'update');
+    // The service can take seconds to list its actions. Check again who decides.
+    if ((await lockedWorkspaceRole(tx, reviewer)) !== 'owner') return refuse();
     const [r] = await tx.select().from(requests).where(eq(requests.id, q.id)).for('update');
     if (!r) return unavailable();
     if (view(r).state !== 'pending') return view(r);

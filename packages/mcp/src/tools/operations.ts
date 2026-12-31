@@ -44,6 +44,7 @@ import {
 
 import {
   ApiKeyIssuerMembershipError,
+  ApiKeyIssuerRoleError,
   createApiKey,
   hostingAccess,
   listApiKeys,
@@ -185,7 +186,7 @@ export const create_api_key = defineTool({
         }),
       )
       .catch((error: unknown) => {
-        if (error instanceof ApiKeyIssuerMembershipError)
+        if (error instanceof ApiKeyIssuerMembershipError || error instanceof ApiKeyIssuerRoleError)
           throw new ToolAccessError('FORBIDDEN', error.message);
         throw error;
       });
