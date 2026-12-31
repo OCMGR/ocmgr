@@ -49,13 +49,8 @@ export async function checkMembers(c: Comparison, ask: Ask, facts: Facts): Promi
     }
     c.same(
       `member ${member.memberId}`,
-      [
-        weeks,
-        recent.length,
-        iso(facts.firstSeen(member.memberId)),
-        iso(facts.lastSeen(member.memberId)),
-      ],
-      [member.activity12w, member.activityCount, member.firstSeen, member.lastSeen],
+      [weeks, recent.length, facts.firstSeen(member.memberId), facts.lastSeen(member.memberId)],
+      [member.activity12w, member.activityCount, micros(member.firstSeen), micros(member.lastSeen)],
     );
   }
   for (const id of [...facts.community].sort().slice(0, 12)) {
