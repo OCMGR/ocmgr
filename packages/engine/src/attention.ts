@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { visibleWorkflowItem } from '@ocmgr/events';
-import { and, desc, eq, notInArray, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, notInArray, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   conflict,
@@ -82,7 +82,7 @@ export async function journal(
   comment?: string,
   silent = false,
 ) {
-  return journalBatch(tx, [{ item, key }], actor, action, comment, silent);
+  return journalBatch(tx, [{ item, key }], actor, action, { comment, silent });
 }
 
 async function journalBatch(
@@ -90,8 +90,11 @@ async function journalBatch(
   entries: { item: JournalItem; key: string }[],
   actor: string,
   action: string,
-  comment?: string,
-  silent = false,
+  {
+    comment,
+    silent,
+    notify = true,
+  }: { comment?: string | undefined; silent?: boolean; notify?: boolean } = {},
 ) {
   await tx.insert(history).values(
     entries.map(({ item, key }) => ({
@@ -132,9 +135,12 @@ async function journalBatch(
         where not exists(select from attention_followers where item_id=(detail->>'item_id')::uuid
           and recipient='workspace' and muted_until>now())`);
   }
-  // Only explicitly subscribed recipients can generate a delivery intent.
+  if (!notify) return;
+  // The last review follows the review preference, but is deliverable only
+  // while this episode is closed. Earlier pending reviews must still expire.
   await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
- select i.id,p.recipient,e.key,${event}
+ select i.id,p.recipient,e.key,
+ case when ${event}='review' and i.closed_at is not null then 'review_closed' else ${event} end
  from unnest(${sql.param(entries.map(({ item }) => item.id))}::uuid[],
    ${sql.param(entries.map(({ item, key }) => `${item.id}:${item.episode}:${key}`))}::text[]) e(id,key)
  join attention_items i on i.id=e.id cross join attention_preferences p
@@ -313,20 +319,33 @@ export async function openIssues(tx: TenantTx, source: string, groups: Map<strin
     .returning({ itemId: links.itemId });
   // A replay on a closed item must neither reopen it nor count toward a
   // later episode. Only advance by operations the unique index accepted.
-  const changed = new Set(added.map((row) => row.itemId));
-  if (existing.some((item) => changed.has(item.id))) {
+  const counts = new Map<string, number>();
+  for (const { itemId } of added) counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
+  // A new episode may have a different repair step or display name. Use
+  // the same metadata in storage and in the first notification.
+  const changed = existing
+    .filter((item) => counts.has(item.id))
+    .map((item) => {
+      if (!item.closedAt) return item;
+      const group = groups.get(item.sourceKey) ?? unavailable();
+      return { ...item, reason: group.reason, service: group.service };
+    });
+  if (changed.length) {
     await tx.execute(sql`update attention_items i set
         episode=i.episode+(i.closed_at is not null)::int,
         state=case when i.closed_at is null then i.state else 'open' end,
+        reason=c.reason,service=c.service,
         impact=case when i.closed_at is null then i.impact else 0 end+c.n,
         version=i.version+c.n,closed_at=null,updated_at=clock_timestamp()
-      from (select id,count(*)::int n from unnest(${sql.param(added.map((row) => row.itemId))}::uuid[]) ids(id)
-        group by id) c
-      where i.id=c.id and i.id=any(${sql.param(existing.map((item) => item.id))}::uuid[])`);
+      from unnest(${sql.param(changed.map((i) => i.id))}::uuid[],
+        ${sql.param(changed.map((i) => counts.get(i.id)))}::int[],
+        ${sql.param(changed.map((i) => i.reason))}::text[],
+        ${sql.param(changed.map((i) => i.service))}::text[]) c(id,n,reason,service)
+      where i.id=c.id`);
   }
   // Opening notifications describe the first occurrence even if the same
   // batch added several more to the stored impact.
-  const reopened = existing.filter((item) => item.closedAt && changed.has(item.id));
+  const reopened = changed.filter((item) => item.closedAt);
   for (const [action, rows] of [
     ['opened', created],
     ['reopened', reopened],
@@ -348,7 +367,7 @@ export async function openIssues(tx: TenantTx, source: string, groups: Map<strin
             key: `opened-${episode}`,
           };
         });
-      if (entries.length) await journalBatch(tx, entries, 'system', action, undefined, silent);
+      if (entries.length) await journalBatch(tx, entries, 'system', action, { silent });
     }
   }
 }
@@ -363,23 +382,44 @@ export async function openDeliveryIssues(tx: TenantTx, cause: Cause, deliveries:
   await openIssues(tx, cause.source, new Map([[cause.key, { ...cause, occurrences: deliveries }]]));
 }
 
-export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recovered') {
+export async function recoverAttention(
+  tx: TenantTx,
+  where: SQL,
+  state = 'recovered',
+  { includeReviewedDeliveries = false } = {},
+) {
+  const eligible = includeReviewedDeliveries
+    ? sql`state in ('open','reviewed') and delivery_id is not null`
+    : sql`state='open'`;
   // Use the same item-before-occurrence lock order as ingestion and manual review.
   const affected = await tx
     .select({ id: items.id })
     .from(items)
     .where(
-      sql`closed_at is null and id in (select item_id from issue_occurrences where state='open' and (${where}))`,
+      and(
+        includeReviewedDeliveries ? undefined : isNull(items.closedAt),
+        sql`id in (select item_id from issue_occurrences where ${eligible} and (${where}))`,
+      ),
     )
     .orderBy(items.id)
     .for('update');
   if (!affected.length) return;
+  const ids = sql`${sql.param(affected.map((i) => i.id))}::uuid[]`;
+  // A late receipt retires a reviewed delivery so a manual reopen cannot
+  // restore it. Review already removed it from impact and may have closed
+  // the issue, so only open rows contribute to counts and notifications.
+  const reviewed = includeReviewedDeliveries
+    ? sql`settled as (
+        update issue_occurrences set state='recovered'
+        where item_id=any(${ids}) and state='reviewed' and delivery_id is not null and (${where})
+      ),`
+    : sql.empty();
   // Only count occurrences actually changed after acquiring the locks. Deliveries
   // advance once per delivery, Slack corrections once per execution, and other
   // workflows once per item (all their delivery IDs are null).
-  const changed = await tx.execute<JournalItem>(sql`with recovered as (
+  const changed = await tx.execute<JournalItem>(sql`with ${reviewed} recovered as (
     update issue_occurrences set state=${state}
-    where item_id=any(${sql.param(affected.map((i) => i.id))}::uuid[]) and state='open' and (${where})
+    where item_id=any(${ids}) and state='open' and (${where})
     returning item_id,delivery_id
   ), counts as (
     select item_id,count(*)::int n,
@@ -409,7 +449,7 @@ export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recove
 export const attentionQuery = z.strictObject({
   ...pageInput,
   area: z.enum(['sources', 'deliveries', 'automations', 'access']).optional(),
-  connection_id: z.uuid().optional(),
+  connection_id: z.uuid().toLowerCase().optional(),
   kind: z.enum(['issue', 'request']).optional(),
   state: z.enum(['active', 'closed', 'open', 'in_progress', 'needs_input']).optional(),
   assignee: z.string().max(220).optional(),
@@ -743,9 +783,16 @@ export async function triage(
   }
   if (q.action === 'reopen') {
     if (!item.closedAt) return conflict('This issue is already active.');
-    const restored = await tx
+    // A receipt can already be committed while the worker is still catching
+    // up. This also covers receipts processed before reviewed rows were retired.
+    const reviewed = await tx
       .update(links)
-      .set({ state: 'open' })
+      .set({
+        state: sql`case when exists (
+          select 1 from attention_signals s where s.source=${item.source}
+            and s.delivery=${links.deliveryId} and s.state='recovered'
+        ) then 'recovered' else 'open' end`,
+      })
       .where(
         and(
           eq(links.itemId, item.id),
@@ -753,11 +800,12 @@ export async function triage(
           eq(links.state, 'reviewed'),
         ),
       )
-      .returning();
-    if (!restored.length) return conflict('Recovered deliveries cannot be reopened.');
+      .returning({ state: links.state });
+    const restored = reviewed.filter((row) => row.state === 'open').length;
+    if (!restored) return conflict('Recovered deliveries cannot be reopened.');
     patch.closedAt = null;
     patch.state = 'open';
-    patch.impact = restored.length;
+    patch.impact = restored;
   }
   if (['follow', 'unfollow', 'mute'].includes(q.action)) {
     const f = schema.attentionFollowers;
@@ -780,7 +828,16 @@ export async function triage(
   from attention_preferences p where recipient=${q.mention} and settings->>'enabled'='true'
   and (settings->'events') ? 'mention' and not exists(select 1 from attention_followers f where f.item_id=${next.id} and f.recipient=p.recipient and muted_until>now()) on conflict do nothing`);
   await journal(tx, next, a.principal, q.action, key, q.comment);
-  if (q.action === 'review' && next.closedAt)
-    await journal(tx, next, 'system', 'resolved', `closed-${item.episode}-${next.version}`);
+  if (q.action === 'review' && next.closedAt) {
+    // Keep the resolution in history and outbound signals. The review above
+    // already queued the human action for subscribers.
+    await journalBatch(
+      tx,
+      [{ item: next, key: `closed-${item.episode}-${next.version}` }],
+      'system',
+      'resolved',
+      { notify: false },
+    );
+  }
   return getAttention(tx, a, q.id);
 }

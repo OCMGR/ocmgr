@@ -22,6 +22,7 @@ import {
   reserveDispatch,
   routineReportContext,
 } from '../../events/src/workflow-dispatch.js';
+import { attentionQuery } from '../src/attention.js';
 import { projectAttention, pruneOperations, scheduleSummaries } from '../src/attention-job.js';
 import { runBackfill } from '../src/backfill.js';
 import { describeAction, validateProtectedCall } from '../src/gateway-catalogue.js';
@@ -157,11 +158,11 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         await projectSources(tx);
         await tx.execute(sql`update connections set status='needs_reauth' where id=${id}`);
         await projectSources(tx);
-        const page = await listAttention(tx, owner, {
-          area: 'sources',
-          connection_id: id,
-          limit: 20,
-        });
+        const page = await listAttention(
+          tx,
+          owner,
+          attentionQuery.parse({ area: 'sources', connection_id: id.toUpperCase(), limit: 20 }),
+        );
         expect(page.items).toMatchObject([
           { reason: 'reconnect_required', impact: 1, connection_id: id },
         ]);
@@ -181,11 +182,24 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         );
         await projectSources(tx);
         expect((await summariseAttention(tx, owner)).issues).toBe(0);
-        await tx.execute(sql`update connections set status='needs_reauth' where id=${id}`);
-        await projectSources(tx);
-        expect((await summariseAttention(tx, owner)).items).toMatchObject([
-          { id: page.items[0]?.id, impact: 1 },
-        ]);
+        await tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+          values('Issues','test',array['attention.reopened'],'{}',true)`);
+        for (let pass = 0; pass < 2; pass++) {
+          await tx.execute(sql`update connections set status='needs_reauth' where id=${id}`);
+          await projectSources(tx);
+          expect((await summariseAttention(tx, owner)).items).toMatchObject([
+            { id: page.items[0]?.id, impact: 1, reason: 'reconnect_required' },
+          ]);
+          const detail = await getAttention(tx, owner, page.items[0]?.id ?? '');
+          expect(detail.connection?.action).toBe('settings');
+          expect(detail.activity.filter((a) => a.action === 'reopened')).toHaveLength(1);
+        }
+        expect(
+          (
+            await tx.execute(sql`select data->>'reason_code' as reason from signal_deliveries
+          where topic='attention.reopened'`)
+          ).rows,
+        ).toEqual([{ reason: 'reconnect_required' }]);
       });
     } finally {
       vi.unstubAllEnvs();
