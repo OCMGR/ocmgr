@@ -85,6 +85,7 @@ import { and, eq, inArray, isNotNull, isNull, notInArray, or, type SQL, sql } fr
 import { eraseActivityAttributions, eraseLinkIdentities } from './activity-attributions.js';
 import { eraseActivityContexts } from './activity-contexts.js';
 import { VOCABULARY_ACTIVITY_TYPES } from './activity-types.js';
+import { reresolveActivities } from './attribution.js';
 import { chunk } from './chunk.js';
 import { eraseEnrichment, eraseEnrichmentKeysOf } from './enrichment-state.js';
 import {
@@ -791,10 +792,13 @@ export async function redactMember(
           ),
         );
     // Tracked links (ADR 0046): recipient tokens and personal clicks lose the
-    // identity, source-reported attribution loses every field, and conversions
-    // derived from either are dropped. Their rows remain, stamped.
+    // identity, source-reported attribution loses every field, and the credit
+    // for their own conversions is dropped. Their rows remain, stamped.
+    // Somebody else's credited to one of their clicks is decided again at the
+    // end, by the app role.
+    let citedConversions: string[] = [];
     if (identityIds.length) {
-      await eraseLinkIdentities(tx, identityIds, now);
+      citedConversions = (await eraseLinkIdentities(tx, identityIds, now)).cited;
       await eraseActivityAttributions(tx, identityIds, now);
     }
     if (identityIds.length)
@@ -1206,6 +1210,15 @@ export async function redactMember(
         and (${scopeWhere(scope, sql`outcome_cases.member_id`, sql`outcome_cases.created_at`)}
           or anchor_id = any(${sql.param(workflowRunIds.rows.map((r) => r.id))}::uuid[]))
       returning id`);
+    // Somebody else's result that rested on what the erased person did while
+    // the two were merged: look again. A reply by the team did answer them.
+    const reopened = await tx.execute<{ id: string }>(sql`
+      update outcome_cases set state='pending',observed_id=null,observed_at=null,next_check=now()
+      where workspace_id = ${tx.workspaceId}::uuid and member_id is not null and state='met'
+        and definition->>'goal' not in ('segment','team_reply')
+        and observed_id in (select a.id from activity_events a
+          where a.identity_id = any(${sql.param(identityIds)}::uuid[]))
+      returning id`);
     await tx.execute(
       sql`update signal_deliveries set member_id=null,related_members=null,data='{}',next_try=null,state='erased'
         where (member_id = any(${sql.param(scope.memberIds)}::uuid[]) and (
@@ -1219,6 +1232,9 @@ export async function redactMember(
           -- Another erasure may already have stripped the triggering event.
           or (data ? 'identity_ref' and data->>'identity_ref' in (
             select outcome_ref(hook_id, account, 'identity:') from unnest(${sql.param(identityIds)}::uuid[]) account))))
+        -- What was said of a result that rested on their activity.
+        or (topic like 'outcome.%' and data->>'state' = 'met'
+          and data->>'case_id' = any(${sql.param(reopened.rows.map((c) => c.id))}::text[]))
         or (related_members is not null and related_members && ${sql.param(scope.memberIds)}::uuid[]
           and exists(select from unnest(related_members) r(id)
           where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,
@@ -1315,6 +1331,7 @@ export async function redactMember(
       twinMembers,
       windowedProvenance,
       tombstoned,
+      citedConversions,
       announced: [...ownIds, ...twinIds],
     };
   };
@@ -1442,6 +1459,8 @@ export async function redactMember(
     });
     // Looks at every segment for these members itself.
     if (rebuild.length > 0) await recomputeProfiles(tx, rebuild, { membershipChanged: true });
+    // Also with links switched off: an answer may not go on citing these clicks.
+    await reresolveActivities(tx, result.citedConversions);
     await evaluateSegmentsFor(
       tx,
       held.filter((id) => !rebuild.includes(id)),
@@ -1819,7 +1838,7 @@ async function eraseDiscourseLikedAuthors(
 
 const THREAD_ROOTS: Record<
   string,
-  { root: SQL; key: SQL; of: SQL; ref: 'slug' | 'question' | 'surrogate' | 'keep' }
+  { root: SQL; key: SQL; of: SQL; ref: 'slug' | 'question' | 'discussion' | 'surrogate' | 'keep' }
 > = {
   discourse: {
     root: sql`r.external_id like 'topic:%'`,
@@ -1832,6 +1851,12 @@ const THREAD_ROOTS: Record<
     key: sql`r.external_id`,
     of: sql`'discussion:' || (a.payload ->> 'discussion_id')`,
     ref: 'keep',
+  },
+  vanilla: {
+    root: sql`r.external_id like 'discussion:%'`,
+    key: sql`r.external_id`,
+    of: sql`'discussion:' || (a.payload ->> 'discussionId')`,
+    ref: 'discussion',
   },
   stackoverflow: {
     root: sql`r.external_id like 'question:%'`,
@@ -1905,9 +1930,11 @@ async function eraseThreadTitles(
         ? sql`regexp_replace(a.ref, '/t/[^/]+/([0-9]+)(/|$)', '/t/-/\\1\\2')`
         : rule.ref === 'question'
           ? sql`regexp_replace(a.ref, '/questions/([0-9]+)/[^#?]*', '/questions/\\1')`
-          : rule.ref === 'surrogate'
-            ? sql`'erased:' || encode(hmac(convert_to(a.ref, 'UTF8'), ${refKey}::bytea, 'sha256'), 'hex')`
-            : sql`a.ref`;
+          : rule.ref === 'discussion'
+            ? sql`regexp_replace(a.ref, '/discussion/([0-9]+)/[^#?]*', '/discussion/\\1')`
+            : rule.ref === 'surrogate'
+              ? sql`'erased:' || encode(hmac(convert_to(a.ref, 'UTF8'), ${refKey}::bytea, 'sha256'), 'hex')`
+              : sql`a.ref`;
     for (const [connectionId, keys] of byConnection) {
       const connections = await scopeConnectionIds(tx, connectionId);
       // Two source twins can expose the same roots through overlapping scopes.

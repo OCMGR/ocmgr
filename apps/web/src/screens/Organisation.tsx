@@ -29,7 +29,7 @@ import { errorCopy } from '../lib/error-copy.js';
 import { dayMonthYear, sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { receiptProvider } from '../lib/messaging.js';
-import { monthYear, shortAgo } from '../lib/since.js';
+import { ago, monthYear, shortAgo } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
@@ -792,7 +792,7 @@ function OrganisationSync({ id, sink }: { id: string; sink: SinkList['sinks'][nu
               : delivery?.status === 'pending'
                 ? 'Syncing…'
                 : delivery?.sentAt
-                  ? `synced ${shortAgo(delivery.sentAt)} ago`
+                  ? `synced ${ago(delivery.sentAt)}`
                   : 'Not synced yet'}
       </div>
     </AboutRow>

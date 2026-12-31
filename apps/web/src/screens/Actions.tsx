@@ -7,7 +7,7 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
 import { eventVerb } from '../lib/activity-types.js';
 import { sourceName } from '../lib/language.js';
-import { byDay, clock, localFormatter, localMidnight, zone } from '../lib/since.js';
+import { byDay, clock, localFormatter, localMidnight } from '../lib/since.js';
 import { wording } from '../lib/workflow-labels.js';
 import { DateFilterInput, Select } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -327,7 +327,7 @@ export function Actions({
         ) : (
           <TableHead sticky={!member}>
             <Th width="w-[132px]" sorted="descending">
-              Time ({zone()})
+              Time (local)
             </Th>
             <Th>{outcomes ? 'Milestone or event' : 'Action'}</Th>
             <Th width="w-[132px]">Outcome</Th>
@@ -378,7 +378,11 @@ export function Actions({
                     {resultLabel(r.kind, r.state)}
                   </ResultDot>
                 );
-                const time = <time dateTime={r.occurred_at}>{clock(r.occurred_at)}</time>;
+                const time = (
+                  <time className="whitespace-normal" dateTime={r.occurred_at}>
+                    {clock(r.occurred_at)}
+                  </time>
+                );
                 return (
                   <TableRow
                     key={r.id}
@@ -625,7 +629,7 @@ export function MemberHistory({
         <TableHead>
           <Th>Entry</Th>
           <Th width="w-[132px]" align="right" sorted="descending">
-            Time ({zone()})
+            Time (local)
           </Th>
         </TableHead>
         {history.isError && !!rows.length && !history.isFetchNextPageError && (
@@ -687,7 +691,7 @@ export function MemberHistory({
                     )}
                   </Td>
                   <Td kind="meta" align="right">
-                    <time dateTime={r.at} title={at(r.at)}>
+                    <time className="whitespace-normal" dateTime={r.at} title={at(r.at)}>
                       {clock(r.at)}
                     </time>
                   </Td>

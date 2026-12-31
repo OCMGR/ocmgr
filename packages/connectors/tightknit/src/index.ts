@@ -1,5 +1,5 @@
 import { ApiError } from '@ocmgr/connector-http';
-import type { BackfillPage, ConnectorContext } from '@ocmgr/core';
+import { type BackfillPage, type ConnectorContext, compareInstants } from '@ocmgr/core';
 import { z } from 'zod';
 import { type ClientOptions, TightknitClient } from './client.js';
 import { Feed, Post, parsePost, postFact } from './parse.js';
@@ -36,7 +36,7 @@ export const TightknitCursor = z.object({
    * walk reads; a poll would label them live (ADR 0037's amendments).
    */
   baseline: z.string().nullable().default(null),
-  /** The baseline the feed being read is held to; null when it has a mark. */
+  /** The first live poll’s cutoff, retained separately from the moving watermark. */
   floor: z.string().nullable().default(null),
 });
 export type TightknitCursor = z.infer<typeof TightknitCursor>;
@@ -51,6 +51,7 @@ type InterruptedFeed = z.infer<typeof InterruptedFeed>;
 function startFor(
   c: TightknitCursor,
   marks: Record<string, string>,
+  floors: Record<string, string>,
   interrupted: Record<string, InterruptedFeed>,
   feedId: string,
 ) {
@@ -58,9 +59,13 @@ function startFor(
   if (c.ignoreMarks) return { ...fresh, previous: null, floor: null };
   // A 404 ends a pass without completing its coverage. Resume the original
   // cutoff even if the returning feed falls before the poll's baseline.
-  if (interrupted[feedId]) return interrupted[feedId];
+  const floor = c.baseline === null ? null : (floors[feedId] ?? null);
+  const pending = interrupted[feedId];
+  if (pending) return { ...pending, floor: pending.floor ?? floor };
   const mark = marks[feedId];
-  if (mark !== undefined) return { ...fresh, previous: mark, floor: null };
+  // A watermark only decides when to stop paging. Older posts can share a
+  // page with new ones. Only feeds first seen on a live poll have a floor.
+  if (mark !== undefined) return { ...fresh, previous: mark, floor };
   return { ...fresh, previous: c.baseline, floor: c.baseline };
 }
 const Envelope = z.object({
@@ -69,11 +74,17 @@ const Envelope = z.object({
   total_records: z.number().int().nonnegative(),
 });
 const STATE_KEY = 'tightknit:watermarks';
+const FLOORS_KEY = 'tightknit:floors';
 const INTERRUPTED_KEY = 'tightknit:interrupted';
 /** At the end of a whole pass, drop the marks of feeds it did not list. */
-function pruneMarks(marks: Record<string, string>, seen: readonly string[]): void {
+function pruneMarks(
+  marks: Record<string, string>,
+  floors: Record<string, string>,
+  seen: readonly string[],
+): void {
   const keep = new Set(seen);
-  for (const id of Object.keys(marks)) if (!keep.has(id)) delete marks[id];
+  for (const entries of [marks, floors])
+    for (const id of Object.keys(entries)) if (!keep.has(id)) delete entries[id];
 }
 export function createTightknitStream(options: ClientOptions = {}) {
   const client = (ctx: ConnectorContext<unknown>) =>
@@ -115,6 +126,7 @@ export function createTightknitStream(options: ClientOptions = {}) {
       const allowed = new Set(channels.map((channel) => channel.id));
       const c = cursor ?? TightknitCursor.parse({});
       const marks = z.record(z.string(), z.string()).parse(ctx.pieceStore?.[STATE_KEY] ?? {});
+      const floors = z.record(z.string(), z.string()).parse(ctx.pieceStore?.[FLOORS_KEY] ?? {});
       // Keep incomplete walks until recovered, including across passes where
       // the feed is absent from enumeration. These hold only pagination state.
       const interrupted = z
@@ -126,7 +138,12 @@ export function createTightknitStream(options: ClientOptions = {}) {
         nextCursor: null,
         stats: { skipped: 0 },
         threads: [],
-        pieceStore: { ...ctx.pieceStore, [STATE_KEY]: marks, [INTERRUPTED_KEY]: interrupted },
+        pieceStore: {
+          ...ctx.pieceStore,
+          [STATE_KEY]: marks,
+          [FLOORS_KEY]: floors,
+          [INTERRUPTED_KEY]: interrupted,
+        },
       };
       if (!ctx.credentials.tightknitApiKey) return out;
       const listFeeds = async () =>
@@ -165,13 +182,13 @@ export function createTightknitStream(options: ClientOptions = {}) {
               feeds,
               feedIndex: 0,
               moreFeeds: page.has_next,
-              ...startFor(c, marks, interrupted, feeds[0]?.id ?? ''),
+              ...startFor(c, marks, floors, interrupted, feeds[0]?.id ?? ''),
               seen,
             }
           : page.has_next
             ? { ...c, feedPage: c.feedPage + 1, seen }
             : null;
-        if (!out.nextCursor) pruneMarks(marks, seen);
+        if (!out.nextCursor) pruneMarks(marks, floors, seen);
         return out;
       }
       const saved = c.feeds[c.feedIndex];
@@ -186,7 +203,7 @@ export function createTightknitStream(options: ClientOptions = {}) {
           out.nextCursor = {
             ...c,
             feedIndex: c.feedIndex + 1,
-            ...startFor(c, marks, interrupted, next.id),
+            ...startFor(c, marks, floors, interrupted, next.id),
           };
         else if (c.moreFeeds)
           out.nextCursor = TightknitCursor.parse({
@@ -195,7 +212,7 @@ export function createTightknitStream(options: ClientOptions = {}) {
             ignoreMarks: c.ignoreMarks,
             baseline: c.baseline,
           });
-        else pruneMarks(marks, c.seen);
+        else pruneMarks(marks, floors, c.seen);
       };
       if (!feed || !(await canRead(feed))) {
         nextFeed();
@@ -286,7 +303,6 @@ export function createTightknitStream(options: ClientOptions = {}) {
         mark !== null &&
         posts.length > 0 &&
         posts.every((p) => latest(p) < mark);
-      const floor = c.floor === null ? null : Date.parse(c.floor);
       for (const post of posts) {
         if (!highWater || Date.parse(post.content_created_at) > Date.parse(highWater))
           highWater = post.content_created_at;
@@ -296,7 +312,7 @@ export function createTightknitStream(options: ClientOptions = {}) {
         // A Slack-authored post is already Slack's own row: no activity here.
         if (post.source === 'slack') continue;
         // Before a new feed's baseline: history, left to a walk.
-        if (floor !== null && Date.parse(post.content_created_at) < floor) continue;
+        if (c.floor !== null && compareInstants(post.content_created_at, c.floor) < 0) continue;
         const activity = parsePost(ctx, feed, post, known);
         if (activity) out.activities.push(activity);
         else skipped++;
@@ -320,6 +336,7 @@ export function createTightknitStream(options: ClientOptions = {}) {
         if (!missing) {
           if (reachedTo && (!prior || Date.parse(reachedTo) > Date.parse(prior)))
             marks[feed.id] = reachedTo;
+          if (c.floor !== null) floors[feed.id] = c.floor;
           delete interrupted[feed.id];
         }
         nextFeed();

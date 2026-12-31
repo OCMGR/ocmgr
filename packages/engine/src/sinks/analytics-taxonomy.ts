@@ -247,6 +247,11 @@ export function testEvent(
   };
 }
 
+// History supplies a #name reference, live events a plain channel_name.
+export function channelLabel(name: unknown): string | undefined {
+  return typeof name === 'string' && /^[\p{L}\p{N}_-]{1,100}$/u.test(name) ? `#${name}` : undefined;
+}
+
 export function descriptiveActivity(input: {
   adapter: string;
   source: string;
@@ -269,16 +274,20 @@ export function descriptiveActivity(input: {
   const channel =
     slack && ref?.startsWith('#')
       ? ref
-      : (slack || (discord && !payload.thread_id)) &&
-          typeof payload.channel_name === 'string' &&
-          /^[\p{L}\p{N}_-]{1,100}$/u.test(payload.channel_name)
-        ? `#${payload.channel_name}`
+      : slack || (discord && !payload.thread_id)
+        ? channelLabel(payload.channel_name)
         : undefined;
   // A Discourse category slug does not prove that the category is public.
   // Use the structure of the conversation without forwarding its category.
   let reply: boolean | undefined;
   if (type === 'message') {
-    if (slack) reply = typeof payload.thread_ts === 'string';
+    if (slack) {
+      const parent = payload.thread_ts;
+      reply =
+        typeof parent === 'string'
+          ? parent.length > 0
+          : typeof parent === 'number' && Number.isFinite(parent) && parent > 0;
+    }
     if (discord) reply = typeof payload.reply_to_message_id === 'string';
   } else if (
     ['Reply Posted', 'Thread Reply Posted', 'Comment Posted', 'Answer Posted'].includes(action)

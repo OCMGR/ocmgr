@@ -80,7 +80,7 @@ import {
   reportedKnown,
   reportedOf,
 } from './link-sql.js';
-import { finalUrl, linkBase } from './links.js';
+import { finalUrl, linkBase } from './link-url.js';
 import { resolveMemberId } from './member-resolution.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
 
@@ -738,6 +738,31 @@ export async function reresolveActivities(
   activityIds: readonly string[],
 ): Promise<void> {
   if (activityIds.length > 0) await resolveAndWrite(tx, activityIds, emptyCounts());
+}
+
+/**
+ * A link now leads to another community event, or to none, which is what
+ * `member_time` matches a registration on. Settles what is credited to the link
+ * and every conversion its personal clicks could explain. The sweep would not:
+ * it never revisits an answer, nor a conversion more than a week old.
+ */
+export async function reresolveLinkEvent(tx: TenantTx, linkId: string): Promise<void> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    select ca.activity_event_id as id from conversion_attributions ca
+    where ca.link_id = ${linkId}::uuid and ca.basis = 'member_time'
+    union
+    select a.id from link_clicks c
+    join identities ci on ci.id = c.identity_id
+    join identities i on i.member_id = ci.member_id
+    join activity_events a on a.identity_id = i.id
+      and a.occurred_at >= c.clicked_at
+      and a.occurred_at < c.clicked_at + ${EVENT_WINDOW}
+      and ${conversionSql(EVENT_CONVERSION_TYPES)}
+    where c.link_id = ${linkId}::uuid and ${personalClick(sql`c`)}`);
+  await reresolveActivities(
+    tx,
+    rows.rows.map((row) => row.id),
+  );
 }
 
 async function hasTrackedLinks(tx: TenantTx): Promise<boolean> {

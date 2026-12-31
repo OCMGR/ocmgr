@@ -61,7 +61,12 @@ const periods: { value: DigestPeriod; label: string }[] = [
   { value: '28d', label: '28 days' },
   { value: 'quarter', label: 'Quarter' },
 ];
-const periodName = { week: 'last week', '28d': 'last 28 days', quarter: 'last quarter' };
+const periodName = { week: 'Last week', '28d': 'Last 28 days', quarter: 'Last quarter' };
+const comparisonName = {
+  week: 'the week before',
+  '28d': 'the 28 days before',
+  quarter: 'the quarter before',
+};
 const itemName = {
   review: 'Review',
   unanswered: 'Questions',
@@ -77,8 +82,7 @@ function periodLabel(period: Digest['period']) {
       ...(period.kind !== 'quarter' ? { day: 'numeric' as const } : {}),
       month: 'short',
     });
-  const name = periodName[period.kind];
-  return `${name[0]?.toUpperCase()}${name.slice(1)} · ${format(period.start)} – ${format(Date.parse(period.end) - 1)}`;
+  return `${periodName[period.kind]} · ${format(period.start)} – ${format(Date.parse(period.end) - 1)}`;
 }
 function phonePeriodLabel(period: Digest['period']) {
   const start = new Date(period.start);
@@ -96,6 +100,7 @@ const age = (at: string, now: string) =>
   counted(Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 86400000)), 'day');
 function duration(seconds: number | null) {
   if (seconds === null) return '—';
+  if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes >= 1440)
     return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
@@ -275,7 +280,7 @@ export function Home() {
                 )}
               </div>
             </section>
-            {!empty && <Kpis data={data} allReports={!pinned} />}
+            {!empty && <Kpis data={data} requestedPeriod={period} allReports={!pinned} />}
             <Control
               className="h-row-compact w-full justify-center gap-2 text-title md:hidden"
               aria-label="Copy summary for an update"
@@ -732,23 +737,26 @@ const metrics = [
   ],
 ] as const;
 const QUIET = 'source quiet';
-function Kpis({ data, allReports }: { data: Digest | undefined; allReports: boolean }) {
+function Kpis({
+  data,
+  requestedPeriod,
+  allReports,
+}: {
+  data: Digest | undefined;
+  requestedPeriod: DigestPeriod;
+  allReports: boolean;
+}) {
   const kpis = data?.kpis;
   const sourceItem = data?.needs_you?.items.find((item) => item.kind === 'sources');
   const problem = sourceItem && 'problems' in sourceItem ? sourceItem.problems[0] : undefined;
   const sourcesUnknown = sourceItem && 'error' in sourceItem;
-  const comparison = periodName[data?.period.kind ?? 'week'];
+  const kind = data?.period.kind ?? requestedPeriod;
+  const comparison = comparisonName[kind];
   return (
     <section aria-label="How the community did">
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <h2 className="text-section font-semibold">
-          <span className="md:hidden">
-            {data?.period.kind === '28d'
-              ? '28 days'
-              : data?.period.kind === 'quarter'
-                ? 'This quarter'
-                : 'This week'}
-          </span>
+          <span className="md:hidden">{periodName[kind]}</span>
           <span className="hidden md:inline">How the community did</span>
         </h2>
         <div className="flex gap-4 text-fine text-muted">
@@ -767,9 +775,12 @@ function Kpis({ data, allReports }: { data: Digest | undefined; allReports: bool
         {metrics.map(([key, label, tip]) => {
           const metric = kpis?.[key];
           const delta = metric ? metric.value - metric.previous : 0;
-          const percent = metric?.previous ? Math.round((delta / metric.previous) * 100) : 0;
+          // Scale the integer count first so half points round symmetrically.
+          const percent = metric?.previous
+            ? Math.round((Math.abs(delta) * 100) / metric.previous)
+            : 0;
           const disrupted =
-            metric && (metric.value === 0 || percent <= -50) && (problem || sourcesUnknown);
+            metric && metric.value * 2 <= metric.previous && (problem || sourcesUnknown);
           const change = !metric
             ? ''
             : disrupted
@@ -784,7 +795,7 @@ function Kpis({ data, allReports }: { data: Digest | undefined; allReports: bool
                   ? 'flat'
                   : key === 'new_members'
                     ? `${delta > 0 ? '▲' : '▼'} ${grouped(Math.abs(delta))} vs ${comparison}`
-                    : `${delta > 0 ? '▲' : '▼'} ${Math.abs(percent)}% · ${grouped(metric.previous)} ${comparison}`;
+                    : `${delta > 0 ? '▲' : '▼'} ${percent}% · ${grouped(metric.previous)} ${comparison}`;
           return (
             <div
               key={key}

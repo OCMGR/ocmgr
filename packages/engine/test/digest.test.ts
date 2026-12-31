@@ -490,6 +490,38 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       oldest: { activity_id: id, at: at.toISOString(), title: 'Ask r***@example.org' },
     });
   });
+  it('only counts replies that have occurred by the digest clock', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const author = await seedIdentity(tx, connectionId);
+      const responder = await seedIdentity(tx, connectionId);
+      const common = { connectionId, threadRef: 'github:Org/App#1', ref: 'support' };
+      await tx.insert(schema.activityEvents).values([
+        {
+          ...common,
+          identityId: author.id,
+          type: 'issue',
+          externalId: 'issue:Org/App#1',
+          occurredAt: new Date('2026-10-01'),
+        },
+        {
+          ...common,
+          identityId: responder.id,
+          type: 'comment',
+          externalId: 'comment:Org/App:5',
+          occurredAt: now,
+        },
+      ]);
+    });
+    const unanswered = async (at: Date) =>
+      (await getDigest(runtime(ws), { sections: ['needs_you'] }, at)).needs_you?.items.find(
+        (i) => i.kind === 'unanswered',
+      );
+    expect(await unanswered(new Date(now.getTime() - 1))).toMatchObject({ count: 1 });
+    expect(await unanswered(now)).toMatchObject({ count: 0 });
+  });
+
   it.each([99, 100, 101])(
     'caps %i unanswered questions, with oldest outside the capped set',
     async (total) => {
@@ -1013,6 +1045,41 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       },
     });
     expect(result.needs_you).toBeUndefined();
+  });
+
+  it.each([
+    // A 49.5% drop rounds to 50%, but Home and the digest warn from half.
+    [51, 101, false],
+    [50, 100, true],
+  ] as const)('warns of a quiet source from %i against %i: %s', async (value, previous, warned) => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const person = await seedIdentity(tx, connection);
+      const rows = (count: number, day: string) =>
+        Array.from({ length: count }, (_, n) => ({
+          identityId: person.id,
+          connectionId: connection,
+          externalId: `${day}-${n}`,
+          type: 'issue',
+          occurredAt: new Date(`${day}T12:00:00Z`),
+        }));
+      await tx
+        .insert(schema.activityEvents)
+        .values([...rows(value, '2026-10-13'), ...rows(previous, '2026-10-06')]);
+    });
+    const base = required((await runtime(ws).connections(now, { counts: false }))[0]);
+    const r = runtime(ws);
+    r.connections = async () => [
+      {
+        ...base,
+        lastEventAt: '2026-10-01T00:00:00.000Z',
+        health: { state: 'attention', reason: 'verify_failed' },
+      },
+    ];
+    const kpi = required((await getDigest(r, { sections: ['kpis'] }, now)).kpis).contributions;
+    expect(kpi).toMatchObject({ value, previous });
+    expect(kpi.quiet_source !== undefined).toBe(warned);
   });
 
   it('does not blame a never-connected source or a zero-to-zero KPI', async () => {
