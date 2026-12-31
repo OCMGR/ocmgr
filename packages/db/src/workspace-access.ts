@@ -1,6 +1,7 @@
 /** Membership and its audit commit together; auth rows never use a system pool. */
 import { randomUUID } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { exceedsRole } from './api-keys.js';
 import { setRole } from './plan-recovery.js';
 import * as schema from './schema/index.js';
 import { APP_ROLE, AUTH_ROLE, type TenantDb, type Tx } from './tenant.js';
@@ -105,8 +106,9 @@ export interface MembershipEndActor {
  * SQL cascades and new adapter bulk-delete paths need separate review.
  *
  * Deleting the row ends the workspace's sessions (the `auth_member` trigger,
- * migration 0288). What a session does not cover is a credential that never
- * expires: the API keys the person issued in this workspace. Those are revoked
+ * migration 0288). What a session does not cover is a credential that outlives
+ * it: the agents the person connected here ({@link endWorkspaceAgentGrants}) and
+ * the API keys they issued here. Those keys are revoked
  * here, in the same transaction, with one `api_key.revoked` audit row each
  * (no secret: the hash never leaves the table). A key with no issuer — minted
  * at a terminal with `ocmgr apikey create` — is nobody's to lose and stays,
@@ -125,8 +127,8 @@ export async function endWorkspaceMembership(
   tx: Tx,
   input: { memberId: string; workspaceId: string; userId: string; actor: MembershipEndActor },
 ): Promise<
-  | { ended: true; role: string; apiKeysRevoked: number }
-  | { ended: false; role?: never; apiKeysRevoked: 0 }
+  | { ended: true; role: string; apiKeysRevoked: number; agentConnectionsEnded: number }
+  | { ended: false; role?: never; apiKeysRevoked: 0; agentConnectionsEnded: 0 }
 > {
   await setRole(tx, AUTH_ROLE);
   const [ended] = await tx
@@ -139,20 +141,60 @@ export async function endWorkspaceMembership(
       ),
     )
     .returning({ role: schema.authMember.role });
-  if (!ended) return { ended: false, apiKeysRevoked: 0 };
+  if (!ended) return { ended: false, apiKeysRevoked: 0, agentConnectionsEnded: 0 };
+  const agentConnectionsEnded = await endWorkspaceAgentGrants(tx, input);
+  const apiKeysRevoked = await revokeIssuedKeys(tx, input, 'issuer_left_workspace');
+  return { ended: true, role: ended.role, apiKeysRevoked, agentConnectionsEnded };
+}
+
+/**
+ * Revoke the API keys that a person issued in one workspace and that can do
+ * more than their new role, in the transaction that lowers the role. Same roles
+ * as {@link endWorkspaceMembership}.
+ */
+export async function revokeKeysAboveRole(
+  tx: Tx,
+  input: {
+    workspaceId: string;
+    userId: string;
+    role: string;
+    actor: MembershipEndActor;
+  },
+): Promise<{ apiKeysRevoked: number }> {
+  return {
+    apiKeysRevoked: await revokeIssuedKeys(tx, input, 'issuer_role_lowered', (scopes) =>
+      exceedsRole(scopes, input.role),
+    ),
+  };
+}
+
+async function revokeIssuedKeys(
+  tx: Tx,
+  input: { workspaceId: string; userId: string; actor: MembershipEndActor },
+  reason: 'issuer_left_workspace' | 'issuer_role_lowered',
+  applies: (scopes: readonly string[]) => boolean = () => true,
+): Promise<number> {
   await setRole(tx, APP_ROLE, undefined, { 'app.workspace_id': input.workspaceId });
   const now = new Date();
-  const revoked = await tx
-    .update(schema.apiKeys)
-    .set({ revokedAt: now })
+  const issued = await tx
+    .select({ id: schema.apiKeys.id, scopes: schema.apiKeys.scopes })
+    .from(schema.apiKeys)
     .where(
       and(
         eq(schema.apiKeys.workspaceId, input.workspaceId),
         eq(schema.apiKeys.createdByUserId, input.userId),
         isNull(schema.apiKeys.revokedAt),
       ),
-    )
-    .returning({ id: schema.apiKeys.id });
+    );
+  const ids = issued.filter((key) => applies(key.scopes)).map((key) => key.id);
+  const revoked =
+    ids.length === 0
+      ? []
+      : await tx
+          .update(schema.apiKeys)
+          .set({ revokedAt: now })
+          .where(and(inArray(schema.apiKeys.id, ids), isNull(schema.apiKeys.revokedAt)))
+          .returning({ id: schema.apiKeys.id });
   if (revoked.length > 0)
     await tx.insert(schema.auditEvents).values(
       revoked.map((key) => ({
@@ -160,10 +202,66 @@ export async function endWorkspaceMembership(
         actorId: input.actor.id ?? null,
         action: 'api_key.revoked',
         subjects: { apiKeyId: key.id },
-        after: { reason: 'issuer_left_workspace', userId: input.userId },
+        after: { reason, userId: input.userId },
         createdAt: now,
       })),
     );
   await setRole(tx, AUTH_ROLE);
-  return { ended: true, role: ended.role, apiKeysRevoked: revoked.length };
+  return revoked.length;
+}
+
+/**
+ * End every agent connection a person made in one workspace: the consent, its
+ * refresh and access tokens, and any grant from a trusted identity provider.
+ *
+ * The live membership check already stops these agents while the person is out.
+ * Without this, the same agents work again, unasked, when the person comes
+ * back. Connections to the person's other workspaces stay. A grant from an
+ * identity provider is fenced by its generation, so a new assertion may still
+ * make a new one.
+ *
+ * Runs as `ocmgr_auth`, in the transaction that ends the membership.
+ */
+export async function endWorkspaceAgentGrants(
+  tx: Tx,
+  input: { workspaceId: string; userId: string },
+): Promise<number> {
+  await setRole(tx, AUTH_ROLE);
+  const now = new Date();
+  // The workspace id alone names the workspace, so this needs no public URL and
+  // also ends connections made under an earlier one.
+  const here = `^[^?#]+/mcp/${input.workspaceId.toLowerCase()}(/gateway/[^/?#]+)?$`;
+  const covers = (resources: unknown): SQL =>
+    sql`exists (select 1 from jsonb_array_elements_text(${resources}) as r(value) where r.value ~ ${here})`;
+  const without = (resources: unknown): SQL =>
+    sql`(select coalesce(jsonb_agg(r.value), '[]'::jsonb) from jsonb_array_elements_text(${resources}) as r(value) where r.value !~ ${here})`;
+  for (const table of [schema.oauthAccessToken, schema.oauthRefreshToken]) {
+    const remaining = without(table.resources);
+    await tx
+      .update(table)
+      .set({
+        resources: sql`case when jsonb_array_length(${remaining}) = 0 then ${table.resources} else ${remaining} end`,
+        revoked: sql`case when jsonb_array_length(${remaining}) = 0 then ${now}::timestamptz else ${table.revoked} end`,
+      })
+      .where(and(eq(table.userId, input.userId), isNull(table.revoked), covers(table.resources)));
+  }
+  const consent = schema.oauthConsent;
+  const remaining = without(consent.resources);
+  const mine = and(eq(consent.userId, input.userId), covers(consent.resources));
+  const deleted = await tx
+    .delete(consent)
+    .where(and(mine, sql`jsonb_array_length(${remaining}) = 0`));
+  const narrowed = await tx.update(consent).set({ resources: remaining }).where(mine);
+  const enterprise = schema.authEnterpriseGrant;
+  const fenced = await tx
+    .update(enterprise)
+    .set({ revokedAt: now, generation: sql`${enterprise.generation} + 1` })
+    .where(
+      and(
+        eq(enterprise.organizationId, input.workspaceId),
+        eq(enterprise.userId, input.userId),
+        isNull(enterprise.revokedAt),
+      ),
+    );
+  return (deleted.rowCount ?? 0) + (narrowed.rowCount ?? 0) + (fenced.rowCount ?? 0);
 }

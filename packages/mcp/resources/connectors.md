@@ -641,8 +641,13 @@ ocmgr connection update <connectionId> --config '{"joinChannels":true}'
 A message that an app posts with a person's user token carries the app's
 `bot_id`, but its `user` is the person. The Web API connector keeps that
 message as the person's activity. A message whose `user` is a bot on Slack's
-user list is still left out. The export connector still leaves out every
-message with a `bot_id`.
+user list is still left out. The export connector keeps the message only when
+`users.json` lists its `user` with `is_bot: false`. A batch sent with
+`ocmgr slack-export import`, REST or MCP does not check this: leave `bot_id` out
+of a message only after you confirm that a person wrote it.
+
+A post by a bot is never stored as activity. The people who react to it are
+credited with their reactions.
 
 ## CSV is never trusted
 

@@ -88,6 +88,49 @@ describe('human output', () => {
     expect(setup.stdout()).toContain('ocmgr migration inspect <id> --transport mcp.');
     expect(setup.stdout()).not.toContain('…');
   });
+  it('keeps repeated spaces in IDs and aligns columns by terminal cells', () => {
+    const io = capture();
+    io.out.result([
+      { name: '海海海', external_id: 'Sales ID' },
+      { name: 'e\u0301', external_id: 'Sales  ID' },
+      { name: 'Ada', external_id: 'West\tCo' },
+    ]);
+    expect(io.stdout().split('\n').slice(2, 5)).toEqual([
+      '海海海  Sales ID',
+      'e\u0301       Sales  ID',
+      'Ada     "West\\tCo"',
+    ]);
+  });
+  it('shows control characters escaped, so a stored name cannot steer the terminal', () => {
+    const io = capture();
+    io.out.result([
+      { name: '\x1b[2JAda', title: 'one' },
+      { name: 'Bo\vb\f', title: 'two' },
+      { name: 'Cy\x9b2J\x7f', title: 'three' },
+    ]);
+    expect(io.stdout().split('\n').slice(2, 5)).toEqual([
+      '"\\u001b[2JAda"      one',
+      '"Bo\\u000bb\\f"       two',
+      '"Cy\\u009b2J\\u007f"  three',
+    ]);
+  });
+  it('clips to 48 cells without splitting graphemes or shortening an exact fit', () => {
+    const io = capture();
+    const prefix = 'a'.repeat(46);
+    io.out.result(
+      ['🚀', '👩‍💻', 'e\u0301', '海']
+        .map((glyph) => ({ name: `${prefix}${glyph} end` }))
+        .concat({ name: '海'.repeat(24) }),
+    );
+    expect(io.stdout().split('\n').slice(2, 7)).toEqual([
+      `${prefix}…`,
+      `${prefix}…`,
+      `${prefix}e\u0301…`,
+      `${prefix}…`,
+      '海'.repeat(24),
+    ]);
+    expect(io.stdout()).toContain('Use --json');
+  });
   it('leaves JSON data and raw exports intact', () => {
     const data = {
       hint: 'verify_connection',

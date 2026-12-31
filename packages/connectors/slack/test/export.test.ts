@@ -23,7 +23,7 @@ import {
   tsToIsoOrNull,
   unwrapSlackLinks,
 } from '../src/index.js';
-import { textReferences } from '../src/parse.js';
+import { parseMessages, textReferences, userFragments } from '../src/parse.js';
 import { type ExportArchive, MAX_EXPORT_ENTRY_BYTES } from '../src/zip.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
@@ -47,6 +47,44 @@ it('extracts email tokens and preserves arbitrary URL substring suppression', ()
   expect(refs).toContain('mailto:bad@grace.example.org');
   expect(refs).toContain('mailto:lin@example.org');
   expect(refs).not.toContain('github:ada');
+});
+
+it('keeps Slack destinations separate from markup, neighbouring links and their labels', () => {
+  const refs = textReferences(
+    ctxFor(),
+    'U1',
+    '*<https://github.com/ada|River>*,<https://github.com/lin|https://github.com/other>👋 ' +
+      '<mailto:ada@example.org|Ada><mailto:lin@example.org|Lin>',
+    NOW,
+  );
+  expect(refs.map((f) => f.value)).toEqual([
+    'github:ada',
+    'github:lin',
+    'mailto:ada@example.org',
+    'mailto:lin@example.org',
+  ]);
+  expect(refs.every((f) => f.field === 'xref_mention')).toBe(true);
+});
+
+it('uses the alternative profile field name only when the label is blank', () => {
+  const fragments = userFragments(ctxFor(), {
+    id: 'U1',
+    profile: {
+      fields: {
+        first: { label: '  ', alt: 'GitHub', value: 'ada' },
+        second: { label: 'Twitter', alt: 'GitHub', value: 'lin' },
+      },
+    },
+  });
+  expect(fragments.map((f) => f.value)).toEqual(['github:ada', 'twitter:lin']);
+});
+
+it('counts only unrecognised day shapes as malformed when there are no rows', () => {
+  const count = (day: unknown) =>
+    parseMessages(ctxFor(), 'C1', day, { storeMessageText: false }).stats.malformed;
+  expect([count([]), count({ messages: [] }), count({}), count({ messages: null })]).toEqual([
+    0, 0, 1, 1,
+  ]);
 });
 
 it('bounds optional references without inventing truncated URLs or addresses', () => {
@@ -670,6 +708,84 @@ describe('accounts users.json says are bots', () => {
     },
   );
 });
+
+it('credits reactions on stripped browser rows and skips change notifications', () => {
+  const row = {
+    type: 'message',
+    ts: '1767225603.100000',
+    reactions: [{ name: 'wave', users: ['U1'] }],
+  };
+  const { activities, stats } = parseMessages(
+    ctxFor(),
+    'C1',
+    [row, { ...row, subtype: 'message_changed', ts: '1767225604.100000' }],
+    { storeMessageText: true },
+  );
+  expect(activities.map((a) => a.externalId)).toEqual(['reaction:C1:1767225603.100000:wave:U1']);
+  expect(stats).toMatchObject({ messages: 0, reactions: 1, skipped: 2 });
+});
+
+it.each([1, 50])(
+  'credits app authors and human reactions independently across %i-file pages',
+  async (filesPerPage) => {
+    const contents: Record<string, unknown> = {
+      'users.json': [{ id: 'U1', is_bot: false }, { id: 'UBOT', is_bot: true }, { id: 'U2' }],
+      'channels.json': [{ id: 'C1', name: 'general' }],
+      'general/2026-01-01.json': [
+        { user: 'U1', bot_id: 'B1', ts: 1767225600.123456, text: 'App note' },
+        { user: 'U2', bot_id: 'B1', ts: '1767225601.100000', text: 'Unconfirmed' },
+        { user: 'U3', bot_id: 'B1', ts: '1767225602.100000', text: 'Unknown' },
+        {
+          user: 'UBOT',
+          ts: '1767225603.100000',
+          text: 'github.com/botpost',
+          reactions: [{ name: 'wave', users: ['UBOT', 'U1'] }],
+        },
+        {
+          subtype: 'bot_message',
+          bot_id: 'B1',
+          ts: '1767225604.100000',
+          reactions: [{ name: 'heart', users: ['U1'] }],
+        },
+        { user: 'U1', ts: '1767225605.100000', text: 'Original precision' },
+      ],
+    };
+    const connector = createSlackExportConnector({
+      openArchive: async () => ({
+        root: '',
+        binding: 'app',
+        files: Object.keys(contents).flatMap((name) => classify('', name) ?? []),
+        readJson: async <T>(name: string) => contents[name] as T,
+        assertUnchanged: async () => {},
+        close: async () => {},
+      }),
+    });
+    const ctx = ctxFor({ filesPerPage });
+    const activities: ActivityEvent[] = [];
+    let cursor: SlackExportCursor | null = null;
+    do {
+      const page: BackfillPage<SlackExportCursor> = await connector.backfill(ctx, cursor);
+      expect(page.fragments.some((f) => f.field === 'xref_mention')).toBe(false);
+      activities.push(...page.activities);
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(activities.map((e) => e.externalId)).toEqual([
+      'msg:C1:1767225600.123456',
+      'reaction:C1:1767225603.100000:wave:U1',
+      'reaction:C1:1767225604.100000:heart:U1',
+      'msg:C1:1767225605.100000',
+    ]);
+    expect(activities.every((e) => e.identityExternalId === 'U1')).toBe(true);
+    const bodies = await connector.readActivityBodies?.(
+      ctx,
+      activities.filter((e) => e.type === 'message'),
+    );
+    expect([...(bodies ?? [])]).toEqual([
+      ['msg:C1:1767225600.123456', 'App note'],
+      ['msg:C1:1767225605.100000', 'Original precision'],
+    ]);
+  },
+);
 
 describe('a day file with no usable users.json', () => {
   const channels = [{ id: 'C1', name: 'general' }];

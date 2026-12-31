@@ -156,7 +156,7 @@ function profileFieldFragments(
       out.push(...present([profileReferenceFragment(ctx, externalId, value, observedAt)]));
       continue;
     }
-    const label = f.label ?? f.alt ?? '';
+    const label = [f.label, f.alt].find(nonblank)?.trim() ?? '';
     const platform = PLATFORM_LABELS.find(([re]) => re.test(label))?.[1];
     if (platform !== undefined && /^@?[a-z0-9_.-]+$/i.test(value)) {
       out.push(
@@ -506,11 +506,19 @@ function referenceText(text: string): string {
   return prefix.slice(0, end);
 }
 
+// Slack supplies the exact boundaries of each destination. Preserve those
+// boundaries when a formatting mark, word or another link touches the token.
+function linkTarget(token: string, target: string, index: number, text: string) {
+  const left = /\S/.test(text[index - 1] ?? '') ? ' ' : '';
+  const right = /\S/.test(text[index + token.length] ?? '') ? ' ' : '';
+  return left + target + right;
+}
+
 /** Unwrap Slack's `<url|label>` and `<mailto:x|x>` link mark-up. */
 export function unwrapSlackLinks(text: string): string {
   return text
-    .replace(/<mailto:([^<|>]+)(?:\|[^<>]*)?>/gi, '$1')
-    .replace(/<(https?:\/\/[^<|>]+)(?:\|[^<>]*)?>/gi, '$1')
+    .replace(/<mailto:([^<|>]+)(?:\|[^<>]*)?>/gi, linkTarget)
+    .replace(/<(https?:\/\/[^<|>]+)(?:\|[^<>]*)?>/gi, linkTarget)
     .replace(/<@[A-Z0-9]+(?:\|[^<>]*)?>/g, ' ')
     .replace(/<#[A-Z0-9]+(?:\|[^<>]*)?>/g, ' ');
 }
@@ -592,6 +600,8 @@ export interface ParseMessageOptions {
   previousChannel?: string;
   /** Accounts `users.json` says are not people (`nonPersonIds`). */
   excludedUsers?: ReadonlySet<string>;
+  /** Positive roster evidence for app posts in an archive. */
+  knownPeople?: ReadonlySet<string>;
   /**
    * Keep a message that carries `bot_id` when it names a `user`. An app that
    * posts with a person's user token (`chat:write` as a user scope) marks the
@@ -611,14 +621,11 @@ export function parseMessages(
   const activities: ActivityEvent[] = [];
   const fragments: IdentityFragment[] = [];
   const stats = { messages: 0, joins: 0, reactions: 0, skipped: 0, malformed: 0 };
-  // A day file can be an array of messages or an object wrapping one;
-  // a truncated download can leave anything at all.
-  const rows: readonly unknown[] = Array.isArray(messages)
-    ? messages
-    : Array.isArray((messages as { messages?: unknown })?.messages)
-      ? ((messages as { messages: unknown[] }).messages as unknown[])
-      : [];
-  if (!Array.isArray(messages) && rows.length === 0) stats.malformed += 1;
+  const rows = Array.isArray(messages) ? messages : (messages as { messages?: unknown })?.messages;
+  if (!Array.isArray(rows)) {
+    stats.malformed += 1;
+    return { activities, fragments, stats };
+  }
   const ref = options.ref ?? `#${channel}`;
   const activity = (
     externalId: string,
@@ -643,6 +650,28 @@ export function parseMessages(
     ingestRunId: ctx.ingestRunId,
   });
 
+  function addReactions(m: SlackMessage, at: string) {
+    // Slack's export records who reacted but not *when*, so a reaction is
+    // stamped with the message it is on. That is the only time the source
+    // gives; it is not the ingest clock.
+    const reactions = Array.isArray(m.reactions) ? m.reactions : [];
+    for (const r of reactions) {
+      if (typeof r?.name !== 'string') continue;
+      for (const reactor of Array.isArray(r.users) ? r.users : []) {
+        if (typeof reactor !== 'string' || reactor.length === 0) continue;
+        if (reactor === 'USLACKBOT' || options.excludedUsers?.has(reactor)) continue;
+        activities.push(
+          activity(`reaction:${channel}:${m.ts}:${r.name}:${reactor}`, reactor, 'reaction', at, {
+            channel,
+            name: r.name,
+            message_ts: m.ts,
+          }),
+        );
+        stats.reactions += 1;
+      }
+    }
+  }
+
   for (const row of rows) {
     if (typeof row !== 'object' || row === null) {
       stats.malformed += 1;
@@ -654,18 +683,22 @@ export function parseMessages(
       continue;
     }
     const user = m.user;
-    if (typeof user !== 'string' || user.length === 0 || user === 'USLACKBOT') {
-      stats.skipped += 1;
-      continue;
-    }
-    if (
-      (m.bot_id !== undefined && !options.keepAppPostsByUsers) ||
-      options.excludedUsers?.has(user)
-    ) {
-      stats.skipped += 1;
-      continue;
-    }
     const at = slackActivityTime(m.ts);
+    const isPost = m.subtype === undefined || MESSAGE_SUBTYPES.has(m.subtype);
+    if (
+      typeof user !== 'string' ||
+      !user ||
+      user === 'USLACKBOT' ||
+      options.excludedUsers?.has(user) ||
+      (m.bot_id !== undefined && !options.keepAppPostsByUsers && !options.knownPeople?.has(user)) ||
+      m.subtype === 'bot_message'
+    ) {
+      // The parent can be a bot even when its reactors are people. Never
+      // import that parent's text or treat a change notification as a post.
+      if (at && (isPost || m.subtype === 'bot_message')) addReactions(m, at);
+      stats.skipped += 1;
+      continue;
+    }
     if (at === null) {
       stats.malformed += 1;
       continue;
@@ -675,7 +708,7 @@ export function parseMessages(
       stats.joins += 1;
       continue;
     }
-    if (m.subtype !== undefined && !MESSAGE_SUBTYPES.has(m.subtype)) {
+    if (!isPost) {
       stats.skipped += 1;
       continue;
     }
@@ -696,25 +729,7 @@ export function parseMessages(
     });
     stats.messages += 1;
 
-    // Slack's export records who reacted but not *when*, so a reaction is
-    // stamped with the message it is on. That is the only time the source
-    // gives; it is not the ingest clock.
-    const reactions = Array.isArray(m.reactions) ? m.reactions : [];
-    for (const r of reactions) {
-      if (typeof r?.name !== 'string') continue;
-      for (const reactor of Array.isArray(r.users) ? r.users : []) {
-        if (typeof reactor !== 'string' || reactor.length === 0) continue;
-        if (reactor === 'USLACKBOT' || options.excludedUsers?.has(reactor)) continue;
-        activities.push(
-          activity(`reaction:${channel}:${m.ts}:${r.name}:${reactor}`, reactor, 'reaction', at, {
-            channel,
-            name: r.name,
-            message_ts: m.ts,
-          }),
-        );
-        stats.reactions += 1;
-      }
-    }
+    addReactions(m, at);
   }
   return { activities, fragments, stats };
 }

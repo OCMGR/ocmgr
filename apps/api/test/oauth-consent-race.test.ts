@@ -7,7 +7,7 @@ import {
 } from '@ocmgr/auth';
 import { schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl } from './harness.js';
 import { callMcp, OAuthClient, pkce } from './oauth-client.js';
 import { CIMD_ORIGIN, type OAuthHarness, oauthHarness } from './oauth-harness.js';
@@ -148,5 +148,89 @@ describe.skipIf(databaseUrl() === null)('legacy OAuth consent and revocation', (
       resources: [b],
       scopes: ['read', 'write'],
     });
+  });
+
+  // The real page: the browser session, the reviewed consent and its own write.
+  describe.each([
+    ['this workspace', true],
+    ['another workspace', false],
+  ] as const)('Allow while the person is removed, with the browser on %s', (_name, here) => {
+    it.each(['auth_organization', 'auth_user'] as const)(
+      'connects nothing, and both finish (they meet at %s)',
+      async (table) => {
+        const workspaceId = await h.workspace(`allow-${randomUUID()}`);
+        const elsewhere = await h.workspace(`elsewhere-${randomUUID()}`);
+        const resource = `${h.url}/mcp/${workspaceId}`;
+        const ada = await h.signIn(`ada-${randomUUID()}@example.com`, {
+          workspaceId,
+          role: 'owner',
+        });
+        const email = `bo-${randomUUID()}@example.com`;
+        await h.signIn(email, { workspaceId: here ? elsewhere : workspaceId, role: 'member' });
+        const bo = await h.signIn(email, {
+          workspaceId: here ? workspaceId : elsewhere,
+          role: 'member',
+        });
+        const [user] = await h.t.system
+          .select({ id: schema.authUser.id })
+          .from(schema.authUser)
+          .where(eq(schema.authUser.email, email));
+        expect.assert(user);
+        const activate = await fetch(`${h.url}/auth/organization/set-active`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: h.url, cookie: bo.join('; ') },
+          body: JSON.stringify({ organizationId: here ? workspaceId : elsewhere }),
+        });
+        expect(activate.status).toBe(200);
+        const client = new OAuthClient(resource, REDIRECT);
+        client.useCookies(bo);
+        client.clientId = `${CIMD_ORIGIN}/race.json`;
+        const { server } = await client.discover();
+        const holder = await h.t.superuser.connect();
+        const waiting = (n: number) =>
+          vi.waitFor(
+            async () => {
+              const { rowCount } = await h.t.superuser.query(
+                "select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock'",
+              );
+              expect(rowCount).toBe(n);
+            },
+            { timeout: 10_000, interval: 25 },
+          );
+        let removed: Promise<Response> | undefined;
+        let allowed: ReturnType<OAuthClient['authorize']> | undefined;
+        try {
+          await holder.query('begin');
+          await holder.query(`select 1 from ${table} where id=$1 for update`, [
+            table === 'auth_user' ? user.id : workspaceId,
+          ]);
+          removed = fetch(`${h.url}/auth/organization/remove-member`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: h.url, cookie: ada.join('; ') },
+            body: JSON.stringify({ organizationId: workspaceId, memberIdOrEmail: email }),
+          });
+          await waiting(1);
+          allowed = client.authorize(server, {
+            resource,
+            scope: 'read',
+            challenge: pkce().challenge,
+          });
+          allowed.catch(() => {});
+          await waiting(2);
+        } finally {
+          await holder.query('rollback');
+          holder.release();
+          await Promise.allSettled([removed, allowed]);
+        }
+        expect((await removed)?.status).toBe(200);
+        const answer = await allowed;
+        expect(answer?.url.searchParams.get('code')).toBeNull();
+        expect(answer?.status).toBeLessThan(500);
+        await h.signIn(email, { workspaceId, role: 'member' });
+        expect(
+          await consentScopes(h.auth, { clientId: client.clientId, userId: user.id, resource }),
+        ).toBeNull();
+      },
+    );
   });
 });

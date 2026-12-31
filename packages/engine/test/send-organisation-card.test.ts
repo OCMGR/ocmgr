@@ -395,6 +395,17 @@ describe.skipIf(databaseUrl() === null)(
         const tess = await person('tess', 'Tess Twin', recent(0.5), 'twin title');
         const dom = await person('dom', 'Dom Domain', recent(0.2), 'dom work');
         const olga = await person('olga', 'Olga Old', recent(120), 'ancient');
+        // Olga would outrank Ana and own the latest activity if future work counted.
+        for (const days of [1, 2]) {
+          await tx.insert(schema.activityEvents).values({
+            connectionId: source,
+            identityId: olga.identityId,
+            externalId: `planned-${days}`,
+            type: 'issue',
+            occurredAt: recent(-days),
+            payload: { title: 'Planned work' },
+          });
+        }
         // Dom is staff by a verified address on a team domain, not by the tag.
         await tx.insert(schema.observations).values({
           identityId: dom.identityId,
@@ -496,6 +507,7 @@ describe.skipIf(databaseUrl() === null)(
       expect((await send(old, slack, later())).sent).toBe(true);
       const posted = JSON.stringify(slack.posts[0]);
       expect(posted).not.toContain('ancient');
+      expect(posted).not.toContain('Planned work');
       expect(posted).not.toContain('Olga Old');
       // Ana's two-day-old question is inside the window.
       expect(posted).toContain('ana question');

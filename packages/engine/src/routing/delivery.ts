@@ -108,6 +108,7 @@ export interface SubjectRow {
   rule_live: boolean;
   member_id: string;
   activity_id: string | null;
+  identity_id: string | null;
   source_kind: SourceKind | null;
   type: string | null;
   ref: string | null;
@@ -130,7 +131,7 @@ async function loadDeliveryRow(tx: TenantTx, deliveryId: string): Promise<Subjec
              case when ${sameDeliveryDestination} then r.template end as rule_template,
              case when ${sameDeliveryDestination} then r.filter end as rule_filter,
              (r.enabled and r.deleted_at is null) as rule_live,
-             coalesce(d.member_id, i.member_id) as member_id, i.source_kind, i.connection_id,
+             coalesce(d.member_id, i.member_id) as member_id, a.identity_id, i.source_kind, i.connection_id,
              a.type, a.ref, a.payload, coalesce(a.occurred_at, d.created_at) as occurred_at,
              (${titleWithFactSql('a')} #>> '{}') as fact_title,
              seg.name as segment_name, d.segment_id, d.transition
@@ -199,7 +200,7 @@ export async function loadDeliverySubject(
     return { subject, row };
   }
 
-  const person = await memberCardOf(tx, row.member_id, row.source_kind);
+  const person = await memberCardOf(tx, row.member_id, row.identity_id ?? undefined);
 
   const location = locationOf(row.source_kind, row.ref, row.payload);
   const filter = RoutingFilter.parse(row.rule_filter ?? {});

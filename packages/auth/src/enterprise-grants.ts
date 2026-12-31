@@ -320,6 +320,7 @@ export function enterpriseGrantAccess(
     only: GrantTargets | undefined,
     reconnect: boolean,
     dryRun = false,
+    within: Pick<AuthDb, 'transaction'> = auth.db,
   ) {
     // Delegation carries the member's identity but cannot authorize Reconnect.
     if (reconnect && (delegated || input.sessionUserId !== input.userId))
@@ -327,7 +328,7 @@ export function enterpriseGrantAccess(
         'FORBIDDEN',
         `Reconnect requires your own signed-in session. Open ${new URL('/settings?section=access', auth.publicUrl).href} to reconnect this agent.`,
       );
-    const result = await auth.db.transaction(async (tx) => {
+    const result = await within.transaction(async (tx) => {
       await tx.execute(
         sql`select id from auth_organization where id = ${input.workspaceId}::uuid for update`,
       );
@@ -409,7 +410,8 @@ export function enterpriseGrantAccess(
         )
         .returning({ id: g.id });
     });
-    if (result.length && !dryRun)
+    const audit = async () => {
+      if (!result.length || dryRun) return;
       await writeEnterpriseAudit(db, {
         workspaceId: input.workspaceId,
         actorId: apiKey ?? input.userId,
@@ -421,15 +423,27 @@ export function enterpriseGrantAccess(
         action: reconnect ? 'agent.reconnected' : 'agent.disconnected',
         grantIds: result.map((r) => r.id),
       });
-    return result.length;
+    };
+    return { changed: result.length, audit };
   }
   return {
-    disconnect: async (clientId: string, userId: string, only?: GrantTargets) => ({
-      revoked: await change(clientId, userId, only, false),
-    }),
-    reconnect: async (clientId: string, grantId: string, dryRun = false) => ({
-      reconnected: await change(clientId, input.userId, { grantId }, true, dryRun),
-      ...(dryRun ? { dryRun: true } : {}),
-    }),
+    /**
+     * Runs in the caller's transaction, which then holds the workspace and may
+     * end the person's other grants. Write `audit` when it has committed.
+     */
+    disconnect: async (
+      tx: Pick<AuthDb, 'transaction'>,
+      clientId: string,
+      userId: string,
+      only?: GrantTargets,
+    ) => {
+      const { changed, audit } = await change(clientId, userId, only, false, false, tx);
+      return { revoked: changed, audit };
+    },
+    reconnect: async (clientId: string, grantId: string, dryRun = false) => {
+      const { changed, audit } = await change(clientId, input.userId, { grantId }, true, dryRun);
+      await audit();
+      return { reconnected: changed, ...(dryRun ? { dryRun: true } : {}) };
+    },
   };
 }

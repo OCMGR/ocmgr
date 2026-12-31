@@ -23,8 +23,6 @@
  *    link rather than a broken one.
  */
 
-import { textPrefix } from '@ocmgr/core';
-
 /**
  * Slack's mrkdwn escaping, which is exactly three characters and one order.
  *
@@ -99,9 +97,18 @@ export const MAX_BLOCK_TEXT = 3000;
 /** The notification fallback. Slack allows far more; nobody reads far more. */
 export const MAX_FALLBACK = 1000;
 
+// Keep our UTF-16 length caps. Back up to the start of the first
+// grapheme that would cross the cutoff, including accents and joined emoji.
+const graphemes = new Intl.Segmenter();
+function graphemePrefix(value: string, limit: number): string {
+  if (limit <= 0) return '';
+  const end = graphemes.segment(value).containing(limit)?.index ?? value.length;
+  return value.slice(0, end);
+}
+
 /** Clip a *raw* value — before escaping, before it becomes markup. */
 export function clip(value: string, max: number): string {
-  return value.length <= max ? value : `${textPrefix(value, max - 1)}…`;
+  return value.length <= max ? value : `${graphemePrefix(value, max - 1)}…`;
 }
 
 /**
@@ -113,7 +120,7 @@ export function clip(value: string, max: number): string {
  */
 export function clipMrkdwn(text: string, max: number = MAX_BLOCK_TEXT): string {
   if (text.length <= max) return text;
-  let cut = textPrefix(text, max - 1);
+  let cut = graphemePrefix(text, max - 1);
   const open = cut.lastIndexOf('<');
   if (open !== -1 && cut.indexOf('>', open) === -1) cut = cut.slice(0, open);
   // Only text outside completed links uses escapeMrkdwn. A URL may contain a raw &.
@@ -204,7 +211,17 @@ const VERBS: Readonly<Record<string, string>> = {
   'segment.left': 'left the segment',
 };
 
-export function verbFor(type: string): string {
+export function verbFor(type: string, source?: string): string {
+  if (source === 'github') {
+    if (type === 'issue') return 'opened an issue';
+    if (type === 'pr') return 'opened a pull request';
+    if (type === 'discussion') return 'started a discussion';
+    if (type === 'comment') return 'left a comment';
+  }
+  if (source === 'circle') {
+    if (type === 'post_created') return 'published a post';
+    if (type === 'comment_created') return 'left a comment';
+  }
   const verb = VERBS[type];
   return typeof verb === 'string' ? verb : type.replaceAll('_', ' ');
 }
@@ -285,7 +302,7 @@ function attribution(footer: string) {
 export function buildRoutingMessage(subject: RoutingMessageSubject): RoutingMessage {
   const { member, event } = subject;
   const name = escapeMrkdwn(clip(member.name, MAX_FIELD));
-  const verb = escapeMrkdwn(clip(verbFor(event.type), MAX_FIELD));
+  const verb = escapeMrkdwn(clip(verbFor(event.type, event.source), MAX_FIELD));
   const url = safeUrl(event.url);
   const memberUrl = safeUrl(subject.memberUrl);
   const title = event.title?.trim() ? clip(event.title.trim(), MAX_TITLE) : undefined;
@@ -295,11 +312,10 @@ export function buildRoutingMessage(subject: RoutingMessageSubject): RoutingMess
   if (!segment) where.push(sourceLabel(event.source));
   if (event.place) where.push(escapeMrkdwn(clip(event.place, MAX_FIELD)));
   where.push(slackDate(event.occurredAt, '{date_short_pretty} at {time}', event.occurredAt));
-  const headline = subject.template?.trim()
-    ? escapeMrkdwn(clip(subject.template.trim(), MAX_TITLE))
-    : profile
-      ? `*${name}*`
-      : activityLine(`*${name}* ${verb}`, title, url);
+  const template = subject.template?.trim();
+  const override = template ? escapeMrkdwn(clip(template, MAX_TITLE)) : undefined;
+  const headline =
+    override ?? (profile ? `*${name}*` : activityLine(`*${name}* ${verb}`, title, url));
   const blocks: unknown[] = [];
   const reason = [
     subject.sample ? 'Sample from Datum' : '',
@@ -333,7 +349,7 @@ export function buildRoutingMessage(subject: RoutingMessageSubject): RoutingMess
   }
   if (subject.footer?.trim()) blocks.push(attribution(subject.footer));
   const actions: string[] = [];
-  if (!subject.noActivity && url && (subject.replyHours || !title || subject.template?.trim()))
+  if (!subject.noActivity && url && (subject.replyHours || !title || override))
     actions.push(
       link(url, subject.replyHours ? 'Open thread' : segment ? 'View segment' : 'View activity'),
     );
@@ -345,10 +361,20 @@ export function buildRoutingMessage(subject: RoutingMessageSubject): RoutingMess
   const summary = subject.noActivity
     ? name
     : `${name} ${verb}${title ? `: ${escapeMrkdwn(title)}` : ''} (${where.join(' · ')})`;
+  // Escaping can expand a short headline. Use spare room before clipping it,
+  // but don't let it crowd the person and action out of the notification.
+  const separator = ' — ';
+  const available =
+    MAX_FALLBACK - [reason, summary].filter(Boolean).join(separator).length - separator.length;
   const plain = clipMrkdwn(
-    [reason, summary, subject.footer?.trim() ? escapeMrkdwn(subject.footer.trim()) : undefined]
+    [
+      reason,
+      override && clipMrkdwn(override, Math.max(MAX_TITLE, available)),
+      summary,
+      subject.footer?.trim() ? escapeMrkdwn(subject.footer.trim()) : undefined,
+    ]
       .filter(Boolean)
-      .join(' — '),
+      .join(separator),
     MAX_FALLBACK,
   );
   return { text: plain, blocks };
@@ -428,7 +454,7 @@ export function buildOrganisationMessage(subject: OrganisationCardSubject): Rout
   }
   let latestPlain: string | undefined;
   if (latest !== undefined) {
-    const verb = escapeMrkdwn(clip(verbFor(latest.type), MAX_FIELD));
+    const verb = escapeMrkdwn(clip(verbFor(latest.type, latest.source), MAX_FIELD));
     const url = safeUrl(latest.url);
     const title = latest.title === undefined ? undefined : clip(latest.title, MAX_TITLE);
     const trail = [sourceLabel(latest.source)];

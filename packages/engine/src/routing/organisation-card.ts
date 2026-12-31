@@ -42,6 +42,7 @@ import type { SendRoutingTestOptions } from './test-send.js';
 export const ORGANISATION_CARD_CONTRIBUTORS = 3;
 /** The window "most recent" and "most active" are read over. */
 const CARD_WINDOW_DAYS = 90;
+const cardActivityWindow = sql`a.occurred_at between now() - make_interval(days => ${CARD_WINDOW_DAYS}) and now()`;
 /** The claim and release rows behind an organisation card's cooldown. */
 export const ORGANISATION_CARD_CLAIM = 'routing.organisation_card_claim';
 
@@ -133,7 +134,6 @@ async function snapshotOrganisationCard(
   const activityErasure =
     (await notErasedActivitySql(tx, { memberId: sql`i.member_id`, identityId: sql`i.id` })) ??
     sql`true`;
-  const since = sql`now() - make_interval(days => ${CARD_WINDOW_DAYS})`;
   const [latest] = (
     await tx.execute<{
       member_id: string;
@@ -152,7 +152,7 @@ async function snapshotOrganisationCard(
       join ${identities} i on i.member_id = om.member_id
       join ${activityEvents} a on a.identity_id = i.id
       where om.organisation_id = ${org.id}::uuid and ${notTeam}
-        and a.occurred_at >= ${since}
+        and ${cardActivityWindow}
         and ${memberNotErasedSql(sql`om.member_id`)}
         and ${notErasedIdentitySql(sql`i.id`)}
         and ${activityErasure}
@@ -170,7 +170,7 @@ async function snapshotOrganisationCard(
         join ${identities} i on i.member_id = om.member_id
         join ${activityEvents} a on a.identity_id = i.id
         where om.organisation_id = ${org.id}::uuid and ${notTeam}
-          and a.occurred_at >= ${since}
+          and ${cardActivityWindow}
           and ${isContributionSql(sql`a.type`)}
           and ${memberNotErasedSql(sql`om.member_id`)}
           and ${notErasedIdentitySql(sql`i.id`)}
@@ -273,7 +273,7 @@ async function recheckOrganisationCard(
   });
   const activity = sql`from identities i join activity_events a on a.identity_id = i.id
     where i.member_id = om.member_id and ${notErasedIdentitySql(sql`i.id`)}
-    and a.occurred_at >= now() - make_interval(days => ${CARD_WINDOW_DAYS}) and ${allowed ?? sql`true`}`;
+    and ${cardActivityWindow} and ${allowed ?? sql`true`}`;
   // Only the three displayed contributors and the latest activity need another read.
   // A surviving member can lose the source account or the affiliation that put them here.
   const visible = (

@@ -42,6 +42,7 @@
     "commander": "15.0.0",
     "drizzle-orm": "0.45.2",
     "pg": "8.23.0",
+    "string-width": "7.2.0",
     "zod": "4.6.6",
     "@ocmgr/vault": "workspace:*",
     "@ocmgr/connector-stackoverflow": "workspace:*",

@@ -685,6 +685,7 @@ async function serveInternal(
                 workspaceId: ctx.workspaceId,
                 admin: ctx.adminEnabled,
                 ...(ctx.actor.type === 'user' && ctx.actor.id ? { viewerId: ctx.actor.id } : {}),
+                ...(ctx.actor.type === 'api' && ctx.actor.id ? { apiKeyId: ctx.actor.id } : {}),
               },
               deps.db,
             ),

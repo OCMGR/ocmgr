@@ -11,7 +11,7 @@ vi.mock('@ocmgr/engine', async (importOriginal) => ({
   runReport: vi.fn(async () => ({
     columns: [{ name: 'email', type: 'text' }],
     rows: [{ email: 'ada@example.com' }],
-    truncated: false,
+    truncated: true,
     format: 'csv',
     data: 'email\nada@example.com\n',
   })),
@@ -36,13 +36,13 @@ afterEach(async () => {
   process.exitCode = undefined;
 });
 
-async function run(...args: string[]) {
+async function invoke(...args: string[]) {
   const program = commandRoot();
   registerReports(program);
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   try {
-    await program.parseAsync(['--json', '--workspace', WS, ...args], { from: 'user' });
+    await program.parseAsync(['--workspace', WS, ...args], { from: 'user' });
     return {
       stdout: stdout.mock.calls.map((c) => String(c[0])).join(''),
       stderr: stderr.mock.calls.map((c) => String(c[0])).join(''),
@@ -53,11 +53,23 @@ async function run(...args: string[]) {
   }
 }
 
+const run = (...args: string[]) => invoke('--json', ...args);
+
+it('keeps truncation warnings out of report CSV and JSON stdout', async () => {
+  const args = ['reports', 'run', RID, '--format', 'csv'];
+  const csv = await invoke(...args);
+  expect(csv.stdout).toBe('email\nada@example.com\n');
+  expect(csv.stderr).toMatch(/truncated/i);
+  const json = await run(...args);
+  expect(JSON.parse(json.stdout).truncated).toBe(true);
+  expect(json.stderr).toBe('');
+});
+
 it('writes nothing under --dry-run', async () => {
   const path = join(dir, 'r.csv');
   const r = await run('--dry-run', 'reports', 'run', RID, '--format', 'csv', '--out', path);
   expect(r.stderr).toBe('');
-  expect(JSON.parse(r.stdout)).toMatchObject({ out: path, rows: 1, dryRun: true });
+  expect(JSON.parse(r.stdout)).toMatchObject({ out: path, rows: 1, dryRun: true, truncated: true });
   await expect(access(path)).rejects.toThrow();
 });
 
