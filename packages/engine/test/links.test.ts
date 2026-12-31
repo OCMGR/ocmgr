@@ -246,6 +246,13 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
       user,
       on,
     );
+    expect(link.updatedAt).toBe(link.createdAt);
+    const stamps = await t.db.tenant(a, (tx) =>
+      tx.execute(
+        sql`select updated_at = created_at as same from tracked_links where id=${link.id}::uuid`,
+      ),
+    );
+    expect(stamps.rows[0]?.same).toBe(true);
     expect(link.host).toBe('goto.community');
     expect(isRandomSlugShape(link.slug)).toBe(true);
     expect(link.url).toBe(`https://goto.community/${link.slug}`);
@@ -262,6 +269,23 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
         .where(eq(schema.auditEvents.action, 'tracked_link.created')),
     );
     expect(audit).toHaveLength(1);
+  });
+
+  it('shows creation as the first update on older links with reversed timestamps', async () => {
+    const ws = await seedWorkspace(t.system);
+    const link = await createTrackedLink(
+      t.db,
+      ws,
+      { target_url: 'https://example.com/legacy', channel: 'email' },
+      user,
+      on,
+    );
+    const view = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`update tracked_links set updated_at = created_at - interval '5 seconds'
+        where id = ${link.id}::uuid`);
+      return getTrackedLink(tx, { id: link.id }, on);
+    });
+    expect(view.updatedAt).toBe(link.createdAt);
   });
 
   it('refuses a custom slug on the instance host and a reserved one anywhere', async () => {

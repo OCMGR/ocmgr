@@ -253,7 +253,8 @@ export type AttributionBasis = z.infer<typeof AttributionBasis>;
 // every key a link sent up to the conversion. An unverifiable UTM answer is
 // retained only within its unknown interval.
 // Version 7 matches trimmed UTM tuples, treating blanks as absent.
-export const ATTRIBUTION_MODEL_VERSION = 7;
+// Version 8 checks the full UTM tuple before falling back to a generated slug.
+export const ATTRIBUTION_MODEL_VERSION = 8;
 export const MEMBER_TIME_WINDOW_MS = Object.freeze({
   event: 7 * 24 * 60 * 60 * 1000,
   other: 24 * 60 * 60 * 1000,

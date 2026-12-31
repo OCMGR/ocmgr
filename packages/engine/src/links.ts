@@ -53,6 +53,7 @@ import {
   attributionPlanRecovery,
   cursorInstant,
   decodeLinkCursor,
+  displayLinkInstant,
   encodeLinkCursor,
   previousLinkClick,
 } from './link-sql.js';
@@ -252,7 +253,7 @@ interface UtmInputs {
   term?: string | null;
 }
 
-/** `utm_content` carries the first random slug, so the tuple names one link for good. */
+/** Generated `utm_content` keeps the first random slug across label edits. */
 function utms(input: UtmInputs) {
   return {
     utmSource: input.source,
@@ -479,7 +480,8 @@ async function views(
         })),
       counts: counts.get(row.id) ?? NO_COUNTS,
       createdAt: iso(row.createdAt),
-      updatedAt: iso(row.updatedAt),
+      // Older links can have the transaction start as their initial update.
+      updatedAt: iso(row.updatedAt < row.createdAt ? row.createdAt : row.updatedAt),
       archivedAt: row.archivedAt === null ? null : iso(row.archivedAt),
       takenDownAt: row.takenDownAt === null ? null : iso(row.takenDownAt),
       takenDownReason: row.takenDownReason,
@@ -644,6 +646,9 @@ export async function createTrackedLink(
       const [row] = await tx
         .insert(schema.trackedLinks)
         .values({
+          // The transaction may have started well before this insert.
+          createdAt: sql`statement_timestamp()`,
+          updatedAt: sql`statement_timestamp()`,
           host,
           slug: custom ?? first,
           targetUrl: target.url,
@@ -1121,7 +1126,7 @@ export async function listLinkClicks(
   return {
     clicks: page.map((row) => ({
       id: row.id,
-      clickedAt: iso(row.at),
+      clickedAt: displayLinkInstant(row.at),
       via: row.via,
       uaClass: row.ua_class,
       suspect: row.suspect,

@@ -37,6 +37,7 @@ import {
   conversionSource,
   cursorInstant,
   decodeLinkCursor,
+  displayLinkInstant,
   encodeLinkCursor,
   type ReportedColumns,
   reportedColumns,
@@ -52,8 +53,6 @@ import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
 const memberClick = (c: SQL): SQL =>
   sql`${c}.identity_id is not null and ${c}.redacted_at is null
     and ${c}.ua_class in ('browser', 'unknown') and ${c}.suspect is null`;
-
-const iso = (value: Date | string) => new Date(value).toISOString();
 
 type ViaRow = {
   link_id: string;
@@ -149,7 +148,7 @@ export async function memberFirstCameVia(
   if (!row) return undefined;
   const reported = row.link_id === null ? reportedOf(row) : undefined;
   return {
-    occurredAt: row.occurred_at.replace(/000Z$/, 'Z'),
+    occurredAt: displayLinkInstant(row.occurred_at),
     source: row.on_source,
     ...(row.link_id === null ? {} : { link: viaOf(settings, row) }),
     ...(reported ? { reported } : {}),
@@ -173,7 +172,6 @@ export async function listMemberLinkClicks(
   const cursor = input.cursor === undefined ? null : decodeLinkCursor(input.cursor);
   const rows = await tx.execute<{
     id: string;
-    clicked_at: string | Date;
     clicked_cursor: string;
     via: 'link' | 'qr';
     referrer_host: string | null;
@@ -185,7 +183,7 @@ export async function listMemberLinkClicks(
     campaign: string | null;
     content: string | null;
   }>(sql`
-    select c.id, c.clicked_at, ${cursorInstant(sql`c.clicked_at`)} as clicked_cursor, c.via,
+    select c.id, ${cursorInstant(sql`c.clicked_at`)} as clicked_cursor, c.via,
       c.referrer_host, c.link_id, l.host, l.slug, l.channel,
       l.source, l.campaign, l.content
     from identities i
@@ -201,7 +199,7 @@ export async function listMemberLinkClicks(
   return {
     clicks: page.map((r) => ({
       id: r.id,
-      clickedAt: iso(r.clicked_at),
+      clickedAt: displayLinkInstant(r.clicked_cursor),
       via: r.via,
       referrerHost: r.referrer_host,
       linkId: r.link_id,
