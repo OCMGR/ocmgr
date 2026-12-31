@@ -559,3 +559,132 @@ it('finds a later comment on a recent answer to a question older than the histor
     commentsCoveredThrough: time,
   });
 });
+
+it.each(['key', undefined])(
+  'reads earlier comments on a question that becomes active during a daily sweep (key: %s)',
+  async (key) => {
+    const ctx = context();
+    if (key) ctx.credentials = { key };
+    ctx.config.fromdate = 1000;
+    ctx.config.pageSize = 2;
+    ctx.pieceStore = {
+      'stackoverflow:activity': {
+        scope: scope(ctx),
+        activitySince: time - 600,
+        activityCatchupPending: false,
+        commentsCoveredThrough: time - 90000,
+      },
+    };
+    // Six questions, 50 hours to 45 hours since their last activity. Every
+    // one has a comment from 10 hours ago, which did not change that date.
+    const active = new Map([1, 2, 3, 4, 5, 6].map((id) => [id, time - (51 - id) * 3600]));
+    const sweeps: string[] = [];
+    let bumped = false;
+    const connector = pagingConnector({
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        const query = url.searchParams;
+        const page = Number(query.get('page'));
+        if (url.pathname.endsWith('/questions')) {
+          const ascending = query.get('order') === 'asc';
+          const rows = [...active]
+            .filter(([, at]) => at >= Number(query.get('min')))
+            .sort(([a, x], [b, y]) => (ascending ? x - y || a - b : y - x || b - a));
+          sweeps.push(`${query.get('sort')} ${query.get('order')} ${page}`);
+          const listed = rows.slice((page - 1) * 2, page * 2);
+          // After the first page, one question from each end gets an answer.
+          if (!bumped) {
+            bumped = true;
+            active.set(1, time + 60);
+            active.set(6, time + 70);
+            active.set(3, time + 80);
+          }
+          return response(
+            listed.map(([question_id, last_activity_date]) => ({
+              question_id,
+              creation_date: 2000,
+              last_activity_date,
+              owner,
+            })),
+            rows.length > page * 2,
+          );
+        }
+        const posts = /\/posts\/([\d;]+)\/comments$/.exec(url.pathname)?.[1];
+        if (posts && page === 1)
+          return response(
+            posts
+              .split(';')
+              .map(Number)
+              .filter(() => time - 36000 >= Number(query.get('fromdate')))
+              .map((post_id) => ({
+                comment_id: post_id + 100,
+                post_id,
+                creation_date: time - 36000,
+                owner,
+              })),
+          );
+        return response([]);
+      },
+    });
+    const ids = new Set<string>();
+    // The sweep, then the poll that follows it.
+    for (let cycle = 0; cycle < 2; cycle++) {
+      let cursor: StackoverflowCursor | null = null;
+      let pages = 0;
+      do {
+        const page = await connector.backfill(ctx, cursor);
+        for (const row of page.activities) ids.add(row.externalId);
+        ctx.pieceStore = page.pieceStore ?? {};
+        cursor =
+          page.nextCursor && StackoverflowCursor.parse(JSON.parse(JSON.stringify(page.nextCursor)));
+        expect(++pages).toBeLessThan(60);
+      } while (cursor);
+      if (cycle === 0) expect(new Set(sweeps)).toEqual(new Set(['activity asc 1']));
+    }
+    expect([...ids].filter((id) => id.startsWith('comment:')).sort()).toEqual(
+      [101, 102, 103, 104, 105, 106].map((id) => `comment:${id}`),
+    );
+    expect(ctx.pieceStore['stackoverflow:activity']).toMatchObject({
+      commentsCoveredThrough: time,
+      activityCatchupPending: false,
+    });
+  },
+);
+
+it('pages through questions last active in the same second, and stops at page 25 without a key', async () => {
+  const ctx = context();
+  ctx.config.fromdate = 1000;
+  ctx.config.comments = true;
+  const cursor = StackoverflowCursor.parse({
+    scope: scope(ctx),
+    cycleStartedAt: time,
+    commentSweep: true,
+    collectComments: false,
+    activitySince: 4999,
+    fromdate: 1000,
+    stream: 'answers',
+    questions: [{ id: 1, title: 'Q' }],
+    moreQuestions: true,
+    boundary: 5000,
+    page: 3,
+  });
+  const connector = pagingConnector({ fetch: async () => response([]) });
+  expect((await connector.backfill(ctx, cursor)).nextCursor).toMatchObject({
+    page: 4,
+    activitySince: 4999,
+  });
+  expect((await connector.backfill(ctx, { ...cursor, boundary: 6000 })).nextCursor).toMatchObject({
+    page: 1,
+    activitySince: 5999,
+  });
+  await expect(connector.backfill(ctx, { ...cursor, page: 25 })).rejects.toThrow(
+    'set STACKEXCHANGE_KEY',
+  );
+  ctx.config.tags = ['typescript', 'second'];
+  const nextTag = { ...cursor, scope: scope(ctx), moreQuestions: false, activitySince: 5999 };
+  expect((await connector.backfill(ctx, nextTag)).nextCursor).toMatchObject({
+    tag: 1,
+    page: 1,
+    activitySince: 1000,
+  });
+});

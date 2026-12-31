@@ -229,13 +229,25 @@ export function createStackoverflowConnector(
     );
     return result.items.flatMap((u) => userFragments(ctx, u));
   };
+  /**
+   * A comment sweep by activity reads the least recently active question first
+   * and continues from the last one's activity date. New activity then moves
+   * an unread question later in the walk. Newest first, it would move behind
+   * the walk, and the sweep would record its comments as read.
+   */
+  const sweepsByActivity = (
+    c: StackoverflowCursor,
+  ): c is StackoverflowCursor & { activitySince: number } =>
+    c.commentSweep === true && c.activitySince !== undefined;
   const advance = (ctx: Ctx, c: StackoverflowCursor): StackoverflowCursor | null => {
     const next = c.moreQuestions
-      ? c.page >= KEYLESS_PAGE_LIMIT && !ctx.credentials.key
-        ? c.boundary === undefined
-          ? { ...c, page: KEYLESS_PAGE_LIMIT } // Recover the missing boundary.
-          : rebase(c)
-        : { ...c, page: c.page + 1 }
+      ? sweepsByActivity(c) && c.boundary !== undefined && c.boundary - 1 > c.activitySince
+        ? { ...c, page: 1, activitySince: c.boundary - 1 }
+        : c.page >= KEYLESS_PAGE_LIMIT && !ctx.credentials.key
+          ? c.boundary === undefined
+            ? { ...c, page: KEYLESS_PAGE_LIMIT } // Recover the missing boundary.
+            : rebase(c)
+          : { ...c, page: c.page + 1 }
       : {
           ...c,
           tag: c.tag + 1,
@@ -243,6 +255,7 @@ export function createStackoverflowConnector(
           // A re-based walk's bounds belong to its own tag.
           fromdate: ctx.config.fromdate,
           activityBefore: undefined,
+          ...(sweepsByActivity(c) ? { activitySince: ctx.config.fromdate } : {}),
         };
     return next.tag < ctx.config.tags.length
       ? {
@@ -265,8 +278,11 @@ export function createStackoverflowConnector(
   const rebase = (c: StackoverflowCursor): StackoverflowCursor => {
     const activity = c.activitySince !== undefined;
     const current = activity ? c.activityBefore : c.fromdate;
+    // A sweep by activity only gets here when page 25 still ends in the second
+    // it began in.
     if (
       c.boundary === undefined ||
+      sweepsByActivity(c) ||
       (current !== undefined && (activity ? c.boundary >= current : c.boundary <= current))
     )
       throw new Error(
@@ -561,7 +577,7 @@ export function createStackoverflowConnector(
         ...(c.stream === 'questions' && c.activitySince !== undefined
           ? {
               sort: 'activity',
-              order: 'desc',
+              order: sweepsByActivity(c) ? 'asc' : 'desc',
               min: c.activitySince,
               // `activityBefore` is an inclusive bound, and Stack Exchange's
               // `max` is exclusive: `max=T` leaves out a question last active

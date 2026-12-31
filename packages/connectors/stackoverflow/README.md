@@ -20,7 +20,10 @@ With a history start date, recurring comment sweeps select questions by their
 last activity since that date. This lets the connector find later comments on
 recent answers to older questions. It can use extra API requests for those
 threads. The sweep uses older questions as parents and keeps the configured
-start date for imported posts and comments.
+start date for imported posts and comments. It does not check answers posted
+before the start date for new comments. The sweep reads the least recently
+active questions first, so new activity during a long sweep cannot hide a
+question from it.
 
 When comments are first enabled, the next comment sweep starts at the
 configured history date. Sources upgraded from a checkpoint that tracked
