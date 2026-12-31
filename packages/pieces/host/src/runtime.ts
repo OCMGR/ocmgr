@@ -135,6 +135,8 @@ export class PieceInvocationError extends Error {
   constructor(
     readonly failure: Extract<PieceOutcome, { ok: false }>['error'],
     readonly snowflake?: SnowflakeDiagnostic,
+    /** The vendor did not answer in time, or not at all. */
+    readonly unavailable = failure === 'timeout',
   ) {
     super(`Piece invocation failed: ${failure}`);
     this.name = 'PieceInvocationError';
@@ -341,7 +343,11 @@ export async function callPiece(
       throw new PieceHttpError(outcome.httpStatus, outcome.vendorCodes, snowflake);
     if (outcome.error === 'rate_limit')
       throw new PieceRateLimitError(outcome.retryAfterSeconds ?? 60, snowflake);
-    throw new PieceInvocationError(outcome.error, snowflake);
+    throw new PieceInvocationError(
+      outcome.error,
+      snowflake,
+      outcome.error === 'timeout' || outcome.unreachable === true,
+    );
   }
   return outcome;
 }

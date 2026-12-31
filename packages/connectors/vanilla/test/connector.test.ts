@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConnectorContext, WebhookRequest } from '@ocmgr/core';
-import { BackfillPage, ConnectorRateLimitError } from '@ocmgr/core';
+import { BackfillPage, ConnectorRateLimitError, providerUnavailable } from '@ocmgr/core';
 import { describe, expect, it, vi } from 'vitest';
 import { assertTransientPrivacy } from '../../../core/test/transient-activity.js';
 import {
@@ -1332,4 +1332,14 @@ it.each([
   expect(result.ok).toBe(false);
   expect(result.message).toContain(expected);
   expect(JSON.stringify(result)).not.toContain('private-token');
+});
+
+it.each([
+  [503, true],
+  [429, false],
+])('HTTP %i from Vanilla is an outage: %s', async (status, down) => {
+  const connector = createVanillaConnector({ fetch: mock(() => new Response('', { status })) });
+  const error = await connector.backfill(context(), null).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(ConnectorRateLimitError);
+  expect(providerUnavailable(error)).toBe(down);
 });

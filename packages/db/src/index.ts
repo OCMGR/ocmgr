@@ -16,6 +16,7 @@ export { type FenceSite, fenceAcquired, fenceFailed, fenceSavepoint } from './fe
 export * from './hosting.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
 export * from './job-attempt.js';
+export * from './label-origins.js';
 export * from './labels.js';
 export {
   applyOutpostPassword,
@@ -45,6 +46,7 @@ export { withAuditActorVia } from './tenant.js';
 export { unnestRows } from './unnest.js';
 export * from './usage.js';
 export {
+  cancelInvitations,
   endWorkspaceAgentGrants,
   endWorkspaceMembership,
   joinDemoWorkspace,

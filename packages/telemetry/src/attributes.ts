@@ -151,6 +151,7 @@ export const ATTRIBUTE_VALUES = {
     'labels.apply',
     'labels.delete',
     'labels.ensure',
+    'labels.home',
     'labels.tag',
     'labels.tags',
     'labels.untag',

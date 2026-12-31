@@ -342,6 +342,22 @@ describe.skipIf(databaseUrl() === null)('erasure attributes rows by recorded spl
     expect(after[beaNow]).toContain('note on after-bea');
   });
 
+  it('id swap: a note that an erasure gave back comes back from the next merge too', async () => {
+    const { w, x, beaNow } = await idSwap();
+    await erase(w, x);
+    expect((await held(w, [beaNow]))[beaNow]).toContain('note on bea');
+    const cy = await person(w, 'cy', 50);
+    await tick();
+    const merged = await merge(w, cy.memberId, beaNow);
+    const survivor = (await memberOf(w, cy.identityId)) as string;
+    expect((await held(w, [survivor]))[survivor]).toContain('note on bea');
+    await t.db.tenant(w.ws, (tx) =>
+      unmergeLink(tx, merged.linkId as string, { by, reason: 'two', allowPinned: true }),
+    );
+    const cyNow = await memberOf(w, cy.identityId);
+    expect((await held(w, [cyNow]))[cyNow]).not.toContain('on bea');
+  });
+
   /*
    * After an id swap, B's notes, tags, explicit memberships and values
    * written while the id held only B's accounts belong to B. Erasing A
@@ -408,7 +424,13 @@ describe.skipIf(databaseUrl() === null)('erasure attributes rows by recorded spl
 
     await t.db.tenant(w.ws, async (tx) => {
       const [moved] = await tx.select().from(schema.notes).where(eq(schema.notes.id, note));
-      expect(moved).toEqual({ ...noteBefore.note, memberId: beaNow });
+      // Bea's now, and written on the erased id.
+      expect(moved).toEqual({
+        ...noteBefore.note,
+        memberId: beaNow,
+        originIdentityId: expect.any(String),
+        originMemberId: noteBefore.note?.memberId,
+      });
       expect(
         await tx.select().from(schema.noteRevisions).where(eq(schema.noteRevisions.noteId, note)),
       ).toEqual(noteBefore.revisions);

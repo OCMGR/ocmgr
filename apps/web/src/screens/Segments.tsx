@@ -2650,6 +2650,7 @@ function transitionFallback(t: SegmentTransition): string {
   )
     return 'no longer matches the filter';
   if (by === 'merged') return 'linked accounts';
+  if (by === 'unmerged') return 'accounts unmerged';
   if (t.direction === 'entered') {
     if (t.kind === 'explicit') return 'added by hand';
     if (t.kind === 'filter') return 'matched the filter';
@@ -2723,7 +2724,12 @@ function AutomaticStatusEditor({
           aria-label={`Automatic filter for ${status.label}`}
           className="space-y-2 rounded-panel border border-rule p-3"
         >
-          <FilterBuilder root={root} fields={fields.data?.fields ?? []} onChange={setRoot} />
+          <FilterBuilder
+            root={root}
+            fields={fields.data?.fields ?? []}
+            referenceLabels={referenceLabels}
+            onChange={setRoot}
+          />
           <Control
             disabled={next !== null && !filterIsReady(next)}
             onClick={() => {

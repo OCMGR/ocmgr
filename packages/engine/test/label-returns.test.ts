@@ -1,0 +1,1353 @@
+/**
+ * Undoing a merge gives back what the merge carried (`label-returns.ts`).
+ *
+ * `models/Labels.tla` describes the rule. The last test runs orders that a
+ * seed decides against the real code: LABEL_SEEDS=1-200 searches for longer.
+ */
+import { link, returnMemberLabels, schema, type TenantTx, unlink } from '@ocmgr/db';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  linkMeta,
+  memberOf,
+  seedConnection,
+  seedIdentity,
+  seedWorkspace,
+  type TestDatabase,
+  userActor,
+} from '../../db/test/harness.js';
+import {
+  addNote,
+  addToSegment,
+  applyLabelAssertions,
+  bulkUnmerge,
+  createSegment,
+  createTag,
+  deleteTag,
+  evaluateSegmentsFor,
+  getSegment,
+  getSegmentMemberStatus,
+  memberLabels,
+  mergeMembers,
+  recomputeProfiles,
+  redactMember,
+  removeFromSegment,
+  segmentHistory,
+  sendLabelsHome,
+  setCustomField,
+  setSegmentMemberStatus,
+  tagMember,
+  undoGroup,
+  unmergeLink,
+  untagMember,
+  updateSegment,
+} from '../src/index.js';
+import { splitMemberIdentity } from '../src/unmerge.js';
+
+const by = userActor;
+/** A status that a rule sets on everybody with the tag. */
+const qualified = {
+  key: 'qualified',
+  label: 'Qualified',
+  tone: 'accent' as const,
+  filter: { field: 'contact.tags', op: 'any_of', value: ['gold'] },
+};
+
+describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await freshDatabase();
+  });
+  afterAll(async () => t?.close());
+
+  /** Accounts on one member each. The first is the oldest, so it keeps its id. */
+  async function people(count: number) {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(f: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, f);
+    const accounts = await run(async (tx) => {
+      const connection = await seedConnection(tx);
+      const out = [];
+      for (let i = 0; i < count; i++)
+        out.push(
+          await seedIdentity(tx, connection, {
+            memberCreatedAt: new Date(Date.now() - (count - i) * 86_400_000),
+          }),
+        );
+      await recomputeProfiles(
+        tx,
+        out.map((o) => o.memberId),
+      );
+      return out;
+    });
+    const merge = async (a: number, b: number) =>
+      (
+        await run((tx) =>
+          link(tx, accounts[a]?.id as string, accounts[b]?.id as string, linkMeta()),
+        )
+      ).linkId;
+    const holder = (i: number) => run((tx) => memberOf(tx, accounts[i]?.id as string));
+    const undo = (linkId: string) =>
+      run((tx) => unmergeLink(tx, linkId, { by, allowRelink: true }));
+    const held = async (i: number) => {
+      const id = await holder(i);
+      return run(async (tx) => {
+        const labels = (await memberLabels(tx, [id])).get(id);
+        const notes = await tx.select().from(schema.notes).where(eq(schema.notes.memberId, id));
+        const inside = await tx
+          .select({ name: schema.segments.name, kind: schema.segmentMemberships.kind })
+          .from(schema.segmentMemberships)
+          .innerJoin(schema.segments, eq(schema.segments.id, schema.segmentMemberships.segmentId))
+          .where(
+            and(
+              eq(schema.segmentMemberships.memberId, id),
+              isNull(schema.segmentMemberships.leftAt),
+            ),
+          );
+        return {
+          tags: (labels?.tags ?? []).map((x) => x.name).sort(),
+          values: Object.fromEntries((labels?.customFields ?? []).map((f) => [f.key, f.value])),
+          notes: notes.map((n) => n.body).sort(),
+          segments: inside.map((s) => `${s.name}:${s.kind}`).sort(),
+        };
+      });
+    };
+    const events = (since: Date, topics: string[]) =>
+      run(async (tx) =>
+        (
+          await tx
+            .select()
+            .from(schema.outboundEvents)
+            .where(
+              and(
+                inArray(schema.outboundEvents.topic, topics),
+                sql`${schema.outboundEvents.createdAt} >= ${since}`,
+              ),
+            )
+        ).map((e) => {
+          const p = e.payload as Record<string, string>;
+          return `${e.topic} ${p.member_id} ${p.tag_name ?? p.segment_name}`;
+        }),
+      );
+    const id = (i: number) => accounts[i]?.memberId as string;
+    const connection = accounts[0]?.connectionId as string;
+    return { ws, run, accounts, connection, id, merge, undo, held, holder, events };
+  }
+
+  const note = (tx: TenantTx, memberId: string, body: string) =>
+    addNote(tx, { targetType: 'member', targetId: memberId, body, requestId: body }, by);
+
+  it('gives back what the merge carried, and leaves what was written since', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Advocates' });
+      await createSegment(tx, { name: 'Beta' });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(0), p.id(1)] });
+      await addToSegment(tx, { segment: 'Advocates', memberIds: [p.id(1)] });
+      await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(1), status: 'asked' });
+      for (const [i, own] of [
+        [0, 'keeper'],
+        [1, 'loser'],
+      ] as const) {
+        await tagMember(tx, { memberId: p.id(i), tag: own, actor: by });
+        await tagMember(tx, { memberId: p.id(i), tag: 'both', actor: by });
+        await setCustomField(tx, { memberId: p.id(i), field: own, value: own });
+        await setCustomField(tx, { memberId: p.id(i), field: 'city', value: `${own} city` });
+        await note(tx, p.id(i), own);
+      }
+      await setCustomField(tx, { memberId: p.id(1), field: 'plan', value: 'free' });
+    });
+    const linkId = await p.merge(0, 1);
+    expect(await p.holder(1)).toBe(p.id(0));
+    expect((await p.held(0)).notes).toEqual(['keeper', 'loser']);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'together', actor: by });
+      await note(tx, p.id(0), 'together');
+      await setCustomField(tx, { memberId: p.id(0), field: 'plan', value: 'pro' });
+    });
+    const since = new Date();
+    await p.undo(linkId);
+    const other = await p.holder(1);
+    expect(other).not.toBe(p.id(0));
+    expect(await p.held(0)).toEqual({
+      tags: ['both', 'keeper', 'together'],
+      values: { keeper: 'keeper', city: 'keeper city', plan: 'pro' },
+      notes: ['keeper', 'together'],
+      segments: ['Beta:explicit'],
+    });
+    expect(await p.held(1)).toEqual({
+      tags: ['both', 'loser'],
+      values: { loser: 'loser', city: 'loser city' },
+      notes: ['loser'],
+      segments: ['Advocates:explicit', 'Beta:explicit'],
+    });
+    const [status] = await p.run((tx) =>
+      tx
+        .select({ status: schema.segmentMembers.status })
+        .from(schema.segmentMembers)
+        .innerJoin(schema.segments, eq(schema.segments.id, schema.segmentMembers.segmentId))
+        .where(and(eq(schema.segmentMembers.memberId, other), eq(schema.segments.name, 'Beta'))),
+    );
+    expect(status?.status).toBe('asked');
+    expect((await p.events(since, ['member.tagged', 'member.untagged'])).sort()).toEqual(
+      [
+        `member.tagged ${other} both`,
+        `member.tagged ${other} loser`,
+        `member.untagged ${p.id(0)} loser`,
+      ].sort(),
+    );
+    expect(
+      (await p.events(since, ['segment.member_entered', 'segment.member_left'])).sort(),
+    ).toEqual(
+      [
+        `segment.member_entered ${other} Advocates`,
+        `segment.member_entered ${other} Beta`,
+        `segment.member_left ${p.id(0)} Advocates`,
+      ].sort(),
+    );
+    // The history names only what the other member did not get.
+    const [left] = await p.run((tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'member.labels_not_carried')),
+    );
+    expect(left?.after).toMatchObject({ tags: expect.not.arrayContaining(['loser']) });
+  });
+
+  it('keeps a membership that the filter gives by itself', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'keeper', actor: by });
+      await createSegment(tx, {
+        name: 'Tagged',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['keeper'] } },
+      });
+      await addToSegment(tx, { segment: 'Tagged', memberIds: [p.id(1)] });
+    });
+    const linkId = await p.merge(0, 1);
+    expect((await p.held(0)).segments).toEqual(['Tagged:both']);
+    const since = new Date();
+    await p.undo(linkId);
+    expect((await p.held(0)).segments).toEqual(['Tagged:filter']);
+    expect((await p.held(1)).segments).toEqual(['Tagged:explicit']);
+    expect(await p.events(since, ['segment.member_left'])).toEqual([]);
+  });
+
+  it('gives rows back through a second merge, a split and a bulk undo', async () => {
+    const p = await people(4);
+    for (let i = 0; i < 4; i++)
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(i), tag: `tag ${i}`, actor: by });
+        await note(tx, p.id(i), `note ${i}`);
+      });
+    const own = (i: number) => ({
+      tags: [`tag ${i}`],
+      notes: [`note ${i}`],
+      values: {},
+      segments: [],
+    });
+    // The rows of 3 and 2 reach the first member through the second.
+    for (const [a, b] of [
+      [2, 3],
+      [1, 2],
+      [0, 1],
+    ] as const)
+      await p.merge(a, b);
+    expect((await p.held(0)).notes).toHaveLength(4);
+    await p.run((tx) =>
+      splitMemberIdentity(tx, p.accounts[3]?.id as string, { by, neverAgain: false }),
+    );
+    expect(await p.held(3)).toEqual(own(3));
+    expect((await p.held(0)).notes).toEqual(['note 0', 'note 1', 'note 2']);
+
+    const { groupId } = await p.run((tx) =>
+      bulkUnmerge(tx, {
+        filter: { connectionId: p.connection },
+        by,
+        reason: 'wrong',
+        allowRelink: true,
+      }),
+    );
+    for (let i = 0; i < 4; i++) expect(await p.held(i)).toEqual(own(i));
+
+    const again = await p.run((tx) => undoGroup(tx, groupId as string, { by }));
+    expect((await p.held(0)).notes).toEqual(['note 0', 'note 1', 'note 2']);
+    await p.run((tx) => undoGroup(tx, again.groupId, { by, allowRelink: true }));
+    for (let i = 0; i < 4; i++) expect(await p.held(i)).toEqual(own(i));
+  });
+
+  it('does not bring back a tag that was taken off between two merges', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      for (const i of [0, 1]) await tagMember(tx, { memberId: p.id(i), tag: 'both', actor: by });
+    });
+    await p.undo(await p.merge(0, 1));
+    const other = await p.holder(1);
+    expect((await p.held(1)).tags).toEqual(['both']);
+    await p.run((tx) => untagMember(tx, { memberId: other, tag: 'both' }));
+    await p.undo(await p.merge(0, 1));
+    expect((await p.held(1)).tags).toEqual([]);
+    expect((await p.held(0)).tags).toEqual(['both']);
+  });
+
+  it.each([0, 1])('erases what was given back with its own person (%i)', async (erased) => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      for (const i of [0, 1]) {
+        await tagMember(tx, { memberId: p.id(i), tag: `tag ${i}`, actor: by });
+        await setCustomField(tx, { memberId: p.id(i), field: 'city', value: `city ${i}` });
+        await note(tx, p.id(i), `note ${i}`);
+      }
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    await p.undo(await p.merge(0, 1));
+    await new Promise((r) => setTimeout(r, 150));
+    const kept = 1 - erased;
+    await redactMember(t.db, p.ws, {
+      memberId: await p.holder(erased),
+      actor: by,
+      reason: 'erasure request',
+    });
+    expect(await p.held(kept)).toEqual({
+      tags: [`tag ${kept}`],
+      values: { city: `city ${kept}` },
+      notes: [`note ${kept}`],
+      segments: [],
+    });
+    const bodies = await p.run((tx) => tx.select().from(schema.notes));
+    expect(bodies.map((n) => n.body)).not.toContain(`note ${erased}`);
+    const audit = await p.run((tx) => tx.select().from(schema.auditEvents));
+    expect(JSON.stringify(audit)).not.toContain(`city ${erased}`);
+  });
+
+  /** The value that each person shows, or null. */
+  const cities = async (p: Awaited<ReturnType<typeof people>>, count: number) => {
+    const out = [];
+    for (let i = 0; i < count; i++) out.push((await p.held(i)).values.city ?? null);
+    return out;
+  };
+  const city = (p: Awaited<ReturnType<typeof people>>, i: number, value: string) =>
+    p.run(async (tx) => setCustomField(tx, { memberId: await p.holder(i), field: 'city', value }));
+
+  it('does not bring back a value that its person replaced on another id', async () => {
+    const p = await people(3);
+    await city(p, 1, 'Paris');
+    await city(p, 2, 'Rome');
+    const first = await p.merge(0, 1);
+    await p.merge(1, 2);
+    await p.undo(first);
+    const pair = await p.holder(2);
+    const [named] = await p.run((tx) =>
+      tx
+        .select({ anchor: schema.members.anchorIdentityId })
+        .from(schema.members)
+        .where(eq(schema.members.id, pair)),
+    );
+    expect((await p.held(2)).values.city).toBe('Paris');
+    await city(p, 2, 'Milan');
+    await p.merge(0, 2);
+    await city(p, 0, 'London');
+    await p.run(async (tx) =>
+      bulkUnmerge(tx, {
+        filter: { connectionId: p.connection },
+        by,
+        reason: 'wrong',
+        allowRelink: true,
+      }),
+    );
+    // London replaced Milan, which had replaced Paris. Rome waited behind them,
+    // unless Milan was about its person: the one that the pair's id names.
+    const rome = named?.anchor === p.accounts[2]?.id ? null : 'Rome';
+    expect(await cities(p, 3)).toEqual(['London', null, rome]);
+  });
+
+  it('does not give a tag back after somebody took it off, whoever has it later', async () => {
+    const p = await people(3);
+    const tag = (i: number) =>
+      p.run(async (tx) => tagMember(tx, { memberId: await p.holder(i), tag: 'vip', actor: by }));
+    await tag(1);
+    const first = await p.merge(0, 1);
+    await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'vip' }));
+    await tag(2);
+    const second = await p.merge(0, 2);
+    await p.undo(first);
+    expect((await p.held(1)).tags).toEqual([]);
+    await p.undo(second);
+    expect((await p.held(0)).tags).toEqual([]);
+    expect((await p.held(2)).tags).toEqual(['vip']);
+  });
+
+  it('says nothing about a label that a member keeps through the split', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Shared' });
+      for (const i of [0, 1]) await tagMember(tx, { memberId: p.id(i), tag: 'both', actor: by });
+      await addToSegment(tx, { segment: 'Shared', memberIds: [p.id(0), p.id(1)] });
+    });
+    const linkId = await p.merge(0, 1);
+    const since = new Date();
+    await p.undo(linkId);
+    const other = await p.holder(1);
+    expect(
+      await p.events(since, [
+        'member.tagged',
+        'member.untagged',
+        'segment.member_entered',
+        'segment.member_left',
+      ]),
+    ).toEqual(
+      expect.toSatisfy(
+        (all: string[]) =>
+          all.sort().join() ===
+          [`member.tagged ${other} both`, `segment.member_entered ${other} Shared`].sort().join(),
+      ),
+    );
+    const mine = await p.run((tx) =>
+      tx
+        .select()
+        .from(schema.segmentMemberships)
+        .where(eq(schema.segmentMemberships.memberId, p.id(0))),
+    );
+    expect(mine).toHaveLength(1);
+  });
+
+  it('keeps a membership open when the split makes the filter match again', async () => {
+    const p = await people(2);
+    await p.run((tx) =>
+      createSegment(tx, {
+        name: 'Single',
+        definition: { filter: { field: 'contact.identity_count', op: 'eq', value: 1 } },
+      }),
+    );
+    await p.run((tx) => addToSegment(tx, { segment: 'Single', memberIds: [p.id(1)] }));
+    const linkId = await p.merge(0, 1);
+    await p.run((tx) => recomputeProfiles(tx, [p.id(0)], { membershipChanged: true }));
+    expect((await p.held(0)).segments).toEqual(['Single:explicit']);
+    const since = new Date();
+    await p.undo(linkId);
+    expect((await p.held(0)).segments).toEqual(['Single:filter']);
+    expect(await p.events(since, ['segment.member_left'])).toEqual([]);
+  });
+
+  it('a value that its source sends again is still its own person’s', async () => {
+    const p = await people(2);
+    const at = new Date(Date.now() - 60_000);
+    const send = (value: string, receivedAt: Date) =>
+      p.run((tx) =>
+        applyLabelAssertions(
+          tx,
+          [{ kind: 'custom', externalId: 'one', key: 'city', value }],
+          new Map([['one', p.accounts[1]?.id as string]]),
+          { receivedAt },
+        ),
+      );
+    await send('Paris', at);
+    const linkId = await p.merge(0, 1);
+    await send('Paris', at); // a replay
+    await send('Paris', new Date()); // the next sync
+    await p.undo(linkId);
+    expect(await cities(p, 2)).toEqual([null, 'Paris']);
+    // Its time went with it, so an older delivery is still older, and a newer one newer.
+    await send('Rome', new Date(at.getTime() + 1000));
+    expect(await cities(p, 2)).toEqual([null, 'Paris']);
+    await send('Milan', new Date());
+    expect(await cities(p, 2)).toEqual([null, 'Milan']);
+  });
+
+  it('a value that waited does not become newer than a delivery that came since', async () => {
+    const p = await people(2);
+    const at = new Date(Date.now() - 60_000);
+    const send = (i: number, value: string, receivedAt: Date) =>
+      p.run((tx) =>
+        applyLabelAssertions(
+          tx,
+          [{ kind: 'custom', externalId: 'x', key: 'city', value }],
+          new Map([['x', p.accounts[i]?.id as string]]),
+          { receivedAt },
+        ),
+      );
+    await send(0, 'London', at);
+    await send(1, 'Paris', at);
+    await p.undo(await p.merge(0, 1));
+    await send(1, 'Rome', new Date(at.getTime() + 1000));
+    expect(await cities(p, 2)).toEqual(['London', 'Rome']);
+  });
+
+  it('gives a status back as it was, with who set it and the snooze', async () => {
+    const p = await people(2);
+    const snooze = new Date(Date.now() + 86_400_000).toISOString();
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta' });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(0), p.id(1)] });
+      await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: 'mine' });
+      await setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(1), status: 'theirs', snooze_until: snooze },
+        by,
+      );
+    });
+    const row = async (i: number) => {
+      const id = await p.holder(i);
+      const [found] = await p.run((tx) =>
+        tx.select().from(schema.segmentMembers).where(eq(schema.segmentMembers.memberId, id)),
+      );
+      if (!found) throw new Error('not in the segment');
+      const { status, setByType, setById, snoozedUntil, createdAt } = found;
+      return { status, setByType, setById, snoozedUntil, createdAt };
+    };
+    const [mine, theirs] = [await row(0), await row(1)];
+    expect(theirs).toMatchObject({ status: 'theirs', setByType: by.type, setById: by.id });
+    await p.undo(await p.merge(0, 1));
+    expect(await row(0)).toEqual(mine);
+    expect(await row(1)).toEqual(theirs);
+  });
+
+  it('undoes a merge while the filter of a segment names a tag that is gone', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'keeper', actor: by });
+      await tagMember(tx, { memberId: p.id(1), tag: 'other', actor: by });
+      for (const [name, tag] of [
+        ['Tagged', 'keeper'],
+        ['Not matched', 'other'],
+      ] as const)
+        await createSegment(tx, {
+          name,
+          definition: { filter: { field: 'contact.tags', op: 'any_of', value: [tag] } },
+        });
+      await untagMember(tx, { memberId: p.id(1), tag: 'other' });
+      for (const segment of ['Tagged', 'Not matched'])
+        await addToSegment(tx, { segment, memberIds: [p.id(1)] });
+    });
+    const linkId = await p.merge(0, 1);
+    await p.run(async (tx) => {
+      for (const tag of ['keeper', 'other']) await deleteTag(tx, { tag, actor: by });
+    });
+    await p.undo(linkId);
+    expect((await p.held(0)).segments).toEqual(['Tagged:filter']);
+    expect((await p.held(1)).segments).toEqual(['Not matched:explicit', 'Tagged:explicit']);
+  });
+
+  it.each([
+    ['by a filter', { status: 'mine' }],
+    ['not at all', { status: 'mine' }],
+    ['by a filter', { snooze_until: new Date(Date.now() + 86_400_000).toISOString() }],
+  ] as const)(
+    'keeps a status set while merged with the member that keeps its id, in the segment %s: %o',
+    async (how, edit) => {
+      const p = await people(3);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(0), tag: 'keeper', actor: by });
+        await createSegment(tx, {
+          name: 'Beta',
+          ...(how === 'by a filter'
+            ? { definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['keeper'] } } }
+            : {}),
+        });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1), p.id(2)] });
+        for (const i of [1, 2])
+          await setSegmentMemberStatus(
+            tx,
+            { segment: 'Beta', memberId: p.id(i), status: `person ${i}` },
+            by,
+          );
+      });
+      const links = [await p.merge(0, 1), await p.merge(0, 2)];
+      await p.run((tx) =>
+        setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), ...edit }, by),
+      );
+      for (const linkId of links) await p.undo(linkId);
+      const statuses = await p.run((tx) =>
+        tx
+          .select({ status: schema.segmentMembers.status, at: schema.segmentMembers.snoozedUntil })
+          .from(schema.segmentMembers)
+          .orderBy(schema.segmentMembers.status),
+      );
+      // A snooze is no word about the member: it goes with the membership.
+      expect(statuses).toEqual(
+        'status' in edit
+          ? [
+              { status: 'mine', at: null },
+              { status: 'person 1', at: null },
+              { status: 'person 2', at: null },
+            ]
+          : [
+              { status: 'person 1', at: new Date(edit.snooze_until) },
+              { status: 'person 2', at: null },
+            ],
+      );
+      expect((await p.held(1)).segments).toEqual(['Beta:explicit']);
+      expect((await p.held(2)).segments).toEqual(['Beta:explicit']);
+    },
+  );
+
+  it.each([{}, { snooze_until: new Date(Date.now() + 86_400_000).toISOString() }])(
+    "leaves the other person's status when somebody clears it while merged: %o",
+    async (extra) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await createSegment(tx, { name: 'Beta' });
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(1), status: 'contacted' },
+          by,
+        );
+      });
+      const linkId = await p.merge(0, 1);
+      const status = async (i: number) => {
+        const memberId = await p.holder(i);
+        return p.run(
+          async (tx) => (await getSegmentMemberStatus(tx, { segment: 'Beta', memberId })).status,
+        );
+      };
+      await p.run((tx) =>
+        setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(0), status: null, ...extra },
+          by,
+        ),
+      );
+      expect(await status(0)).toBeNull();
+      await p.undo(linkId);
+      expect(await status(0)).toBeNull();
+      expect(await status(1)).toBe('contacted');
+    },
+  );
+
+  it.each([null, 'known'] as const)(
+    'takes back a status that a rule set for the merged member, over %s',
+    async (own) => {
+      const p = await people(2);
+      const rule = (key: string, tag: string) => ({
+        key,
+        label: key,
+        tone: 'accent' as const,
+        filter: { field: 'contact.tags', op: 'any_of', value: [tag] },
+      });
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(0), tag: 'gold', actor: by });
+        await tagMember(tx, { memberId: p.id(1), tag: 'silver', actor: by });
+        await createSegment(tx, {
+          name: 'Beta',
+          statuses: [rule('qualified', 'gold'), ...(own === null ? [] : [rule(own, 'silver')])],
+        });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+        await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+      });
+      const status = async (i: number) => {
+        const memberId = await p.holder(i);
+        return p.run(async (tx) => {
+          await evaluateSegmentsFor(tx, [memberId]);
+          return (await getSegmentMemberStatus(tx, { segment: 'Beta', memberId })).status;
+        });
+      };
+      expect(await status(1)).toBe(own);
+      const linkId = await p.merge(0, 1);
+      expect(await status(0)).toBe('qualified');
+      await p.undo(linkId);
+      expect(await status(1)).toBe(own);
+    },
+  );
+
+  it.each([null, 'by hand'] as const)(
+    'takes back a status that a rule set, also when somebody then set %s',
+    async (then) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(0), tag: 'gold', actor: by });
+        await createSegment(tx, { name: 'Beta', statuses: [qualified] });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+        await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+      });
+      const linkId = await p.merge(0, 1);
+      await p.run(async (tx) => {
+        await evaluateSegmentsFor(tx, [p.id(0)]);
+        await updateSegment(tx, { segment: 'Beta', statuses: [] });
+        await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: then }, by);
+      });
+      await p.undo(linkId);
+      const memberId = await p.holder(1);
+      expect(
+        await p.run((tx) => getSegmentMemberStatus(tx, { segment: 'Beta', memberId })),
+      ).toMatchObject({ status: null });
+    },
+  );
+
+  it('takes back a status that a rule set in the same transaction as the merge', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'gold', actor: by });
+      await createSegment(tx, { name: 'Beta', statuses: [qualified] });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+      await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+    });
+    const linkId = await p.run(async (tx) => {
+      // A merge can wait for its lock, and takes its time after that.
+      await tx.execute(sql`select pg_sleep(0.15)`);
+      const made = await link(
+        tx,
+        p.accounts[0]?.id as string,
+        p.accounts[1]?.id as string,
+        linkMeta(),
+      );
+      await evaluateSegmentsFor(tx, [p.id(0)]);
+      return made.linkId;
+    });
+    const status = async (i: number) => {
+      const memberId = await p.holder(i);
+      return p.run(
+        async (tx) => (await getSegmentMemberStatus(tx, { segment: 'Beta', memberId })).status,
+      );
+    };
+    expect(await status(0)).toBe('qualified');
+    await p.undo(linkId);
+    expect(await status(1)).toBeNull();
+  });
+
+  it.each([false, true])(
+    'takes back a status that a rule set on a member in between, latest merge undone first: %s',
+    async (latest) => {
+      const p = await people(3);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(1), tag: 'gold', actor: by });
+        await createSegment(tx, { name: 'Beta', statuses: [qualified] });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(2)] });
+        await evaluateSegmentsFor(tx, [p.id(1), p.id(2)]);
+      });
+      const first = await p.merge(1, 2);
+      await p.run((tx) => evaluateSegmentsFor(tx, [p.id(1)]));
+      await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'gold' }));
+      const second = await p.merge(0, 1);
+      for (const linkId of latest ? [second, first] : [first, second]) await p.undo(linkId);
+      const memberId = await p.holder(2);
+      expect(
+        await p.run((tx) => getSegmentMemberStatus(tx, { segment: 'Beta', memberId })),
+      ).toMatchObject({ status: null });
+    },
+  );
+
+  it('keeps a status that a person got between two merges', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'gold', actor: by });
+      await createSegment(tx, { name: 'Beta', statuses: [qualified] });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+      await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+    });
+    await p.undo(await p.merge(0, 1));
+    const memberId = await p.holder(1);
+    await p.run((tx) => tagMember(tx, { memberId, tag: 'gold', actor: by }));
+    await p.run((tx) => evaluateSegmentsFor(tx, [memberId]));
+    await p.run((tx) => untagMember(tx, { memberId, tag: 'gold' }));
+    await p.undo(await p.merge(0, 1));
+    const now = await p.holder(1);
+    expect(
+      await p.run((tx) => getSegmentMemberStatus(tx, { segment: 'Beta', memberId: now })),
+    ).toMatchObject({ status: 'qualified' });
+  });
+
+  it('gives back a status that a rule set before the merge', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      for (const i of [0, 1]) await tagMember(tx, { memberId: p.id(i), tag: 'gold', actor: by });
+      await tagMember(tx, { memberId: p.id(0), tag: 'in', actor: by });
+      await createSegment(tx, {
+        name: 'Beta',
+        statuses: [qualified],
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['in'] } },
+      });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+      await evaluateSegmentsFor(tx, [p.id(0), p.id(1)]);
+      await untagMember(tx, { memberId: p.id(1), tag: 'gold' });
+      await evaluateSegmentsFor(tx, [p.id(1)]);
+    });
+    const status = async (i: number) => {
+      const memberId = await p.holder(i);
+      return p.run(
+        async (tx) => (await getSegmentMemberStatus(tx, { segment: 'Beta', memberId })).status,
+      );
+    };
+    expect([await status(0), await status(1)]).toEqual(['qualified', 'qualified']);
+    const linkId = await p.merge(0, 1);
+    await p.undo(linkId);
+    expect([await status(0), await status(1)]).toEqual(['qualified', 'qualified']);
+  });
+
+  const seen = (p: Awaited<ReturnType<typeof people>>, i: number) =>
+    p.holder(i).then((memberId) =>
+      p.run(async (tx) => {
+        const { member, kind, status, setById, snoozedUntil } = await getSegmentMemberStatus(tx, {
+          segment: 'Beta',
+          memberId,
+        });
+        return { member, kind, status, setById, snoozedUntil };
+      }),
+    );
+  /** With the evaluation that follows a merge in the product. */
+  const mergeNow = async (p: Awaited<ReturnType<typeof people>>, a: number, b: number) => {
+    const [memberId, otherMemberId] = [await p.holder(a), await p.holder(b)];
+    const { linkId } = await p.run((tx) =>
+      mergeMembers(tx, { memberId, otherMemberId, actor: by, reason: 'same' }),
+    );
+    return linkId as string;
+  };
+  const undoPinned = (p: Awaited<ReturnType<typeof people>>, linkId: string) =>
+    p.run((tx) =>
+      unmergeLink(tx, linkId, { by, allowRelink: true, allowPinned: true, reason: 'wrong' }),
+    );
+  const later = new Date(Date.now() + 86_400_000).toISOString();
+
+  it.each([false, true])(
+    'gives each person their own status when one was in by the filter (edited while merged: %s)',
+    async (edited) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(0), tag: 'keeper', actor: by });
+        await createSegment(tx, {
+          name: 'Beta',
+          definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['keeper'] } },
+        });
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(0), status: 'reviewed', snooze_until: later },
+          by,
+        );
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(1), status: 'contacted' },
+          by,
+        );
+      });
+      const [mine, theirs] = [await seen(p, 0), await seen(p, 1)];
+      const linkId = await p.merge(0, 1);
+      expect(await seen(p, 0)).toEqual({ ...mine, kind: 'both' });
+      if (edited)
+        await p.run((tx) =>
+          setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: 'called' }, by),
+        );
+      await p.undo(linkId);
+      expect(await seen(p, 0)).toEqual(edited ? { ...mine, status: 'called' } : mine);
+      expect(await seen(p, 1)).toEqual(theirs);
+      // Nobody added them by hand, so the filter alone decides.
+      await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'keeper' }));
+      expect((await seen(p, 0)).member).toBe(false);
+      expect(
+        await p.run((tx) =>
+          tx.select({ id: schema.labelDuplicates.id }).from(schema.labelDuplicates),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['latest first', [1, 0]],
+    ['oldest first', [0, 1]],
+  ] as const)('gives a filter status back through two merges, undone %s', async (_, order) => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      for (const i of [0, 1]) await tagMember(tx, { memberId: p.id(i), tag: 'keeper', actor: by });
+      await createSegment(tx, {
+        name: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['keeper'] } },
+      });
+      for (const i of [0, 1, 2])
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(i), status: `person ${i}` },
+          by,
+        );
+    });
+    const links = [await p.merge(1, 2), await p.merge(0, 1)];
+    expect((await seen(p, 0)).status).toBe('person 0');
+    for (const i of order) await p.undo(links[i] as string);
+    expect(await seen(p, 0)).toMatchObject({ kind: 'filter', status: 'person 0' });
+    expect(await seen(p, 2)).toMatchObject({ kind: 'explicit', status: 'person 2' });
+    expect(await seen(p, 1)).toMatchObject({ member: true, kind: 'filter' });
+  });
+
+  it.each(['undo', 'split', 'bulk'] as const)(
+    'takes follow-up that a merge carried to a filter match back to its person (%s)',
+    async (how) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await tagMember(tx, { memberId: p.id(1), tag: 'attended', actor: by });
+        await createTag(tx, { name: 'vip' });
+        await createSegment(tx, {
+          name: 'Beta',
+          definition: {
+            filter: { field: 'contact.tags', op: 'any_of', value: ['attended', 'vip'] },
+          },
+        });
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(1), status: 'contacted', snooze_until: later },
+          by,
+        );
+      });
+      const theirs = await seen(p, 1);
+      const linkId = await mergeNow(p, 0, 1);
+      expect(await seen(p, 0)).toEqual(theirs);
+      // The first person matches by themselves now, and stays in the segment.
+      await p.run((tx) => tagMember(tx, { memberId: p.id(0), tag: 'vip', actor: by }));
+      if (how === 'undo') await undoPinned(p, linkId);
+      else if (how === 'split')
+        await p.run((tx) =>
+          splitMemberIdentity(tx, p.accounts[1]?.id as string, {
+            by,
+            allowPinned: true,
+            reason: 'wrong',
+          }),
+        );
+      else
+        await p.run((tx) =>
+          bulkUnmerge(tx, {
+            filter: { connectionId: p.connection },
+            by,
+            reason: 'wrong',
+            allowRelink: true,
+            allowPinned: true,
+          }),
+        );
+      expect(await seen(p, 0)).toMatchObject({
+        kind: 'filter',
+        status: null,
+        setById: null,
+        snoozedUntil: null,
+      });
+      expect(await seen(p, 1)).toEqual(theirs);
+      const { transitions } = await p.run(async (tx) =>
+        segmentHistory(tx, (await getSegment(tx, 'Beta')).id),
+      );
+      expect(JSON.stringify(transitions)).not.toContain('follow_up');
+    },
+  );
+
+  it('leaves a status that somebody set on the merged member with that member', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(1), tag: 'attended', actor: by });
+      await createTag(tx, { name: 'vip' });
+      await createSegment(tx, {
+        name: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['attended', 'vip'] } },
+      });
+      await setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(1), status: 'contacted' },
+        by,
+      );
+    });
+    const linkId = await mergeNow(p, 0, 1);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(0), tag: 'vip', actor: by });
+      await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: 'won' }, by);
+    });
+    await undoPinned(p, linkId);
+    expect((await seen(p, 0)).status).toBe('won');
+    expect((await seen(p, 1)).status).toBe('contacted');
+  });
+
+  it.each([
+    ['latest first', [1, 0]],
+    ['oldest first', [0, 1]],
+  ] as const)('takes carried follow-up back through two merges, undone %s', async (_, order) => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.id(2), tag: 'attended', actor: by });
+      await createSegment(tx, {
+        name: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['attended'] } },
+      });
+      await setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(2), status: 'contacted' },
+        by,
+      );
+    });
+    const links = [await mergeNow(p, 1, 2), await mergeNow(p, 0, 1)];
+    expect((await seen(p, 0)).status).toBe('contacted');
+    for (const i of order) {
+      await undoPinned(p, links[i] as string);
+      expect(await seen(p, 2)).toMatchObject({ kind: 'filter', status: 'contacted' });
+    }
+    expect([(await seen(p, 0)).member, (await seen(p, 1)).member]).toEqual([false, false]);
+  });
+
+  it('gives a member one membership when its own waits behind one that shows', async () => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta' });
+      for (const i of [0, 1, 2])
+        await setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(i), status: `person ${i}` },
+          by,
+        );
+    });
+    const first = await p.merge(1, 0);
+    await p.merge(1, 2);
+    await p.undo(first);
+    // Whichever of them kept the id, its member holds two people.
+    const both = await p.holder(1);
+    expect(await p.holder(2)).toBe(both);
+    await p.run(async (tx) => {
+      // The order in which an older undo or another merge can leave them.
+      const anchor = p.accounts.find((a) => a.memberId === both)?.id ?? p.accounts[1]?.id;
+      await tx.execute(sql`update members set anchor_identity_id =
+        (select origin_identity_id from label_duplicates where member_id = ${both}::uuid limit 1)
+        where id = ${both}::uuid and ${anchor}::text is not null`);
+      await tx.execute(sql`update segment_members set origin_identity_id = i.id
+        from identities i, members m, label_duplicates d
+        where segment_members.member_id = ${both}::uuid and i.member_id = ${both}::uuid
+          and m.id = ${both}::uuid and d.member_id = m.id
+          and i.id <> m.anchor_identity_id and segment_members.origin_identity_id is null`);
+      await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: both, status: 'mine' }, by);
+    });
+    const rows = await p.run(async (tx) => {
+      const shown = await tx
+        .select({ status: schema.segmentMembers.status })
+        .from(schema.segmentMembers)
+        .where(eq(schema.segmentMembers.memberId, both));
+      const { rows } = await tx.execute<{ status: string }>(
+        sql`select label ->> 'status' as status from label_duplicates where member_id = ${both}::uuid`,
+      );
+      return { shown, waits: rows.map((r) => r.status) };
+    });
+    expect(rows.shown).toEqual([{ status: 'mine' }]);
+    // Two people, so two memberships.
+    expect(rows.waits).toHaveLength(1);
+    expect(['person 1', 'person 2']).toContain(rows.waits[0]);
+  });
+
+  it('ends a membership that went home from a segment that is deleted since', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await createTag(tx, { name: 'nobody' });
+      await createSegment(tx, {
+        name: 'Beta',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['nobody'] } },
+      });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+    });
+    const linkId = await p.merge(0, 1);
+    await p.run((tx) => tx.execute(sql`update segments set deleted_at = now()`));
+    await p.undo(linkId);
+    expect((await p.held(0)).segments).toEqual([]);
+    expect((await p.held(1)).segments).toEqual(['Beta:explicit']);
+  });
+
+  it('sends labels home after an older release undid the merge, and changes nothing else', async () => {
+    const p = await people(3);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta' });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] });
+      for (const i of [0, 1]) {
+        await setCustomField(tx, { memberId: p.id(i), field: 'city', value: `city ${i}` });
+        await tagMember(tx, { memberId: p.id(i), tag: `tag ${i}`, actor: by });
+        await note(tx, p.id(i), `note ${i}`);
+      }
+    });
+    const before = [await p.held(0), await p.held(1)];
+    const linkId = await p.merge(0, 1);
+    // That release moves the accounts, and leaves the labels.
+    await p.run((tx) => unlink(tx, linkId, { by, reason: 'two' }));
+    expect((await p.held(1)).notes).toEqual([]);
+    const since = new Date();
+    expect(await p.run((tx) => sendLabelsHome(tx))).toBe(2);
+    expect([await p.held(0), await p.held(1)]).toEqual(before);
+    expect(await p.events(since, ['member.tagged', 'segment.member_entered'])).toHaveLength(2);
+    expect(await p.run((tx) => sendLabelsHome(tx))).toBe(0);
+  });
+
+  it('names as not carried only what the new member does not have', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      for (const i of [0, 1]) {
+        await tagMember(tx, { memberId: p.id(i), tag: 'both', actor: by });
+        await setCustomField(tx, { memberId: p.id(i), field: 'city', value: `city ${i}` });
+      }
+      await tagMember(tx, { memberId: p.id(0), tag: 'mine', actor: by });
+    });
+    await p.undo(await p.merge(0, 1));
+    const [left] = await p.run((tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'member.labels_not_carried')),
+    );
+    expect(left?.after).toMatchObject({ tags: ['mine'] });
+    expect(JSON.stringify(left?.after)).not.toContain('city');
+  });
+
+  it('gives back a tag written while the matcher was deciding', async () => {
+    const p = await people(2);
+    const decided = new Date(Date.now() - 1000);
+    await p.run((tx) => tagMember(tx, { memberId: p.id(1), tag: 'late', actor: by }));
+    const { linkId } = await p.run((tx) =>
+      link(
+        tx,
+        p.accounts[0]?.id as string,
+        p.accounts[1]?.id as string,
+        linkMeta({ now: decided }),
+      ),
+    );
+    await p.undo(linkId);
+    expect((await p.held(0)).tags).toEqual([]);
+    expect((await p.held(1)).tags).toEqual(['late']);
+  });
+
+  it('asks the database as often for forty merges as for four', async () => {
+    const count = async (pairs: number) => {
+      const p = await people(pairs * 2);
+      for (let i = 0; i < pairs; i++) {
+        await p.run(async (tx) => {
+          await tagMember(tx, { memberId: p.id(2 * i + 1), tag: 'one', actor: by });
+          await setCustomField(tx, { memberId: p.id(2 * i + 1), field: 'city', value: `${i}` });
+        });
+        await p.merge(2 * i, 2 * i + 1);
+      }
+      const members = p.accounts.map((a) => a.memberId);
+      return p.run(async (tx) => {
+        const holders = [];
+        for (const a of p.accounts.filter((_, i) => i % 2)) {
+          const [created] = await tx.insert(schema.members).values({}).returning();
+          await tx
+            .update(schema.identities)
+            .set({ memberId: created?.id as string })
+            .where(eq(schema.identities.id, a.id));
+          holders.push(created?.id as string);
+        }
+        let asked = 0;
+        const execute = tx.execute.bind(tx);
+        tx.execute = ((query: Parameters<typeof execute>[0]) => {
+          asked++;
+          return execute(query);
+        }) as typeof tx.execute;
+        const { tags } = await returnMemberLabels(tx, [...members, ...holders], new Date());
+        expect(tags.arrived).toHaveLength(pairs);
+        return asked;
+      });
+    };
+    expect(await count(40)).toBe(await count(4));
+  });
+
+  const [first, last = first] = (process.env.LABEL_SEEDS ?? '1-12').split('-').map(Number);
+  it.each(Array.from({ length: (last ?? 1) - (first ?? 1) + 1 }, (_, i) => (first ?? 1) + i))(
+    'every row stays with the account it was written about (seed %i)',
+    async (seed) => {
+      let state = seed * 2654435761;
+      const random = (n: number) => {
+        state = (Math.imul(state ^ (state >>> 15), 2246822519) + 1) >>> 0;
+        return (state >>> 8) % n;
+      };
+      const p = await people(5);
+      const about = new Map<string, number>();
+      const log: string[] = [];
+      let written = 0;
+      let returned = 0;
+      for (let step = 0; step < 24; step++) {
+        const [a, b] = [random(5), random(5)];
+        const op = random(6);
+        if (op < 2) {
+          const memberId = await p.holder(a);
+          // The id names one account: its anchor, or the only account it holds.
+          const [row] = await p.run((tx) =>
+            tx.select().from(schema.members).where(eq(schema.members.id, memberId)),
+          );
+          const person =
+            row?.anchorIdentityId == null
+              ? a
+              : p.accounts.findIndex((x) => x.id === row.anchorIdentityId);
+          const name = `row ${written++}`;
+          about.set(name, person);
+          await p.run(async (tx) => {
+            await tagMember(tx, { memberId, tag: name, actor: by });
+            await setCustomField(tx, { memberId, field: name.replace(' ', '_'), value: name });
+            await note(tx, memberId, name);
+          });
+          log.push(`${name} on ${a} about ${person}`);
+        } else if (op < 4) {
+          if (a === b) continue;
+          await p.merge(a, b);
+          log.push(`merge ${a} ${b}`);
+        } else {
+          const open = await p.run((tx) =>
+            tx
+              .select({ id: schema.links.id })
+              .from(schema.links)
+              .where(isNull(schema.links.removedAt))
+              .orderBy(schema.links.createdAt),
+          );
+          if (open.length === 0) continue;
+          const pick = open[random(open.length)]?.id as string;
+          if (op === 4) await p.undo(pick);
+          else if (random(2))
+            await p.run((tx) => splitMemberIdentity(tx, p.accounts[a]?.id as string, { by }));
+          else
+            await p.run((tx) =>
+              bulkUnmerge(tx, {
+                filter: { connectionId: p.connection },
+                by,
+                reason: 'wrong',
+                allowRelink: true,
+              }),
+            );
+          returned++;
+          log.push(`undo ${op}`);
+        }
+        const holders = await Promise.all(p.accounts.map((_, i) => p.holder(i)));
+        const expected = [...about].map(([name, i]) => `${name}: ${holders[i]}`).sort();
+        const rows = await p.run(async (tx) => ({
+          notes: await tx
+            .select({ name: schema.notes.body, on: schema.notes.memberId })
+            .from(schema.notes),
+          tags: await tx
+            .select({ name: schema.tags.name, on: schema.memberTags.memberId })
+            .from(schema.memberTags)
+            .innerJoin(schema.tags, eq(schema.tags.id, schema.memberTags.tagId)),
+          values: await tx
+            .select({
+              name: schema.memberCustomValues.value,
+              on: schema.memberCustomValues.memberId,
+            })
+            .from(schema.memberCustomValues),
+        }));
+        for (const [kind, found] of Object.entries(rows))
+          expect(
+            found.map((r) => `${r.name}: ${r.on}`).sort(),
+            `${kind} after ${log.join(', ')}`,
+          ).toEqual(expected);
+      }
+      expect(returned).toBeGreaterThan(0);
+    },
+  );
+
+  // The rules `TagWithItsPeople` and `ValueWithItsPerson` of the model, exactly:
+  // each member has a list of rows, one for each person, and shows the first.
+  it.each(Array.from({ length: (last ?? 1) - (first ?? 1) + 1 }, (_, i) => (first ?? 1) + i))(
+    'labels that several people have stay with each of them (seed %i)',
+    async (seed) => {
+      let state = seed * 2654435761 + 7;
+      const random = (n: number) => {
+        state = (Math.imul(state ^ (state >>> 15), 2246822519) + 1) >>> 0;
+        return (state >>> 8) % n;
+      };
+      const count = 4;
+      const p = await people(count);
+      const all = Array.from({ length: count }, (_, i) => i);
+      await p.run((tx) => createSegment(tx, { name: 'Shared' }));
+      const log: string[] = [];
+      type Row = { person: number; value: string };
+      const tagged = new Map<string, Row[]>();
+      const cities = new Map<string, Row[]>();
+      let written = 0;
+      for (let step = 0; step < 30; step++) {
+        const [a, b] = [random(count), random(count)];
+        const op = random(8);
+        const before = await Promise.all(all.map(p.holder));
+        const memberId = before[a] as string;
+        const [row] = await p.run((tx) =>
+          tx.select().from(schema.members).where(eq(schema.members.id, memberId)),
+        );
+        const person =
+          row?.anchorIdentityId == null
+            ? a
+            : p.accounts.findIndex((x) => x.id === row.anchorIdentityId);
+        const has = (tagged.get(memberId) ?? []).length > 0;
+        if (op === 0) {
+          await p.run(async (tx) => {
+            await tagMember(tx, { memberId, tag: 'shared', actor: by });
+            await addToSegment(tx, { segment: 'Shared', memberIds: [memberId] });
+          });
+          if (!has) tagged.set(memberId, [{ person, value: 'shared' }]);
+          log.push(`tag ${a}`);
+        } else if (op === 1) {
+          if (random(2) || !has) continue;
+          await p.run(async (tx) => {
+            await untagMember(tx, { memberId, tag: 'shared' });
+            await removeFromSegment(tx, { segment: 'Shared', memberIds: [memberId] });
+          });
+          tagged.delete(memberId);
+          log.push(`untag ${a}`);
+        } else if (op === 2) {
+          const rows = cities.get(memberId) ?? [];
+          // Now and then what shows already: that changes nothing.
+          const again = rows.length > 0 && random(3) === 0;
+          const value = again ? (rows[0] as Row).value : `value ${written++}`;
+          await p.run((tx) => setCustomField(tx, { memberId, field: 'city', value }));
+          if (!again)
+            cities.set(memberId, [
+              { person, value },
+              ...rows.slice(1).filter((r) => r.person !== person),
+            ]);
+          log.push(`${value} on ${a} about ${person}`);
+        } else if (op < 5) {
+          if (memberId === before[b]) continue;
+          await p.merge(a, b);
+          log.push(`merge ${a} ${b}`);
+        } else {
+          const open = await p.run((tx) =>
+            tx
+              .select()
+              .from(schema.links)
+              .where(isNull(schema.links.removedAt))
+              .orderBy(schema.links.createdAt),
+          );
+          if (open.length === 0) continue;
+          const pick = open[random(open.length)];
+          if (op < 7) await p.undo(pick?.id as string);
+          else if (b % 2)
+            await p.run((tx) => splitMemberIdentity(tx, p.accounts[a]?.id as string, { by }));
+          else
+            await p.run((tx) =>
+              bulkUnmerge(tx, {
+                filter: { connectionId: p.connection },
+                by,
+                reason: 'wrong',
+                allowRelink: true,
+              }),
+            );
+          const name = (id?: string) => p.accounts.findIndex((x) => x.id === id);
+          log.push(
+            op < 7
+              ? `undo ${name(pick?.aIdentityId)} ${name(pick?.bIdentityId)}`
+              : b % 2
+                ? `split ${a}`
+                : 'undo all',
+          );
+        }
+        const holders = await Promise.all(all.map(p.holder));
+        for (const lists of [tagged, cities]) {
+          // A merge puts the rows of the member that went behind the other's. A
+          // split gives each row to its own person, in the same order.
+          const survivors = [...lists].sort(
+            ([x], [y]) => Number(holders.includes(y)) - Number(holders.includes(x)),
+          );
+          const next = new Map<string, Row[]>();
+          for (const [, rows] of survivors)
+            for (const r of rows) {
+              const to = holders[r.person] as string;
+              next.set(to, [...(next.get(to) ?? []), r]);
+            }
+          lists.clear();
+          for (const [to, rows] of next) lists.set(to, rows);
+        }
+        for (const i of all) {
+          const now = await p.held(i);
+          const on = holders[i] as string;
+          const told = `${i} after ${log.join(', ')}`;
+          const shared = (tagged.get(on) ?? []).length > 0;
+          expect(now.tags, told).toEqual(shared ? ['shared'] : []);
+          expect(now.segments, told).toEqual(shared ? ['Shared:explicit'] : []);
+          expect(now.values.city, told).toBe(cities.get(on)?.[0]?.value);
+        }
+        const waiting = await p.run((tx) => tx.select().from(schema.labelDuplicates));
+        const behind = (lists: Map<string, Row[]>) =>
+          [...lists.values()].reduce((n, rows) => n + rows.length - 1, 0);
+        expect(waiting.length, log.join(', ')).toBe(2 * behind(tagged) + behind(cities));
+      }
+    },
+  );
+});

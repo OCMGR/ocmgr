@@ -3548,7 +3548,7 @@ export interface paths {
     post?: never;
     /**
      * Undo one merge
-     * @description Undo one merge: remove the link and re-split the member into whatever the remaining links still hold together. Removing one link is not always a split — a member held together by four links loses one and stays one person — so the result says which members exist afterwards rather than assuming. When it does separate them, it also records that they are not the same person, so the next match run does not re-create the merge; pass allow_relink to leave the pair open to reconsideration instead. Already-removed links are a no-op, not an error. The removal is soft: the row keeps who removed it and why. A pinned merge is somebody’s explicit decision: undoing one needs the admin scope and a `reason`, and without admin — which a stdio server never holds — it is refused as CONFLICT.
+     * @description Undo one merge: remove the link and re-split the member into whatever the remaining links still hold together. Removing one link is not always a split — a member held together by four links loses one and stays one person — so the result says which members exist afterwards rather than assuming. Notes, tags, segments and custom values that the merge moved go back with their account; what was added since stays with the member that keeps its id. When it does separate them, it also records that they are not the same person, so the next match run does not re-create the merge; pass allow_relink to leave the pair open to reconsideration instead. Already-removed links are a no-op, not an error. The removal is soft: the row keeps who removed it and why. A pinned merge is somebody’s explicit decision: undoing one needs the admin scope and a `reason`, and without admin — which a stdio server never holds — it is refused as CONFLICT.
      *
      *     Needs the `write` scope. The same capability is `unmerge_link` over MCP and `ocmgr merge undo` at a terminal.
      */
@@ -3569,7 +3569,7 @@ export interface paths {
     put?: never;
     /**
      * Split an account out of a member
-     * @description Pull one source account out of a member, removing every open link touching it in a single action. Use it when a person has collected several accounts and one of them is somebody else — undoing four merges in the right order is the same outcome and a worse way to get there. The account must be one of the named member’s own; splitting one out of a different member is refused. never_again additionally records that this account is not any of its former siblings, so the matcher stops re-proposing it; leave it off when the account was split because the evidence was thin rather than because it is definitely a different person. A pinned merge holding the account in place is somebody’s explicit decision: removing one needs the admin scope and a `reason`, and without admin — which a stdio server never holds — it is refused as CONFLICT.
+     * @description Pull one source account out of a member, removing every open link touching it in a single action. Use it when a person has collected several accounts and one of them is somebody else — undoing four merges in the right order is the same outcome and a worse way to get there. Labels and notes that a merge moved go back with the account. The account must be one of the named member’s own; splitting one out of a different member is refused. never_again additionally records that this account is not any of its former siblings, so the matcher stops re-proposing it; leave it off when the account was split because the evidence was thin rather than because it is definitely a different person. A pinned merge holding the account in place is somebody’s explicit decision: removing one needs the admin scope and a `reason`, and without admin — which a stdio server never holds — it is refused as CONFLICT.
      *
      *     Needs the `write` scope. The same capability is `split_identity` over MCP and `ocmgr merge split` at a terminal.
      */
@@ -22225,7 +22225,7 @@ export interface operations {
                 /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
                 pagesDone: number;
               };
-              /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+              /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
               referenceLabels: {
                 [key: string]: string;
               };
@@ -22489,7 +22489,7 @@ export interface operations {
               /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
               pagesDone: number;
             };
-            /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+            /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels: {
               [key: string]: string;
             };
@@ -22668,7 +22668,7 @@ export interface operations {
               /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
               pagesDone: number;
             };
-            /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+            /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels: {
               [key: string]: string;
             };
@@ -23057,7 +23057,7 @@ export interface operations {
               /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
               pagesDone: number;
             };
-            /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+            /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels: {
               [key: string]: string;
             };
@@ -23417,7 +23417,7 @@ export interface operations {
               /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
               pagesDone: number;
             };
-            /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+            /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels: {
               [key: string]: string;
             };
@@ -33794,7 +33794,7 @@ export interface operations {
                * @description Archive timestamp; archived sinks remain readable and still owe erasures.
                */
               archivedAt: string | null;
-              /** @description Current tag and segment names keyed by the stable ids in the saved filter. */
+              /** @description Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`. */
               referenceLabels?: {
                 [key: string]: string;
               };
@@ -34047,7 +34047,7 @@ export interface operations {
              * @description Archive timestamp; archived sinks remain readable and still owe erasures.
              */
             archivedAt: string | null;
-            /** @description Current tag and segment names keyed by the stable ids in the saved filter. */
+            /** @description Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels?: {
               [key: string]: string;
             };
@@ -34156,7 +34156,7 @@ export interface operations {
              * @description Archive timestamp; archived sinks remain readable and still owe erasures.
              */
             archivedAt: string | null;
-            /** @description Current tag and segment names keyed by the stable ids in the saved filter. */
+            /** @description Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels?: {
               [key: string]: string;
             };
@@ -34485,7 +34485,7 @@ export interface operations {
              * @description Archive timestamp; archived sinks remain readable and still owe erasures.
              */
             archivedAt: string | null;
-            /** @description Current tag and segment names keyed by the stable ids in the saved filter. */
+            /** @description Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels?: {
               [key: string]: string;
             };

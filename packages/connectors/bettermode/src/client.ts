@@ -1,5 +1,10 @@
 import { type ConnectorContext, ConnectorRateLimitError, ConnectorRequestError } from '@ocmgr/core';
-import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import {
+  policyFetch,
+  ResponseBodyTimeoutError,
+  readJsonBounded,
+  refusedDestination,
+} from '@ocmgr/egress';
 import { z } from 'zod';
 import type { BettermodeConfig } from './config.js';
 export type Fetch = typeof globalThis.fetch;
@@ -30,8 +35,12 @@ export class BettermodeClient {
             : AbortSignal.timeout(30000),
         },
       );
-    } catch {
-      throw new ConnectorRequestError('network', 'Bettermode API request failed.');
+    } catch (error) {
+      throw new ConnectorRequestError(
+        'network',
+        'Bettermode API request failed.',
+        refusedDestination(error),
+      );
     }
     if (response.status === 429) {
       // `Retry-After` is delta-seconds *or* an HTTP-date (RFC 9110 §10.2.3).
@@ -57,9 +66,9 @@ export class BettermodeClient {
     let data: z.infer<typeof envelope>;
     try {
       data = envelope.parse(await readJsonBounded(response));
-    } catch {
+    } catch (error) {
       throw new ConnectorRequestError(
-        'response',
+        error instanceof ResponseBodyTimeoutError ? 'network' : 'response',
         'Bettermode returned an invalid GraphQL response.',
       );
     }

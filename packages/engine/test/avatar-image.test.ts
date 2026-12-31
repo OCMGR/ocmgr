@@ -299,7 +299,7 @@ describe('the avatar fetcher refuses to be pointed inwards', () => {
       const result = fetchImage('https://cdn.example/a.png', { ...opts(publicLookup), fetch });
       if (outcome === 'network error' || outcome === 'body error') {
         await expect(result).rejects.toThrow(
-          outcome === 'network error' ? 'connection failed' : 'body failed',
+          outcome === 'network error' ? 'connection failed' : 'broken off',
         );
       } else {
         await expect(result).resolves.toEqual(

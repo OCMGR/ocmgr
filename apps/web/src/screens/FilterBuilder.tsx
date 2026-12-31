@@ -663,9 +663,14 @@ function Condition({
   const previous = saved.length === 1 ? saved[0] : undefined;
   const { labels, phoneCards } = useContext(SavedConditions);
   const collapsed = phone && phoneCards && !editing && !error;
-  const field = fields.find((f) => f.id === condition.field);
+  const savedLabel = labels[condition.field];
+  const field =
+    fields.find((f) => f.id === condition.field) ??
+    (savedLabel && customFieldName(condition.field)
+      ? fields.find((f) => f.id === `contact.custom.${savedLabel}`)
+      : undefined);
   const operators = field?.operators ?? [condition.op];
-  const label = field?.label ?? customFieldName(condition.field) ?? condition.field;
+  const label = field?.label ?? savedLabel ?? customFieldName(condition.field) ?? condition.field;
   const showsWhere = condition.field.startsWith('activity.');
 
   return (

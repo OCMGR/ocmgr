@@ -126,6 +126,8 @@ export async function projectAttention(tx: TenantTx) {
           sql`delivery_id`,
           batch.map((b) => b.delivery),
         )} and split_part(operation,':',1)=${s.source}`,
+        'recovered',
+        { includeReviewedDeliveries: true },
       );
     if (s.state !== 'open') continue;
     const groups = new Map<string, NewIssue>();
@@ -258,6 +260,8 @@ async function sendOne(
       ).rows,
   );
   if (!n) return false;
+  const event = n.kind === 'review_closed' ? 'review' : n.kind;
+  const closes = ['resolve', 'resolved', 'review_closed'].includes(n.kind);
   const load = () =>
     run(async (tx) => {
       const [row] = await tx
@@ -269,7 +273,7 @@ async function sendOne(
       if (
         !p.enabled ||
         (n.kind === 'summary' && !p.summary) ||
-        (n.kind !== 'summary' && !p.events.some((k) => k === n.kind))
+        (n.kind !== 'summary' && !p.events.some((k) => k === event))
       )
         return;
       if (
@@ -291,7 +295,7 @@ async function sendOne(
         // An alert is about the time that the item opened, not a later one.
         const valid =
           await tx.execute(sql`select 1 from attention_items i where i.id=${n.item_id} and ${stillVisible()}
- and (${!['opened', 'reopened', 'resolve', 'resolved'].includes(n.kind)} or ${n.key} like i.id||':'||i.episode||':%') and (i.principal in ('workspace',${n.recipient}) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)))) and (i.closed_at is not null)=${['resolve', 'resolved'].includes(n.kind)}
+ and (${!closes && !['opened', 'reopened'].includes(n.kind)} or ${n.key} like i.id||':'||i.episode||':%') and (i.principal in ('workspace',${n.recipient}) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)))) and (i.closed_at is not null)=${closes}
  and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and muted_until>now())
  and (${n.recipient}='workspace' or (i.source='gateway' and attention_owner(substr(${n.recipient},6))) or (${n.kind}='mention' and i.principal='workspace') or i.assignee=${n.recipient} or exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and following))`);
         if (!valid.rows.length) return;

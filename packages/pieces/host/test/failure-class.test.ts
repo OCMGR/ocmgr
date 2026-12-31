@@ -1,3 +1,4 @@
+import { providerUnavailable } from '@ocmgr/core';
 import { expect, it } from 'vitest';
 import { PieceInvocationError, pieceFailureClass } from '../src/runtime.js';
 
@@ -16,4 +17,16 @@ it('keeps the closed runner class through wrapping without provider detail', () 
   expect(
     pieceFailureClass(new Error('private', { cause: new PieceInvocationError('timeout') })),
   ).toBe('piece:timeout');
+});
+
+it('calls a vendor that did not answer in time an outage, and a failed piece a fault', () => {
+  const read = (failure: 'timeout' | 'failed', unreachable = false) =>
+    new Error('wrapped', {
+      cause: unreachable
+        ? new PieceInvocationError(failure, undefined, true)
+        : new PieceInvocationError(failure),
+    });
+  expect(providerUnavailable(read('timeout'))).toBe(true);
+  expect(providerUnavailable(read('failed'))).toBe(false);
+  expect(providerUnavailable(read('failed', true))).toBe(true);
 });

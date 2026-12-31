@@ -140,7 +140,9 @@ export const SinkView = z.object({
   referenceLabels: z
     .record(z.string(), z.string())
     .optional()
-    .describe('Current tag and segment names keyed by the stable ids in the saved filter.'),
+    .describe(
+      'Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`.',
+    ),
   id: z.string().describe('The sink id.'),
   name: z.string().describe('What somebody called it, e.g. "Champions → HubSpot".'),
   kind: z

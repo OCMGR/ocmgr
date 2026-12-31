@@ -15,6 +15,7 @@ import {
   type PieceOutcome,
   safeVendorCodes,
 } from './index.js';
+import { unreachable } from './unreachable.js';
 
 // The frame goes down a descriptor of its own, so nothing a piece or one of its
 // dependencies prints can land inside it. `autoClose` flushes before exit.
@@ -303,6 +304,7 @@ main().catch((error) => {
           : e.message === 'too_large'
             ? 'too_large'
             : 'failed',
+      ...(e.message !== 'too_large' && unreachable(error) ? { unreachable: true } : {}),
     });
   }
 });

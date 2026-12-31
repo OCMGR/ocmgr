@@ -638,4 +638,33 @@ describe.skipIf(!databaseUrl())('access that ends while a request is in the air'
     expect((await accept(cy, id)).status).toBe(409);
     expect(await memberRole(h.auth, cy.userId, f.workspaceId)).toBe('member');
   });
+
+  it('nobody comes back with an invitation from before they were removed', async () => {
+    const setup = async () => {
+      const f = await fixture();
+      const cy = await person(f.workspaceId, 'cy', null);
+      const { id } = (await invite(f, f.ada, cy.email, 'owner')).body as { id: string };
+      await h.joinWorkspace(cy.email, f.workspaceId, 'member');
+      return { f, cy, id };
+    };
+    const late = await setup();
+    expect((await remove(late.f, late.f.ada, late.cy)).status).toBe(200);
+    expect((await accept(late.cy, late.id)).status).toBe(400);
+    expect(await memberRole(h.auth, late.cy.userId, late.f.workspaceId)).toBeNull();
+    // A new invitation lets them in again.
+    const { id } = (await invite(late.f, late.f.ada, late.cy.email)).body as { id: string };
+    expect((await accept(late.cy, id)).status).toBe(200);
+
+    // They press Accept while the removal is on its way.
+    const { f, cy, id: sent } = await setup();
+    const [removed, accepted] = await inOrder(
+      f.workspaceId,
+      () => remove(f, f.ada, cy),
+      () => accept(cy, sent),
+    );
+    expect(status(removed)).toBe(200);
+    expect(status(accepted)).toBe(409);
+    expect(await memberRole(h.auth, cy.userId, f.workspaceId)).toBeNull();
+    expect((await accept(cy, sent)).status).toBe(400);
+  });
 });

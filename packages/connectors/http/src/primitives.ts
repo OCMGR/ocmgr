@@ -1,4 +1,5 @@
-import { readTextBounded } from '@ocmgr/egress';
+import { ConnectorRequestError } from '@ocmgr/core';
+import { ResponseBodyTimeoutError, readTextBounded } from '@ocmgr/egress';
 /** Transport mechanics shared by clients whose retry policies deliberately differ. */
 export function requestSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -58,7 +59,9 @@ export async function readBounded<T>(
   if (!response.body) throw new Error(options.emptyMessage);
   try {
     return decode(await readTextBounded(response, { maxBytes: options.maxBytes }));
-  } catch {
+  } catch (error) {
+    if (error instanceof ResponseBodyTimeoutError)
+      throw new ConnectorRequestError('network', 'Source response broke off.');
     throw new Error(options.invalidMessage);
   }
 }

@@ -85,7 +85,7 @@ export const SegmentView = z.object({
   referenceLabels: z
     .record(z.string(), z.string())
     .describe(
-      'Current display names keyed by the stable tag/segment ids in definitions and status filters.',
+      'Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`.',
     ),
   automatic_statuses: z.int().describe('Number of statuses with automatic filters.'),
   pinned: z.boolean().describe('Pinned to Home; at most six per workspace.'),

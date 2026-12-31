@@ -62,7 +62,7 @@ describe('safe Zoom OAuth diagnostics', () => {
         expect(error.reason).toBe('invalid_grant');
         expect(error.zoomHint).toBe(hint);
         expect(error.message).toBe(ZOOM_OAUTH_HINTS[hint]);
-        expect(Object.keys(error).sort()).toEqual(['name', 'reason', 'zoomHint']);
+        expect(Object.keys(error).sort()).toEqual(['name', 'reason', 'unavailable', 'zoomHint']);
       }
     },
   );

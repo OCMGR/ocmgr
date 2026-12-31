@@ -5,7 +5,8 @@
  * that workspace, in the same transaction: SCIM deactivation and deletion,
  * an owner removing a member, and a member leaving. A key minted at a
  * terminal (no issuer), another member's key, and the same person's key in
- * another workspace all keep working.
+ * another workspace all keep working. Their open invitation to that workspace
+ * is cancelled as well.
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -17,7 +18,7 @@ import {
   schema,
   type Tx,
 } from '@ocmgr/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { scimAccess } from '../src/scim.js';
 import { type AuthHarness, authHarness, databaseUrl, jar, PUBLIC_URL } from './harness.js';
@@ -100,7 +101,25 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
       elsewhere: await mint(otherWorkspaceId, personId),
     };
     for (const key of Object.values(keys)) expect(await resolves(key.token)).toBe(true);
-    return { workspaceId, otherWorkspaceId, domain, ownerId, personId, email, keys };
+    // Invited, and then they joined another way.
+    const invite = async (organizationId: string, to: string) => {
+      const id = randomUUID();
+      await h.auth.db.insert(schema.authInvitation).values({
+        id,
+        organizationId,
+        email: to,
+        role: 'owner',
+        expiresAt: new Date(Date.now() + 86_400_000),
+        inviterId: ownerId,
+      });
+      return id;
+    };
+    const invitations = {
+      person: await invite(workspaceId, email),
+      somebody: await invite(workspaceId, `somebody@${domain}`),
+      elsewhere: await invite(otherWorkspaceId, email),
+    };
+    return { invitations, workspaceId, otherWorkspaceId, domain, ownerId, personId, email, keys };
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -126,6 +145,24 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
         actorId: actor.id,
         after: { reason: 'issuer_left_workspace', userId: f.personId },
       });
+    const invitations = await h.auth.db
+      .select({ id: schema.authInvitation.id, status: schema.authInvitation.status })
+      .from(schema.authInvitation)
+      .where(inArray(schema.authInvitation.id, Object.values(f.invitations)));
+    expect(Object.fromEntries(invitations.map((row) => [row.id, row.status]))).toEqual({
+      [f.invitations.person]: 'canceled',
+      [f.invitations.somebody]: 'pending',
+      [f.invitations.elsewhere]: 'pending',
+    });
+    const canceled = await h.t.db.tenant(f.workspaceId, (tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'workspace_user.invitation_canceled')),
+    );
+    expect(canceled).toMatchObject([
+      { actorType: actor.type, subjects: { invitationId: f.invitations.person } },
+    ]);
     expect(JSON.stringify(audits)).not.toContain(
       f.keys.person.token.slice(f.keys.person.prefix.length),
     );
@@ -190,6 +227,71 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
     return cookies;
   }
 
+  it('the directory cancels the invitation of somebody it has turned off', async () => {
+    const f = await fixture();
+    const directory = await scim(f);
+    const cookies = await signIn(f, `owner@${f.domain}`);
+    const organizationId = f.workspaceId;
+    const change = async (path: string, value: unknown) => {
+      const response = await directory.request(`/Users/${directory.id}`, 'PATCH', {
+        schemas: [PATCH],
+        Operations: [{ op: 'replace', path, value }],
+      });
+      expect(response.status).toBe(200);
+    };
+    const invite = async () => {
+      const sent = await h.call('/auth/organization/invite-member', {
+        cookies,
+        body: { organizationId, email: f.email, role: 'member' },
+      });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+      return (sent.body as { id: string }).id;
+    };
+    const status = async (id: string) =>
+      (
+        await h.auth.db
+          .select({ status: schema.authInvitation.status })
+          .from(schema.authInvitation)
+          .where(eq(schema.authInvitation.id, id))
+      )[0]?.status;
+
+    const removed = await h.call('/auth/organization/remove-member', {
+      cookies,
+      body: { organizationId, memberIdOrEmail: f.email },
+    });
+    expect(removed.status).toBe(200);
+    const before = await invite();
+    await change('active', false);
+    expect(await status(before)).toBe('canceled');
+    // It wins over a later invitation too, as it does over a membership.
+    const after = await invite();
+    await change('displayName', 'New name');
+    expect(await status(after)).toBe('canceled');
+    expect(await status(f.invitations.somebody)).toBe('pending');
+    expect(await status(f.invitations.elsewhere)).toBe('pending');
+
+    const history = await h.t.db.tenant(f.workspaceId, (tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(
+          and(
+            eq(schema.auditEvents.action, 'workspace_user.invitation_canceled'),
+            eq(schema.auditEvents.actorType, 'scim'),
+          ),
+        ),
+    );
+    expect(history.map((entry) => entry.subjects)).toEqual(
+      expect.arrayContaining([{ invitationId: before }, { invitationId: after }]),
+    );
+    expect(history).toHaveLength(2);
+    for (const entry of history)
+      expect(entry).toMatchObject({
+        actorId: directory.connectionId,
+        after: { status: 'canceled', reason: 'invitee_turned_off_in_directory' },
+      });
+  });
+
   it('SCIM deactivation revokes the person’s keys in that workspace only', async () => {
     const f = await fixture();
     const directory = await scim(f);
@@ -234,6 +336,10 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
 
   it('puts every membership change made in the app in History', async () => {
     const f = await fixture();
+    // The tests above look at the invitation that ends with the membership.
+    await h.auth.db
+      .delete(schema.authInvitation)
+      .where(eq(schema.authInvitation.id, f.invitations.person));
     const owner = await signIn(f, `owner@${f.domain}`);
     const organizationId = f.workspaceId;
     const post = async (path: string, body: object, cookies = owner) => {

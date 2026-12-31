@@ -72,6 +72,7 @@ export type FenceSite =
   | 'labels.delete'
   | 'labels.ensure'
   | 'labels.tag'
+  | 'labels.home'
   | 'labels.tags'
   | 'labels.untag'
   | 'labels.update'

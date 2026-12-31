@@ -532,6 +532,17 @@ export class EgressDestinationError extends Error {
   }
 }
 
+/**
+ * For a client that hides the transport's own error, which can echo a
+ * credential: `new Error(message, refusedDestination(error))` keeps the one
+ * cause that is safe to show and that decides whether a retry can help.
+ */
+export function refusedDestination(error: unknown): { cause?: EgressDestinationError } {
+  for (let e = error, depth = 0; e instanceof Error && depth < 6; e = e.cause, depth++)
+    if (e instanceof EgressDestinationError) return { cause: e };
+  return {};
+}
+
 export async function assertPublicDestination(
   url: string | URL,
   policy = egressPolicy(),
@@ -666,10 +677,13 @@ export class ResponseBodyLimitError extends Error {
     this.name = 'ResponseBodyLimitError';
   }
 }
-/** The body did not arrive in time, or the caller aborted the read: a transport failure. */
+/**
+ * The body did not arrive whole: too slow, the connection broke in the middle,
+ * or the caller aborted the read. A transport failure, never an answer.
+ */
 export class ResponseBodyTimeoutError extends Error {
   constructor() {
-    super('Source response read aborted or timed out');
+    super('Source response read aborted, broken off or timed out');
     this.name = 'ResponseBodyTimeoutError';
   }
 }
@@ -707,7 +721,10 @@ export async function readBytesBounded(
   });
   const read = async () => {
     for (;;) {
-      const chunk = await reader.read();
+      const chunk = await reader.read().catch(() => {
+        // A stream's own error can hold bytes of the answer. Do not pass it on.
+        throw new ResponseBodyTimeoutError();
+      });
       if (chunk.done) break;
       const nextSize = size + chunk.value.byteLength;
       if (nextSize > maxBytes) throw new ResponseBodyLimitError();

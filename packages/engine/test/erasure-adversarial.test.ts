@@ -391,7 +391,7 @@ describe.skipIf(databaseUrl() === null)('erasure windows under adversarial histo
     expect((await held(w, [bea.memberId]))[bea.memberId]).not.toContain('city from the import');
   });
 
-  it('a note written on A before the merge and edited on B after the split goes with either', async () => {
+  it('a note written on A before the merge goes back to A, and an edit there goes with A alone', async () => {
     for (const erased of ['ada', 'bea'] as const) {
       const w = await world();
       const ada = await person(w, 'ada', 1);
@@ -399,23 +399,23 @@ describe.skipIf(databaseUrl() === null)('erasure windows under adversarial histo
       await tick();
       const merged = await merge(w, ada.memberId, bea.memberId);
       await undo(w, merged.linkId as string);
+      const adaNow = await memberOf(w, ada.identityId);
       const [note] = await t.db.tenant(w.ws, (tx) =>
         tx
           .select({ id: schema.notes.id })
           .from(schema.notes)
-          .where(
-            and(eq(schema.notes.memberId, bea.memberId), eq(schema.notes.body, 'note on ada')),
-          ),
+          .where(and(eq(schema.notes.memberId, adaNow), eq(schema.notes.body, 'note on ada'))),
       );
       expect(note).toBeDefined();
       await t.db.tenant(w.ws, (tx) =>
-        updateNote(tx, { note_id: note?.id as string, body: 'edited about bea' }, by),
+        updateNote(tx, { note_id: note?.id as string, body: 'edited about ada' }, by),
       );
       await tick();
-      await erase(w, erased === 'ada' ? await memberOf(w, ada.identityId) : bea.memberId);
-      const after = (await held(w, [bea.memberId]))[bea.memberId] as string;
-      expect(after).not.toContain('note on ada');
-      expect(after).not.toContain('edited about bea');
+      await erase(w, erased === 'ada' ? adaNow : bea.memberId);
+      const after = await held(w, [adaNow, bea.memberId]);
+      expect(after[bea.memberId]).not.toContain('about ada');
+      if (erased === 'ada') expect(after[adaNow]).not.toContain('edited about ada');
+      else expect(after[adaNow]).toContain('edited about ada');
     }
   });
 

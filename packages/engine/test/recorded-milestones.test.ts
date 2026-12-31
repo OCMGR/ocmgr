@@ -3,7 +3,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Connector, type ProviderOutcome, RECORDED_MILESTONE_TYPES } from '@ocmgr/core';
-import { link, MIGRATIONS_FOLDER, runMigrations, type TenantTx } from '@ocmgr/db';
+import { link, MIGRATIONS_FOLDER, runMigrations, type TenantTx, unlink } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tightknitConnector } from '../../connectors/registry/src/community-outcomes.js';
@@ -416,6 +416,49 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
     ]);
   });
 
+  it('announces each return to an earlier quiz result once, even across duplicate pages', async () => {
+    const c = await community();
+    const read = (result: 'passed' | 'failed', day: number) => {
+      const row = { ...quiz('1', result, 7), observedAt: at(day) };
+      return c.readCircle({ attendance: [], quizResults: [row, row] });
+    };
+    await read('failed', 10);
+    await read('passed', 11);
+    const retries = await Promise.all([read('failed', 12), read('failed', 12)]);
+    expect(retries.map((r) => r.activityEvents).sort()).toEqual([0, 1]);
+    await read('passed', 11); // stale
+    await read('failed', 13);
+    expect((await c.announced()).map((row) => row.type)).toEqual([
+      'circle.quiz_failed',
+      'circle.quiz_failed',
+      'circle.quiz_passed',
+    ]);
+    await read('passed', 14);
+    await read('failed', 15);
+    expect(await c.announced()).toHaveLength(5);
+    expect(await c.activity()).toHaveLength(5);
+  });
+
+  it('announces nothing when Circle withholds a quiz result and gives the same one again', async () => {
+    const c = await community();
+    const read = (result: 'passed' | 'failed' | null, day: number) =>
+      c.readCircle({
+        attendance: [],
+        quizResults: [{ ...quiz('1', result, 7), observedAt: at(day) }],
+      });
+    await read(null, 10);
+    await read('passed', 11);
+    await read(null, 12);
+    await read('passed', 13);
+    expect((await c.announced()).map((row) => row.type)).toEqual([
+      'circle.quiz_passed',
+      'circle.quiz_taken',
+    ]);
+    await read('failed', 14);
+    await read('passed', 15);
+    expect(await c.announced()).toHaveLength(4);
+  });
+
   it('starts and finishes an outcome when Tightknit and Circle report milestones', async () => {
     const c = await community();
     const plans = await c.savePlans([
@@ -542,7 +585,8 @@ describe.skipIf(databaseUrl() === null)('milestones recorded elsewhere, as activ
         writeProviderOutcomes(tx, split.tightknit, 'tightknit', outcomes),
       );
       await old.db.tenant(split.ws, (tx) =>
-        unmergeLink(tx, merged.linkId, { by: userActor, reason: 'different people' }),
+        // The engine's undo reads columns that this older database does not have.
+        unlink(tx, merged.linkId, { by: userActor, reason: 'different people' }),
       );
       const bulk = await community(old);
       const externalId = '42:user:MiXeD:"\\雪';

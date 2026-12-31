@@ -926,7 +926,11 @@ export function connectorRetryAfterMs(
 
 /** A worker should reschedule this page after the vendor's requested wait. */
 export class ConnectorRateLimitError extends Error {
-  constructor(readonly retryAfterSeconds: number) {
+  constructor(
+    readonly retryAfterSeconds: number,
+    /** The source is down and said how long to wait, rather than that we ask too often. */
+    readonly unavailable = false,
+  ) {
     super('Source rate limit; retry after the requested delay');
     this.name = 'ConnectorRateLimitError';
   }

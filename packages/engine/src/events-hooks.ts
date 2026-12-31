@@ -84,6 +84,7 @@ export const includePersonalData = eventsIncludePersonalData;
 export async function recordMergedSegmentChanges(
   tx: TenantTx,
   changes: readonly MergedSegmentChange[] = [],
+  by: 'merged' | 'unmerged' = 'merged',
 ): Promise<void> {
   if (changes.length === 0) return;
   await recordPendingMergeDepartures(tx, changes);
@@ -94,7 +95,7 @@ export async function recordMergedSegmentChanges(
       changes
         .filter((c) => c.segmentId === segmentId)
         .map((c) => ({ id: c.membershipId, member_id: c.memberId, direction: c.direction })),
-      'merged',
+      by,
       'merge',
     );
   }
@@ -486,11 +487,12 @@ export async function recordConnectionUnhealthy(
 export async function recordMergedTagChanges(
   tx: TenantTx,
   changes: readonly MergedTagChange[] = [],
+  topic: 'member.tagged' | 'member.untagged' = 'member.tagged',
 ) {
   await recordEvents(
     tx,
     changes.map((change) => ({
-      topic: 'member.tagged',
+      topic,
       occurredAt: change.at,
       data: { member_id: change.memberId, tag_id: change.tagId, tag_name: change.tagName },
     })),

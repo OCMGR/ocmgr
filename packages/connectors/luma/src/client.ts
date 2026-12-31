@@ -6,6 +6,7 @@ import {
   ResponseBodyLimitError,
   ResponseBodyTimeoutError,
   readJsonBounded,
+  refusedDestination,
 } from '@ocmgr/egress';
 import { LUMA_API_URL } from './config.js';
 
@@ -20,9 +21,11 @@ export class LumaApiError extends Error {
   constructor(
     readonly code: string,
     readonly status = 0,
+    options?: ErrorOptions,
   ) {
     super(
       `Luma request failed: ${code} (HTTP ${status}).${status === 401 || status === 403 ? ' Check the calendar API key and Luma Plus subscription.' : ''}`,
+      options,
     );
     this.name = 'LumaApiError';
   }
@@ -62,9 +65,9 @@ export class LumaClient {
           redirect: 'error',
           signal: requestSignal,
         });
-      } catch {
+      } catch (error) {
         signal?.throwIfAborted();
-        if (attempt >= retries) throw new LumaApiError('network');
+        if (attempt >= retries) throw new LumaApiError('network', 0, refusedDestination(error));
         await sleep(2000 * 2 ** attempt, signal);
         continue;
       }

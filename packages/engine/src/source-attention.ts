@@ -75,7 +75,7 @@ export async function projectSources(
  and not exists(select 1 from inbound_events r where r.workspace_id=e.workspace_id and r.connection_id=e.connection_id and r.status='processed' and r.replayed_from is not null and r.provider_event_id like '%#replay-%'
  and r.provider_event_id collate "C">=regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay-'
  and r.provider_event_id collate "C"<regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay.')
- order by e.received_at desc limit 1) intake on true where c.id=any(${keys})`);
+ order by e.received_at desc,e.id desc limit 1) intake on true where c.id=any(${keys})`);
   const byId = new Map(facts.rows.map((r) => [r.id, r]));
   const previous = await tx.execute<{
     id: string;
@@ -92,6 +92,7 @@ export async function projectSources(
  where i.source='source_connection' and split_part(i.source_key,':',1)=any(${sql.param(ids)}::text[])`);
   const prior = new Map(previous.rows.map((r) => [r.source_key, r]));
   const recoveries: string[] = [];
+  const intakeChanges: { id: string; previous: string; operation: string }[] = [];
   const newIssues: NewSourceIssue[] = [];
   for (const c of views) {
     const f = byId.get(c.id);
@@ -122,6 +123,13 @@ export async function projectSources(
       }
       if (failed) {
         if (old && !old.closed_at) {
+          if (cap === 'intake' && proof && !old.operation.endsWith(`:${proof}`)) {
+            intakeChanges.push({
+              id: old.id,
+              previous: old.operation,
+              operation: `source:${key}:${old.episode}:${proof}`,
+            });
+          }
           if (old.reason !== failed) {
             const items = schema.attentionItems;
             const escalate =
@@ -247,6 +255,24 @@ export async function projectSources(
       replayed,
       f.intake ?? undefined,
     );
+  }
+  // A connection has one intake issue even when several deliveries fail.
+  // Keep its action on an outstanding delivery without resetting the detection
+  // window or opening another episode. Lock items before their occurrences.
+  if (intakeChanges.length) {
+    await tx.execute(sql`with targets as (
+      select i.id,i.episode,c.previous,c.operation from attention_items i
+      join unnest(${sql.param(intakeChanges.map((c) => c.id))}::uuid[],
+        ${sql.param(intakeChanges.map((c) => c.previous))}::text[],
+        ${sql.param(intakeChanges.map((c) => c.operation))}::text[]) c(id,previous,operation) on i.id=c.id
+      where i.closed_at is null order by i.id for update of i
+    ), moved as (
+      update issue_occurrences o set operation=t.operation from targets t
+      where o.item_id=t.id and o.episode=t.episode and o.state='open' and o.operation=t.previous
+      returning o.item_id
+    )
+    update attention_items i set updated_at=clock_timestamp(),version=i.version+1
+    from moved where i.id=moved.item_id`);
   }
   if (recoveries.length)
     await recoverAttention(tx, sql`operation=any(${sql.param(recoveries)}::text[])`);
