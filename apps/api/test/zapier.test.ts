@@ -401,4 +401,26 @@ describe.skipIf(databaseUrl() === null)('Zapier actions against the real API', (
         message: expect.stringContaining(`member ${survivor} was erased on ${erased.redactedAt}`),
       });
   });
+  it('keeps the original first sighting when two activities fall in one millisecond', async () => {
+    const signal = {
+      destinationSourceId: 'zapier-events',
+      userId: 'precise-contact',
+      fullName: 'Precise Contact',
+      activityType: 'custom',
+    };
+    const early = '2025-01-02T00:00:00.615002Z';
+    const late = '2025-01-02T00:00:00.615702Z';
+    const { memberId } = await run('add_activity', {
+      ...signal,
+      activityId: 'later',
+      timestamp: late,
+    });
+    await run('add_activity', { ...signal, activityId: 'earlier', timestamp: early });
+    const contacts = await searches.get_contact.operation.perform(z, bundle({ memberId }));
+    expect(contacts).toMatchObject([{ first_seen: early, last_active: late }]);
+    expect(await h.json(`/v1/members/${memberId}`)).toMatchObject({
+      firstSeen: early,
+      identities: [{ firstSeen: early }],
+    });
+  });
 });

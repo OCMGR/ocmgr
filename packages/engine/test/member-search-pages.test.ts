@@ -15,6 +15,7 @@ import {
   decodeKeysetCursor,
   encodeCursor,
   encodeKeysetCursor,
+  getMember,
   searchMemberIds,
   searchMembers,
 } from '../src/query.js';
@@ -256,6 +257,28 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
         });
       const page = await searchMembers(tx, {});
       expect(page.members[0]?.handle).toBe('a***@example.com');
+    });
+  });
+  it('preserves the earliest and latest microseconds across accounts in search and detail', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const first = await seedIdentity(tx, await seedConnection(tx));
+      const slack = await seedConnection(tx, 'slack');
+      await tx.insert(schema.identities).values({
+        connectionId: slack,
+        sourceKind: 'slack',
+        externalId: 'other',
+        memberId: first.memberId,
+      });
+      const early = '2026-09-01T10:00:00.100Z';
+      const late = '2026-09-01T10:00:00.100002Z';
+      await tx.execute(sql`update identities set
+        first_seen = case when id = ${first.id}::uuid then ${late}::timestamptz else ${early}::timestamptz end,
+        last_seen = case when id = ${first.id}::uuid then ${late}::timestamptz else ${early}::timestamptz end
+        where member_id = ${first.memberId}::uuid`);
+      const bounds = { firstSeen: early, lastSeen: late };
+      expect(await getMember(tx, first.memberId)).toMatchObject(bounds);
+      expect((await searchMembers(tx, {})).members).toMatchObject([bounds]);
     });
   });
   it('pages microseconds and nulls before hydrating, and accepts an old offset', async () => {
