@@ -524,6 +524,24 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     expect((await p.held(0)).values.city).toBe('Rome');
   });
 
+  it('shows a city that its source changes back while the accounts are together', async () => {
+    const p = await people(2);
+    const send = importCity(p);
+    const at = Date.now() - 60_000;
+    await send(0, 'London', new Date(at));
+    await send(1, 'Paris', new Date(at));
+    const linkId = await p.merge(0, 1);
+    await send(1, 'Rome', new Date(at + 1000));
+    await send(1, 'Paris', new Date(at)); // a replay
+    expect((await p.held(0)).values.city).toBe('Rome');
+    await send(1, 'Paris', new Date(at + 3000));
+    expect((await p.held(0)).values.city).toBe('Paris');
+    // The value that waits has the time of the last delivery as well.
+    await p.undo(linkId);
+    await send(1, 'Madrid', new Date(at + 2000));
+    expect((await p.held(1)).values.city).toBe('Paris');
+  });
+
   it('a value that waited does not become newer than a delivery that came since', async () => {
     const p = await people(2);
     const at = new Date(Date.now() - 60_000);

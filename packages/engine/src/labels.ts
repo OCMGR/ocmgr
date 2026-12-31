@@ -1568,6 +1568,7 @@ async function writeCustomAssertions(
             fieldId: memberCustomValues.fieldId,
             value: memberCustomValues.value,
             observedAt: memberCustomValues.observedAt,
+            updatedAt: memberCustomValues.updatedAt,
           })
           .from(memberCustomValues)
           .where(scope(batch))
@@ -1587,6 +1588,7 @@ async function writeCustomAssertions(
           observedAt: sql<Date>`${labelDuplicates.label} ->> 'observed_at'`.mapWith(
             memberCustomValues.observedAt,
           ),
+          mergedAt: labelDuplicates.mergedAt,
         })
         .from(labelDuplicates)
         .where(scope(batch));
@@ -1628,6 +1630,7 @@ async function writeCustomAssertions(
       const refreshed: string[] = [];
       batch = batch.filter((r) => {
         const rows = behind(r);
+        const stored = previous.get(`${r.memberId}:${r.fieldId}`);
         if (r.value !== null) {
           // After two merges, two rows with the same value can have travelled
           // together. Prefer the sender's own account to a shared history.
@@ -1637,11 +1640,14 @@ async function writeCustomAssertions(
           if (own) {
             // A replay changes nothing. A later sync advances only the sender's
             // clock, even if the visible value happens to be the same.
-            if (own.observedAt < now || ahead(own.observedAt)) refreshed.push(own.id);
-            return false;
+            if (own.observedAt >= now && !ahead(own.observedAt)) return false;
+            refreshed.push(own.id);
+            // Another value written since the merge can be the sender's too, and
+            // this one then changes it back. The usual write order decides.
+            if (!stored || stored.value === r.value || stored.updatedAt <= own.mergedAt)
+              return false;
           }
         }
-        const stored = previous.get(`${r.memberId}:${r.fieldId}`);
         return !(
           (stored !== undefined && newer(stored.observedAt)) ||
           rows.some((w) => newer(w.observedAt) && same(r, w))
