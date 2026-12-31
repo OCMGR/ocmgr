@@ -109,7 +109,7 @@ export async function eraseEphemeralReferences(
   tx: TenantTx,
   identityIds: string[],
   scope: ErasureScope,
-  customValues: AttributedLabels['customValues'],
+  labels: Pick<AttributedLabels, 'customValues' | 'duplicates'>,
   provenanceObservations: string[],
 ) {
   const rows = await tx.select().from(refs);
@@ -117,7 +117,7 @@ export async function eraseEphemeralReferences(
   // Use the same attribution as the member redactor for historical overrides
   // and carried custom fields. An active source twin's other contacts are its own.
   const accounts = sql`${sql.param(identityIds)}::uuid[]`;
-  const customKeys = customValues.map(({ memberId, fieldId }) => ({
+  const customKeys = labels.customValues.map(({ memberId, fieldId }) => ({
     member_id: memberId,
     field_id: fieldId,
   }));
@@ -128,6 +128,9 @@ export async function eraseEphemeralReferences(
     union all select external_id from identities where id = any(${accounts})
     union all select v.value from member_custom_values v join jsonb_to_recordset(${JSON.stringify(customKeys)}::jsonb)
       as erased(member_id uuid, field_id uuid) using (member_id, field_id)
+    -- A value that waits behind another person's.
+    union all select label ->> 'value' from label_duplicates
+      where id = any(${sql.param(labels.duplicates)}::uuid[]) and field_id is not null
     union all select o.value from profile_overrides o where o.member_id = any(${sql.param(scope.memberIds)}::uuid[])
       and ${scopeWhere(scope, sql`o.member_id`, sql`o.created_at`)}
     union all select p.attrs::text from member_profiles p where p.member_id = any(${sql.param(scope.erased)}::uuid[])

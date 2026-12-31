@@ -912,9 +912,11 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
       await target.pool.query(
         `alter table ${table} drop column origin_identity_id, drop column origin_member_id`,
       );
-    await target.pool.query('alter table inbound_events drop column outages');
+    await target.pool.query(
+      'alter table inbound_events drop column outages, drop column failed_at',
+    );
     await target.pool.query(`delete from drizzle.__drizzle_migrations
-      where created_at = (select max(created_at) from drizzle.__drizzle_migrations)`);
+      where created_at >= 1798697345493`);
     await s.overlay(target.url, hourly);
     expect(await labelsOf(target.pool)).toHaveLength(6);
   }, 300_000);
