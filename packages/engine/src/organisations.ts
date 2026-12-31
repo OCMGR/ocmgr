@@ -98,7 +98,10 @@ import {
 import { organisationPredicate, organisationStaticFilter } from './organisation-filter.js';
 import { recordOrganisationEvents } from './organisation-privacy.js';
 import { organisationCommunitySample } from './organisation-send.js';
-import { evaluateOrganisationSetsFor } from './organisation-sets.js';
+import {
+  evaluateOrganisationSetsFor,
+  organisationSetTagAvailabilityChanged,
+} from './organisation-sets.js';
 import { organisationTagsChanged } from './organisation-tags-changed.js';
 import { organisationNameFromDomain } from './provenance.js';
 import { clampLimit, decodeCursor, encodeCursor } from './query-helpers.js';
@@ -1991,7 +1994,8 @@ export async function tagOrganisation(
   organisationTagName(input.tag);
   await lockWorkspace(tx, 'exclusive', 'organisation.tag');
   const affected = new Set<string>();
-  const result = await applyOrganisationTag(tx, input, affected);
+  const { revived, ...result } = await applyOrganisationTag(tx, input, affected);
+  if (revived) await organisationSetTagAvailabilityChanged(tx, result.tagId);
   await evaluateSegmentsFor(tx, [...affected], { by: 'organisation.tagged' });
   return result;
 }
@@ -2012,7 +2016,7 @@ async function applyOrganisationTag(
   tx: TenantTx,
   input: { organisation: string; tag: string; actor?: Actor; audit?: boolean },
   affected: Set<string>,
-): Promise<TagOrganisationResult> {
+): Promise<TagOrganisationResult & { revived: boolean }> {
   const name = organisationTagName(input.tag);
   const org = await organisationRow(tx, input.organisation);
   /*
@@ -2096,6 +2100,7 @@ async function applyOrganisationTag(
     organisationId: org.id,
     tagId,
     name: tagName,
+    revived: existing?.deletedAt != null,
     created: inserted.length > 0,
   };
 }
@@ -2261,6 +2266,7 @@ export async function tagOrganisations(
   const ids = new Set<string>();
   const changed: string[] = [];
   const affected = new Set<string>();
+  let revivedTagId: string | undefined;
   for (const key of input.organisations) {
     const row = await organisationRow(tx, key);
     if (ids.has(row.id)) continue;
@@ -2273,7 +2279,10 @@ export async function tagOrganisations(
       affected,
     );
     if (result.created) changed.push(row.id);
+    if (result.revived) revivedTagId = result.tagId;
   }
+  // Evaluate once after the last assignment so a negated set never sees a partial batch.
+  if (revivedTagId) await organisationSetTagAvailabilityChanged(tx, revivedTagId);
   const [audit] = await tx
     .insert(schema.auditEvents)
     .values({

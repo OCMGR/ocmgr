@@ -12,7 +12,9 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import {
+  applyLabelAssertions,
   createOrganisationSet,
+  createTag,
   deleteOrganisationSet,
   deleteTag,
   getOrganisationSet,
@@ -24,6 +26,7 @@ import {
   refreshOrganisationSet,
   tagMember,
   tagOrganisation,
+  tagOrganisations,
   untagMember,
   updateOrganisationSet,
 } from '../src/index.js';
@@ -57,6 +60,7 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
         filter: { ...filter, value: [` ${requestedId.toUpperCase()} `] },
       });
       expect(updated.filter).toEqual(filter);
+      expect(updated.definitionVersion).toBe(set.definitionVersion);
       expect(
         await previewOrganisationSet(tx, {
           filter: { ...filter, value: [' CUSTOMER '] },
@@ -281,6 +285,8 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
         { key: 'domain:tagged.dev', kind: 'email_domain', name: 'Tagged', memberCount: 1 },
         { key: 'domain:other.dev', kind: 'email_domain', name: 'Other', memberCount: 1 },
       ]);
+      // Keep the synthetic company alive when it loses Customer.
+      await tagOrganisation(tx, { organisation: 'domain:tagged.dev', tag: 'Tracked' });
       const tag = await tagOrganisation(tx, { organisation: 'domain:tagged.dev', tag: 'Customer' });
       const condition = { field: 'organisation.tags', op: 'any_of', value: [tag.tagId] };
       const positive = await createOrganisationSet(tx, { name: 'Customers', filter: condition });
@@ -288,12 +294,86 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
         name: 'Others',
         filter: { not: condition },
       });
+      const mixed = await createOrganisationSet(tx, {
+        name: 'Either',
+        filter: { any: [condition, { field: 'organisation.members', op: 'gte', value: 1 }] },
+      });
+      const counts = async () => {
+        const rows = await listOrganisationSets(tx, { limit: 10 });
+        return [positive, negative, mixed].map(
+          (s) => rows.sets.find((r) => r.id === s.id)?.organisationCount,
+        );
+      };
       expect(positive.organisationCount).toBe(1);
       expect(negative.organisationCount).toBe(1);
       await deleteTag(tx, { tag: tag.tagId });
-      expect((await refreshOrganisationSet(tx, positive.id)).set.organisationCount).toBe(0);
-      expect((await refreshOrganisationSet(tx, negative.id)).set.organisationCount).toBe(0);
+      // Companies that never carried the tag must also leave, even under NOT or OR.
+      expect(await counts()).toEqual([0, 0, 0]);
+      expect((await refreshOrganisationSet(tx, negative.id)).left).toBe(0);
       await expect(previewOrganisationSet(tx, { filter: { not: condition } })).rejects.toThrow();
+      await createTag(tx, { name: 'Customer' });
+      expect(await counts()).toEqual([0, 2, 2]);
+      expect((await refreshOrganisationSet(tx, negative.id)).entered).toBe(0);
+      const { rows } = await tx.execute(sql`
+        select topic, count(*)::int as n from outbound_events
+        where payload->>'organisation_set_id' = ${negative.id} group by topic order by topic`);
+      expect(rows).toEqual([
+        { topic: 'organisation_set.entered', n: 3 },
+        { topic: 'organisation_set.left', n: 1 },
+      ]);
+    });
+  });
+  it.each(['single', 'bulk'])(
+    'restores a negative set after %s organisation tagging without intermediate entries',
+    async (mode) => {
+      const ws = await seedWorkspace(db.system);
+      await db.db.tenant(ws, async (tx) => {
+        const keys = ['domain:a.dev', 'domain:b.dev', 'domain:c.dev'];
+        await tx
+          .insert(schema.organisations)
+          .values(
+            keys.map((key) => ({ key, name: key, kind: 'email_domain' as const, memberCount: 1 })),
+          );
+        const tag = await createTag(tx, { name: 'Customer' });
+        const set = await createOrganisationSet(tx, {
+          name: 'Others',
+          filter: { field: 'organisation.tags', op: 'none_of', value: [tag.id] },
+        });
+        await deleteTag(tx, { tag: tag.id });
+        expect((await refreshOrganisationSet(tx, set.id)).set.organisationCount).toBe(0);
+        if (mode === 'single')
+          await tagOrganisation(tx, { organisation: 'domain:a.dev', tag: tag.name });
+        else await tagOrganisations(tx, { organisations: keys.slice(0, 2), tag: tag.name });
+        const remaining = mode === 'single' ? 2 : 1;
+        const page = await getOrganisationSet(tx, { id: set.id, limit: 10 });
+        expect(page.organisations.map((o) => o.key).sort()).toEqual(keys.slice(-remaining));
+        const { rows } = await tx.execute(
+          sql`select count(*)::int as n from outbound_events where topic='organisation_set.entered' and payload->>'organisation_set_id'=${set.id}`,
+        );
+        expect(rows[0]?.n).toBe(keys.length + remaining);
+      });
+    },
+  );
+  it('marks only sets that use a tag revived by a deferred import for refresh', async () => {
+    const ws = await seedWorkspace(db.system);
+    await db.db.tenant(ws, async (tx) => {
+      const account = await seedIdentity(tx, await seedConnection(tx));
+      const tag = await createTag(tx, { name: 'Customer' });
+      const dependent = await createOrganisationSet(tx, {
+        name: 'Others',
+        filter: { not: { field: 'organisation.tags', op: 'any_of', value: [tag.id] } },
+      });
+      const unrelated = await createOrganisationSet(tx, { name: 'Static', filter });
+      await deleteTag(tx, { tag: tag.id });
+      await applyLabelAssertions(
+        tx,
+        [{ kind: 'tag', externalId: 'one', key: tag.name }],
+        new Map([['one', account.id]]),
+        { deferDerived: true },
+      );
+      const { sets } = await listOrganisationSets(tx, { limit: 10 });
+      expect(sets.find((s) => s.id === dependent.id)?.evaluatedAt).toBeNull();
+      expect(sets.find((s) => s.id === unrelated.id)?.evaluatedAt).toBe(unrelated.evaluatedAt);
     });
   });
   it('schedules stale sets across tenants through narrow grants and refreshes in the named tenant', async () => {
@@ -355,12 +435,39 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
     ).toMatchObject({ organisationCount: 500, evaluatedAt: null });
     const next = queued.shift();
     if (!next) throw new Error('missing continuation');
+    // The keys are in a different order in jsonb. Saving the same filter must
+    // not invalidate the first page or require a third job.
+    await db.db.tenant(ws, (tx) => updateOrganisationSet(tx, { id: set.id, filter }));
     await jobs.refresh.run(next, ctx);
     expect(
       (await db.db.tenant(ws, (tx) => getOrganisationSet(tx, { id: set.id, limit: 50 }))).set
         .organisationCount,
     ).toBe(501);
     expect(queued).toEqual([]);
+  });
+  it('finishes queued work quietly after archival but still rejects a manual refresh', async () => {
+    const ws = await seedWorkspace(db.system);
+    const set = await db.db.tenant(ws, async (tx) => {
+      const saved = await createOrganisationSet(tx, { name: 'Archived', filter });
+      await deleteOrganisationSet(tx, saved.id);
+      return saved;
+    });
+    const jobs = organisationSetJobs(db.db);
+    const enqueue = vi.fn();
+    await jobs.refresh.run(
+      {
+        workspaceId: ws,
+        setId: set.id,
+        after: randomUUID(),
+        version: set.definitionVersion,
+        generation: null,
+      },
+      { db: db.db, enqueue } as unknown as import('@ocmgr/jobs').JobContext,
+    );
+    expect(enqueue).not.toHaveBeenCalled();
+    await expect(db.db.tenant(ws, (tx) => refreshOrganisationSet(tx, set.id))).rejects.toThrow(
+      /not found/i,
+    );
   });
   it('uses scheduler time despite worker skew and keeps one cutoff across pages', async () => {
     const ws = await seedWorkspace(db.system);
@@ -525,6 +632,16 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
             evaluatedAt: null,
           })),
           { name: 'Static', filter, evaluatedAt: new Date('2000-01-01') },
+          {
+            name: 'Upcoming',
+            filter: {
+              any: [
+                filter,
+                { field: 'organisation.first_seen', op: 'within_next', value: { days: 3 } },
+              ],
+            },
+            evaluatedAt: new Date('2000-01-01'),
+          },
           {
             name: 'Clock',
             filter: { field: 'organisation.activity_90d', op: 'gte', value: 1 },

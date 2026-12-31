@@ -8,6 +8,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { createTag, deleteTag } from '../src/labels.js';
 import { organisationSetJobs } from '../src/organisation-set-jobs.js';
 import {
   createOrganisationSet,
@@ -70,13 +71,18 @@ describe.skipIf(databaseUrl() === null)('organisation set refresh invalidation',
   it.each([
     ['bulk organisations', false],
     ['workspace settings', false],
+    ['tag deletion', false],
     ['bulk organisations', true],
   ] as const)(
     'revisits committed pages after %s invalidate a running walk (legacy job: %s)',
     async (invalidation, legacy) => {
       const ws = await seedWorkspace(db.system);
-      const filter = { field: 'organisation.members', op: 'gte', value: 1 };
+      const filter =
+        invalidation === 'tag deletion'
+          ? { not: { field: 'organisation.tags', op: 'any_of', value: ['Customer'] } }
+          : { field: 'organisation.members', op: 'gte', value: 1 };
       const { ids, set } = await db.db.tenant(ws, async (tx) => {
+        if (invalidation === 'tag deletion') await createTag(tx, { name: 'Customer' });
         const rows = await tx
           .insert(schema.organisations)
           .values(
@@ -117,8 +123,15 @@ describe.skipIf(databaseUrl() === null)('organisation set refresh invalidation',
       ).toBe(500);
 
       await db.db.tenant(ws, async (tx) => {
-        // The rebuild/settings writer and its invalidation commit together,
-        // between worker pages. All of the already-walked companies changed.
+        // The change and its invalidation commit together between worker pages.
+        if (invalidation === 'tag deletion') {
+          await deleteTag(tx, { tag: 'Customer' });
+          // Nobody carried this tag. Its disappearance still invalidates every page.
+          const page = await getOrganisationSet(tx, { id: set.id, limit: 1 });
+          expect(page.set.organisationCount).toBe(500);
+          expect(page.set.evaluatedAt).toBeNull();
+          return;
+        }
         await tx.update(schema.organisations).set({ memberCount: 0 });
         if (invalidation === 'bulk organisations') await evaluateOrganisationSetsFor(tx, ids);
         else await markOrganisationSetsStale(tx);

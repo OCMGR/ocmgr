@@ -62,6 +62,7 @@ import { actorColumns, iso, UUID } from './label-helpers.js';
 import { isAscii, lowerNames } from './lower-names.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { dissolveOrphanedOrganisations } from './organisation-dissolution.js';
+import { organisationSetTagAvailabilityChanged } from './organisation-sets.js';
 import { organisationTagsChanged } from './organisation-tags-changed.js';
 import { markDerivedDirty } from './profile-dirty.js';
 import { clampLimit, decodeCursor, encodeCursor, likeEscape } from './query-helpers.js';
@@ -506,6 +507,7 @@ async function ensureTag(
       { ...(input.actor !== undefined ? { actor: input.actor } : {}), after: { revived: true } },
     );
     // A filter naming it may compile again.
+    await organisationSetTagAvailabilityChanged(tx, revived.id, deferRecovery);
     if (!deferRecovery) await recoverBrokenSegments(tx);
     return { row: revived, created: false, restored: true };
   }
@@ -736,6 +738,7 @@ export async function deleteTag(
   for (const org of new Set(removedOrgs.map((r) => r.organisationId))) {
     await organisationTagsChanged(tx, org, affected);
   }
+  await organisationSetTagAvailabilityChanged(tx, row.id);
   await evaluateSegmentsFor(tx, [...affected], { now, by: 'tag.deleted' });
   const actor: Actor = input.actor ?? { type: 'user' };
   await tx.insert(auditEvents).values({
