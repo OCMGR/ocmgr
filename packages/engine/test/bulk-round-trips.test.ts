@@ -145,7 +145,8 @@ describe.skipIf(databaseUrl() === null)('bulk label paths are not per-member', (
       // bounded batches; the input size must not determine the round trips.
       // Imports need only tag definitions, whether new, existing or revived;
       // usage-count plan probes must not increase their query cost.
-      expect(counter.count()).toBeLessThan(30);
+      // A new field definition reads once whether its name overlaps another's.
+      expect(counter.count()).toBeLessThan(31);
       const tag = await t.db.tenant(ws, (tx) => getTag(tx, tagName));
       expect(tag.memberCount).toBe(N);
       expect(tag.deletedAt).toBeUndefined();
