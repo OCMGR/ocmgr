@@ -29,6 +29,7 @@ import {
   tagOrganisations,
   untagMember,
   updateOrganisationSet,
+  updateTag,
 } from '../src/index.js';
 
 import { sweepOrphanedOrganisations } from '../src/organisation-dissolution.js';
@@ -321,6 +322,34 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
         { topic: 'organisation_set.entered', n: 3 },
         { topic: 'organisation_set.left', n: 1 },
       ]);
+    });
+  });
+  it('closes a set that still names its tag, and keeps it through a rename', async () => {
+    const ws = await seedWorkspace(db.system);
+    await db.db.tenant(ws, async (tx) => {
+      await tx
+        .insert(schema.organisations)
+        .values({ key: 'domain:a.dev', kind: 'email_domain', name: 'A', memberCount: 1 });
+      const tag = await createTag(tx, { name: 'Customer' });
+      const set = await createOrganisationSet(tx, {
+        name: 'Others',
+        filter: { not: { field: 'organisation.tags', op: 'any_of', value: [tag.id] } },
+      });
+      // Saved before filters stored tag IDs.
+      const named = { not: { field: 'organisation.tags', op: 'any_of', value: ['Customer'] } };
+      await tx.execute(
+        sql`update organisation_sets set filter = ${JSON.stringify(named)}::jsonb where id = ${set.id}`,
+      );
+      await updateTag(tx, { tag: tag.id, name: 'Client' });
+      const renamed = await refreshOrganisationSet(tx, set.id);
+      expect(renamed).toMatchObject({ entered: 0, left: 0, set: { organisationCount: 1 } });
+      expect(renamed.set.definitionVersion).toBe(set.definitionVersion);
+      await tx.execute(
+        sql`update organisation_sets set filter = ${JSON.stringify(named).replace('Customer', 'client')}::jsonb where id = ${set.id}`,
+      );
+      await deleteTag(tx, { tag: tag.id });
+      const closed = await getOrganisationSet(tx, { id: set.id, limit: 10 });
+      expect(closed.set.organisationCount).toBe(0);
     });
   });
   it.each(['single', 'bulk'])(
