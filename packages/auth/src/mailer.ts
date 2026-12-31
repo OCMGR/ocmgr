@@ -50,6 +50,8 @@ export interface MailerOptions {
 
 /** The string to grep for. Tests and docs both key off it, so it does not move. */
 export const MAGIC_LINK_MARKER = 'ocmgr sign-in link';
+/** Shared by the sign-in message and the verification record. */
+export const MAGIC_LINK_EXPIRY_SECONDS = 60 * 15;
 
 export interface Mailer {
   sendNoteMention(input: { email: string; url: string; noteId: string }): Promise<void>;
@@ -84,11 +86,11 @@ export interface Mailer {
   close(): Promise<void>;
 }
 
-function defaultFrom(publicUrl: string): string {
+function publicHost(publicUrl: string): string {
   try {
-    return `ocmgr@${new URL(publicUrl).hostname}`;
+    return new URL(publicUrl).hostname || 'localhost';
   } catch {
-    return 'ocmgr@localhost';
+    return 'localhost';
   }
 }
 
@@ -104,7 +106,8 @@ function banner(lines: string[]): string {
 
 export function createMailer(options: MailerOptions): Mailer {
   const log = options.log ?? ((message: string) => console.log(`[ocmgr] ${message}`));
-  const from = options.from ?? defaultFrom(options.publicUrl);
+  const host = publicHost(options.publicUrl);
+  const from = options.from ?? `ocmgr@${host}`;
   let transport: Transporter | null = null;
   if (options.smtpUrl !== undefined && options.smtpUrl !== '') {
     transport = createTransport(options.smtpUrl);
@@ -201,18 +204,21 @@ export function createMailer(options: MailerOptions): Mailer {
     },
     async sendMagicLink(link) {
       options.onLink?.(link);
+      // Separate workspaces in mail clients that group by subject. Keep
+      // the credential in plain text, outside HTML click tracking.
+      const subject = `Sign in to Datum at ${host}`;
       await send(
         link.email,
-        'Your Datum sign-in link',
+        subject,
         [
-          'Somebody asked to sign in to Datum with this address.',
+          subject,
+          '',
+          'Open this link on the device where you requested it.',
+          `It works once and expires in ${MAGIC_LINK_EXPIRY_SECONDS / 60} minutes.`,
           '',
           link.url,
           '',
-          'The link expires shortly and can be used once. If this was not you,',
-          'nothing has happened and you can ignore this message.',
-          '',
-          options.publicUrl,
+          'Do not share this link. If you did not request it, you can ignore this email.',
         ].join('\n'),
         () =>
           printLink(
