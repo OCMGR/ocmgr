@@ -8,7 +8,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { listOrganisations, stats, tagMember } from '../src/index.js';
+import { listOrganisations, redactMember, stats, tagMember } from '../src/index.js';
 
 describe.skipIf(databaseUrl() === null)('workspace organisation headline', () => {
   let t: TestDatabase;
@@ -68,5 +68,22 @@ describe.skipIf(databaseUrl() === null)('workspace organisation headline', () =>
       ]);
       expect((await stats(tx)).organisations).toBe(page.total);
     });
+  });
+
+  it('leaves out what an erased member keeps stored', async () => {
+    const ws = await seedWorkspace(t.system);
+    const totals = () =>
+      t.db.tenant(ws, async (tx) => {
+        const { identities, activityEvents } = await stats(tx);
+        return [identities.total, identities.accounts, identities.bySource.github, activityEvents];
+      });
+    const erased = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      await seedIdentity(tx, connection, { activity: 2 });
+      return (await seedIdentity(tx, connection, { activity: 3 })).memberId;
+    });
+    expect(await totals()).toEqual([2, 2, 2, 5]);
+    await redactMember(t.db, ws, { memberId: erased, reason: 'Erase' });
+    expect(await totals()).toEqual([1, 1, 1, 2]);
   });
 });

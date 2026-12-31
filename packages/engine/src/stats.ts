@@ -4,7 +4,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { accountLinkSql, isCarrierConnection } from './carriers.js';
 import { chunk } from './chunk.js';
-import { notErasureTombstoneSql } from './erasedGuard.js';
+import { notErasedActivitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { isProvenanceConnection } from './fragments.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { organisationReadySql } from './organisation-erasure.js';
@@ -72,6 +72,25 @@ export interface Stats {
   review: { open: number; byStatus: Record<string, number> };
 }
 
+/** Every activity the feed can list: what an erased member did stays stored, and is not counted. */
+async function countActivity(tx: TenantTx): Promise<number> {
+  const n = sql<number>`count(*)::int`;
+  const listed = await notErasedActivitySql(tx, {
+    memberId: sql`${identities.memberId}`,
+    identityId: sql`${identities.id}`,
+  });
+  const stored = await count(tx.select({ n }).from(activityEvents));
+  if (listed === undefined) return stored;
+  // The few erased accounts are quicker to find than every activity's owner.
+  const erased = tx.select({ id: identities.id }).from(identities).where(sql`not (${listed})`);
+  return (
+    stored -
+    (await count(
+      tx.select({ n }).from(activityEvents).where(inArray(activityEvents.identityId, erased)),
+    ))
+  );
+}
+
 /** The single row of a `count(*)` query, or 0. */
 async function count(query: Promise<{ n: number }[]>): Promise<number> {
   const [row] = await query;
@@ -88,7 +107,8 @@ export async function stats(
    * Grouped by connection as well as kind, so the provenance rows can be told
    * apart with the same classifier Sources and setup status use: a `generic`
    * source somebody configured and an `api:<client>` provenance row share a
-   * source kind and must not share a line.
+   * source kind and must not share a line. An erased member keeps its accounts
+   * (the redactor cannot move them), and nobody holds those.
    */
   const byConnection = await tx
     .select({
@@ -100,6 +120,7 @@ export async function stats(
     })
     .from(identities)
     .innerJoin(connections, eq(connections.id, identities.connectionId))
+    .where(notErasureTombstoneSql(sql`${identities.memberId}`))
     .groupBy(
       identities.sourceKind,
       connections.name,
@@ -267,7 +288,7 @@ export async function stats(
       accounts: sum(byConnection) - carried,
     },
     observations: await count(tx.select({ n }).from(observations)),
-    activityEvents: await count(tx.select({ n }).from(activityEvents)),
+    activityEvents: await countActivity(tx),
     members: {
       active: (memberStatus.find((r) => r.status === 'active')?.n ?? 0) - (erasedHolders?.n ?? 0),
       tombstone: memberStatus.find((r) => r.status === 'tombstone')?.n ?? 0,

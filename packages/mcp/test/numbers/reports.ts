@@ -67,10 +67,11 @@ export async function checkHome(c: Comparison, ask: Ask, facts: Facts): Promise<
     [...facts.active].filter((member) => facts.held(member).length > 1).length,
     stats.members.multiIdentity,
   );
-  c.same('stored activity', facts.stored.length, stats.activityEvents);
+  c.same('activity', facts.activity.length, stats.activityEvents);
+  const held = facts.accounts.filter((account) => facts.active.has(account.member));
   c.same(
     'accounts by source',
-    sorted(tally(facts.accounts, (account) => account.source)),
+    sorted(tally(held, (account) => account.source)),
     sorted(stats.identities.bySource),
   );
   c.same(
