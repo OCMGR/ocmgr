@@ -30,7 +30,7 @@
  * the histogram is counts, and `title` — the only personal field on the screen
  * — is behind `include`, like every other opt-in projection in this API.
  */
-import type { SegmentFilter, SourceKind } from '@ocmgr/core';
+import { preciseIsoTimestamp, type SegmentFilter, type SourceKind } from '@ocmgr/core';
 import {
   anyEstimateDisproved,
   lockWorkspace,
@@ -249,8 +249,8 @@ interface Row {
   identity_count: number;
   link_count: number;
   sources: string[] | null;
-  first_seen: Date | string | null;
-  last_seen: Date | string | null;
+  first_seen: string | null;
+  last_seen: string | null;
   name: string | null;
   handle: string | null;
   title: string | null;
@@ -270,11 +270,6 @@ interface Row {
   segment_status_set_by_type: string | null;
   snoozed_until: Date | string | null;
   custom_values: Record<string, string> | null;
-}
-
-function iso(v: Date | string | null): string | undefined {
-  if (v === null) return undefined;
-  return v instanceof Date ? v.toISOString() : new Date(v).toISOString();
 }
 
 /** The Monday twelve weeks back: bucket 0 of the histogram. */
@@ -928,7 +923,6 @@ async function listMembersPage(
       (
         await tx.execute<
           Row & {
-            cursor_last_seen: string | null;
             sort_time: string | null;
             sort_name: string | null;
             sort_count: number | null;
@@ -972,8 +966,8 @@ async function listMembersPage(
         select m.id as member_id, ${hasAvatarSql(sql`m.id`)} as has_avatar,
                ${accountCountSql()} as identity_count,
                ${accountSourcesSql()} as sources,
-               min(i.first_seen) as first_seen,
-               m.last_seen, m.last_seen::text as cursor_last_seen,
+               min(i.first_seen)::text as first_seen,
+               m.last_seen::text as last_seen,
                p.attrs->>'name' as name,
                p.attrs->>'handle' as handle,
                ${want.has('title') ? sql`p.attrs->>'title'` : sql`null::text`} as title,
@@ -1173,7 +1167,7 @@ async function listMembersPage(
       sort === 'impact'
         ? encodeMemberSortCursor({ sort, id: last.member_id })
         : sort === 'last_seen'
-          ? encodeKeysetCursor('member', last.cursor_last_seen, last.member_id)
+          ? encodeKeysetCursor('member', last.last_seen, last.member_id)
           : sort === 'first_seen'
             ? encodeMemberSortCursor({ sort, time: last.sort_time, id: last.member_id })
             : sort === 'name'
@@ -1181,7 +1175,7 @@ async function listMembersPage(
               : encodeMemberSortCursor({
                   sort,
                   count: last.sort_count ?? 0,
-                  time: rollupRank ? last.sort_time : last.cursor_last_seen,
+                  time: rollupRank ? last.sort_time : last.last_seen,
                   id: last.member_id,
                 });
   }
@@ -1189,8 +1183,8 @@ async function listMembersPage(
 }
 
 function view(r: Row, want: Set<MemberInclude>): MemberRowView {
-  const firstSeen = iso(r.first_seen);
-  const lastSeen = iso(r.last_seen);
+  const firstSeen = r.first_seen === null ? undefined : preciseIsoTimestamp(r.first_seen);
+  const lastSeen = r.last_seen === null ? undefined : preciseIsoTimestamp(r.last_seen);
   const row: MemberRowView = {
     memberId: r.member_id,
     hasAvatar: r.has_avatar === true,

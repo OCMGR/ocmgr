@@ -22,6 +22,7 @@
 import {
   ActivityWhere,
   describeDefinition,
+  preciseIsoTimestamp,
   type SegmentFilter,
   type SourceKind,
 } from '@ocmgr/core';
@@ -59,13 +60,9 @@ interface PreviewRow {
   identity_count: number;
   link_count: number;
   sources: string[] | null;
-  first_seen: Date | string | null;
-  last_seen: Date | string | null;
+  first_seen: string | null;
+  last_seen: string | null;
   attrs: Record<string, string | string[]> | null;
-}
-
-function iso(v: Date | string | null): string | undefined {
-  return v === null ? undefined : new Date(v).toISOString();
 }
 
 function first(v: string | string[] | undefined): string | undefined {
@@ -203,8 +200,8 @@ export async function previewSegment(
       select m.id as member_id,
              ${accountCountSql()} as identity_count,
              ${accountSourcesSql()} as sources,
-             min(i.first_seen) as first_seen,
-             max(i.last_seen) as last_seen,
+             min(i.first_seen)::text as first_seen,
+             max(i.last_seen)::text as last_seen,
              p.attrs as attrs,
              (${linkCount}) as link_count
       from ${members} m
@@ -238,8 +235,8 @@ export async function previewSegment(
       const attrs = row.attrs ?? {};
       const name = first(attrs.name);
       const handle = first(attrs.handle);
-      const firstSeen = iso(row.first_seen);
-      const lastSeen = iso(row.last_seen);
+      const firstSeen = row.first_seen === null ? undefined : preciseIsoTimestamp(row.first_seen);
+      const lastSeen = row.last_seen === null ? undefined : preciseIsoTimestamp(row.last_seen);
       return {
         memberId: row.member_id,
         ...(organisation === undefined ? {} : { organisation }),

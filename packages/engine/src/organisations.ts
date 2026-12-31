@@ -40,6 +40,7 @@ import {
   type OrganisationLinkRow,
   organisationLegacyToFilter,
   percentChange,
+  preciseIsoTimestamp,
   type SourceKind,
 } from '@ocmgr/core';
 import {
@@ -1876,15 +1877,15 @@ export async function getOrganisation(
       name: string | null;
       handle: string | null;
       title: string | null;
-      first_seen: Date | string | null;
-      last_seen: Date | string | null;
+      first_seen: string | null;
+      last_seen: string | null;
       is_team: boolean;
     }>(sql`
       select om.member_id,
              p.attrs->>'name' as name,
              p.attrs->>'handle' as handle,
              p.attrs->>'title' as title,
-             om.first_seen, om.last_seen,
+             om.first_seen::text as first_seen, om.last_seen::text as last_seen,
              ${await teamFlagSql(tx, settings, sql`om.member_id`)} as is_team
       from ${organisationMembers} om
       ${profiles}
@@ -1932,8 +1933,8 @@ export async function getOrganisation(
       ...(p.name !== null ? { name: maskEmailsIn(p.name) } : {}),
       ...(p.handle !== null ? { handle: maskEmailsIn(p.handle) } : {}),
       ...(p.title !== null ? { title: maskEmailsIn(p.title) } : {}),
-      ...(iso(p.first_seen) !== undefined ? { firstSeen: iso(p.first_seen) as string } : {}),
-      ...(iso(p.last_seen) !== undefined ? { lastSeen: iso(p.last_seen) as string } : {}),
+      ...(p.first_seen !== null ? { firstSeen: preciseIsoTimestamp(p.first_seen) } : {}),
+      ...(p.last_seen !== null ? { lastSeen: preciseIsoTimestamp(p.last_seen) } : {}),
       team: p.is_team,
     })),
     limit,
