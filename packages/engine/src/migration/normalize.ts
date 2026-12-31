@@ -1,13 +1,34 @@
 import { createHash } from 'node:crypto';
+import {
+  isEmptyValue,
+  url as webAddress,
+  domain as websiteDomain,
+} from '@ocmgr/connector-catalogue';
 import { filterInstant, preciseIsoTimestamp } from '@ocmgr/core';
 import { z } from 'zod';
 import { withoutNul } from '../without-nul.js';
+import { type Field, headerInfo, privateColumn, reportColumn, rowReader } from './headers.js';
 import { type MigrationDataset, MigrationRecord } from './types.js';
 
 const obj = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const string = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : undefined;
+const samePlace = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' }) === 0;
+
+function locationParts(location: unknown, region?: string): Record<string, unknown> {
+  if (typeof location !== 'string') return obj(location);
+  const parts = location.split(',').map((part) => part.trim());
+  const last = parts.at(-1);
+  if (parts.length === 2 && region && last && samePlace(last, region))
+    return { city: parts[0], region: last };
+  return {
+    city: parts[0],
+    region: parts.slice(1, -1).join(', '),
+    country: parts.length > 1 ? last : undefined,
+  };
+}
+
 /** Read as UTC when the export names no zone, never as the importing machine's. */
 const iso = (v: unknown): string | undefined => {
   const s = string(v);
@@ -16,7 +37,25 @@ const iso = (v: unknown): string | undefined => {
     return undefined;
   return preciseIsoTimestamp(instant.text, instant.at.toISOString());
 };
+/** `github.com/ada` is an address written without its scheme, not a handle. */
+const withScheme = (value: string) =>
+  /^(?:[a-z0-9-]+\.)+[a-z]{2,}\/\S/i.test(value) ? `https://${value}` : value;
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const platforms = {
+  github: ['github.com'],
+  twitter: ['twitter.com', 'x.com'],
+  linkedin: ['linkedin.com'],
+  discord: ['discord.com', 'discord.gg', 'discordapp.com'],
+  slack: ['slack.com'],
+};
+function wrongPlatform(provider: string, host: string, column: boolean) {
+  const platform = Object.entries(platforms).find(([, domains]) =>
+    domains.some((domain) => host === domain || host.endsWith(`.${domain}`)),
+  )?.[0];
+  const name = provider.toLowerCase() === 'x' ? 'twitter' : provider.toLowerCase();
+  return (column || platform !== undefined) && Object.hasOwn(platforms, name) && name !== platform;
+}
+
 export interface NormalizeContext {
   dataset: MigrationDataset;
   dialect: 's3' | 'product' | 'api' | 'cli';
@@ -24,13 +63,14 @@ export interface NormalizeContext {
   fallbackId: string;
   segment?: string;
   customColumns?: string[];
+  columnWarnings?: Set<string>;
 }
 /** Vendor data is never spread into stored records: bodies and sales output are excluded. */
 export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): MigrationRecord {
   const r = obj(withoutNul(raw));
-  const pick = (...keys: string[]) =>
-    keys.map((k) => r[k]).find((v) => v !== undefined && v !== null && v !== '');
-  const str = (...keys: string[]) => string(pick(...keys));
+  const file = ctx.dialect === 's3' || ctx.dialect === 'product';
+  const { pick, every, headers, read, unread, present, activity } = rowReader(r, file);
+  const str = (field: Field) => string(pick(field));
   const list = (v: unknown): string[] => {
     if (v === undefined || v === null || v === '') return [];
     if (Array.isArray(v)) return v.flatMap((x) => string(obj(x).name ?? obj(x).value ?? x) ?? []);
@@ -40,25 +80,32 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       .filter(Boolean);
   };
   const warnings: string[] = [];
-  const tokenKeys = ['contact_token', 'Contact Token', 'contactToken'];
-  const tokens = list(pick('contact_tokens', 'contactTokens', 'Contact Tokens', ...tokenKeys));
-  const contactId = str('contactId', 'contact_id', 'Contact ID');
-  const contactToken = str(...tokenKeys);
-  const organizationId = str('organizationId', 'organization_id');
-  // A membership's organization is its target. Without a row ID, keep the
-  // bundle row key so different contacts can belong to the same organization.
-  let vendorId = str('id', 'ID');
-  if (ctx.dataset === 'activities') vendorId ??= str('activityId', 'activity_id', 'Activity ID');
-  if (ctx.dataset === 'contacts') vendorId ??= contactId;
-  if (ctx.dataset === 'organizations') vendorId ??= organizationId;
+  const isContact = ctx.dataset === 'contacts';
+  const isActivity = ctx.dataset === 'activities';
+  const isOrganization = ctx.dataset === 'organizations';
+  const misplaced = isContact && activity;
+  const tokens = isContact ? every('contact_token').flatMap(list) : [];
+  const actor = isActivity || ctx.dataset === 'memberships';
+  const contactId = actor ? str('api_contact_id') : undefined;
+  const contactToken = actor ? str('actorToken') : undefined;
+  const organizationId = str('organizationId');
+  // A membership's organization is its target, not its row ID.
+  const idField = isContact
+    ? 'contact'
+    : isActivity
+      ? 'activity_id'
+      : isOrganization
+        ? 'organization'
+        : 'id';
+  const vendorId = file ? str(idField) : (str('id') ?? str(idField));
   // Tokens are a separate namespace; they are never mistaken for API contact IDs.
   const recordId =
     vendorId ?? (ctx.dataset === 'contacts' && tokens[0] ? `token:${tokens[0]}` : ctx.fallbackId);
   if (!vendorId && !(ctx.dataset === 'contacts' && tokens.length))
     warnings.push('No vendor ID; identity is scoped to this immutable bundle row.');
-  const emails = list(pick('emails', 'Emails', 'All Emails')).concat(
-    str('primaryEmail', 'primary_email', 'Email', 'email') ?? [],
-  );
+  const emails = every('emails')
+    .flatMap(list)
+    .concat(every('primary_email').flatMap((v) => string(v) ?? []));
   const validEmails = [
     ...new Set(emails.flatMap((x) => (z.email().safeParse(x).success ? [x.toLowerCase()] : []))),
   ];
@@ -68,78 +115,127 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
   if (validEmails.length < new Set(emails.map((x) => x.toLowerCase())).size)
     warnings.push('Invalid email values excluded.');
   const attrs: Record<string, string> = {};
-  const attr = (key: string, ...keys: string[]) => {
-    const v = str(...keys);
+  const attr = (key: string, field: Field) => {
+    const v = str(field);
     if (v) attrs[key] = v;
   };
-  attr('title', 'title', 'job_title', 'Job Title', 'titleAtCompany');
-  attr('company', 'companyName', 'organization_name', 'Company', 'Organization', 'company');
-  attr('company_domain', 'companyWebsite', 'organization_domain', 'Company Domain');
-  attr('avatar_url', 'avatarUrl', 'avatar_url', 'Avatar URL');
-  const dateAttr = (key: string, ...keys: string[]) => {
-    const raw = pick(...keys);
+  if (misplaced)
+    warnings.push('Activity timestamp in contacts. Profile text and custom fields excluded.');
+  else attr('title', isContact ? 'job_title' : isActivity ? 'actorTitle' : 'title');
+  if (file && isContact) {
+    const bio = misplaced ? undefined : str('bio');
+    if (bio && bio.length > 16_384) warnings.push('Bio over the length limit excluded.');
+    else if (bio) attrs.bio = bio;
+    const website = str('website');
+    if (website) {
+      const address = z.httpUrl().safeParse(webAddress(website));
+      if (address.success) attrs.website = address.data;
+      else warnings.push('Invalid website excluded.');
+    }
+    attr('location_city', 'city');
+    attr('location_region', 'region');
+    attr('location_country', 'country');
+  }
+  attr('company', 'organization_name');
+  attr('company_domain', 'organization_domain');
+  const avatar = str('avatar_url');
+  if (avatar) {
+    const address = file && !/^https?:\/\//i.test(avatar) ? webAddress(avatar) : avatar;
+    if (address) attrs.avatar_url = address;
+    else warnings.push('Invalid avatar excluded.');
+  }
+  const dateAttr = (key: string, field: Field) => {
+    const raw = pick(field);
     if (raw === undefined) return;
     const value = iso(raw);
     if (value) attrs[key] = value;
     else warnings.push(`Invalid ${key} excluded.`);
   };
-  dateAttr('joined_at', 'first_activity_date', 'firstActivityDate', 'First Active');
-  dateAttr('reported_last_activity', 'last_activity_date', 'lastActivityDate', 'Last Active');
-  const location = pick('location', 'Location');
-  if (typeof location === 'string') attrs.location = location;
-  else
-    for (const key of ['city', 'region', 'country']) {
-      const v = string(obj(location)[key]);
-      if (v) attrs[`location_${key}`] = v;
-    }
-  const profiles = pick('profiles', 'Profiles', 'Social Profiles');
-  const accounts: MigrationRecord['accounts'] = [];
-  for (const p of Array.isArray(profiles) ? profiles : list(profiles)) {
-    const profile = obj(p),
-      value = string(profile.value ?? profile.url ?? p);
-    const provider = string(profile.type ?? profile.provider);
-    if (!value) continue;
-    const url = z.httpUrl().safeParse(value);
-    if (url.success) {
-      const host = new URL(value).hostname.toLowerCase().replace(/^www\./, '');
-      accounts.push({
-        provider: provider ?? host,
-        url: value,
-        ...(string(profile.id) ? { id: string(profile.id) } : {}),
+  dateAttr('joined_at', isContact ? 'first_activity_date' : 'actorJoined');
+  dateAttr('reported_last_activity', isContact ? 'last_activity_date' : 'actorLast');
+  const location = pick('location');
+  if (typeof location === 'string' && !attrs.location_city) attrs.location = location;
+  else if (location !== undefined) {
+    const parts = locationParts(location, attrs.location_region);
+    const keys = ['city', 'region', 'country'];
+    const conflict =
+      attrs.location_city &&
+      keys.some((key) => {
+        const value = string(parts[key]);
+        const explicit = attrs[`location_${key}`];
+        if (!value) return key === 'city';
+        return explicit && !samePlace(value, explicit);
       });
-    } else if (provider) accounts.push({ provider, handle: value });
-    else warnings.push('Unrecognized account reference excluded.');
+    if (conflict) unread('location');
+    else
+      for (const key of keys) {
+        const value = string(parts[key]);
+        if (value) attrs[`location_${key}`] ??= value;
+      }
   }
-  for (const provider of ['github', 'slack', 'discord', 'linkedin', 'twitter']) {
-    const value = str(provider, provider[0]?.toUpperCase() + provider.slice(1), `${provider}_url`);
-    if (value)
-      accounts.push({
-        provider,
-        ...(z.httpUrl().safeParse(value).success ? { url: value } : { handle: value }),
-      });
+  const profiles = pick('profiles');
+  const accounts: MigrationRecord['accounts'] = [];
+  function account(raw: string, provider?: string, profile?: Record<string, unknown>) {
+    const column = file && !profile;
+    const value = file ? withScheme(raw) : raw;
+    if (z.httpUrl().safeParse(value).success) {
+      const host = new URL(value).hostname.toLowerCase().replace(/^www\./, '');
+      if (file && provider && wrongPlatform(provider, host, column)) {
+        warnings.push('Account URL belongs to another platform and was excluded.');
+        return;
+      }
+      const id = string(profile?.id);
+      accounts.push({ provider: provider ?? host, url: value, ...(id ? { id } : {}) });
+      return;
+    }
+    const invalidHandle =
+      column &&
+      (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(raw) ||
+        ((provider === 'github' || provider === 'twitter') && /\s/.test(raw)));
+    if (
+      !provider ||
+      invalidHandle ||
+      (file && (isEmptyValue(raw) || /^[^@\s]+@[^@\s]+$/.test(raw)))
+    )
+      warnings.push('Unrecognized account reference excluded.');
+    else accounts.push({ provider, handle: raw });
+  }
+  for (const p of Array.isArray(profiles) ? profiles : list(profiles)) {
+    const profile = obj(p);
+    const value = string(profile.value ?? profile.url ?? p);
+    if (value) account(value, string(profile.type ?? profile.provider), profile);
+  }
+  for (const provider of ['github', 'slack', 'discord', 'linkedin', 'twitter'] as const) {
+    const value = str(provider);
+    if (value) account(value, provider);
   }
   const custom: Record<string, z.infer<ReturnType<typeof z.json>>> = {};
-  for (const [key, value] of Object.entries(obj(pick('customFields', 'custom_fields')))) {
-    if (
-      ctx.dataset === 'activities' ||
-      /content|body|phone|spark|lead.?score|token|secret|password/i.test(key)
-    ) {
+  const container = misplaced ? undefined : pick('customFields');
+  for (const [key, value] of Object.entries(obj(container))) {
+    if (isActivity || privateColumn(key, file)) {
       warnings.push('Excluded private or sales-specific custom field.');
       continue;
     }
     const parsed = z.json().safeParse(value);
     if (parsed.success) custom[key] = parsed.data;
   }
-  if (ctx.dataset !== 'activities')
+  if (!isActivity && !misplaced)
     for (const key of ctx.customColumns ?? []) {
-      if (/content|body|phone|spark|lead.?score|token|secret|password/i.test(key)) {
+      if (privateColumn(key, file)) {
         warnings.push('Excluded private or sales-specific custom column.');
         continue;
       }
+      // A manifest cannot opt the unfiltered container back in.
+      if (file && headerInfo(key).folded === 'custom fields' && typeof r[key] === 'object')
+        continue;
       const value = z.json().safeParse(r[key]);
-      if (value.success) custom[key] = value.data;
+      if (value.success) {
+        read.add(key);
+        custom[key] = value.data;
+      }
     }
-  if (Array.isArray(r.jobHistory))
+  if (!misplaced && Array.isArray(r.jobHistory)) {
+    read.add('jobHistory');
     custom.reported_job_history = r.jobHistory.map((x) => {
       const job = obj(x);
       return Object.fromEntries(
@@ -148,36 +244,23 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
         ),
       );
     });
-  // S3 custom columns are opt-in via the manifest/contract. Common raw activity
-  // fields (including content) cannot accidentally become custom fields.
-  if (ctx.dataset === 'organizations') {
-    for (const key of ['employee_count', 'contact_count', 'employees', 'contactsCount']) {
+  }
+  if (file && isContact && !misplaced && attrs.location_region) {
+    if (!Object.hasOwn(custom, 'region')) custom.region = attrs.location_region;
+    else if (custom.region !== attrs.location_region)
+      warnings.push('Custom region differs from the location region. Both values kept.');
+  }
+  if (isOrganization) {
+    for (const key of ['employee_count', 'contact_count', 'employees', 'contactsCount'] as const) {
       const v = pick(key);
       if (typeof v === 'number' || typeof v === 'string') custom[`reported_${key}`] = v;
     }
   }
-  const timestamp = str(
-    'activityTime',
-    'activity_timestamp',
-    'occurredAt',
-    'timestamp',
-    'Date',
-    'Activity Timestamp',
-    'activityTimestamp',
-    'activity_time',
-    'Timestamp',
-    'occurred_at',
-  );
+  const timestamp = isActivity ? str('activity_timestamp') : undefined;
   const activityTime =
     timestamp && /^\d{4}-\d{2}-\d{2}/.test(timestamp) ? iso(timestamp) : undefined;
-  const url = str('url', 'URL', 'activity_url', 'Activity URL');
-  const domainRaw = str(
-    'primaryDomain',
-    'organization_domain',
-    'domain',
-    'companyWebsite',
-    'Company Domain',
-  );
+  const url = isActivity ? str('url') : undefined;
+  const domainRaw = str('domain');
   let domain: string | undefined;
   if (domainRaw) {
     try {
@@ -187,26 +270,37 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
     } catch {
       warnings.push('Invalid organization domain.');
     }
+  } else if (file && isOrganization) {
+    const website = str('website');
+    if (website) {
+      domain = websiteDomain(website) ?? undefined;
+      if (!domain) warnings.push('Invalid organization domain.');
+    }
   }
-  const record = MigrationRecord.parse({
+  // A contact without a name is never named after their company.
+  let name = str(isContact ? (file ? 'full_name' : 'name') : file ? 'name' : 'objectName');
+  if (file && isContact) {
+    if (name) {
+      every('first_name');
+      every('last_name');
+    } else name = [str('first_name'), str('last_name')].filter(Boolean).join(' ') || undefined;
+  }
+  if (file && !isContact)
+    name ??= isOrganization ? str('companyName') : string(r.organization_name);
+  const tags = list(pick('tags'));
+  const fields = {
     version: 1,
     dataset: ctx.dataset,
     id: recordId,
-    aliases: ctx.dataset === 'contacts' ? tokens.map((x) => `token:${x}`) : [],
+    aliases: (file ? [...new Set(tokens)] : tokens).map((x) => `token:${x}`),
     extractedAt: ctx.extractedAt,
-    name: str('fullName', 'full_name', 'Full Name', 'name', 'Name', 'organization_name'),
+    name,
     emails: validEmails,
     accounts,
     attributes: attrs,
     customFields: ctx.dataset === 'activities' ? {} : custom,
-    tags:
-      ctx.dialect === 'api' || ctx.dialect === 'cli'
-        ? list(pick('tags', 'Tags')).filter((t) => !/^l_/.test(t))
-        : list(pick('tags', 'Tags')),
-    tagIds:
-      ctx.dialect === 'api' || ctx.dialect === 'cli'
-        ? list(pick('tags', 'Tags')).filter((t) => /^l_/.test(t))
-        : [],
+    tags: file ? tags : tags.filter((t) => !/^l_/.test(t)),
+    tagIds: file ? [] : tags.filter((t) => /^l_/.test(t)),
     segmentIds: Array.isArray(r.segments) ? r.segments.flatMap((v) => string(obj(v).id) ?? []) : [],
     ...(['customFields', 'segments'].includes(ctx.dataset)
       ? {
@@ -222,28 +316,19 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
       : {}),
     segments: [
       ...new Set(
-        list(pick('segments', 'segment_names', 'Segments', 'Segment Names')).concat(
-          ctx.segment ?? [],
-        ),
+        every('segment_names')
+          .flatMap(list)
+          .concat(ctx.segment ?? []),
       ),
     ],
     ...(ctx.dataset === 'activities'
       ? {
           contactId: contactId ?? (contactToken ? `token:${contactToken}` : undefined),
           occurredAt: activityTime,
-          activityType: str('type', 'activity_type', 'activityType', 'Activity Type', 'Type'),
-          provider: str(
-            'providerName',
-            'service_name',
-            'provider',
-            'source',
-            'serviceName',
-            'Service Name',
-            'Provider',
-            'Source',
-          ),
-          sourceEventId: str('sourceEventId', 'source_event_id'),
-          sourceContainer: str('sourceContainer', 'source_container', 'providerId'),
+          activityType: str('activity_type'),
+          provider: str('service_name'),
+          sourceEventId: str('sourceEventId'),
+          sourceContainer: str('sourceContainer'),
           subSources: list(r.subSourceNames),
           ...(url && z.httpUrl().safeParse(url).success ? { url } : {}),
         }
@@ -256,8 +341,17 @@ export function normalizeMigrationRecord(raw: unknown, ctx: NormalizeContext): M
           membership: r.membership,
         }
       : {}),
-    warnings,
-  });
+    warnings: file && warnings.length > 100 ? [...new Set(warnings)].slice(0, 100) : warnings,
+  };
+  const record = MigrationRecord.parse(fields);
+  if (ctx.columnWarnings && !misplaced && (isContact || isOrganization)) {
+    for (const key of headers) {
+      if (read.has(key) || !key.trim() || !present(key)) continue;
+      const info = headerInfo(key);
+      if (info.private || info.leftOut) continue;
+      reportColumn(ctx.columnWarnings, key);
+    }
+  }
   if (
     ctx.dataset === 'activities' &&
     (!record.occurredAt || !record.contactId || !record.activityType)

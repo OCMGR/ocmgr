@@ -275,7 +275,7 @@ export async function applyMigrationRecords(tx: TenantTx, run: Run, page: Migrat
     if (r.name) add('name', r.name);
     for (const email of r.emails) add('email', email);
     for (const [field, value] of Object.entries(r.attributes)) {
-      const mapped = field === 'location' ? 'location_city' : field;
+      const mapped = field === 'location' ? 'location_city' : field === 'website' ? 'url' : field;
       if (
         ObservationField.safeParse(mapped).success &&
         !['employees', 'xref', 'email', 'handle'].includes(mapped)
