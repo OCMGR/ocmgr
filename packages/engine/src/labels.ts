@@ -41,7 +41,7 @@ import {
 } from '@ocmgr/db';
 import type { MemberUpdateDeltas } from '@ocmgr/events';
 import { recordEvents } from '@ocmgr/events';
-import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { agentPrivacyMode } from './agent-privacy.js';
 import { chunk } from './chunk.js';
 import { BULK_MEMBER_LIMIT, TEAM_TAG } from './constants.js';
@@ -1577,35 +1577,39 @@ async function writeCustomAssertions(
       // A merged member shows one value, and the other person's waits.
       const waiting = await tx
         .select({
+          id: labelDuplicates.id,
           memberId: labelDuplicates.memberId,
           fieldId: labelDuplicates.fieldId,
+          value: sql<string | null>`${labelDuplicates.label} ->> 'value'`,
           identityId: labelDuplicates.originIdentityId,
           writtenOn: sql<string>`coalesce(${labelDuplicates.label} ->> 'origin_member_id', ${labelDuplicates.fromMemberId}::text)`,
           writtenAt: sql<string>`${labelDuplicates.label} ->> 'updated_at'`,
-          observedAt: sql<string>`${labelDuplicates.label} ->> 'observed_at'`,
+          observedAt: sql<Date>`${labelDuplicates.label} ->> 'observed_at'`.mapWith(
+            memberCustomValues.observedAt,
+          ),
         })
         .from(labelDuplicates)
-        .where(
-          and(
-            inArray(labelDuplicates.memberId, [...new Set(batch.map((r) => r.memberId))]),
-            isNotNull(labelDuplicates.fieldId),
-          ),
-        );
+        .where(scope(batch));
       // Rows from before `notAhead` can have a time that has not come yet.
       const newer = (at: Date) => at > now && !ahead(at);
-      const outdated = new Map<string, (typeof waiting)[number][]>();
-      for (const w of waiting)
-        if (newer(new Date(w.observedAt))) {
-          const key = `${w.memberId}:${w.fieldId}`;
-          outdated.set(key, [...(outdated.get(key) ?? []), w]);
-        }
-      const behind = (r: CustomValueAssertion) => outdated.get(`${r.memberId}:${r.fieldId}`) ?? [];
+      const byField = new Map<string, typeof waiting>();
+      for (const w of waiting) {
+        const key = `${w.memberId}:${w.fieldId}`;
+        const rows = byField.get(key) ?? [];
+        rows.push(w);
+        byField.set(key, rows);
+      }
+      const behind = (r: CustomValueAssertion) => byField.get(`${r.memberId}:${r.fieldId}`) ?? [];
       // A person can have more accounts than the one that the value follows. Those
       // left the member that it was written on together with that one.
       const others = new Set<string>();
       for (const r of batch)
         for (const w of behind(r))
-          if (w.identityId !== null && w.identityId !== r.identityId)
+          if (
+            w.identityId !== null &&
+            w.identityId !== r.identityId &&
+            (newer(w.observedAt) || w.value === r.value)
+          )
             others.add(r.identityId).add(w.identityId);
       const spans = await identityWindows(tx, [...others]);
       const same = (r: CustomValueAssertion, w: (typeof waiting)[number]) => {
@@ -1621,13 +1625,35 @@ async function writeCustomAssertions(
           ),
         );
       };
+      const refreshed: string[] = [];
       batch = batch.filter((r) => {
+        const rows = behind(r);
+        if (r.value !== null) {
+          // After two merges, two rows with the same value can have travelled
+          // together. Prefer the sender's own account to a shared history.
+          const own =
+            rows.find((w) => w.identityId === r.identityId && w.value === r.value) ??
+            rows.find((w) => w.value === r.value && same(r, w));
+          if (own) {
+            // A replay changes nothing. A later sync advances only the sender's
+            // clock, even if the visible value happens to be the same.
+            if (own.observedAt < now || ahead(own.observedAt)) refreshed.push(own.id);
+            return false;
+          }
+        }
         const stored = previous.get(`${r.memberId}:${r.fieldId}`);
         return !(
           (stored !== undefined && newer(stored.observedAt)) ||
-          behind(r).some((w) => same(r, w))
+          rows.some((w) => newer(w.observedAt) && same(r, w))
         );
       });
+      if (refreshed.length)
+        await tx
+          .update(labelDuplicates)
+          .set({
+            label: sql`jsonb_set(${labelDuplicates.label}, '{observed_at}', to_jsonb(${now.toISOString()}::timestamptz))`,
+          })
+          .where(inArray(labelDuplicates.id, refreshed));
     }
     const removed = batch.filter((r) => r.value === null);
     const written = batch.filter((r) => r.value !== null);
