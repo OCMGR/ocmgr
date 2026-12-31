@@ -446,7 +446,8 @@ describe('settings', () => {
     server.use(
       http.get('/auth/organization/list-invitations', async () => {
         reads++;
-        if (reads > 1) return HttpResponse.json([]);
+        if (reads > 1)
+          return HttpResponse.json([{ ...INVITATIONS[0], id: 'inv-2', email: 'kept@lattice.com' }]);
         await held;
         return HttpResponse.json(INVITATIONS);
       }),
@@ -465,9 +466,10 @@ describe('settings', () => {
         { name: 'Remove' },
       ),
     );
-    await waitFor(() => expect(reads).toBe(2));
+    await screen.findByText('kept@lattice.com');
     release();
     await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('kept@lattice.com')).toBeTruthy();
     expect(screen.queryByText('newcomer@lattice.com')).toBeNull();
   });
 
