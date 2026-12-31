@@ -149,7 +149,9 @@ export async function checkActivity(
     if (!facts.community.has(a.member) || a.thread === null || a.ref === null) return false;
     if (!QUESTION_EVENT_TYPES.has(a.type) || a.at >= facts.now - patience) return false;
     const [question, ...later] = posts.get(threadKey(a)) ?? [];
-    return question?.id === a.id && !later.some((b) => b.at <= facts.now && !opens(b));
+    // The question itself, when a second connection stored it too, does not answer it.
+    const copy = (b: Activity) => b.type === a.type && b.externalId === a.externalId;
+    return question?.id === a.id && !later.some((b) => b.at <= facts.now && !opens(b) && !copy(b));
   };
   const types = [...new Set(facts.activity.map((a) => a.type))];
   const sources = [...new Set(facts.activity.map((a) => a.source))];
