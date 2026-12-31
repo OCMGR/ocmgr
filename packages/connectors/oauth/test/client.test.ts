@@ -1,4 +1,4 @@
-import { ConnectorSetup, type OAuth2Auth, renderSetup } from '@ocmgr/core';
+import { ConnectorSetup, type OAuth2Auth, providerUnavailable, renderSetup } from '@ocmgr/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
   authorizationUrl,
@@ -47,6 +47,22 @@ describe('OAuth client', () => {
       );
     },
   );
+  it.each<[string, () => Promise<Response>, boolean]>([
+    ['no answer', () => Promise.reject(new TypeError('fetch failed')), true],
+    ['503 with a page', async () => new Response('<html>', { status: 503 }), true],
+    ['500 with an error', async () => Response.json({ error: 'x' }, { status: 500 }), true],
+    ['too many requests', async () => Response.json({}, { status: 429 }), true],
+    ['401', async () => Response.json({ error: 'invalid_client' }, { status: 401 }), false],
+    ['403', async () => Response.json({}, { status: 403 }), false],
+    ['404 with a page', async () => new Response('<html>', { status: 404 }), false],
+    ['a page instead of JSON', async () => new Response('<html>'), false],
+    ['a token of another shape', async () => Response.json({ token: 1 }), false],
+  ])('renewing a sign-in: %s', async (_, fetch, down) => {
+    const error = await requestTokens(auth, credentials, {}, { fetch }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ reason: 'provider' });
+    expect(providerUnavailable(error)).toBe(down);
+    expect(providerUnavailable(new Error('wrapped', { cause: error }))).toBe(down);
+  });
   it('retains only a validated Salesforce instance on exchange and refresh', async () => {
     const sf = { ...auth, tokenUrl: 'https://login.salesforce.com/services/oauth2/token' };
     const fetcher = async () =>

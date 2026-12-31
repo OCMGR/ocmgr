@@ -461,6 +461,7 @@ export function createVanillaConnector(
       void response.body?.cancel().catch(() => undefined);
       throw new ConnectorRateLimitError(
         Math.min(86400, Math.max(1, Number.isFinite(seconds) ? seconds : 60)),
+        response.status === 503,
       );
     }
     if (!response.ok) throw new VanillaApiError(response.status);

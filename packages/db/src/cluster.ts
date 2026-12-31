@@ -158,6 +158,10 @@ const stampOf = (meta: AuditStamp): AuditStamp => ({
 // Mutations
 // ---------------------------------------------------------------------------
 
+/** No account to name the member by, or one that an older split moved away. */
+const withoutAnchor = sql`not exists (select 1 from identities i
+  where i.id = members.anchor_identity_id and i.member_id = members.id)`;
+
 /**
  * Link two identities. Across two members this merges them (survivor = higher
  * activity, tie older); within one member it only records the link. Rejected by
@@ -206,7 +210,7 @@ export async function link(
     await tx
       .update(members)
       .set({ anchorIdentityId: account.id })
-      .where(and(eq(members.id, account.memberId), isNull(members.anchorIdentityId)));
+      .where(and(eq(members.id, account.memberId), withoutAnchor));
   }
   const state = await loadMembers(tx, [ia.memberId, ib.memberId]);
   const now = meta.now ?? new Date();
@@ -480,6 +484,21 @@ export async function rebuildMemberCache(
       }
     }
   }
+  // While each account is still where it was: the one that a member's labels
+  // go with. The member itself does not get it, because a guess there would
+  // pass for evidence of which account the id named (`rebuiltAnchor`).
+  const origins = new Map<string, string>();
+  for (const chunk of inChunks([...lostTo.keys()])) {
+    const rows = await tx
+      .select({
+        id: members.id,
+        account: sql<string | null>`(select i.id from identities i where i.member_id = members.id
+          order by i.id is not distinct from members.anchor_identity_id desc, i.first_seen, i.id limit 1)`,
+      })
+      .from(members)
+      .where(inArray(members.id, chunk));
+    for (const r of rows) if (r.account !== null) origins.set(r.id, r.account);
+  }
   for (const [canonical, ids] of moves) {
     for (const chunk of inChunks(ids)) {
       await tx.update(identities).set({ memberId: canonical }).where(inArray(identities.id, chunk));
@@ -535,7 +554,7 @@ export async function rebuildMemberCache(
     // tags to a row that no longer resolves.
     const adopted = await adoptMemberLabels(
       tx,
-      ids.map((from) => ({ from, to: target })),
+      ids.map((from) => ({ from, to: target, origin: origins.get(from) })),
       now,
     );
     result.tagChanges.push(...adopted.tagChanges);

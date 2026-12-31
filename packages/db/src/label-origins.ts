@@ -1,0 +1,394 @@
+/**
+ * Whose a label is, when members merge and come apart (ADR 0023).
+ *
+ * A tag, an explicit segment membership, a custom value and a note belong to
+ * the member that they were written on. A merge moves them, so it writes on
+ * each row the original account of the member that it came from
+ * (`origin_identity_id`). Null means the member that the row is on. When both
+ * members have the same label, one row shows and the other person's row waits in
+ * `label_duplicates`, in the order in which the merges put them.
+ *
+ * So an undone merge needs no history: each row goes to the member that has its
+ * account now, and each member shows the first of its rows. What somebody writes
+ * while the accounts are together is about the member that keeps its id. Taking
+ * a label off takes it off for everybody who is merged there. A new value for a
+ * custom field replaces the value that showed, and an older one of the same
+ * person.
+ */
+import { type SQL, sql } from 'drizzle-orm';
+import { auditEvents } from './schema/index.js';
+import type { TenantTx } from './tenant.js';
+
+/** One kind of label that a member has at most once for each key. */
+const KINDS = [
+  {
+    kind: 'tags',
+    table: 'member_tags',
+    key: 'tag_id',
+    primary: ['workspace_id', 'member_id', 'tag_id'],
+    content: ['created_by_type', 'created_by_id', 'created_at', 'origin_identity_id'],
+  },
+  {
+    kind: 'segments',
+    table: 'segment_members',
+    key: 'segment_id',
+    primary: ['workspace_id', 'segment_id', 'member_id'],
+    content: [
+      'created_by_type',
+      'created_by_id',
+      'created_at',
+      'status',
+      'set_by_type',
+      'set_by_id',
+      'snoozed_until',
+      'origin_identity_id',
+    ],
+  },
+  {
+    kind: 'customFields',
+    table: 'member_custom_values',
+    key: 'field_id',
+    primary: ['workspace_id', 'member_id', 'field_id'],
+    content: ['value', 'observed_at', 'created_at', 'updated_at', 'origin_identity_id'],
+  },
+] as const;
+type KindOf = (typeof KINDS)[number];
+export type Kind = (typeof KINDS)[number]['kind'];
+
+/** The original account of a member, for a row that a merge takes off it. */
+export const originOf = (
+  column: string,
+  { from, origin }: { from: string; origin?: string | undefined },
+): SQL =>
+  origin === undefined
+    ? sql`coalesce(${sql.raw(column)}, (select anchor_identity_id from members where id = ${from}::uuid))`
+    : sql`coalesce(${sql.raw(column)}, ${origin}::uuid)`;
+
+/**
+ * Keep the rows that `to` has no place for, behind the ones that it shows. Runs
+ * after `to` got every row that it did not have, and before the rows on `from`
+ * go. The rows that waited behind a row of `from` follow it.
+ */
+export async function keepDuplicates(
+  tx: TenantTx,
+  { from, to, origin }: { from: string; to: string; origin?: string | undefined },
+  now: Date,
+  moved: Record<Kind, readonly string[]>,
+): Promise<number> {
+  const dropped = sql.join(
+    KINDS.map(
+      ({ kind, table, key }) => sql`
+        select ${sql.raw(
+          ['tag_id', 'segment_id', 'field_id']
+            .map((c) => (c === key ? `l.${c}` : `null::uuid as ${c}`))
+            .join(', '),
+        )}, to_jsonb(l) as label, ${originOf('l.origin_identity_id', { from, origin })} as origin
+        from ${sql.raw(table)} l
+        where l.member_id = ${from}::uuid
+          and l.${sql.raw(key)} <> all(${sql.param([...moved[kind]])}::uuid[])`,
+    ),
+    sql` union all `,
+  );
+  const kept = await tx.execute(sql`
+    with behind as (
+      select coalesce(max(rank), 0) as rank from label_duplicates where member_id = ${to}::uuid
+    )
+    insert into label_duplicates
+      (member_id, tag_id, segment_id, field_id, label, origin_identity_id, from_member_id, merged_at, rank)
+    select ${to}::uuid, d.tag_id, d.segment_id, d.field_id, d.label, d.origin, ${from}::uuid,
+      ${now}::timestamptz, behind.rank + 1
+    from (${dropped}) d, behind
+    returning id`);
+  await tx.execute(sql`
+    with behind as (
+      select coalesce(max(rank), 0) as rank from label_duplicates where member_id = ${to}::uuid
+    )
+    update label_duplicates d set member_id = ${to}::uuid, rank = behind.rank + d.rank
+    from behind where d.member_id = ${from}::uuid`);
+  return kept.rows.length;
+}
+
+/**
+ * Somebody wrote another value for these fields. The value that showed is
+ * replaced, and so is one that waited for the same person: the member that the
+ * new value is about.
+ */
+export async function replaceCustomValues(
+  tx: TenantTx,
+  replaced: readonly { memberId: string; fieldId: string }[],
+): Promise<void> {
+  if (replaced.length === 0) return;
+  const pairs = sql`jsonb_to_recordset(${JSON.stringify(
+    replaced.map((r) => ({ member_id: r.memberId, field_id: r.fieldId })),
+  )}::jsonb) as r(member_id uuid, field_id uuid)`;
+  await tx.execute(sql`
+    with cleared as (
+      update member_custom_values v set origin_identity_id = null
+      from ${pairs}
+      where v.member_id = r.member_id and v.field_id = r.field_id and v.origin_identity_id is not null
+    )
+    delete from label_duplicates d using ${pairs}, members m
+    where d.member_id = r.member_id and d.field_id = r.field_id and m.id = r.member_id
+      and (d.origin_identity_id is null or d.origin_identity_id = m.anchor_identity_id)`);
+}
+
+/** A label that now shows on a member, or stopped showing there. */
+export interface LabelChange {
+  memberId: string;
+  /** The tag, segment or field. */
+  key: string;
+}
+
+export interface ReturnedLabels {
+  tags: { gone: LabelChange[]; arrived: LabelChange[] };
+  segments: { gone: LabelChange[]; arrived: LabelChange[] };
+  /** Members whose value for the field is another one now, or none. */
+  customFields: LabelChange[];
+}
+
+interface LabelRow {
+  /** Set on a row that waits. */
+  id: string | null;
+  member: string;
+  key: string;
+  /** The member that has the row's account now. */
+  holder: string;
+  label: Record<string, unknown>;
+  origin: string | null;
+  rank: number;
+  /** Where a waiting row was until the merge at `merged`. */
+  from: string;
+  merged: string | null;
+}
+
+/** What is on these members: each row that shows, then the ones behind it. */
+async function labelRows(
+  tx: TenantTx,
+  { table, key }: KindOf,
+  members: readonly string[],
+): Promise<LabelRow[]> {
+  const ids = sql`${sql.param([...members])}::uuid[]`;
+  const rows = await tx.execute<LabelRow & Record<string, unknown>>(sql`
+    with here as (
+      select null::uuid as id, member_id, ${sql.raw(key)} as key, to_jsonb(l) as label,
+        origin_identity_id, 0 as rank, member_id as from_member_id, null::timestamptz as merged_at
+      from ${sql.raw(table)} l where member_id = any(${ids})
+      union all
+      select id, member_id, ${sql.raw(key)}, label, origin_identity_id, rank, from_member_id, merged_at
+      from label_duplicates where member_id = any(${ids}) and ${sql.raw(key)} is not null
+    )
+    select h.id, h.member_id as member, h.key, coalesce(i.member_id, h.member_id) as holder,
+      h.label, h.origin_identity_id as origin, h.rank, h.from_member_id as "from",
+      to_jsonb(h.merged_at) #>> '{}' as merged
+    from here h left join identities i on i.id = h.origin_identity_id
+    order by h.rank, h.member_id, h.key`);
+  return rows.rows;
+}
+
+const placeOf = (r: { member: string; key: string }) => `${r.member}|${r.key}`;
+const json = (rows: readonly unknown[]) => sql`${JSON.stringify(rows)}::jsonb`;
+/** One statement carries at most this many rows of JSON. */
+const BATCH = 2000;
+function* batches<T>(rows: readonly T[]): Generator<T[]> {
+  for (let i = 0; i < rows.length; i += BATCH) yield rows.slice(i, i + BATCH);
+}
+
+/**
+ * Write what changed between `before` and `after`: for each member and key, the
+ * first row shows and the others wait behind it. Returns the places where
+ * another row shows now, or none.
+ */
+async function arrange(
+  tx: TenantTx,
+  { table, key, primary, content }: KindOf,
+  before: readonly LabelRow[],
+  after: ReadonlyMap<string, readonly LabelRow[]>,
+  now: Date,
+): Promise<{ gone: LabelChange[]; written: { place: LabelChange; row: LabelRow }[] }> {
+  const shown = new Map(before.filter((r) => r.id === null).map((r) => [placeOf(r), r]));
+  const written: { place: LabelChange; row: LabelRow }[] = [];
+  const waiting: Record<string, unknown>[] = [];
+  const moved = new Set<string>();
+  for (const [place, rows] of after) {
+    const [memberId, at] = place.split('|') as [string, string];
+    // The rows that stay here keep their order, and the others come after them.
+    const last = Math.max(0, ...rows.filter((r) => r.member === memberId).map((r) => r.rank));
+    for (const [i, row] of rows.entries()) {
+      if (i === 0) {
+        if (shown.get(place) !== row) written.push({ place: { memberId, key: at }, row });
+        if (row.id !== null) moved.add(row.id);
+      } else if (row.id === null || row.member !== memberId) {
+        // It arrived here, or another row shows in its place now.
+        if (row.id !== null) moved.add(row.id);
+        waiting.push({
+          member_id: memberId,
+          [key]: at,
+          label: row.label,
+          origin_identity_id: row.origin,
+          from_member_id: row.from,
+          merged_at: row.merged ?? now.toISOString(),
+          rank: last + i,
+        });
+      }
+    }
+  }
+  const gone = [...shown.keys()]
+    .filter((place) => (after.get(place)?.length ?? 0) === 0)
+    .map((place) => {
+      const [memberId, at] = place.split('|') as [string, string];
+      return { memberId, key: at };
+    });
+  const list = (columns: readonly string[]) => sql.raw(columns.join(', '));
+  for (const rows of batches(written))
+    await tx.execute(sql`
+      insert into ${sql.raw(table)} (${list([...primary, ...content])})
+      select ${list([...primary, ...content])}
+      from jsonb_populate_recordset(null::${sql.raw(table)}, ${json(
+        rows.map(({ place, row }) => ({
+          ...row.label,
+          member_id: place.memberId,
+          origin_identity_id: row.origin,
+        })),
+      )})
+      on conflict (${list(primary)}) do update set ${sql.raw(
+        content.map((c) => `${c} = excluded.${c}`).join(', '),
+      )}`);
+  for (const ids of batches([...moved]))
+    await tx.execute(sql`delete from label_duplicates where id = any(${sql.param(ids)}::uuid[])`);
+  for (const rows of batches(gone))
+    await tx.execute(sql`
+      delete from ${sql.raw(table)} l using jsonb_to_recordset(${json(rows)}) as g("memberId" uuid, key uuid)
+      where l.member_id = g."memberId" and l.${sql.raw(key)} = g.key`);
+  for (const rows of batches(waiting))
+    await tx.execute(sql`
+      insert into label_duplicates
+        (member_id, ${sql.raw(key)}, label, origin_identity_id, from_member_id, merged_at, rank)
+      select member_id, ${sql.raw(key)}, label, origin_identity_id, from_member_id, merged_at, rank
+      from jsonb_populate_recordset(null::label_duplicates, ${json(rows)})`);
+  return { gone, written };
+}
+
+/**
+ * Give each label and note on these members to the member that has its account
+ * now. `members` are the ones that just came apart and the ones that came out
+ * of them; a row whose account is on any other member stays. Segment
+ * memberships (`segment_memberships`) are the caller's.
+ */
+export async function returnMemberLabels(
+  tx: TenantTx,
+  members: readonly string[],
+  now: Date,
+  options: { groupId?: string; reason?: string } = {},
+): Promise<ReturnedLabels> {
+  const inside = new Set(members);
+  const out: ReturnedLabels = {
+    tags: { gone: [], arrived: [] },
+    segments: { gone: [], arrived: [] },
+    customFields: [],
+  };
+  /** What moved, by the pair of members, for the audit trail. */
+  const moves = new Map<string, Record<Kind | 'notes', string[]> & { from: string; to: string }>();
+  const record = (kind: Kind | 'notes', from: string, to: string, key: string) => {
+    if (from === to) return;
+    const pair = `${from}|${to}`;
+    const move = moves.get(pair) ?? {
+      from,
+      to,
+      tags: [],
+      segments: [],
+      customFields: [],
+      notes: [],
+    };
+    move[kind].push(key);
+    moves.set(pair, move);
+  };
+
+  for (const kind of KINDS) {
+    const before = await labelRows(tx, kind, members);
+    const goes = (r: LabelRow) => (inside.has(r.holder) ? r.holder : r.member);
+    const touched = new Set(before.filter((r) => goes(r) !== r.member).map((r) => r.key));
+    if (touched.size === 0) continue;
+    // Whole keys, because a row can arrive where another one shows already.
+    const rows = before.filter((r) => touched.has(r.key));
+    const after = new Map<string, LabelRow[]>();
+    for (const own of [true, false])
+      for (const row of rows) {
+        const to = goes(row);
+        if ((to === row.member) !== own) continue;
+        const place = `${to}|${row.key}`;
+        after.set(place, [...(after.get(place) ?? []), row]);
+      }
+    const { gone, written } = await arrange(tx, kind, rows, after, now);
+    const had = new Map(rows.filter((r) => r.id === null).map((r) => [placeOf(r), r]));
+    for (const { place, row } of written) record(kind.kind, row.from, place.memberId, place.key);
+    if (kind.kind === 'customFields')
+      out.customFields = [
+        ...gone,
+        ...written
+          .filter(
+            ({ place, row }) =>
+              had.get(`${place.memberId}|${place.key}`)?.label.value !== row.label.value,
+          )
+          .map(({ place }) => place),
+      ];
+    else
+      out[kind.kind] = {
+        gone,
+        arrived: written
+          .filter(({ place }) => !had.has(`${place.memberId}|${place.key}`))
+          .map(({ place }) => place),
+      };
+  }
+
+  const notes = await tx.execute<{ id: string; from: string; to: string }>(sql`
+    update notes n set member_id = o.holder
+    from (
+      select n.id, n.member_id as was, i.member_id as holder
+      from notes n join identities i on i.id = n.origin_identity_id
+      where n.member_id = any(${sql.param([...members])}::uuid[])
+        and i.member_id = any(${sql.param([...members])}::uuid[]) and i.member_id <> n.member_id
+    ) o
+    where n.id = o.id
+    returning n.id, o.was as "from", o.holder as "to"`);
+  for (const n of notes.rows) record('notes', n.from, n.to, n.id);
+
+  if (moves.size > 0) {
+    const count = (kind: Kind | 'notes') =>
+      [...moves.values()].reduce((sum, m) => sum + m[kind].length, 0);
+    await tx.insert(auditEvents).values({
+      actorType: 'system',
+      action: 'member.labels_adopted',
+      groupId: options.groupId ?? null,
+      subjects: { moves: [...moves.values()].map((m) => ({ ...m, returned: true })) },
+      before: null,
+      after: {
+        tags: count('tags'),
+        segments: count('segments'),
+        customValues: count('customFields'),
+        ...(count('notes') > 0 ? { notes: count('notes') } : {}),
+      },
+      reason: options.reason ?? 'an undone merge: back to the accounts they came with',
+      createdAt: now,
+    });
+  }
+  return out;
+}
+
+/** Take these rows off, and show what waits behind each of them (erasure only). */
+export async function uncoverLabels(
+  tx: TenantTx,
+  kindName: Kind,
+  rows: readonly LabelChange[],
+  now: Date,
+): Promise<void> {
+  if (rows.length === 0) return;
+  const kind = KINDS.find((k) => k.kind === kindName) as KindOf;
+  const wanted = new Set(rows.map((r) => `${r.memberId}|${r.key}`));
+  const before = (await labelRows(tx, kind, [...new Set(rows.map((r) => r.memberId))])).filter(
+    (r) => wanted.has(placeOf(r)),
+  );
+  const after = new Map<string, LabelRow[]>();
+  for (const row of before)
+    if (row.id !== null) after.set(placeOf(row), [...(after.get(placeOf(row)) ?? []), row]);
+  await arrange(tx, kind, before, after, now);
+}

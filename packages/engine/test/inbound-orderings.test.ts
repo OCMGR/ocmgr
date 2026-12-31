@@ -44,11 +44,21 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
           .set({ config: CONFIG })
           .where(eq(schema.connections.id, connection)),
       );
-      const source: { answer: 'ok' | 'down' | 'unreachable' | 'refused' } = { answer: 'ok' };
+      const source: {
+        answer: 'ok' | 'down' | 'unreachable' | 'reset' | 'limited' | 'broken' | 'refused';
+      } = { answer: 'ok' };
       const connector = createSlackApiConnector({
         sleep: async () => {},
         fetch: async (input, init) => {
           if (source.answer === 'unreachable') throw new TypeError('fetch failed');
+          if (source.answer === 'reset')
+            throw new TypeError('fetch failed', {
+              cause: Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }),
+            });
+          if (source.answer === 'limited')
+            return new Response('', { status: 429, headers: { 'retry-after': '30' } });
+          if (source.answer === 'broken')
+            return Response.json({ ok: false, error: 'internal_error' });
           if (source.answer === 'down') return new Response('', { status: 503 });
           if (source.answer === 'refused')
             return Response.json({ ok: false, error: 'invalid_auth' });
@@ -132,13 +142,15 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       return { source, attempt, detail, due, wait };
     }
 
-    it.each(['down', 'unreachable'] as const)(
+    it.each(['down', 'unreachable', 'reset', 'broken'] as const)(
       'I1: a delivery that arrives while the source is %s is processed later',
       async (answer) => {
         const f = await fixture();
         f.source.answer = answer;
         await f.attempt().catch(() => null);
-        expect((await f.detail()).status).toBe('received');
+        const waiting = await f.detail();
+        expect(waiting.status).toBe('received');
+        expect(waiting.error).toContain('The source did not answer (attempt 1 of');
         await f.wait();
         f.source.answer = 'ok';
         await f.attempt();
@@ -151,6 +163,31 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       f.source.answer = 'refused';
       await expect(f.attempt()).rejects.toThrow();
       expect((await f.detail()).status).toBe('failed');
+    });
+
+    it('two jobs for one delivery count one try, not two', async () => {
+      const f = await fixture();
+      f.source.answer = 'down';
+      await Promise.all([f.attempt(), f.attempt(), f.attempt()]);
+      expect((await f.detail()).error).toContain('attempt 1 of');
+      // A job that comes before the next try is due adds nothing either.
+      const due = await f.due();
+      await f.attempt();
+      expect((await f.detail()).error).toContain('attempt 1 of');
+      expect(await f.due()).toEqual(due);
+    });
+
+    it('a rate limit between two outages does not start the count again', async () => {
+      const f = await fixture();
+      let tries = 0;
+      for (; tries < 60; tries++) {
+        f.source.answer = tries % 2 ? 'limited' : 'down';
+        await f.attempt();
+        if (!(await f.due())) break;
+        await f.wait();
+      }
+      expect((await f.detail()).status).toBe('failed');
+      expect(tries).toBe(20);
     });
 
     it('a source that never answers again shows as failed within a day', async () => {
@@ -235,7 +272,7 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
           if (!row) throw new Error('no account');
           return row.memberId;
         });
-      return { ws, receive, process, status, plan, member, prepare };
+      return { ws, connection, receive, process, status, plan, member, prepare };
     }
 
     it('I2: a delivery held by a pause does not bring back an old custom field', async () => {
@@ -260,6 +297,26 @@ describe.skipIf(databaseUrl() === null)('a stored webhook from its arrival to it
       const copy = await t.db.tenant(f.ws, (tx) => replayInbound(tx, first));
       await f.process(copy.inbound_event_id);
       expect(await f.plan()).toEqual(['chosen by hand']);
+    });
+
+    it('a browser whose clock is ahead does not hold back a later delivery', async () => {
+      const f = await fixture();
+      const store = (plan: string, now: Date, observedAt?: Date) =>
+        t.db.tenant(f.ws, (tx) =>
+          recordInbound(tx, {
+            connectionId: f.connection,
+            raw: Buffer.from(JSON.stringify({ plan, name: 'Ada' })),
+            verified: true,
+            now,
+            ...(observedAt ? { observedAt } : {}),
+          }),
+        );
+      const now = Date.now();
+      const file = await store('from a file', new Date(now - 2000), new Date(now + 240_000));
+      const later = await store('later', new Date(now - 1000));
+      await f.process(file.inbound_event_id);
+      await f.process(later.inbound_event_id);
+      expect(await f.plan()).toEqual(['later']);
     });
 
     it('a newer delivery still replaces an older value', async () => {

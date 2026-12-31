@@ -3,6 +3,7 @@ import {
   type ConnectorContext,
   ConnectorMonthlyBudgetError,
   ConnectorRateLimitError,
+  ConnectorRequestError,
   verificationGuidance,
 } from '@ocmgr/core';
 import { policyFetch, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
@@ -265,7 +266,10 @@ export class CircleClient {
       });
     } catch {
       // Invalid header values and transport implementations can echo credentials.
-      throw new Error(verificationGuidance.circle.transport);
+      throw new ConnectorRequestError(
+        timeout.aborted ? 'timeout' : 'network',
+        verificationGuidance.circle.transport,
+      );
     }
     if (response.status === 429) {
       const retry = response.headers.get('retry-after');
@@ -301,7 +305,10 @@ export class CircleClient {
     } catch (error) {
       if (error instanceof ResponseBodyLimitError)
         throw new Error('Circle response exceeded 8 MiB; reduce pageSize.');
-      throw new Error('Circle response stream failed');
+      throw new ConnectorRequestError(
+        timeout.aborted ? 'timeout' : 'network',
+        'Circle response stream failed',
+      );
     }
     try {
       return JSON.parse(text);

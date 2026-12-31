@@ -422,7 +422,7 @@ export async function bulkUnmerge(
     targets.map((t) => t.id),
     { by: options.by, reason, groupId, now, labelsLater: true },
   );
-  await returnLabels(tx, splitBefore, { now, groupId });
+  const announceLabels = await returnLabels(tx, splitBefore, { now, groupId });
   const removed = results.filter((r) => r.auditIds.length > 0).length;
 
   const after = await membersOf(tx, involved);
@@ -449,6 +449,7 @@ export async function bulkUnmerge(
 
   const members = [...new Set([...before.values(), ...after.values()])];
   if (separatedPairs.length > 0) await recomputeProfiles(tx, members, { membershipChanged: true });
+  await announceLabels();
   return {
     groupId,
     dryRun: false,
@@ -767,13 +768,14 @@ export async function undoGroup(
     }
   }
 
+  let announceLabels = async () => {};
   // Now that every removal in the group has landed, ask the graph which pairs
   // actually came apart — once, from the end state.
   if (removedPairs.length > 0) {
     const involved = [...new Set(removedPairs.flatMap((p) => [p.a, p.b]))];
     const after = await membersOf(tx, involved);
     for (const id of after.values()) touched.add(id);
-    await returnLabels(tx, splitBefore, { now, groupId });
+    announceLabels = await returnLabels(tx, splitBefore, { now, groupId });
     const separated = removedPairs.filter((p) => {
       const a = after.get(p.a);
       const b = after.get(p.b);
@@ -798,6 +800,7 @@ export async function undoGroup(
   await recordMergedTagChanges(tx, tagChanges);
   if (relinked > 0 || removed > 0)
     await recomputeProfiles(tx, [...touched], { membershipChanged: true });
+  await announceLabels();
   await recordMembersMerged(tx, merged, now);
 
   return {

@@ -92,7 +92,7 @@ async function request(
         : AbortSignal.timeout(30_000),
     });
   } catch {
-    throw new GitHubAppError('GitHub App request could not be completed');
+    throw new GitHubAppError('GitHub App request could not be completed', undefined, true);
   }
   if (!response.ok)
     throw new GitHubAppError(`GitHub App request failed (${response.status})`, response.status);

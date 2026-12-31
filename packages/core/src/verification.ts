@@ -224,6 +224,8 @@ function reasonFor(error: unknown): Reason {
   return 'unknown';
 }
 
+const SLACK_OUTAGES = new Set(['service_unavailable', 'internal_error', 'fatal_error']);
+
 /**
  * Whether the provider did not answer, or answered that it cannot serve now:
  * the same request can succeed later. A refusal and an unreadable answer are not.
@@ -233,9 +235,16 @@ export function providerUnavailable(error: unknown): boolean {
   for (let e = error, depth = 0; e instanceof Error && depth < 6; e = e.cause, depth++) {
     // A client can report a body over its limit as a server error.
     if (e.name === 'ResponseBodyLimitError') return false;
-    if (e.name === 'OAuthClientError' && 'reason' in e && e.reason === 'provider')
-      reasons.push('unavailable');
-    else reasons.push(reasonFor(e));
+    // An address that we refuse to call reaches us as a failed fetch.
+    if (e.name === 'EgressDestinationError') return 'lookupFailed' in e && e.lookupFailed === true;
+    const down =
+      // The client saw the answer, and says so.
+      ('unavailable' in e && e.unavailable === true) ||
+      // Undici's word for a connection that closed in the middle of a body.
+      (e instanceof TypeError && e.message === 'terminated') ||
+      // Slack answers 200 with these.
+      (e.name === 'SlackApiError' && 'code' in e && SLACK_OUTAGES.has(String(e.code)));
+    reasons.push(down ? 'unavailable' : reasonFor(e));
   }
   return reasons.some((r) => r === 'network' || r === 'timeout' || r === 'unavailable');
 }

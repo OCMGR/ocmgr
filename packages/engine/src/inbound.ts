@@ -2290,6 +2290,10 @@ export type InboundPrepare = (input: {
 class DiscardPreparedDelivery extends Error {}
 const ERASED_DELIVERY = 'Delivery erased on a redaction request.';
 
+/** When a delivery came, by our clock: a browser sends the time of its own. */
+const arrivedAt = (row: Pick<InboundRow, 'observedAt' | 'receivedAt'>) =>
+  row.observedAt < row.receivedAt ? row.observedAt : row.receivedAt;
+
 /**
  * A late duplicate job must not write its own retry note over a hold: resuming
  * the connection finds held receipts by {@link STOPPED_DELIVERY}, so one that
@@ -2587,6 +2591,7 @@ async function processInboundOnce(
       ? { dispatchInspection: await dispatch.inspectDispatch(tx, workspaceId, effects) }
       : {}),
   });
+  const startedAt = now();
   const loaded = await db.tenant(workspaceId, async (tx) => {
     const [entry] = await tx
       .select({ row: e, historicalGitHubInstallation })
@@ -2942,7 +2947,7 @@ async function processInboundOnce(
             toneEvents = events;
           },
           crmAssertions: result.page.crmAssertions,
-          labelsReceivedAt: () => row.observedAt,
+          labelsReceivedAt: () => arrivedAt(row),
         },
         lockedMembers,
       );
@@ -3107,12 +3112,14 @@ async function processInboundOnce(
     // after: as good a delivery as before, under what is stored now.
     if (error instanceof ConnectionConfigChangedError) throw new PieceStateConflictError();
     // The outer handler records contention after the transaction has ended.
-    if (error instanceof PieceStateConflictError || transientDatabaseError(error)) throw error;
+    if (error instanceof PieceStateConflictError) throw error;
     const retry = inboundRetryAfter(error);
-    if (retry === null && providerUnavailable(error)) {
-      await deferUnavailable(db, loaded.row, now);
+    // Before the database: a refused connection to the source has the same code.
+    if (providerUnavailable(error)) {
+      await deferUnavailable(db, loaded.row, { now, startedAt, after: retry?.seconds ?? 0 });
       return null;
     }
+    if (transientDatabaseError(error)) throw error;
     if (retry !== null) {
       const { seconds, capacity } = retry;
       const nextAttemptAt = new Date(Math.min(8.64e15, now().getTime() + seconds * 1000));
@@ -3571,8 +3578,10 @@ export async function mergeInboundFetch(
                       toneByRun.set(runId, result.toneEvents ?? []);
                     },
                   },
-                  labelsReceivedAt: (runId) =>
-                    pages.find((p) => p.runId === runId)?.row.observedAt ?? options.now(),
+                  labelsReceivedAt: (runId) => {
+                    const page = pages.find((p) => p.runId === runId);
+                    return page ? arrivedAt(page.row) : options.now();
+                  },
                   onToneEvents: () => {}, // receiptRuns reports tones including deduplicated activity.
                 },
                 lockedMembers,
@@ -3757,40 +3766,43 @@ const SOURCE_UNAVAILABLE_EXHAUSTED =
 async function deferUnavailable(
   db: TenantDb,
   { workspaceId, id }: InboundRow,
-  now: () => Date,
+  { now, startedAt, after }: { now: () => Date; startedAt: Date; after: number },
 ): Promise<void> {
   await db.tenant(workspaceId, async (tx) => {
-    const waiting = and(
-      eq(e.id, id),
-      eq(e.status, 'received'),
-      isNull(e.processedAt),
-      isNull(e.dispatchedAt),
-      notHeld,
-    );
     const [receipt] = await tx
-      .select({ error: e.error })
+      .select({ outages: e.outages })
       .from(e)
-      .where(waiting)
+      .where(
+        and(
+          eq(e.id, id),
+          eq(e.status, 'received'),
+          isNull(e.processedAt),
+          isNull(e.dispatchedAt),
+          notHeld,
+          // Another job for this delivery may have counted the same try.
+          or(isNull(e.nextAttemptAt), lte(e.nextAttemptAt, startedAt)),
+        ),
+      )
       .for('no key update');
     if (!receipt) return;
-    const attempt =
-      Number(receipt.error?.match(/^The source did not answer \(attempt (\d+) of/)?.[1] ?? 0) + 1;
-    if (attempt > SOURCE_UNAVAILABLE_RETRIES) {
+    // Its own count: a rate limit or a busy database in between changes `error`.
+    const outages = receipt.outages + 1;
+    if (outages > SOURCE_UNAVAILABLE_RETRIES) {
       await tx
         .update(e)
         .set({ status: 'failed', error: SOURCE_UNAVAILABLE_EXHAUSTED, nextAttemptAt: null })
-        .where(waiting);
+        .where(eq(e.id, id));
       return;
     }
-    const minutes = Math.min(60, 2 ** (attempt - 1)) * (1 + Math.random() / 4);
-    const until = new Date(now().getTime() + minutes * 60_000);
+    const minutes = Math.min(60, Math.max(2 ** (outages - 1), after / 60));
     await tx
       .update(e)
       .set({
-        error: `The source did not answer (attempt ${attempt} of ${SOURCE_UNAVAILABLE_RETRIES}); processing will retry.`,
-        nextAttemptAt: sql`greatest(${e.nextAttemptAt}, ${until}::timestamptz)`,
+        outages,
+        error: `The source did not answer (attempt ${outages} of ${SOURCE_UNAVAILABLE_RETRIES}); processing will retry.`,
+        nextAttemptAt: new Date(now().getTime() + minutes * (1 + Math.random() / 4) * 60_000),
       })
-      .where(waiting);
+      .where(eq(e.id, id));
   });
 }
 /** Copy only the delay, never a provider exception that may contain credentials. */

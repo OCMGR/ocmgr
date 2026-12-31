@@ -16,6 +16,7 @@ export { type FenceSite, fenceAcquired, fenceFailed, fenceSavepoint } from './fe
 export * from './hosting.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
 export * from './job-attempt.js';
+export * from './label-origins.js';
 export * from './labels.js';
 export {
   applyOutpostPassword,

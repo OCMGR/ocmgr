@@ -35,6 +35,7 @@ it.skipIf(databaseUrl() === null)(
         'segment_members',
         'segment_memberships',
         'member_custom_values',
+        'label_duplicates',
       ];
       for (const table of tables)
         await t.superuser.query(`alter table ${table} set(autovacuum_enabled=false)`);
@@ -152,7 +153,7 @@ it.skipIf(databaseUrl() === null)(
                     ),
                   );
                   entry.labelStatements = labels.length;
-                  expect(labels).toHaveLength(count * (mode === 'empty' ? 1 : 13));
+                  expect(labels).toHaveLength(count * (mode === 'empty' ? 1 : 14));
                 }
                 const ids = f.pairs.flatMap((p) => [p.a.member_id, p.b.member_id]);
                 const owners = (

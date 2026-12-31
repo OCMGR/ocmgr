@@ -303,7 +303,8 @@ Tests: `packages/engine/test/inbound-orderings.test.ts`.
 
 | Rule | Meaning |
 |---|---|
-| `OutageLosesNothing` | A delivery does not fail because the source was down for a short time. |
+| `OutageLosesNothing` | A delivery does not fail because the source was down for a short time. Two workers with one delivery count one try. |
+| `TriesEnd` | A delivery that a source never answers is not tried for ever, also when the source asks Datum to slow down in between. |
 | `NewestWins` | An older delivery does not replace a newer custom value. |
 | `HeldOnlyWhilePaused` | A delivery waits only while its connection is paused. |
 | `SavedOnce` | A delivery is saved once, and once more for each replay. |
@@ -319,6 +320,7 @@ The model found two faulty orders:
 
 Datum now tries such a delivery again for about six hours. It keeps a custom value that is newer than the arrival of the delivery.
 
+`fail-count` and `fail-reset` show two faults of the first version of the retries: two workers used two tries at once, and a rate limit started the count again.
 The other `fail` configurations switch off protections that the code already had.
 
 What the model leaves out:
@@ -331,17 +333,16 @@ What the model leaves out:
 ## Labels
 
 Which person a note, a tag and a custom value belong to while people merge members, undo merges and erase somebody.
-Code: `packages/db/src/labels.ts`, `erasure-labels.ts` and `erasure-subjects.ts`; `packages/engine/src/label-returns.ts`, `unmerge.ts` and `redact.ts`.
-Tests: `packages/engine/test/label-returns.test.ts` runs orders that a seed decides against the real code and a real database. `LABEL_SEEDS=1-200` searches for longer. `erasure-adversarial.test.ts` in the same folder has the erasures.
+Code: `packages/db/src/label-origins.ts`, `labels.ts`, `erasure-labels.ts` and `erasure-subjects.ts`; `packages/engine/src/label-returns.ts`, `labels.ts`, `unmerge.ts` and `redact.ts`.
+Tests: `packages/engine/test/label-returns.test.ts` runs orders that a seed decides against the real code and a real database. `LABEL_SEEDS=1-200` searches for longer. `erasure-label-returns.test.ts` and `erasure-adversarial.test.ts` in the same folder have the erasures.
 
-A member ID names one account, its anchor. What somebody writes on a member is about that account.
+A member ID names one account, its anchor. What somebody writes on a member is about that account. A merge writes the account on each row that it moves. When both members have the same tag, segment or custom field, one row shows and the other one waits in `label_duplicates`. An undo sends each row to the member that has its account.
 
 | Rule | Meaning |
 |---|---|
 | `NoteWithItsPerson` | A note is on the member of the person that it was written about. |
-| `TagWithItsPeople` | Each person who had the tag has it, and nobody else gets it. |
-| `ValueWithItsPerson` | A person who is alone on a member has their own custom value. |
-| `ValueOfSomebodyThere` | A member shows no value of a person who is not on it. |
+| `TagWithItsPeople` | A member shows the tag exactly when a person on it has it. |
+| `ValueWithItsPerson` | A member shows the custom value of a person on it. A person who is alone on a member has their own value. |
 | `NothingStays` | An erasure removes every note that was about the erased person, also beside somebody else. |
 | `OthersKeepTheirs` | An erasure removes no note that was only about other people. |
 
@@ -353,20 +354,19 @@ The model describes one old fault:
 
 The other `fail` configurations each leave out one part of the repair:
 
-- `fail-held`: a merge does not record a tag that both members had.
-- `fail-origin`: a row goes to the member of the last merge, and not to the one that it was written on.
-- `fail-date-held` and `fail-date-carried`: a merge does not record when a row was written, so a later undo cannot tell whose it is.
-- `fail-undone`: a merge that was undone before gives its rows a second time.
-- `fail-rehome`: a row that stood for two people goes with one of them, and the other loses it.
-- `fail-copies` and `fail-dropped`: an undo does not record a row that it copies, or that has no place because another one is there.
+- `fail-origin`: a second merge writes its own account over the first one, so a row goes to the wrong person.
+- `fail-wait`: a merge drops the second of two equal rows.
+- `fail-follow`: the rows that wait behind a row do not go with it to the next member.
+- `fail-uncover`: when the row that shows goes back to its person, the row behind it is lost.
+- `fail-take`: a tag that somebody took off comes back, because another person's row waited behind it.
+- `fail-replace`: a custom value that somebody replaced comes back.
 - `fail-carry`: an erasure also takes a note that already went back to the other person.
 - `fail-spans`: an erasure takes every note that was ever on a merged member, also from before the merge.
 
 What the model leaves out:
 
-- What people write while two accounts are together. It stays with the member that keeps its ID, because nothing says which account it is about.
+- An undo after which the anchor is not on the member that keeps the ID. What people wrote while the accounts were together stays with the ID. `erasure-split-moves.test.ts` covers this order.
 - Segments, which follow the same rules as tags, and the status of a person in a segment. The random tests cover segments.
-- A tag that somebody takes off a merged member and adds again. The people who had it before can get it back.
-- Erasures of tags and custom values. An erasure can take more of these than it must, when they were on one member with the erased person.
+- Erasures of a tag or a custom value on another member. The tests named above cover them.
 - An undo that makes more than one new member at once, and the undo of many merges. The random tests cover both.
-- Merges that an older release recorded without the names of the rows. Their rows stay where they are.
+- Merges from before the account was recorded. Their rows stay where they are.

@@ -505,7 +505,7 @@ export async function unmergeLink(
         ...(negativeGroupId === undefined ? {} : { negativeGroupId }),
       },
     );
-  await returnLabels(tx, splitBefore);
+  const announceLabels = await returnLabels(tx, splitBefore);
   if (separated)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
@@ -522,6 +522,7 @@ export async function unmergeLink(
    * announces nothing a second time. No separate guard is needed.
    */
   await recordFinalSplits(tx, splitBefore, negativeGroupId !== undefined);
+  await announceLabels();
 
   return {
     linkId,
@@ -722,13 +723,14 @@ export async function splitMemberIdentity(
     ...new Set(result.events.flatMap((event) => (event.type === 'member.split' ? event.to : []))),
   ];
   const members = [identity.memberId, ...newMemberIds];
-  await returnLabels(tx, splitBefore);
+  const announceLabels = await returnLabels(tx, splitBefore);
   if (newMemberIds.length > 0)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       accountChange: { before: accountCounts, cause: 'split' },
     });
   await recordFinalSplits(tx, splitBefore, result.negativeGroupId !== undefined);
+  await announceLabels();
 
   return {
     identityId,

@@ -32,6 +32,7 @@ import {
   anyEstimateDisproved,
   lockSegmentRows,
   lockWorkspace,
+  replaceCustomValues,
   requireGraphFence,
   schema,
   type TenantTx,
@@ -1276,6 +1277,9 @@ export function assertCustomValue(
     );
 }
 
+/** A source's clock can run ahead of ours. A later delivery is compared with this. */
+const notAhead = (at: Date) => new Date(Math.min(at.getTime(), Date.now()));
+
 /**
  * The write half of `setCustomField`, given a member and a field definition
  * that are already resolved.
@@ -1297,7 +1301,8 @@ async function writeCustomValue(
     .from(memberCustomValues)
     .where(and(eq(memberCustomValues.memberId, memberId), eq(memberCustomValues.fieldId, field.id)))
     .limit(1);
-  const now = observedAt ?? new Date();
+  const now = notAhead(observedAt ?? new Date());
+  const same = previous !== undefined && previous.value === value;
   if (value === null) {
     await tx
       .delete(memberCustomValues)
@@ -1318,8 +1323,13 @@ async function writeCustomValue(
         // time, and an erasure dates the value by when it was written here
         // — the statement's clock, not the transaction's start,
         // which can precede a merge this write queued behind.
-        set: { value, observedAt: now, updatedAt: sql`clock_timestamp()` },
+        // The same value again is no new write: it stays whose it was.
+        set: same
+          ? { observedAt: now }
+          : { value, observedAt: now, updatedAt: sql`clock_timestamp()` },
       });
+    if (previous !== undefined && !same)
+      await replaceCustomValues(tx, [{ memberId, fieldId: field.id }]);
   }
   const had = previous !== undefined;
   // Only a real change. Writing the same value again is a no-op the caller is
@@ -1506,11 +1516,12 @@ interface CustomValueAssertion {
 async function writeCustomAssertions(
   tx: TenantTx,
   assertions: readonly CustomValueAssertion[],
-  now: Date,
+  at: Date,
   changed: Map<string, Set<string>>,
   deltas: Map<string, MemberUpdateDeltas>,
   keepNewer = false,
 ): Promise<void> {
+  const now = notAhead(at);
   let batch: CustomValueAssertion[] = [];
   const keys = new Set<string>();
   const flush = async () => {
@@ -1545,7 +1556,12 @@ async function writeCustomAssertions(
     if (keepNewer)
       batch = batch.filter((r) => {
         const stored = previous.get(`${r.memberId}:${r.fieldId}`);
-        return stored === undefined || stored.observedAt <= now;
+        // Rows from before `notAhead` can have a time that has not come yet.
+        return (
+          stored === undefined ||
+          stored.observedAt <= now ||
+          stored.observedAt.getTime() > Date.now()
+        );
       });
     const removed = batch.filter((r) => r.value === null);
     const written = batch.filter((r) => r.value !== null);
@@ -1569,8 +1585,21 @@ async function writeCustomAssertions(
           ],
           // `now` is the source's time (a migration passes the extraction's);
           // `updated_at` is when the value was written here.
-          set: { value: sql`excluded.value`, observedAt: now, updatedAt: sql`clock_timestamp()` },
+          // The same value again is no new write: it stays whose it was.
+          set: {
+            value: sql`excluded.value`,
+            observedAt: now,
+            updatedAt: sql`case when ${memberCustomValues.value} is distinct from excluded.value
+              then clock_timestamp() else ${memberCustomValues.updatedAt} end`,
+          },
         });
+    await replaceCustomValues(
+      tx,
+      written.filter((r) => {
+        const stored = previous.get(`${r.memberId}:${r.fieldId}`);
+        return stored !== undefined && stored.value !== r.value;
+      }),
+    );
     for (const r of batch) {
       // Clearing a value the member never had changes nothing, as in
       // `writeCustomValue`: no event, no evaluation.

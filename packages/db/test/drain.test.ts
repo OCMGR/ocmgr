@@ -13,11 +13,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
 import { MIGRATIONS_FOLDER } from '../src/migrate.js';
 import * as schema from '../src/schema/index.js';
 import { createWorkspace } from '../src/system.js';
 import type { TenantTx } from '../src/tenant.js';
 import { databaseUrl, freshDatabase, type TestDatabase } from './harness.js';
+
+/** A 0017 database does not have the columns that later migrations added. */
+const TAG_COLUMNS = {
+  memberId: schema.memberTags.memberId,
+  createdByType: schema.memberTags.createdByType,
+};
+const VALUE_COLUMNS = {
+  memberId: schema.memberCustomValues.memberId,
+  value: schema.memberCustomValues.value,
+};
 
 // The current Drizzle table includes columns added after this historical schema.
 async function seedLegacyConnection(tx: TenantTx): Promise<string> {
@@ -158,7 +169,7 @@ describe.skipIf(databaseUrl() === null)('0016 drains pushed_attributes', () => {
       const tags = await tx.select().from(schema.tags);
       // `Champion` and `champion` are one tag: the unique index is on lower(name).
       expect(tags.map((r) => r.name.toLowerCase())).toEqual(['champion']);
-      const assignments = await tx.select().from(schema.memberTags);
+      const assignments = await tx.select(TAG_COLUMNS).from(schema.memberTags);
       expect(assignments.map((r) => r.memberId).sort()).toEqual([memberId, secondMemberId].sort());
       expect(assignments.every((r) => r.createdByType === 'api')).toBe(true);
     });
@@ -175,7 +186,7 @@ describe.skipIf(databaseUrl() === null)('0016 drains pushed_attributes', () => {
       expect([...byKey.keys()].sort()).toEqual(['companyDomain', 'language']);
       expect(byKey.get('companyDomain')?.providedBy).toBe('commonroom-compat');
       expect(byKey.get('language')?.providedBy).toBe(null);
-      const values = await tx.select().from(schema.memberCustomValues);
+      const values = await tx.select(VALUE_COLUMNS).from(schema.memberCustomValues);
       expect(values.map((v) => v.value).sort()).toEqual(['Python', 'acme.test']);
       expect(values.every((v) => v.memberId === memberId)).toBe(true);
     });
@@ -183,8 +194,8 @@ describe.skipIf(databaseUrl() === null)('0016 drains pushed_attributes', () => {
 
   it('drops nothing silently: every row reached a label table', async () => {
     await t.db.tenant(workspaceId, async (tx) => {
-      const assignments = await tx.select().from(schema.memberTags);
-      const values = await tx.select().from(schema.memberCustomValues);
+      const assignments = await tx.select(TAG_COLUMNS).from(schema.memberTags);
+      const values = await tx.select(VALUE_COLUMNS).from(schema.memberCustomValues);
       // Four pushed rows in, four label rows out: two tag assignments (one tag,
       // two members), one custom value and one profile-turned-custom value.
       expect(assignments.length + values.length).toBe(4);
@@ -199,7 +210,7 @@ describe.skipIf(databaseUrl() === null)('0016 drains pushed_attributes', () => {
     await t.db.tenant(otherWorkspaceId, async (tx) => {
       const tags = await tx.select().from(schema.tags);
       expect(tags.map((r) => r.name)).toEqual(['Neighbour']);
-      expect(await tx.select().from(schema.memberTags)).toHaveLength(1);
+      expect(await tx.select(TAG_COLUMNS).from(schema.memberTags)).toHaveLength(1);
     });
   });
 

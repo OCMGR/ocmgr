@@ -4,7 +4,7 @@
  * `models/Labels.tla` describes the rule. The last test runs orders that a
  * seed decides against the real code: LABEL_SEEDS=1-200 searches for longer.
  */
-import { link, schema, type TenantTx } from '@ocmgr/db';
+import { link, returnMemberLabels, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -21,6 +21,7 @@ import {
 import {
   addNote,
   addToSegment,
+  applyLabelAssertions,
   bulkUnmerge,
   createSegment,
   memberLabels,
@@ -55,7 +56,7 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       for (let i = 0; i < count; i++)
         out.push(
           await seedIdentity(tx, connection, {
-            memberCreatedAt: new Date(Date.UTC(2026, 0, i + 1)),
+            memberCreatedAt: new Date(Date.now() - (count - i) * 86_400_000),
           }),
         );
       await recomputeProfiles(
@@ -305,6 +306,260 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     expect(JSON.stringify(audit)).not.toContain(`city ${erased}`);
   });
 
+  /** The value that each person shows, or null. */
+  const cities = async (p: Awaited<ReturnType<typeof people>>, count: number) => {
+    const out = [];
+    for (let i = 0; i < count; i++) out.push((await p.held(i)).values.city ?? null);
+    return out;
+  };
+  const city = (p: Awaited<ReturnType<typeof people>>, i: number, value: string) =>
+    p.run(async (tx) => setCustomField(tx, { memberId: await p.holder(i), field: 'city', value }));
+
+  it('does not bring back a value that its person replaced on another id', async () => {
+    const p = await people(3);
+    await city(p, 1, 'Paris');
+    await city(p, 2, 'Rome');
+    const first = await p.merge(0, 1);
+    await p.merge(1, 2);
+    await p.undo(first);
+    const pair = await p.holder(2);
+    const [named] = await p.run((tx) =>
+      tx
+        .select({ anchor: schema.members.anchorIdentityId })
+        .from(schema.members)
+        .where(eq(schema.members.id, pair)),
+    );
+    expect((await p.held(2)).values.city).toBe('Paris');
+    await city(p, 2, 'Milan');
+    await p.merge(0, 2);
+    await city(p, 0, 'London');
+    await p.run(async (tx) =>
+      bulkUnmerge(tx, {
+        filter: { connectionId: p.connection },
+        by,
+        reason: 'wrong',
+        allowRelink: true,
+      }),
+    );
+    // London replaced Milan, which had replaced Paris. Rome waited behind them,
+    // unless Milan was about its person: the one that the pair's id names.
+    const rome = named?.anchor === p.accounts[2]?.id ? null : 'Rome';
+    expect(await cities(p, 3)).toEqual(['London', null, rome]);
+  });
+
+  it('does not give a tag back after somebody took it off, whoever has it later', async () => {
+    const p = await people(3);
+    const tag = (i: number) =>
+      p.run(async (tx) => tagMember(tx, { memberId: await p.holder(i), tag: 'vip', actor: by }));
+    await tag(1);
+    const first = await p.merge(0, 1);
+    await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'vip' }));
+    await tag(2);
+    const second = await p.merge(0, 2);
+    await p.undo(first);
+    expect((await p.held(1)).tags).toEqual([]);
+    await p.undo(second);
+    expect((await p.held(0)).tags).toEqual([]);
+    expect((await p.held(2)).tags).toEqual(['vip']);
+  });
+
+  it('says nothing about a label that a member keeps through the split', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Shared' });
+      for (const i of [0, 1]) await tagMember(tx, { memberId: p.id(i), tag: 'both', actor: by });
+      await addToSegment(tx, { segment: 'Shared', memberIds: [p.id(0), p.id(1)] });
+    });
+    const linkId = await p.merge(0, 1);
+    const since = new Date();
+    await p.undo(linkId);
+    const other = await p.holder(1);
+    expect(
+      await p.events(since, [
+        'member.tagged',
+        'member.untagged',
+        'segment.member_entered',
+        'segment.member_left',
+      ]),
+    ).toEqual(
+      expect.toSatisfy(
+        (all: string[]) =>
+          all.sort().join() ===
+          [`member.tagged ${other} both`, `segment.member_entered ${other} Shared`].sort().join(),
+      ),
+    );
+    const mine = await p.run((tx) =>
+      tx
+        .select()
+        .from(schema.segmentMemberships)
+        .where(eq(schema.segmentMemberships.memberId, p.id(0))),
+    );
+    expect(mine).toHaveLength(1);
+  });
+
+  it('keeps a membership open when the split makes the filter match again', async () => {
+    const p = await people(2);
+    await p.run((tx) =>
+      createSegment(tx, {
+        name: 'Single',
+        definition: { filter: { field: 'contact.identity_count', op: 'eq', value: 1 } },
+      }),
+    );
+    await p.run((tx) => addToSegment(tx, { segment: 'Single', memberIds: [p.id(1)] }));
+    const linkId = await p.merge(0, 1);
+    await p.run((tx) => recomputeProfiles(tx, [p.id(0)], { membershipChanged: true }));
+    expect((await p.held(0)).segments).toEqual(['Single:explicit']);
+    const since = new Date();
+    await p.undo(linkId);
+    expect((await p.held(0)).segments).toEqual(['Single:filter']);
+    expect(await p.events(since, ['segment.member_left'])).toEqual([]);
+  });
+
+  it('a value that its source sends again is still its own person’s', async () => {
+    const p = await people(2);
+    const at = new Date(Date.now() - 60_000);
+    const send = (value: string, receivedAt: Date) =>
+      p.run((tx) =>
+        applyLabelAssertions(
+          tx,
+          [{ kind: 'custom', externalId: 'one', key: 'city', value }],
+          new Map([['one', p.accounts[1]?.id as string]]),
+          { receivedAt },
+        ),
+      );
+    await send('Paris', at);
+    const linkId = await p.merge(0, 1);
+    await send('Paris', at); // a replay
+    await send('Paris', new Date()); // the next sync
+    await p.undo(linkId);
+    expect(await cities(p, 2)).toEqual([null, 'Paris']);
+    // Its time went with it, so an older delivery is still older, and a newer one newer.
+    await send('Rome', new Date(at.getTime() + 1000));
+    expect(await cities(p, 2)).toEqual([null, 'Paris']);
+    await send('Milan', new Date());
+    expect(await cities(p, 2)).toEqual([null, 'Milan']);
+  });
+
+  it('a value that waited does not become newer than a delivery that came since', async () => {
+    const p = await people(2);
+    const at = new Date(Date.now() - 60_000);
+    const send = (i: number, value: string, receivedAt: Date) =>
+      p.run((tx) =>
+        applyLabelAssertions(
+          tx,
+          [{ kind: 'custom', externalId: 'x', key: 'city', value }],
+          new Map([['x', p.accounts[i]?.id as string]]),
+          { receivedAt },
+        ),
+      );
+    await send(0, 'London', at);
+    await send(1, 'Paris', at);
+    await p.undo(await p.merge(0, 1));
+    await send(1, 'Rome', new Date(at.getTime() + 1000));
+    expect(await cities(p, 2)).toEqual(['London', 'Rome']);
+  });
+
+  it('gives a status back as it was, with who set it and the snooze', async () => {
+    const p = await people(2);
+    const snooze = new Date(Date.now() + 86_400_000).toISOString();
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta' });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.id(0), p.id(1)] });
+      await setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(0), status: 'mine' });
+      await setSegmentMemberStatus(
+        tx,
+        { segment: 'Beta', memberId: p.id(1), status: 'theirs', snooze_until: snooze },
+        by,
+      );
+    });
+    const row = async (i: number) => {
+      const id = await p.holder(i);
+      const [found] = await p.run((tx) =>
+        tx.select().from(schema.segmentMembers).where(eq(schema.segmentMembers.memberId, id)),
+      );
+      if (!found) throw new Error('not in the segment');
+      const { status, setByType, setById, snoozedUntil, createdAt } = found;
+      return { status, setByType, setById, snoozedUntil, createdAt };
+    };
+    const [mine, theirs] = [await row(0), await row(1)];
+    expect(theirs).toMatchObject({ status: 'theirs', setByType: by.type, setById: by.id });
+    await p.undo(await p.merge(0, 1));
+    expect(await row(0)).toEqual(mine);
+    expect(await row(1)).toEqual(theirs);
+  });
+
+  it('names as not carried only what the new member does not have', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      for (const i of [0, 1]) {
+        await tagMember(tx, { memberId: p.id(i), tag: 'both', actor: by });
+        await setCustomField(tx, { memberId: p.id(i), field: 'city', value: `city ${i}` });
+      }
+      await tagMember(tx, { memberId: p.id(0), tag: 'mine', actor: by });
+    });
+    await p.undo(await p.merge(0, 1));
+    const [left] = await p.run((tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'member.labels_not_carried')),
+    );
+    expect(left?.after).toMatchObject({ tags: ['mine'] });
+    expect(JSON.stringify(left?.after)).not.toContain('city');
+  });
+
+  it('gives back a tag written while the matcher was deciding', async () => {
+    const p = await people(2);
+    const decided = new Date(Date.now() - 1000);
+    await p.run((tx) => tagMember(tx, { memberId: p.id(1), tag: 'late', actor: by }));
+    const { linkId } = await p.run((tx) =>
+      link(
+        tx,
+        p.accounts[0]?.id as string,
+        p.accounts[1]?.id as string,
+        linkMeta({ now: decided }),
+      ),
+    );
+    await p.undo(linkId);
+    expect((await p.held(0)).tags).toEqual([]);
+    expect((await p.held(1)).tags).toEqual(['late']);
+  });
+
+  it('asks the database as often for forty merges as for four', async () => {
+    const count = async (pairs: number) => {
+      const p = await people(pairs * 2);
+      for (let i = 0; i < pairs; i++) {
+        await p.run(async (tx) => {
+          await tagMember(tx, { memberId: p.id(2 * i + 1), tag: 'one', actor: by });
+          await setCustomField(tx, { memberId: p.id(2 * i + 1), field: 'city', value: `${i}` });
+        });
+        await p.merge(2 * i, 2 * i + 1);
+      }
+      const members = p.accounts.map((a) => a.memberId);
+      return p.run(async (tx) => {
+        const holders = [];
+        for (const a of p.accounts.filter((_, i) => i % 2)) {
+          const [created] = await tx.insert(schema.members).values({}).returning();
+          await tx
+            .update(schema.identities)
+            .set({ memberId: created?.id as string })
+            .where(eq(schema.identities.id, a.id));
+          holders.push(created?.id as string);
+        }
+        let asked = 0;
+        const execute = tx.execute.bind(tx);
+        tx.execute = ((query: Parameters<typeof execute>[0]) => {
+          asked++;
+          return execute(query);
+        }) as typeof tx.execute;
+        const { tags } = await returnMemberLabels(tx, [...members, ...holders], new Date());
+        expect(tags.arrived).toHaveLength(pairs);
+        return asked;
+      });
+    };
+    expect(await count(40)).toBe(await count(4));
+  });
+
   const [first, last = first] = (process.env.LABEL_SEEDS ?? '1-12').split('-').map(Number);
   it.each(Array.from({ length: (last ?? 1) - (first ?? 1) + 1 }, (_, i) => (first ?? 1) + i))(
     'every row stays with the account it was written about (seed %i)',
@@ -396,7 +651,8 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     },
   );
 
-  // The rules `TagWithItsPeople` and `ValueWithItsPerson` of the model.
+  // The rules `TagWithItsPeople` and `ValueWithItsPerson` of the model, exactly:
+  // each member has a list of rows, one for each person, and shows the first.
   it.each(Array.from({ length: (last ?? 1) - (first ?? 1) + 1 }, (_, i) => (first ?? 1) + i))(
     'labels that several people have stay with each of them (seed %i)',
     async (seed) => {
@@ -410,18 +666,15 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       const all = Array.from({ length: count }, (_, i) => i);
       await p.run((tx) => createSegment(tx, { name: 'Shared' }));
       const log: string[] = [];
-      /** People who must have the tag, who can have it, and who lost it. */
-      const had = new Set<number>();
-      const may = new Set<number>();
-      const took = new Set<number>();
-      const own = new Map<number, string>();
+      type Row = { person: number; value: string };
+      const tagged = new Map<string, Row[]>();
+      const cities = new Map<string, Row[]>();
       let written = 0;
-      for (let step = 0; step < 24; step++) {
+      for (let step = 0; step < 30; step++) {
         const [a, b] = [random(count), random(count)];
         const op = random(8);
         const before = await Promise.all(all.map(p.holder));
         const memberId = before[a] as string;
-        const there = all.filter((i) => before[i] === memberId);
         const [row] = await p.run((tx) =>
           tx.select().from(schema.members).where(eq(schema.members.id, memberId)),
         );
@@ -429,33 +682,33 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
           row?.anchorIdentityId == null
             ? a
             : p.accounts.findIndex((x) => x.id === row.anchorIdentityId);
-        const shown = (await p.held(a)).values.city as string | undefined;
+        const has = (tagged.get(memberId) ?? []).length > 0;
         if (op === 0) {
-          if (there.some((i) => may.has(i))) continue;
           await p.run(async (tx) => {
             await tagMember(tx, { memberId, tag: 'shared', actor: by });
             await addToSegment(tx, { segment: 'Shared', memberIds: [memberId] });
           });
-          had.add(person);
-          for (const i of there) if (i === person || took.has(i)) may.add(i);
+          if (!has) tagged.set(memberId, [{ person, value: 'shared' }]);
           log.push(`tag ${a}`);
         } else if (op === 1) {
-          if (random(2) || !there.some((i) => may.has(i))) continue;
+          if (random(2) || !has) continue;
           await p.run(async (tx) => {
             await untagMember(tx, { memberId, tag: 'shared' });
             await removeFromSegment(tx, { segment: 'Shared', memberIds: [memberId] });
           });
-          for (const i of there) {
-            if (may.has(i)) took.add(i);
-            may.delete(i);
-            had.delete(i);
-          }
+          tagged.delete(memberId);
           log.push(`untag ${a}`);
         } else if (op === 2) {
-          const value = `value ${written++}`;
+          const rows = cities.get(memberId) ?? [];
+          // Now and then what shows already: that changes nothing.
+          const again = rows.length > 0 && random(3) === 0;
+          const value = again ? (rows[0] as Row).value : `value ${written++}`;
           await p.run((tx) => setCustomField(tx, { memberId, field: 'city', value }));
-          for (const i of there) if (own.get(i) === shown) own.delete(i);
-          own.set(person, value);
+          if (!again)
+            cities.set(memberId, [
+              { person, value },
+              ...rows.slice(1).filter((r) => r.person !== person),
+            ]);
           log.push(`${value} on ${a} about ${person}`);
         } else if (op < 5) {
           if (memberId === before[b]) continue;
@@ -493,30 +746,34 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
           );
         }
         const holders = await Promise.all(all.map(p.holder));
-        const told = `after ${log.join(', ')}`;
+        for (const lists of [tagged, cities]) {
+          // A merge puts the rows of the member that went behind the other's. A
+          // split gives each row to its own person, in the same order.
+          const survivors = [...lists].sort(
+            ([x], [y]) => Number(holders.includes(y)) - Number(holders.includes(x)),
+          );
+          const next = new Map<string, Row[]>();
+          for (const [, rows] of survivors)
+            for (const r of rows) {
+              const to = holders[r.person] as string;
+              next.set(to, [...(next.get(to) ?? []), r]);
+            }
+          lists.clear();
+          for (const [to, rows] of next) lists.set(to, rows);
+        }
         for (const i of all) {
           const now = await p.held(i);
-          const beside = all.filter((x) => holders[x] === holders[i]);
-          for (const has of [
-            now.tags.includes('shared'),
-            now.segments.includes('Shared:explicit'),
-          ]) {
-            if (had.has(i)) expect(has, `${i} has it ${told}`).toBe(true);
-            if (has)
-              expect(
-                beside.some((x) => may.has(x)),
-                `${i} can have it ${told}`,
-              ).toBe(true);
-          }
-          const value = now.values.city;
-          if (own.has(i)) expect(value, `${i} has a value ${told}`).toBeDefined();
-          if (own.has(i) && beside.length === 1) expect(value, `${i} ${told}`).toBe(own.get(i));
-          if (value !== undefined)
-            expect(
-              beside.some((x) => own.get(x) === value),
-              `${i} shows ${value} ${told}`,
-            ).toBe(true);
+          const on = holders[i] as string;
+          const told = `${i} after ${log.join(', ')}`;
+          const shared = (tagged.get(on) ?? []).length > 0;
+          expect(now.tags, told).toEqual(shared ? ['shared'] : []);
+          expect(now.segments, told).toEqual(shared ? ['Shared:explicit'] : []);
+          expect(now.values.city, told).toBe(cities.get(on)?.[0]?.value);
         }
+        const waiting = await p.run((tx) => tx.select().from(schema.labelDuplicates));
+        const behind = (lists: Map<string, Row[]>) =>
+          [...lists.values()].reduce((n, rows) => n + rows.length - 1, 0);
+        expect(waiting.length, log.join(', ')).toBe(2 * behind(tagged) + behind(cities));
       }
     },
   );

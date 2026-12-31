@@ -1,0 +1,257 @@
+/**
+ * An erasure after a merge was undone: what a merge carried, kept behind another
+ * label or gave back is still found, and nobody else's goes with it.
+ */
+import { randomUUID } from 'node:crypto';
+import { SKEW_MS, schema, type TenantTx } from '@ocmgr/db';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  memberOf,
+  seedConnection,
+  seedIdentity,
+  seedIngestRun,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import {
+  addNote,
+  addToSegment,
+  createSegment,
+  mergeMembers,
+  recomputeProfiles,
+  redactMember,
+  setCustomField,
+  setSegmentMemberStatus,
+  tagMember,
+  unmergeLink,
+  updateNote,
+} from '../src/index.js';
+
+const by = { type: 'user' as const, id: 'tester' };
+/** Wide enough for the attribution margins: see `erasure-adversarial.test.ts`. */
+const tick = () => new Promise((r) => setTimeout(r, 2 * SKEW_MS + 50));
+
+describe.skipIf(databaseUrl() === null)('an erasure after an undone merge', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await freshDatabase();
+  });
+  afterAll(async () => t?.close());
+
+  /** One member for each name. The first is the oldest, so it keeps its id. */
+  async function people(...names: string[]) {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(f: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, f);
+    const accounts = new Map<string, string>();
+    await run(async (tx) => {
+      const connection = await seedConnection(tx);
+      const ingestRunId = await seedIngestRun(tx, connection);
+      for (const [i, name] of names.entries()) {
+        const who = await seedIdentity(tx, connection, {
+          memberCreatedAt: new Date(Date.now() - (names.length - i) * 86_400_000),
+        });
+        accounts.set(name, who.id);
+        await tx.insert(schema.observations).values({
+          identityId: who.id,
+          ingestRunId,
+          field: 'name',
+          value: `person ${name}`,
+          valueNorm: `person ${name}`,
+          verified: true,
+          observedAt: new Date(),
+        });
+        await recomputeProfiles(tx, [who.memberId], { membershipChanged: true });
+      }
+      await createSegment(tx, { name: 'Beta' });
+    });
+    await tick();
+    const id = (name: string) => run((tx) => memberOf(tx, accounts.get(name) as string));
+    const on = async (name: string, f: (tx: TenantTx, memberId: string) => Promise<unknown>) => {
+      const memberId = await id(name);
+      await run((tx) => f(tx, memberId));
+      await tick();
+    };
+    const merge = async (a: string, b: string) => {
+      const [memberId, otherMemberId] = [await id(a), await id(b)];
+      const { linkId } = await run((tx) =>
+        mergeMembers(tx, { memberId, otherMemberId, reason: 'same', actor: by }),
+      );
+      await tick();
+      return linkId as string;
+    };
+    const undo = async (linkId: string) => {
+      await run((tx) =>
+        unmergeLink(tx, linkId, { by, reason: 'two', allowPinned: true, allowRelink: true }),
+      );
+      await tick();
+    };
+    const erase = async (name: string) =>
+      redactMember(t.db, ws, { memberId: await id(name), actor: by, reason: 'request' });
+    /** Every copy of a label that the database has, as text. */
+    const everywhere = () =>
+      run(async (tx) => {
+        const { rows } = await tx.execute<{ v: string }>(sql`
+          select to_jsonb(x)::text as v from audit_events x
+          union all select to_jsonb(x)::text from label_duplicates x
+          union all select to_jsonb(x)::text from member_custom_values x
+          union all select to_jsonb(x)::text from segment_members x
+          union all select to_jsonb(x)::text from segment_memberships x
+          union all select to_jsonb(x)::text from notes x
+          union all select to_jsonb(x)::text from note_revisions x`);
+        return rows.map((r) => r.v).join('\n');
+      });
+    return { run, id, on, merge, undo, erase, everywhere };
+  }
+  const city = (value: string) => (tx: TenantTx, memberId: string) =>
+    setCustomField(tx, { memberId, field: 'city', value });
+  const status = (value: string) => (tx: TenantTx, memberId: string) =>
+    setSegmentMemberStatus(tx, { segment: 'Beta', memberId, status: value }, by);
+
+  it('leaves no copy of a value that waited, came back and was erased', async () => {
+    const p = await people('ann', 'bea', 'cy');
+    await p.on('ann', city('London'));
+    await p.on('bea', city('Paris'));
+    await p.on('cy', city('Rome'));
+    const first = await p.merge('ann', 'bea');
+    await p.merge('ann', 'cy');
+    expect(await p.everywhere()).toContain('Paris');
+    await p.undo(first);
+    await p.erase('bea');
+    const left = await p.everywhere();
+    expect(left).not.toContain('Paris');
+    // Cy's still waits behind Ann's.
+    expect(left).toContain('London');
+    expect(left).toContain('Rome');
+  });
+
+  it('finds what was written during the wrong merge behind a later one', async () => {
+    const p = await people('ann', 'bea', 'cy');
+    await p.on('ann', city('London'));
+    await p.on('bea', (tx, memberId) => tagMember(tx, { memberId, tag: 'x', actor: by }));
+    // The older id is Ann's: Bea and Cy are one, wrongly.
+    const wrong = await p.merge('bea', 'cy');
+    await p.on('bea', city('window'));
+    await p.undo(wrong);
+    await p.merge('ann', 'bea');
+    expect(await p.everywhere()).toContain('window');
+    await p.erase('cy');
+    const left = await p.everywhere();
+    expect(left).not.toContain('window');
+    expect(left).toContain('London');
+  });
+
+  it('shows the label that waited when the one in front of it was a copy', async () => {
+    const p = await people('ann', 'bea', 'cy');
+    const wrong = await p.merge('ann', 'cy');
+    await p.on('ann', city('window'));
+    await p.undo(wrong);
+    await p.on('bea', city('Paris'));
+    const merged = await p.merge('ann', 'bea');
+    await p.erase('cy');
+    const shown = await p.run(async (tx) =>
+      tx.select({ value: schema.memberCustomValues.value }).from(schema.memberCustomValues),
+    );
+    expect(shown).toEqual([{ value: 'Paris' }]);
+    expect(await p.everywhere()).not.toContain('window');
+    await p.undo(merged);
+    const [mine] = await p.run(async (tx) => tx.select().from(schema.memberCustomValues));
+    expect(mine).toMatchObject({ value: 'Paris', memberId: await p.id('bea') });
+  });
+
+  it('erases a note that was edited during the wrong merge, and looks at its holder again', async () => {
+    const p = await people('ann', 'bea', 'cy');
+    await p.run((tx) =>
+      createSegment(tx, {
+        name: 'Noted',
+        definition: { filter: { field: 'contact.has_notes', op: 'is', value: true } },
+      }),
+    );
+    let note = '';
+    await p.on('bea', async (tx, memberId) => {
+      note = (
+        await addNote(
+          tx,
+          { targetType: 'member', targetId: memberId, body: 'draft', requestId: randomUUID() },
+          by,
+        )
+      ).id;
+    });
+    const wrong = await p.merge('bea', 'cy');
+    await p.on('bea', (tx) => updateNote(tx, { note_id: note, body: 'about both' }, by));
+    await p.undo(wrong);
+    await p.merge('ann', 'bea');
+    const inside = async () => {
+      const ann = await p.id('ann');
+      const { rows } = await p.run((tx) =>
+        tx.execute(sql`select 1 from segment_memberships m join segments s on s.id = m.segment_id
+          where s.name = 'Noted' and m.member_id = ${ann}::uuid and m.left_at is null`),
+      );
+      return rows.length;
+    };
+    expect(await inside()).toBe(1);
+    await p.erase('cy');
+    expect(await p.everywhere()).not.toMatch(/draft|about both/);
+    expect(await inside()).toBe(0);
+  });
+
+  it.each(['status', 'snooze'] as const)(
+    'erases a status that a later edit of the %s quotes',
+    async (edit) => {
+      const p = await people('ann', 'bea');
+      await p.on('ann', (tx, memberId) =>
+        addToSegment(tx, { segment: 'Beta', memberIds: [memberId] }),
+      );
+      await p.on('ann', status('before'));
+      const wrong = await p.merge('ann', 'bea');
+      await p.on('ann', status('window'));
+      await p.undo(wrong);
+      if (edit === 'snooze')
+        await p.on('ann', (tx, memberId) =>
+          setSegmentMemberStatus(
+            tx,
+            {
+              segment: 'Beta',
+              memberId,
+              snooze_until: new Date(Date.now() + 86_400_000).toISOString(),
+            },
+            by,
+          ),
+        );
+      await p.on('ann', status('after'));
+      await p.on('ann', status('last'));
+      await p.erase('bea');
+      const audit = await p.run((tx) =>
+        tx
+          .select({ before: schema.auditEvents.before, after: schema.auditEvents.after })
+          .from(schema.auditEvents)
+          .where(eq(schema.auditEvents.action, 'segment.member_status_changed'))
+          .orderBy(schema.auditEvents.createdAt),
+      );
+      expect(JSON.stringify(audit)).not.toContain('window');
+      expect(audit[0]?.after).toMatchObject({ status: 'before' });
+      expect(audit.at(-1)).toMatchObject({
+        before: { status: 'after' },
+        after: { status: 'last' },
+      });
+    },
+  );
+
+  it('says nothing about the person who left in the events of the undo', async () => {
+    const p = await people('ann', 'bea');
+    await p.on('bea', (tx, memberId) => tagMember(tx, { memberId, tag: 'vip', actor: by }));
+    const linkId = await p.merge('ann', 'bea');
+    const [ann, since] = [await p.id('ann'), new Date()];
+    await p.undo(linkId);
+    const events = await p.run((tx) =>
+      tx.select().from(schema.outboundEvents).where(sql`created_at >= ${since}`),
+    );
+    const about = events.filter(
+      (e) => (e.payload as { member_id?: string }).member_id === ann && e.topic !== 'member.merged',
+    );
+    expect(about.map((e) => e.topic)).toContain('member.untagged');
+    expect(JSON.stringify(about)).not.toContain('person bea');
+  });
+});

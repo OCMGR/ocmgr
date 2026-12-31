@@ -18,6 +18,7 @@ export * from './gateway.js';
 export * from './inbound.js';
 export * from './instance-apps.js';
 export * from './judgment.js';
+export * from './label-duplicates.js';
 export * from './links.js';
 export * from './mcp-events.js';
 export * from './member-activity-ranks.js';

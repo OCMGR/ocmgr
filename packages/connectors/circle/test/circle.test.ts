@@ -1,5 +1,5 @@
 import type { ConnectorContext } from '@ocmgr/core';
-import { ConnectorRateLimitError } from '@ocmgr/core';
+import { ConnectorRateLimitError, providerUnavailable } from '@ocmgr/core';
 import { describe, expect, it } from 'vitest';
 import { assertTransientPrivacy } from '../../../core/test/transient-activity.js';
 import {
@@ -1144,3 +1144,13 @@ it.each([
   await expect(h.step(cursor(h.ctx, phase))).rejects.toThrow('disabled stream');
   expect(h.calls).toEqual([]);
 });
+
+it.each([new DOMException('slow', 'TimeoutError'), new TypeError('fetch failed')])(
+  'a request that Circle does not answer is an outage, without its text: %s',
+  async (cause) => {
+    const h = harness({}, [cause]);
+    const error = await h.connector.backfill(h.ctx, null).catch((e: unknown) => e);
+    expect(providerUnavailable(error)).toBe(true);
+    expect(String(error)).not.toContain(cause.message);
+  },
+);

@@ -39,6 +39,7 @@ classified here with a reason.
 | `packages/engine/src/manual-activity.ts` | `identity.created` once when a manual actor is created on the existing member. No phantom member or merge event; ingest announces `activity.created`. |
 | `packages/engine/src/ingest.ts` | `member.created`, `identity.created`, `activity.created` |
 | `packages/engine/src/labels.ts` | `member.updated` |
+| `packages/engine/src/label-returns.ts` | `member.updated`, `segment.member_entered`, `segment.member_left`, for what an undone merge gives back |
 | `packages/engine/src/segments.ts` | `segment.member_entered`, `segment.member_left`, `member.updated` through `segment-membership.ts`, for actual transitions only |
 | `packages/engine/src/segment-membership.ts` | `segment.member_entered`, `segment.member_left`, `member.updated` |
 | `packages/engine/src/organisations.ts` | `organisation.created`, `organisation.updated`, `organisation.dissolved`, for organisations a non-historical rebuild or refresh actually created, changed or dissolved; changed enrichment headcounts also emit `organisation.updated`. |

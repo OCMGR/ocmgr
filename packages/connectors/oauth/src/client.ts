@@ -3,6 +3,7 @@ import {
   connectorCallbackPath,
   OAUTH_FAILURES,
   type OAuth2Auth,
+  providerUnavailable,
   SalesforceInstanceUrl,
 } from '@ocmgr/core';
 import { policyFetch, readJsonBounded } from '@ocmgr/egress';
@@ -14,6 +15,8 @@ export class OAuthClientError extends Error {
   constructor(
     readonly reason: 'invalid_grant' | 'provider' | 'config' | 'refresh_required' | 'busy',
     readonly zoomHint?: ZoomOAuthHint,
+    /** `provider` only: it did not answer, or cannot serve now. A refusal is not that. */
+    readonly unavailable = false,
   ) {
     super(zoomHint ? ZOOM_OAUTH_HINTS[zoomHint] : OAUTH_FAILURES[reason]);
     this.name = 'OAuthClientError';
@@ -212,20 +215,21 @@ export async function requestTokens(
       signal,
     });
   } catch {
-    throw new OAuthClientError('provider');
+    throw new OAuthClientError('provider', undefined, true);
   }
+  const down = response.status >= 500 || response.status === 408 || response.status === 429;
   let raw: unknown;
   try {
     raw = await readJsonBounded(response, { signal });
-  } catch {
-    throw new OAuthClientError('provider');
+  } catch (error) {
+    throw new OAuthClientError('provider', undefined, down || providerUnavailable(error));
   }
   options.onPayload?.(raw);
   const error = typeof raw === 'object' && raw !== null && 'error' in raw ? raw.error : undefined;
   if (typeof error === 'string' && DEAD_GRANT.has(error))
     throw new OAuthClientError('invalid_grant', zoomOAuthHint(url, raw));
   if (!response.ok || error !== undefined)
-    throw new OAuthClientError('provider', zoomOAuthHint(url, raw));
+    throw new OAuthClientError('provider', zoomOAuthHint(url, raw), down);
   const parsed = TokenResponse.safeParse(raw);
   if (!parsed.success) throw new OAuthClientError('provider');
   const token = parsed.data;

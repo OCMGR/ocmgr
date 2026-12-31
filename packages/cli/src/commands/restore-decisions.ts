@@ -137,11 +137,15 @@ export const ERASURE_COLUMNS: Readonly<
   negative_assertions: { identities: ['a_identity_id', 'b_identity_id'] },
   profile_overrides: { members: ['member_id'] },
   review_items: { identities: ['a_identity_id', 'b_identity_id'] },
-  member_tags: { members: ['member_id'] },
-  segment_members: { members: ['member_id'] },
+  member_tags: { members: ['member_id'], identities: ['origin_identity_id'] },
+  segment_members: { members: ['member_id'], identities: ['origin_identity_id'] },
   segment_memberships: { members: ['member_id'] },
-  member_custom_values: { members: ['member_id'] },
-  notes: { members: ['member_id'] },
+  member_custom_values: { members: ['member_id'], identities: ['origin_identity_id'] },
+  notes: { members: ['member_id'], identities: ['origin_identity_id'] },
+  label_duplicates: {
+    members: ['member_id', 'from_member_id'],
+    identities: ['origin_identity_id'],
+  },
 };
 
 /**
@@ -705,6 +709,9 @@ const HISTORY_ROWS: Readonly<Record<string, string>> = {
   segment_memberships: 's.left_at is not null',
 };
 
+/** Columns that say where a row was before a merge: the member that was merged away. */
+const HISTORY_COLUMNS: Readonly<Record<string, string>> = { label_duplicates: 'from_member_id' };
+
 /**
  * Drop an archived open membership whose place this database's own row holds.
  *
@@ -720,6 +727,55 @@ async function yieldOpenMemberships(client: pg.Client, staged: string): Promise<
         and t.member_id = s.member_id
         and not exists (select 1 from ${staged} a where a.id = t.id)`,
   );
+}
+
+/** The labels a member has once, and the column that says which one. */
+const LABEL_KEYS: Readonly<Record<string, string>> = {
+  member_tags: 'tag_id',
+  segment_members: 'segment_id',
+  member_custom_values: 'field_id',
+};
+
+/**
+ * Write an archived label where the member rebuild after an earlier run put it.
+ *
+ * When that rebuild chose another survivor, the archive's row for the member
+ * it merged away waits behind the survivor's own (`label_duplicates`). It must
+ * not go over the survivor's row, which is about another person.
+ */
+async function settleWaitingLabels(
+  client: pg.Client,
+  table: string,
+  staged: string,
+  columns: readonly string[],
+): Promise<number> {
+  const key = LABEL_KEYS[table];
+  if (key === undefined) {
+    if (table === 'label_duplicates')
+      // The merge gave it a new place in the order as well.
+      await client.query(
+        `update ${staged} s set rank = t.rank from public.label_duplicates t, ${MEMBER_MAP} m
+          where t.id = s.id and m.id = s.member_id`,
+      );
+    return 0;
+  }
+  const live = [...(await liveColumns(client, table)).keys()];
+  const placed = `m.id = s.member_id and d.member_id = m.target and d.from_member_id = s.member_id
+      and d.${ident(key)} = s.${ident(key)}
+      and not exists (select 1 from ${ERASED_MEMBERS} e where e.id in (m.id, m.target))`;
+  const kept = ['member_id', 'origin_identity_id', ...live.filter((c) => !columns.includes(c))];
+  const updated = await client.query(
+    `update public.label_duplicates d set label = d.label || (to_jsonb(s) - $1::text[])
+       from ${staged} s, ${MEMBER_MAP} m
+      where ${placed}
+        and to_jsonb(jsonb_populate_record(null::public.${ident(table)}, d.label)) - $1::text[]
+          is distinct from to_jsonb(s) - $1::text[]`,
+    [kept],
+  );
+  await client.query(
+    `delete from ${staged} s using public.label_duplicates d, ${MEMBER_MAP} m where ${placed}`,
+  );
+  return updated.rowCount ?? 0;
 }
 
 /** What `rebuildMemberCache` records; see {@link refuseNewerThanArchive}. */
@@ -1050,8 +1106,9 @@ export async function overlayDecisions(
       // A member this database has merged away is the member it was merged
       // into (step 3): an archive row about it applies to the survivor, and
       // two rows that become one are one.
-      for (const column of (ERASURE_COLUMNS[table]?.members ?? []).filter((c) =>
-        columns.includes(c),
+      const settled = await settleWaitingLabels(client, table, S, columns);
+      for (const column of (ERASURE_COLUMNS[table]?.members ?? []).filter(
+        (c) => columns.includes(c) && c !== HISTORY_COLUMNS[table],
       )) {
         await client.query(
           `update ${S} s set ${ident(column)} = m.target
@@ -1085,10 +1142,10 @@ export async function overlayDecisions(
       const erasedRef = [
         ...(named.members ?? [])
           .filter((c) => columns.includes(c))
-          .map((c) => `s.${ident(c)} in (select id from ${ERASED_MEMBERS})`),
+          .map((c) => `coalesce(s.${ident(c)} in (select id from ${ERASED_MEMBERS}), false)`),
         ...(named.identities ?? [])
           .filter((c) => columns.includes(c))
-          .map((c) => `s.${ident(c)} in (select id from ${ERASED_IDENTITIES})`),
+          .map((c) => `coalesce(s.${ident(c)} in (select id from ${ERASED_IDENTITIES}), false)`),
       ];
       const aboutErased = erasedRef.length === 0 ? 'false' : erasedRef.join(' or ');
       const erased =
@@ -1146,7 +1203,7 @@ export async function overlayDecisions(
         table,
         inArchive: rows,
         inserted: inserted.rowCount ?? 0,
-        updated: updated.rowCount ?? 0,
+        updated: (updated.rowCount ?? 0) + settled,
         unchanged: 0,
         skipped: skipped.rows[0]?.n ?? 0,
         notInArchive: notInArchive.rows[0]?.n ?? 0,
