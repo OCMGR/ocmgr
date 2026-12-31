@@ -1,11 +1,9 @@
 /**
  * `member.labels_adopted` records every effect of a label move.
  *
- * A merge whose only effect on labels is a custom-value clash deletes the
- * loser's value and keeps the survivor's. That is a change somebody may want
- * to undo, so it is written down like any other: the audit row names the
- * field and the pair, and (for a merge) quotes the kept and discarded values.
- * An erasure's restoration writes ids and counts only.
+ * A merge whose only effect on labels is a custom-value clash shows the
+ * survivor's value and keeps the loser's behind it. The audit row names the
+ * field and the pair, and never says what either value was.
  */
 import { adoptMemberLabels, schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
@@ -48,7 +46,7 @@ describe.skipIf(databaseUrl() === null)('member.labels_adopted for a clash alone
         .where(eq(schema.auditEvents.action, 'member.labels_adopted')),
     );
 
-  it('a merge whose only effect is a discarded value writes the audit row', async () => {
+  it('a merge whose only effect is a value that waits writes the audit row', async () => {
     const f = await clashing();
     const result = await t.db.tenant(f.ws, (tx) =>
       adoptMemberLabels(tx, [{ from: f.from, to: f.to }], new Date()),
@@ -62,15 +60,19 @@ describe.skipIf(databaseUrl() === null)('member.labels_adopted for a clash alone
       tags: 0,
       segments: 0,
       customValues: 0,
-      kept: [{ from: f.from, to: f.to, survivor: 'Paris', loser: 'London' }],
+      kept: [{ from: f.from, to: f.to }],
     });
-    // The loser's value is gone, and that is the only place it is recorded.
+    expect(JSON.stringify(rows[0]?.after)).not.toMatch(/London|Paris/);
     await t.db.tenant(f.ws, async (tx) => {
       const left = await tx
         .select({ value: schema.memberCustomValues.value })
         .from(schema.memberCustomValues)
         .where(eq(schema.memberCustomValues.memberId, f.from));
       expect(left).toEqual([]);
+      const waiting = await tx.select().from(schema.labelDuplicates);
+      expect(waiting).toMatchObject([
+        { memberId: f.to, fromMemberId: f.from, label: { value: 'London' } },
+      ]);
     });
   });
 
@@ -91,7 +93,6 @@ describe.skipIf(databaseUrl() === null)('member.labels_adopted for a clash alone
           },
         ],
         new Date(),
-        { quoteClashes: false },
       );
     });
     const rows = await adopted(f.ws);

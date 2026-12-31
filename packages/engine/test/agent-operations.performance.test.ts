@@ -2230,7 +2230,14 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     });
     expect(separate).not.toBe(a.memberId);
     const subject = await send(a.memberId);
-    await t.db.tenant(ws, (tx) => linkPair(tx, b.id, c.id));
+    await t.db.tenant(ws, async (tx) => {
+      await linkPair(tx, b.id, c.id);
+      // An older release left the anchor on the account that had moved away.
+      await tx
+        .update(schema.members)
+        .set({ anchorIdentityId: a.id })
+        .where(eq(schema.members.id, a.memberId));
+    });
     await name(separate, 'Ada');
     await name(c.memberId, 'Cy');
     const current = await t.db.tenant(ws, async (tx) => {

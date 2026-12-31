@@ -56,6 +56,7 @@ import { assertGraphMembersNotErased } from './graph-erasure.js';
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
 import { gatewayRotationStatus } from './hookdeck.js';
 import { parseInstantBound } from './instant.js';
+import { returnLabels } from './label-returns.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { PIECE_WALK_WARNING_KEY, pieceSourceFailed } from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
@@ -464,6 +465,7 @@ export async function unmergeLink(
   const accountCounts = await captureAccountCounts(tx, [before]);
   const result = await unlink(tx, linkId, {
     by: meta.by,
+    labelsLater: true,
     ...(meta.reason === undefined ? {} : { reason: meta.reason }),
   });
 
@@ -503,10 +505,12 @@ export async function unmergeLink(
         ...(negativeGroupId === undefined ? {} : { negativeGroupId }),
       },
     );
+  const returned = await returnLabels(tx, splitBefore);
   if (separated)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       accountChange: { before: accountCounts, cause: 'unmerge' },
+      mergeFollowUps: returned.followUps,
     });
 
   /*
@@ -519,6 +523,7 @@ export async function unmergeLink(
    * announces nothing a second time. No separate guard is needed.
    */
   await recordFinalSplits(tx, splitBefore, negativeGroupId !== undefined);
+  await returned.announce();
 
   return {
     linkId,
@@ -700,6 +705,7 @@ export async function splitMemberIdentity(
   const accountCounts = await captureAccountCounts(tx, [identity.memberId]);
   const result = await splitIdentity(tx, identityId, {
     by: meta.by,
+    labelsLater: true,
     ...(meta.reason === undefined ? {} : { reason: meta.reason }),
     ...(meta.neverAgain === true ? { withNegatives: true } : {}),
   });
@@ -718,12 +724,15 @@ export async function splitMemberIdentity(
     ...new Set(result.events.flatMap((event) => (event.type === 'member.split' ? event.to : []))),
   ];
   const members = [identity.memberId, ...newMemberIds];
+  const returned = await returnLabels(tx, splitBefore);
   if (newMemberIds.length > 0)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       accountChange: { before: accountCounts, cause: 'split' },
+      mergeFollowUps: returned.followUps,
     });
   await recordFinalSplits(tx, splitBefore, result.negativeGroupId !== undefined);
+  await returned.announce();
 
   return {
     identityId,

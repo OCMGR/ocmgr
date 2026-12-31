@@ -46,6 +46,7 @@ export function membershipChange(
       field: filter.field,
     };
   if (by === 'merged') return { summary: 'linked accounts', cause: 'link' };
+  if (by === 'unmerged') return { summary: 'accounts unmerged', cause: 'unmerge' };
   // A single activity window has an unambiguous clock-driven departure. A
   // compound filter can fail for another condition, so do not guess its cause.
   if (

@@ -1,6 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { type ConnectorContext, ConnectorRateLimitError, ConnectorRequestError } from '@ocmgr/core';
-import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import {
+  policyFetch,
+  ResponseBodyTimeoutError,
+  readJsonBounded,
+  refusedDestination,
+} from '@ocmgr/egress';
 import { GRADUAL_API_URL, type GradualConfig } from './config.js';
 
 export interface GradualOptions {
@@ -68,10 +73,11 @@ export class GradualClient {
           redirect: 'error',
           signal: this.ctx.signal ? AbortSignal.any([this.ctx.signal, timeout]) : timeout,
         });
-      } catch {
+      } catch (error) {
         throw new ConnectorRequestError(
           'network',
           'Gradual request failed; check source connectivity and credentials',
+          refusedDestination(error),
         );
       }
       const daily = response.headers.get('x-ratelimit-daily-remaining');
@@ -128,7 +134,9 @@ async function readJson(response: Response): Promise<unknown> {
     throw new ConnectorRequestError('response', 'Gradual API returned an empty response.');
   try {
     return await readJsonBounded(response, { maxBytes: 4 * 1024 * 1024 });
-  } catch {
+  } catch (error) {
+    if (error instanceof ResponseBodyTimeoutError)
+      throw new ConnectorRequestError('network', 'Gradual API response broke off.');
     throw new ConnectorRequestError('response', 'Gradual API returned invalid or oversized JSON.');
   }
 }

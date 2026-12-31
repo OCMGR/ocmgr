@@ -706,6 +706,7 @@ export const DECISION_TABLES = [
   'organisation_aliases',
   'organisation_exclusions',
   'activity_tags',
+  'label_duplicates',
   'notes',
   'note_revisions',
   'reports',

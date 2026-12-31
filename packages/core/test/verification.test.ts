@@ -5,6 +5,7 @@ import {
   accountLookupFailure,
   ConnectorRequestError,
   DATABASE_REFUSED_MESSAGE,
+  providerUnavailable,
   setupVerificationMessage,
   sourceSaveGuidance,
   verificationFailure,
@@ -98,3 +99,26 @@ it('says which way round a gateway client got its keys wrong', () => {
     refusal({ authMethod: 'client_secret_basic', jwksUri: 'https://gateway.example.com/jwks' }),
   ).toEqual(['Only private_key_jwt uses a JWKS URL. Leave it out for a client secret.']);
 });
+
+it.each<[string, Error, boolean]>([
+  ['a failed fetch', new TypeError('fetch failed'), true],
+  ['a connection closed in a body', new TypeError('terminated'), true],
+  ['a timeout', new DOMException('slow', 'TimeoutError'), true],
+  ['a source that is down and names a wait', new ConnectorRateLimitError(60, true), true],
+  ['a rate limit', new ConnectorRateLimitError(60), false],
+  ['Slack is down', slack('service_unavailable'), true],
+  ['Slack has a fault', slack('internal_error'), true],
+  ['Slack refuses', slack('invalid_auth'), false],
+  ['DNS did not answer', fetchFailed({ lookupFailed: true }), true],
+  ['an address we refuse', fetchFailed({ lookupFailed: false }), false],
+  ['an unknown fault', new Error('boom'), false],
+])('knows whether %s is an outage', (_, error, down) => {
+  expect(providerUnavailable(error)).toBe(down);
+});
+function slack(code: string) {
+  return Object.assign(new Error('Slack failed'), { name: 'SlackApiError', code, status: 200 });
+}
+function fetchFailed(egress: { lookupFailed: boolean }) {
+  const cause = Object.assign(new Error('denied'), { name: 'EgressDestinationError', ...egress });
+  return new TypeError('fetch failed', { cause });
+}

@@ -33,6 +33,8 @@ it('handles an idle client error and closes the failed connection', async () => 
       cleanup: async () => {},
     },
     null,
+    // A dry run migrates nothing first, so this client is the first connection.
+    { dryRun: true },
   );
   await expect(work).rejects.toThrow('connection is not queryable');
   expect((state.client as { end: unknown }).end).toHaveBeenCalledOnce();

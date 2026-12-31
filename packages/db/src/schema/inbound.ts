@@ -7,6 +7,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  smallint,
   text,
   unique,
   uuid,
@@ -44,6 +45,8 @@ export const inboundEvents = pgTable(
     error: text('error'),
     // Vendor Retry-After survives queue loss, worker restarts and operator replay.
     nextAttemptAt: timestamptz('next_attempt_at'),
+    /** How many times the source did not answer while this delivery was processed. */
+    outages: smallint('outages').notNull().default(0),
     ingestRunId: uuid('ingest_run_id'),
     // Set by `redact_member()` (ADR 0016) when the delivery is attributable to
     // an erased member: the payload goes, the receipt stays. Erasure does not

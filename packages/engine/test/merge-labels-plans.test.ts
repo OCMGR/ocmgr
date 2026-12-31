@@ -35,6 +35,7 @@ it.skipIf(databaseUrl() === null)(
         'segment_members',
         'segment_memberships',
         'member_custom_values',
+        'label_duplicates',
       ];
       for (const table of tables)
         await t.superuser.query(`alter table ${table} set(autovacuum_enabled=false)`);
@@ -152,7 +153,7 @@ it.skipIf(databaseUrl() === null)(
                     ),
                   );
                   entry.labelStatements = labels.length;
-                  expect(labels).toHaveLength(count * (mode === 'empty' ? 1 : 13));
+                  expect(labels).toHaveLength(count * (mode === 'empty' ? 1 : 14));
                 }
                 const ids = f.pairs.flatMap((p) => [p.a.member_id, p.b.member_id]);
                 const owners = (
@@ -297,6 +298,7 @@ it.skipIf(databaseUrl() === null)(
               notes: [],
               segments: [],
               customFields: [],
+              tracked: true,
             })),
           );
           expect(result).toMatchObject({
@@ -337,7 +339,7 @@ it.skipIf(databaseUrl() === null)(
         );
         expect(skipped.tags).toBe(0);
         expect(skipped.moves).toEqual([
-          { from: a, to: b, tags: [], segments: [], customFields: [], notes: [] },
+          { from: a, to: b, tags: [], segments: [], customFields: [], notes: [], tracked: true },
         ]);
         expect(await tx.select().from(schema.auditEvents)).toEqual([]);
         expect(

@@ -604,6 +604,12 @@ async function diff(
 ): Promise<{ entered: string[]; left: string[] }> {
   const enteredReason = { by, definition_version: segment.definitionVersion };
   const leftReason = { by, definition_version: segment.definitionVersion };
+  // The entry names the membership that its follow-up came from (`carryFilterFollowUp`).
+  const transfers = options.mergeFollowUps?.get(segment.id);
+  const cameFrom = transfers?.size
+    ? sql` || coalesce(jsonb_build_object('follow_up',
+        ${JSON.stringify(Object.fromEntries(transfers))}::jsonb -> m.member_id::text), '{}'::jsonb)`
+    : sql``;
   const rows = (
     await tx.execute<{ id: string; direction: 'entered' | 'left'; member_id: string }>(sql`
       with scope as (select member_id from (${scope}) candidates where ${memberNotErasedSql(sql`candidates.member_id`)}),
@@ -639,7 +645,7 @@ async function diff(
         insert into ${segmentMemberships}
           (segment_id, member_id, kind, entered_at, entered_reason)
         select ${segment.id}::uuid, m.member_id, 'filter', ${now}::timestamptz,
-               ${JSON.stringify(enteredReason)}::jsonb
+               ${JSON.stringify(enteredReason)}::jsonb${cameFrom}
         from matches m
         -- Both projections are NOT NULL: matches uses members.id; open_now
         -- uses segment_memberships.member_id, without outer null extension.
@@ -687,14 +693,12 @@ async function diff(
   const entered: string[] = [];
   const left: string[] = [];
   for (const row of rows) (row.direction === 'entered' ? entered : left).push(row.member_id);
-  const transfers = options.mergeFollowUps?.get(segment.id);
   if (transfers && entered.length) await carryFilterFollowUp(tx, transfers, rows);
   await applyAutomaticStatuses(
     tx,
     segment.id,
     sql`select member_id from (${scope}) candidates where ${memberNotErasedSql(sql`candidates.member_id`)}`,
     segment.automatic,
-    now,
     options.groupId,
   );
   return { entered, left };
@@ -1935,11 +1939,11 @@ export async function segmentHistory(
              ${memberNotErasedSql(sql`t.member_id`)} as not_erased
       from (
         select sm.id, sm.segment_id, sm.member_id, sm.kind, 'entered' as direction,
-               sm.entered_at as at, sm.entered_reason as reason, sm.change, sm.size_after
+               sm.entered_at as at, sm.entered_reason - 'follow_up' as reason, sm.change, sm.size_after
         from ${segmentMemberships} sm
         union all
         select sm.id, sm.segment_id, sm.member_id, sm.kind, 'left' as direction,
-               sm.left_at as at, sm.left_reason as reason, sm.left_change, sm.left_size_after
+               sm.left_at as at, sm.left_reason - 'follow_up_to' as reason, sm.left_change, sm.left_size_after
         from ${segmentMemberships} sm
         where sm.left_at is not null
         union all

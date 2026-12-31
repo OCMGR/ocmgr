@@ -612,6 +612,313 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     expect(await state()).toEqual(first);
   }, 300_000);
 
+  /** Every label and note as text: whose member shows it, or waits with it, and what it says. */
+  const labelsOf = async (pool: pg.Pool) =>
+    (
+      await pool.query<{ row: string }>(`
+        select concat_ws(' ', kind, at, says, origin) as row from (
+          select 'tag' as kind, member_id as at, 'shows' as says, origin_identity_id as origin from member_tags
+          union all select 'value', member_id, value, origin_identity_id from member_custom_values
+          union all select 'note', member_id, body, origin_identity_id from notes
+          union all select 'waits', member_id, label ->> 'value', origin_identity_id from label_duplicates
+        ) x order by 1`)
+    ).rows.map((r) => r.row);
+
+  /** Two people with the same labels, written at one time each. */
+  async function pair(s: Stage) {
+    return s.source.db.tenant(s.ws, async (tx) => {
+      const c = await seedConnection(tx);
+      const a = await seedIdentity(tx, c, { activity: 2 });
+      const b = await seedIdentity(tx, c, { activity: 1 });
+      for (const [who, city] of [
+        [a, 'London'],
+        [b, 'Paris'],
+      ] as const) {
+        await tagMember(tx, { memberId: who.memberId, tag: 'champion' });
+        await setCustomField(tx, { memberId: who.memberId, field: 'city', value: city });
+        await addNote(
+          tx,
+          { targetType: 'member', targetId: who.memberId, body: `about ${city}`, requestId: city },
+          { type: 'user', id: 'u1' },
+        );
+      }
+      return { c, a, b };
+    });
+  }
+  const undoOf = (s: { db: TenantDb }, ws: string, linkId: string) =>
+    s.db.tenant(ws, (tx) =>
+      unmergeLink(tx, linkId, {
+        by: { type: 'user', id: 'u1' },
+        reason: 'two people',
+        allowPinned: true,
+        allowRelink: true,
+      }),
+    );
+
+  it.each(['archive', 'other'] as const)(
+    'keeps whose each label is through a merge after the nightly, twice: %s survivor',
+    async (survivor) => {
+      const s = await stage();
+      const { c, a, b } = await pair(s);
+      const nightly = await s.nightly();
+      if (survivor === 'other')
+        await s.source.db.tenant(s.ws, (tx) =>
+          tx.insert(schema.activityEvents).values(
+            Array.from({ length: 5 }, (_, i) => ({
+              connectionId: c,
+              externalId: `late-${i}`,
+              identityId: b.id,
+              type: 'message',
+              occurredAt: new Date(),
+            })),
+          ),
+        );
+      const linkId = await s.source.db.tenant(
+        s.ws,
+        async (tx) =>
+          (
+            await mergeMembers(tx, {
+              memberId: a.memberId,
+              otherMemberId: b.memberId,
+              reason: 'same',
+              actor: { type: 'user', id: 'u1' },
+            })
+          ).linkId as string,
+      );
+      const hourly = await s.hourly();
+      const target = await s.restore(nightly);
+      await s.overlay(target.url, hourly);
+      const first = await labelsOf(target.pool);
+      // One value and one tag of each person, and nothing twice.
+      expect(first.filter((row) => /London|Paris/.test(row))).toHaveLength(4);
+      expect(first).toHaveLength(6);
+      const again = await s.overlay(target.url, hourly);
+      expect(await labelsOf(target.pool)).toEqual(first);
+      expect(again.tables.filter((t) => t.inserted > 0)).toEqual([]);
+      await undoOf(target, s.ws, linkId);
+      for (const [who, city] of [
+        [a, 'London'],
+        [b, 'Paris'],
+      ] as const) {
+        const at = await target.db.tenant(s.ws, (tx) => memberOf(tx, who.id));
+        const mine = (await labelsOf(target.pool)).filter((row) => row.includes(at));
+        expect(mine.map((row) => row.split(' ')[0]).sort()).toEqual(['note', 'tag', 'value']);
+        expect(mine.filter((row) => row.includes(city))).toHaveLength(2);
+      }
+    },
+    300_000,
+  );
+
+  it('does not bring back a value that was replaced after a merge', async () => {
+    const s = await stage();
+    const { a, b } = await pair(s);
+    await s.source.db.tenant(s.ws, async (tx) => {
+      const { rows } = await tx.execute<{ id: string }>(sql`select id from custom_fields`);
+      await tx.execute(sql`delete from member_custom_values
+        where member_id = ${a.memberId}::uuid and field_id = ${rows[0]?.id}::uuid`);
+    });
+    const nightly = await s.nightly();
+    const linkId = await s.source.db.tenant(s.ws, async (tx) => {
+      const { linkId } = await mergeMembers(tx, {
+        memberId: a.memberId,
+        otherMemberId: b.memberId,
+        reason: 'same',
+        actor: { type: 'user', id: 'u1' },
+      });
+      await setCustomField(tx, { memberId: a.memberId, field: 'city', value: 'Rome' });
+      return linkId as string;
+    });
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    await s.overlay(target.url, hourly);
+    const cities = async () =>
+      (await labelsOf(target.pool)).filter((row) => /^(value|waits .* [LPR])/.test(row));
+    expect(await cities()).toHaveLength(1);
+    await undoOf(target, s.ws, linkId);
+    expect(await cities()).toEqual([expect.stringContaining('Rome')]);
+  }, 300_000);
+
+  it('gives labels back when the merge was undone after the nightly', async () => {
+    const s = await stage();
+    const { a, b } = await pair(s);
+    const linkId = await s.source.db.tenant(
+      s.ws,
+      async (tx) =>
+        (
+          await mergeMembers(tx, {
+            memberId: a.memberId,
+            otherMemberId: b.memberId,
+            reason: 'same',
+            actor: { type: 'user', id: 'u1' },
+          })
+        ).linkId as string,
+    );
+    const nightly = await s.nightly();
+    await undoOf(s.source, s.ws, linkId);
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    await s.overlay(target.url, hourly);
+    const first = await labelsOf(target.pool);
+    const at = await target.db.tenant(s.ws, (tx) => memberOf(tx, b.id));
+    expect(at).not.toBe(a.memberId);
+    expect(first.filter((row) => row.includes(at)).map((row) => row.split(' ')[0])).toEqual([
+      'note',
+      'tag',
+      'value',
+    ]);
+    await s.overlay(target.url, hourly);
+    expect(await labelsOf(target.pool)).toEqual(first);
+  }, 300_000);
+
+  it('leaves the value of another person that has the time of a replaced one', async () => {
+    const s = await stage();
+    const { c, a, b } = await pair(s);
+    const cy = await s.source.db.tenant(s.ws, async (tx) => {
+      const who = await seedIdentity(tx, c, { activity: 0 });
+      await setCustomField(tx, { memberId: who.memberId, field: 'city', value: 'Oslo' });
+      // One import wrote all of them.
+      await tx.execute(
+        sql`update member_custom_values set created_at = '2026-01-01', updated_at = '2026-01-01'`,
+      );
+      return who;
+    });
+    const nightly = await s.nightly();
+    await s.source.db.tenant(s.ws, async (tx) => {
+      await mergeMembers(tx, {
+        memberId: a.memberId,
+        otherMemberId: b.memberId,
+        reason: 'same',
+        actor: { type: 'user', id: 'u1' },
+      });
+      await setCustomField(tx, { memberId: a.memberId, field: 'city', value: 'Rome' });
+    });
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    await s.overlay(target.url, hourly);
+    expect(await labelsOf(target.pool)).toContainEqual(
+      expect.stringContaining(`value ${cy.memberId} Oslo`),
+    );
+  }, 300_000);
+
+  it('does not leave a value behind itself when it came into view after the nightly', async () => {
+    const s = await stage();
+    const { c, a, b } = await pair(s);
+    const cy = await s.source.db.tenant(s.ws, async (tx) => {
+      const who = await seedIdentity(tx, c, { activity: 0 });
+      await setCustomField(tx, { memberId: who.memberId, field: 'team', value: 'blue' });
+      await setCustomField(tx, { memberId: b.memberId, field: 'team', value: 'red' });
+      return who;
+    });
+    const merge = (otherMemberId: string) =>
+      s.source.db.tenant(
+        s.ws,
+        async (tx) =>
+          (
+            await mergeMembers(tx, {
+              memberId: a.memberId,
+              otherMemberId,
+              reason: 'same',
+              actor: { type: 'user', id: 'u1' },
+            })
+          ).linkId as string,
+      );
+    const first = await merge(b.memberId);
+    await merge(cy.memberId);
+    const nightly = await s.nightly();
+    // Red goes back to its person, and blue shows.
+    await undoOf(s.source, s.ws, first);
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    await s.overlay(target.url, hourly);
+    const blue = async () => (await labelsOf(target.pool)).filter((row) => row.includes('blue'));
+    expect(await blue()).toEqual([expect.stringContaining(`value ${a.memberId} blue`)]);
+    await s.overlay(target.url, hourly);
+    expect(await blue()).toHaveLength(1);
+  }, 300_000);
+
+  it('has a waiting value once when the merge was undone and made again after the nightly', async () => {
+    const s = await stage();
+    const { a, b } = await pair(s);
+    const merge = () =>
+      s.source.db.tenant(
+        s.ws,
+        async (tx) =>
+          (
+            await mergeMembers(tx, {
+              memberId: await memberOf(tx, a.id),
+              otherMemberId: await memberOf(tx, b.id),
+              reason: 'same',
+              actor: { type: 'user', id: 'u1' },
+            })
+          ).linkId as string,
+      );
+    const first = await merge();
+    const nightly = await s.nightly();
+    await undoOf(s.source, s.ws, first);
+    await merge();
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    for (let run = 0; run < 2; run++) {
+      await s.overlay(target.url, hourly);
+      const rows = await labelsOf(target.pool);
+      expect(rows.filter((row) => /^(value|waits) .*(London|Paris)/.test(row))).toHaveLength(2);
+      expect(rows).toHaveLength(6);
+    }
+  }, 300_000);
+
+  it('leaves out the labels of an account that the nightly never had', async () => {
+    const s = await stage();
+    const { c, a } = await pair(s);
+    const nightly = await s.nightly();
+    await s.source.db.tenant(s.ws, async (tx) => {
+      const late = await seedIdentity(tx, c, { activity: 0 });
+      await tagMember(tx, { memberId: late.memberId, tag: 'late' });
+      await addNote(
+        tx,
+        { targetType: 'member', targetId: late.memberId, body: 'about late', requestId: 'late' },
+        { type: 'user', id: 'u1' },
+      );
+      await mergeMembers(tx, {
+        memberId: a.memberId,
+        otherMemberId: late.memberId,
+        reason: 'same',
+        actor: { type: 'user', id: 'u1' },
+      });
+    });
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    const report = await s.overlay(target.url, hourly);
+    expect((await labelsOf(target.pool)).join()).not.toContain('late');
+    for (const table of ['member_tags', 'notes'])
+      expect(report.tables.find((t) => t.table === table)).toMatchObject({ skipped: 1 });
+  }, 300_000);
+
+  it('brings a nightly from the release before to this schema first', async () => {
+    const s = await stage();
+    const { a, b } = await pair(s);
+    const nightly = await s.nightly();
+    await s.source.db.tenant(s.ws, (tx) =>
+      mergeMembers(tx, {
+        memberId: a.memberId,
+        otherMemberId: b.memberId,
+        reason: 'same',
+        actor: { type: 'user', id: 'u1' },
+      }),
+    );
+    const hourly = await s.hourly();
+    const target = await s.restore(nightly);
+    await target.pool.query('drop table label_duplicates');
+    for (const table of ['member_tags', 'segment_members', 'member_custom_values', 'notes'])
+      await target.pool.query(
+        `alter table ${table} drop column origin_identity_id, drop column origin_member_id`,
+      );
+    await target.pool.query('alter table inbound_events drop column outages');
+    await target.pool.query(`delete from drizzle.__drizzle_migrations
+      where created_at = (select max(created_at) from drizzle.__drizzle_migrations)`);
+    await s.overlay(target.url, hourly);
+    expect(await labelsOf(target.pool)).toHaveLength(6);
+  }, 300_000);
+
   it('restores a transferred installation and its renewed grant cutoff before routing', async () => {
     const s = await stage();
     const newWorkspace = await seedWorkspace(s.source.system);
@@ -1359,7 +1666,8 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
       kind: string;
     }>(
       `select distinct c.table_name as table, c.column_name as column,
-              case when coalesce(p.relname, '') = 'identities' or c.column_name ~ 'identity_ids?$'
+              case when c.column_name = 'origin_member_id' then 'writtenOn'
+                   when coalesce(p.relname, '') = 'identities' or c.column_name ~ 'identity_ids?$'
                    then 'identities' else 'members' end as kind
          from information_schema.columns c
          left join pg_attribute a on a.attrelid = to_regclass('public.' || c.table_name)
@@ -1377,15 +1685,17 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     const missing = rows
       .filter(
         (r) =>
-          !(ERASURE_COLUMNS[r.table]?.[r.kind as 'members' | 'identities'] ?? []).includes(
-            r.column,
-          ),
+          !(
+            ERASURE_COLUMNS[r.table]?.[r.kind as 'members' | 'identities' | 'writtenOn'] ?? []
+          ).includes(r.column),
       )
       .map((r) => `${r.table}.${r.column} (${r.kind})`);
     expect(missing, 'add these to ERASURE_COLUMNS in restore-decisions.ts').toEqual([]);
     // And nothing listed there is stale.
     const listed = Object.entries(ERASURE_COLUMNS).flatMap(([table, kinds]) =>
-      [...(kinds.members ?? []), ...(kinds.identities ?? [])].map((c) => `${table}.${c}`),
+      [...(kinds.members ?? []), ...(kinds.identities ?? []), ...(kinds.writtenOn ?? [])].map(
+        (c) => `${table}.${c}`,
+      ),
     );
     expect(listed.sort()).toEqual(rows.map((r) => `${r.table}.${r.column}`).sort());
   }, 300_000);

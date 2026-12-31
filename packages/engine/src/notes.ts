@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { type Actor, CalendarDay, checkExpected, expectedFields, instantMillis } from '@ocmgr/core';
-import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { lockWorkspace, ownMemberships, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -464,6 +464,17 @@ export async function setSegmentMemberStatus(
     (snooze !== undefined &&
       (r.snoozed_until ? new Date(r.snoozed_until).toISOString() : null) !== snooze);
   const changes: StatusRow[] = [];
+  // A snooze says when to look again. It is no word about the member, so it goes
+  // on the membership that shows, and with that one after an undone merge. A
+  // status is about the member, also when somebody clears it.
+  if (input.status !== undefined)
+    await ownMemberships(
+      tx,
+      segment.id,
+      [...explicit.values()].filter(changed).map((r) => r.member_id),
+      actor,
+      new Date(),
+    );
   for (const [table, rows] of [
     [schema.segmentMembers, explicit],
     [schema.segmentMemberships, filtered],

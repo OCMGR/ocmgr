@@ -3,9 +3,15 @@ import {
   type ConnectorContext,
   ConnectorMonthlyBudgetError,
   ConnectorRateLimitError,
+  ConnectorRequestError,
   verificationGuidance,
 } from '@ocmgr/core';
-import { policyFetch, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
+import {
+  policyFetch,
+  ResponseBodyLimitError,
+  readTextBounded,
+  refusedDestination,
+} from '@ocmgr/egress';
 import { z } from 'zod';
 import { BUDGET_KEY, CircleBudget, type CircleConfig, type CircleOptionalScope } from './config.js';
 
@@ -263,9 +269,13 @@ export class CircleClient {
         signal,
         redirect: 'error',
       });
-    } catch {
+    } catch (error) {
       // Invalid header values and transport implementations can echo credentials.
-      throw new Error(verificationGuidance.circle.transport);
+      throw new ConnectorRequestError(
+        timeout.aborted ? 'timeout' : 'network',
+        verificationGuidance.circle.transport,
+        refusedDestination(error),
+      );
     }
     if (response.status === 429) {
       const retry = response.headers.get('retry-after');
@@ -301,7 +311,10 @@ export class CircleClient {
     } catch (error) {
       if (error instanceof ResponseBodyLimitError)
         throw new Error('Circle response exceeded 8 MiB; reduce pageSize.');
-      throw new Error('Circle response stream failed');
+      throw new ConnectorRequestError(
+        timeout.aborted ? 'timeout' : 'network',
+        'Circle response stream failed',
+      );
     }
     try {
       return JSON.parse(text);

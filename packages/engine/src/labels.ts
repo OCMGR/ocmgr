@@ -30,8 +30,10 @@ import {
 } from '@ocmgr/core';
 import {
   anyEstimateDisproved,
+  identityWindows,
   lockSegmentRows,
   lockWorkspace,
+  replaceCustomValues,
   requireGraphFence,
   schema,
   type TenantTx,
@@ -39,7 +41,7 @@ import {
 } from '@ocmgr/db';
 import type { MemberUpdateDeltas } from '@ocmgr/events';
 import { recordEvents } from '@ocmgr/events';
-import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { agentPrivacyMode } from './agent-privacy.js';
 import { chunk } from './chunk.js';
 import { BULK_MEMBER_LIMIT, TEAM_TAG } from './constants.js';
@@ -83,6 +85,7 @@ const {
   activityTags,
   auditEvents,
   customFields,
+  labelDuplicates,
   memberCustomValues,
   memberTags,
   organisationTags,
@@ -1276,6 +1279,12 @@ export function assertCustomValue(
     );
 }
 
+/** How far the clocks of our own machines can be apart: as for a signed delivery. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+const ahead = (at: Date) => at.getTime() > Date.now() + CLOCK_SKEW_MS;
+/** A source's clock can run ahead of ours. A later delivery is compared with this. */
+const notAhead = (at: Date) => (ahead(at) ? new Date() : at);
+
 /**
  * The write half of `setCustomField`, given a member and a field definition
  * that are already resolved.
@@ -1297,7 +1306,8 @@ async function writeCustomValue(
     .from(memberCustomValues)
     .where(and(eq(memberCustomValues.memberId, memberId), eq(memberCustomValues.fieldId, field.id)))
     .limit(1);
-  const now = observedAt ?? new Date();
+  const now = notAhead(observedAt ?? new Date());
+  const same = previous !== undefined && previous.value === value;
   if (value === null) {
     await tx
       .delete(memberCustomValues)
@@ -1318,8 +1328,13 @@ async function writeCustomValue(
         // time, and an erasure dates the value by when it was written here
         // — the statement's clock, not the transaction's start,
         // which can precede a merge this write queued behind.
-        set: { value, observedAt: now, updatedAt: sql`clock_timestamp()` },
+        // The same value again is no new write: it stays whose it was.
+        set: same
+          ? { observedAt: now }
+          : { value, observedAt: now, updatedAt: sql`clock_timestamp()` },
       });
+    if (previous !== undefined && !same)
+      await replaceCustomValues(tx, [{ memberId, fieldId: field.id }]);
   }
   const had = previous !== undefined;
   // Only a real change. Writing the same value again is a no-op the caller is
@@ -1498,6 +1513,8 @@ export type { LabelAssertion };
 interface CustomValueAssertion {
   key: string;
   memberId: string;
+  /** The account that the source names. */
+  identityId: string;
   fieldId: string;
   value: string | null;
 }
@@ -1506,11 +1523,13 @@ interface CustomValueAssertion {
 async function writeCustomAssertions(
   tx: TenantTx,
   assertions: readonly CustomValueAssertion[],
-  now: Date,
+  at: Date,
   changed: Map<string, Set<string>>,
   deltas: Map<string, MemberUpdateDeltas>,
+  keepNewer = false,
 ): Promise<void> {
-  const batch: CustomValueAssertion[] = [];
+  const now = notAhead(at);
+  let batch: CustomValueAssertion[] = [];
   const keys = new Set<string>();
   const flush = async () => {
     if (batch.length === 0) return;
@@ -1535,11 +1554,68 @@ async function writeCustomAssertions(
             memberId: memberCustomValues.memberId,
             fieldId: memberCustomValues.fieldId,
             value: memberCustomValues.value,
+            observedAt: memberCustomValues.observedAt,
           })
           .from(memberCustomValues)
           .where(scope(batch))
-      ).map((r) => [`${r.memberId}:${r.fieldId}`, r.value]),
+      ).map((r) => [`${r.memberId}:${r.fieldId}`, r]),
     );
+    if (keepNewer) {
+      // A merged member shows one value, and the other person's waits.
+      const waiting = await tx
+        .select({
+          memberId: labelDuplicates.memberId,
+          fieldId: labelDuplicates.fieldId,
+          identityId: labelDuplicates.originIdentityId,
+          writtenOn: sql<string>`coalesce(${labelDuplicates.label} ->> 'origin_member_id', ${labelDuplicates.fromMemberId}::text)`,
+          writtenAt: sql<string>`${labelDuplicates.label} ->> 'updated_at'`,
+          observedAt: sql<string>`${labelDuplicates.label} ->> 'observed_at'`,
+        })
+        .from(labelDuplicates)
+        .where(
+          and(
+            inArray(labelDuplicates.memberId, [...new Set(batch.map((r) => r.memberId))]),
+            isNotNull(labelDuplicates.fieldId),
+          ),
+        );
+      // Rows from before `notAhead` can have a time that has not come yet.
+      const newer = (at: Date) => at > now && !ahead(at);
+      const outdated = new Map<string, (typeof waiting)[number][]>();
+      for (const w of waiting)
+        if (newer(new Date(w.observedAt))) {
+          const key = `${w.memberId}:${w.fieldId}`;
+          outdated.set(key, [...(outdated.get(key) ?? []), w]);
+        }
+      const behind = (r: CustomValueAssertion) => outdated.get(`${r.memberId}:${r.fieldId}`) ?? [];
+      // A person can have more accounts than the one that the value follows. Those
+      // left the member that it was written on together with that one.
+      const others = new Set<string>();
+      for (const r of batch)
+        for (const w of behind(r))
+          if (w.identityId !== null && w.identityId !== r.identityId)
+            others.add(r.identityId).add(w.identityId);
+      const spans = await identityWindows(tx, [...others]);
+      const same = (r: CustomValueAssertion, w: (typeof waiting)[number]) => {
+        if (w.identityId === r.identityId) return true;
+        const on = (identityId: string | null) =>
+          spans.filter((s) => s.identityId === identityId && s.memberId === w.writtenOn);
+        return on(w.identityId).some((a) =>
+          on(r.identityId).some(
+            (b) =>
+              a.to?.getTime() === b.to?.getTime() &&
+              // Both are there now: whoever came after the value is another person.
+              (a.to !== null || b.from === null || b.from <= new Date(w.writtenAt)),
+          ),
+        );
+      };
+      batch = batch.filter((r) => {
+        const stored = previous.get(`${r.memberId}:${r.fieldId}`);
+        return !(
+          (stored !== undefined && newer(stored.observedAt)) ||
+          behind(r).some((w) => same(r, w))
+        );
+      });
+    }
     const removed = batch.filter((r) => r.value === null);
     const written = batch.filter((r) => r.value !== null);
     if (removed.length > 0) await tx.delete(memberCustomValues).where(scope(removed));
@@ -1562,17 +1638,30 @@ async function writeCustomAssertions(
           ],
           // `now` is the source's time (a migration passes the extraction's);
           // `updated_at` is when the value was written here.
-          set: { value: sql`excluded.value`, observedAt: now, updatedAt: sql`clock_timestamp()` },
+          // The same value again is no new write: it stays whose it was.
+          set: {
+            value: sql`excluded.value`,
+            observedAt: now,
+            updatedAt: sql`case when ${memberCustomValues.value} is distinct from excluded.value
+              then clock_timestamp() else ${memberCustomValues.updatedAt} end`,
+          },
         });
+    await replaceCustomValues(
+      tx,
+      written.filter((r) => {
+        const stored = previous.get(`${r.memberId}:${r.fieldId}`);
+        return stored !== undefined && stored.value !== r.value;
+      }),
+    );
     for (const r of batch) {
       // Clearing a value the member never had changes nothing, as in
       // `writeCustomValue`: no event, no evaluation.
-      if ((previous.get(`${r.memberId}:${r.fieldId}`) ?? null) !== r.value) {
+      if ((previous.get(`${r.memberId}:${r.fieldId}`)?.value ?? null) !== r.value) {
         noteChanged(changed, r.memberId, 'custom_fields');
         addMemberDeltas(deltas, r.memberId, { custom_fields: [r.key] });
       }
     }
-    batch.length = 0;
+    batch = [];
     keys.clear();
   };
   for (const row of assertions) {
@@ -1613,6 +1702,11 @@ export async function applyLabelAssertions(
     historical?: boolean;
     deferDerived?: boolean;
     lockedMembers?: ReadonlySet<string>;
+    /**
+     * When a stored delivery was received. It can be processed long after a
+     * newer one, or replayed: a custom value that is newer than this stays.
+     */
+    receivedAt?: Date;
   } = {},
 ): Promise<ApplyLabelsResult> {
   const result: ApplyLabelsResult = {
@@ -1700,7 +1794,14 @@ export async function applyLabelAssertions(
         addMemberDeltas(deltas, row.memberId, tagDeltas({ id: row.tagId, name: tagName }, false));
       }
     }
-    await writeCustomAssertions(tx, customWrites, now, changed, deltas);
+    await writeCustomAssertions(
+      tx,
+      customWrites,
+      options.receivedAt ?? now,
+      changed,
+      deltas,
+      options.receivedAt !== undefined,
+    );
     for (const slice of chunk(segmentWrites)) {
       const inserted = await tx
         .insert(segmentMembers)
@@ -1804,7 +1905,13 @@ export async function applyLabelAssertions(
       throw new CustomFieldSubjectError(
         'field.subject: organisation field cannot be set on a member',
       );
-    customWrites.push({ memberId, fieldId: field.id, key: field.key, value: a.value ?? null });
+    customWrites.push({
+      memberId,
+      identityId,
+      fieldId: field.id,
+      key: field.key,
+      value: a.value ?? null,
+    });
     result.customValues += 1;
   }
   await flush();

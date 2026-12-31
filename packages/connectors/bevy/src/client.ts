@@ -1,6 +1,11 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { ConnectorRateLimitError, ConnectorRequestError } from '@ocmgr/core';
-import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import {
+  policyFetch,
+  ResponseBodyTimeoutError,
+  readJsonBounded,
+  refusedDestination,
+} from '@ocmgr/egress';
 import type { BevyConfig } from './config.js';
 
 export interface BevyClientOptions {
@@ -63,6 +68,7 @@ export class BevyClient {
         throw new ConnectorRequestError(
           timeout ? 'timeout' : 'network',
           `Bevy request failed (${cause}); check source connectivity and credentials.`,
+          refusedDestination(error),
         );
       }
       if (response.status === 429 || response.status >= 500) {
@@ -104,7 +110,9 @@ async function readJson(response: Response): Promise<unknown> {
     throw new ConnectorRequestError('response', 'Bevy API returned an empty response.');
   try {
     return await readJsonBounded(response, { maxBytes: 4 * 1024 * 1024 });
-  } catch {
+  } catch (error) {
+    if (error instanceof ResponseBodyTimeoutError)
+      throw new ConnectorRequestError('network', 'Bevy API response broke off.');
     throw new ConnectorRequestError('response', 'Bevy API returned invalid or oversized JSON.');
   }
 }

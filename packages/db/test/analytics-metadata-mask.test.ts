@@ -139,7 +139,9 @@ describe.skipIf(databaseUrl() === null).each(['pre-mask', 'pre-registration', 'f
             .values({ name, description: mailbox })
             .returning();
           if (!tag) throw new Error('tag missing');
-          await tx.insert(schema.memberTags).values({ memberId: identity.memberId, tagId: tag.id });
+          // This database is at an older migration: name only the columns that it has.
+          await tx.execute(sql`insert into member_tags (member_id, tag_id)
+            values (${identity.memberId}::uuid, ${tag.id}::uuid)`);
         }
         const [segment] = await tx
           .insert(schema.segments)
