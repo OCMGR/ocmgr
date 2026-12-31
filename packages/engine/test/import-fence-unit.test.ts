@@ -29,6 +29,8 @@ function transaction(kind: 'csv' | 'slack-export', extra: Record<string, unknown
   const connection = { id, config: { connector: kind, browserUpload: true, ...extra } };
   const query = (rows: unknown[]) => ({
     where: vi.fn().mockReturnThis(),
+    orderBy: vi.fn().mockReturnThis(),
+    limit: vi.fn().mockResolvedValue(rows),
     for: vi.fn().mockResolvedValue(rows),
     // biome-ignore lint/suspicious/noThenProperty: Drizzle queries are awaitable builders.
     then: vi.fn((resolve: (value: unknown[]) => unknown) => Promise.resolve(rows).then(resolve)),
