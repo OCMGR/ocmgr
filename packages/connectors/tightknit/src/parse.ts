@@ -2,6 +2,7 @@ import {
   type ActivityEvent,
   type ConnectorContext,
   type ThreadFact,
+  textPrefix,
   transientBody,
 } from '@ocmgr/core';
 import { z } from 'zod';
@@ -63,7 +64,7 @@ export function parsePost(
     identityExternalId: user,
     type: 'message',
     occurredAt: post.content_created_at,
-    ref: `#${feed.slack_channel_name ?? feed.slack_channel_id}`,
+    ref: `#${feed.slack_channel_name?.trim() || feed.slack_channel_id}`,
     payload: {
       channel: feed.slack_channel_id,
       title: post.title,
@@ -98,10 +99,10 @@ export function postFact(
   const permalink = post.slack_message?.permalink;
   return {
     threadRef: `slack:${feed.slack_channel_id}:${ts}`,
-    title: post.title.trim() === '' ? null : post.title.slice(0, 2000),
+    title: post.title.trim() === '' ? null : textPrefix(post.title, 2000),
     url:
       typeof permalink === 'string' && /^https:\/\//.test(permalink)
-        ? permalink.slice(0, 2048)
+        ? textPrefix(permalink, 2048)
         : null,
     answeredAt: answered ? (post.latest_activity_at ?? ctx.now()) : null,
     answerCount: post.comments_count ?? 0,

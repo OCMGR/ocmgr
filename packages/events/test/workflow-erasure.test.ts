@@ -109,6 +109,12 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
     const redacted = await record();
     const live = await record();
     await redact(redacted.id);
+    // Sent, then given to somebody else by an erasure.
+    const renamed = await record();
+    await t.superuser.query(
+      'update outbound_publications set delivery_body_changed = true where id = $1',
+      [renamed.id],
+    );
     const dest = 'des_reserve';
     await run((tx) =>
       tx.execute(sql`insert into workflow_definitions(principal, subscription_id, revision, enabled, plan, created_at)
@@ -118,6 +124,7 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
       ...new Set([
         `${redacted.id}.commonroom`,
         redacted.id,
+        renamed.id,
         live.id,
         `${live.id}.commonroom`,
         live.id.toUpperCase(),

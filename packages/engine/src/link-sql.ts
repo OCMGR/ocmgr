@@ -16,6 +16,9 @@ import { RequestRefusedError } from './errors.js';
 export const cursorInstant = (column: SQL): SQL =>
   sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
+/** Preserve sub-millisecond ordering, keeping the familiar .sssZ on exact milliseconds. */
+export const displayLinkInstant = (at: string) => at.replace(/000Z$/, 'Z');
+
 type Order = 'newest' | 'oldest';
 
 /** Preserve the existing two-field descending cursor. Ascending pages also carry their order. */

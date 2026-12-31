@@ -990,6 +990,10 @@ export const activityEvents = pgTable(
     index('activity_events_thread_idx')
       .on(t.workspaceId, t.threadRef, t.occurredAt)
       .where(sql`thread_ref is not null`),
+    // GitHub owner/repo casing can change between the opening and a reply.
+    index('activity_events_github_thread_idx')
+      .on(t.workspaceId, sql`thread_ref collate public.ocmgr_github_thread`, t.occurredAt)
+      .where(sql`thread_ref like 'github:%/%#%'`),
     /**
      * Registrations, courses and certificates, newest first. They are a handful
      * among a community's messages, so the feed's own index would walk past

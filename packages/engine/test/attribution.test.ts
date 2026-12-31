@@ -106,7 +106,7 @@ async function personalClick(
   tx: TenantTx,
   linkId: string,
   identityId: string,
-  at: Date,
+  at: Date | SQL,
   ua: 'browser' | 'bot' = 'browser',
 ): Promise<string> {
   const [recipient] = await tx
@@ -994,8 +994,61 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       expect(await sweep(ws, afterWindow)).toMatchObject({ resolved: 0, attributed: 0 });
     });
 
-    it('credits the most recent eligible click within the conversion’s millisecond', async () => {
+    it('moves inferred event credit on reassignment, including competing links and clearing', async () => {
       const { ws, connectionId, identityId } = await fixture();
+      const { a, b } = await t.db.tenant(ws, async (tx) => ({
+        a: await communityEvent(tx, connectionId, 'first'),
+        b: await communityEvent(tx, connectionId, 'second'),
+      }));
+      const make = (event_id: string) =>
+        createTrackedLink(
+          t.db,
+          ws,
+          { target_url: 'https://example.com/workshop', channel: 'email', event_id },
+          user,
+          on,
+        );
+      const original = await make(b.id);
+      const edited = await make(a.id);
+      const { first, second, fresh, exact, join } = await t.db.tenant(ws, async (tx) => {
+        const guest = await seedIdentity(tx, connectionId);
+        const at = sql`clock_timestamp()`;
+        await personalClick(tx, original.id, identityId, at);
+        await personalClick(tx, edited.id, identityId, at);
+        await personalClick(tx, edited.id, guest.id, at);
+        return {
+          fresh: await conversion(tx, connectionId, guest.id, { at, threadRef: b.threadRef }),
+          first: await conversion(tx, connectionId, identityId, { at, threadRef: a.threadRef }),
+          second: await conversion(tx, connectionId, identityId, { at, threadRef: b.threadRef }),
+          exact: await conversion(tx, connectionId, identityId, {
+            at,
+            threadRef: a.threadRef,
+            reported: utmsOf(edited.finalUrl),
+          }),
+          join: await conversion(tx, connectionId, identityId, { at, type: 'joined_community' }),
+        };
+      });
+      await sweep(ws);
+      const move = { id: edited.id, event_id: b.id };
+      await updateTrackedLink(t.db, ws, move, user, on, { dryRun: true });
+      expect(await storedFor(ws, first)).toMatchObject({ linkId: edited.id, basis: 'member_time' });
+      expect(await storedFor(ws, second)).toMatchObject({ linkId: original.id });
+      expect(await storedFor(ws, fresh)).toBeNull();
+      await updateTrackedLink(t.db, ws, move, user, on);
+      expect(await storedFor(ws, fresh)).toMatchObject({ linkId: edited.id });
+      expect(await storedFor(ws, first)).toBeNull();
+      expect(await storedFor(ws, second)).toMatchObject({ linkId: edited.id });
+      await updateTrackedLink(t.db, ws, { id: edited.id, event_id: null }, user, on);
+      expect(await storedFor(ws, second)).toMatchObject({ linkId: original.id });
+      expect(await storedFor(ws, fresh)).toBeNull();
+      expect(await storedFor(ws, exact)).toMatchObject({ linkId: edited.id, basis: 'utm_link' });
+      expect(await storedFor(ws, join)).toMatchObject({ linkId: edited.id, basis: 'member_time' });
+      await sweep(ws);
+      expect(await storedFor(ws, first)).toBeNull();
+    });
+
+    it('credits the most recent eligible click within the conversion’s millisecond', async () => {
+      const { ws, connectionId, identityId, memberId } = await fixture();
       const link = await createTrackedLink(
         t.db,
         ws,
@@ -1005,7 +1058,7 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       );
       const { before, inferred, reported } = await t.db.tenant(ws, async (tx) => {
         const at = (micros: number) =>
-          sql`date_trunc('milliseconds', now()) + ${micros} * interval '1 microsecond'` as unknown as Date;
+          sql`date_trunc('milliseconds', now()) + ${micros} * interval '1 microsecond'`;
         const before = await personalClick(tx, link.id, identityId, at(100));
         await personalClick(tx, link.id, identityId, at(300));
         const options = { type: 'form_submitted', at: at(200) };
@@ -1022,6 +1075,19 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
         clickId: before,
       });
       expect(await storedFor(ws, reported)).toMatchObject({ basis: 'utm_link', clickId: before });
+      await t.db.tenant(ws, async (tx) => {
+        const byLink = await listLinkClicks(tx, { id: link.id }, on);
+        const byMember = await listMemberLinkClicks(tx, { id: memberId }, on.settings);
+        const times = byLink.clicks.map((c) => c.clickedAt);
+        expect(times).toEqual([
+          expect.stringMatching(/\.\d{3}300Z$/),
+          expect.stringMatching(/\.\d{3}100Z$/),
+        ]);
+        expect(byMember.clicks.map((c) => c.clickedAt)).toEqual(times);
+        const report = await getAttributionReport(tx, { by: 'link', since: times[0] }, on.settings);
+        expect(report.totals.conversions).toBe(0);
+        expect(report.rows.find((r) => r.key === link.id)?.clicks).toBe(1);
+      });
     });
 
     it('keeps a conversion on its link after the link’s labels are edited and rebuilt', async () => {
@@ -1190,6 +1256,77 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       });
       // The link did not exist yet, so nothing it sent can explain this one.
       expect(await storedFor(ws, before)).toBeNull();
+    });
+
+    it('checks full UTMs before a copied slug, including ties and stored v7 credit', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const common = {
+        channel: 'newsletter' as const,
+        target_url: 'https://example.com/event',
+        campaign: 'first',
+      };
+      const base = await createTrackedLink(t.db, ws, { ...common, content: 'cover' }, user, on);
+      const destination = new URL(base.finalUrl);
+      destination.searchParams.delete('utm_campaign');
+      const next = await createTrackedLink(
+        t.db,
+        ws,
+        { ...common, target_url: destination.href, campaign: 'second' },
+        user,
+        on,
+      );
+      const override = await createTrackedLink(
+        t.db,
+        ws,
+        { ...common, utm_content: `hero.${base.slug}` },
+        user,
+        on,
+      );
+      const identical = await createTrackedLink(
+        t.db,
+        ws,
+        { ...common, utm_content: base.utm.content },
+        user,
+        on,
+      );
+      const cases = await t.db.tenant(ws, async (tx) => {
+        const register = (reported: Reported) =>
+          conversion(tx, connectionId, identityId, { at: sql`clock_timestamp()`, reported });
+        const copied = await register(utmsOf(next.finalUrl));
+        const tied = await register(utmsOf(identical.finalUrl));
+        await tx.insert(schema.conversionAttributions).values(
+          [copied, tied].map((activityEventId) => ({
+            activityEventId,
+            linkId: base.id,
+            basis: 'utm_link' as const,
+            modelVersion: 7,
+          })),
+        );
+        return {
+          copied,
+          tied,
+          custom: await register(utmsOf(override.finalUrl)),
+          partial: await register({ utmContent: base.slug }),
+        };
+      });
+      // These stored decisions must be revisited even outside the weekly lookback.
+      await sweep(ws, new Date(Date.now() + 14 * DAY));
+      expect(await storedFor(ws, cases.tied)).toBeNull();
+      expect(await storedFor(ws, cases.copied)).toMatchObject({
+        linkId: next.id,
+        modelVersion: ATTRIBUTION_MODEL_VERSION,
+      });
+      await sweep(ws);
+      expect(await storedFor(ws, cases.custom)).toMatchObject({ linkId: override.id });
+      expect(await storedFor(ws, cases.partial)).toMatchObject({ linkId: base.id });
+      expect(await storedFor(ws, cases.tied)).toBeNull();
+      const explanation = await t.db.tenant(ws, (tx) =>
+        explainAttribution(tx, { id: cases.tied }, on.settings),
+      );
+      expect(explanation.steps.find((s) => s.basis === 'utm_link')?.outcome).toBe('ambiguous');
+      await rebuildAttribution(t.db, ws, {}, on.settings);
+      expect(await storedFor(ws, cases.tied)).toBeNull();
+      expect(await storedFor(ws, cases.copied)).toMatchObject({ linkId: next.id });
     });
 
     it('matches an overridden utm_content on the whole tuple, and only that', async () => {
@@ -1728,6 +1865,121 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       }
       expect((await storedFor(ws, exact))?.basis).toBe('click_token');
       expect((await storedFor(ws, inferred))?.basis).toBe('member_time');
+    });
+
+    it('credits somebody else’s older conversion again when the clicker is erased', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const { link, open } = await tokenFixture(ws, identityId, 'erased-clicker');
+      const other = await t.db.tenant(ws, (tx) => seedIdentity(tx, connectionId));
+      const token = randomBytes(12).toString('base64url');
+      await open('home', token);
+      const [labelled, bare, own] = await t.db.tenant(
+        ws,
+        async (tx) =>
+          [
+            await conversion(tx, connectionId, other.id, {
+              type: 'form_submitted',
+              at: new Date(),
+              reported: { ...utmsOf(link.finalUrl), clickToken: token },
+            }),
+            await conversion(tx, connectionId, other.id, {
+              type: 'form_submitted',
+              at: new Date(),
+              reported: { clickToken: token },
+            }),
+            await conversion(tx, connectionId, identityId, {
+              type: 'form_submitted',
+              at: new Date(),
+            }),
+          ] as const,
+      );
+      await sweep(ws);
+      expect((await storedFor(ws, labelled))?.basis).toBe('click_token');
+      expect((await storedFor(ws, bare))?.basis).toBe('click_token');
+      expect((await storedFor(ws, own))?.basis).toBe('member_time');
+      const memberId = await t.db.tenant(ws, (tx) => memberOf(tx, identityId));
+      await redactMember(t.db, ws, { memberId, reason: 'request', actor: user });
+      // The labels the form reported still name the link; nothing names the click.
+      expect(await storedFor(ws, labelled)).toMatchObject({
+        linkId: link.id,
+        basis: 'utm_link',
+        clickId: null,
+      });
+      expect(await storedFor(ws, bare)).toBeNull();
+      expect(await storedFor(ws, own)).toBeNull();
+    });
+
+    it('settles registrations when a link is moved to another event', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const [berlin, paris] = await t.db.tenant(
+        ws,
+        async (tx) =>
+          [
+            await communityEvent(tx, connectionId, `berlin-${randomUUID()}`),
+            await communityEvent(tx, connectionId, `paris-${randomUUID()}`),
+          ] as const,
+      );
+      const link = await createTrackedLink(
+        t.db,
+        ws,
+        { target_url: 'https://events.example/all', channel: 'newsletter', event_id: berlin.id },
+        user,
+        on,
+      );
+      const [toBerlin, toParis] = await t.db.tenant(ws, async (tx) => {
+        await personalClick(tx, link.id, identityId, new Date(Date.now() - HOUR));
+        const register = (threadRef: string) =>
+          conversion(tx, connectionId, identityId, { at: new Date(), threadRef });
+        return [await register(berlin.threadRef), await register(paris.threadRef)] as const;
+      });
+      await sweep(ws);
+      const credited = async () => [
+        (await storedFor(ws, toBerlin))?.linkId ?? null,
+        (await storedFor(ws, toParis))?.linkId ?? null,
+      ];
+      expect(await credited()).toEqual([link.id, null]);
+      await updateTrackedLink(t.db, ws, { id: link.id, event_id: paris.id }, user, on);
+      expect(await credited()).toEqual([null, link.id]);
+      await updateTrackedLink(t.db, ws, { id: link.id, event_id: null }, user, on);
+      expect(await credited()).toEqual([null, null]);
+      // The same as deciding everything afresh.
+      expect((await rebuildAttribution(t.db, ws, {}, on.settings)).removed).toBe(0);
+    });
+
+    it('previews a move to another event while somebody else makes it', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const events = await t.db.tenant(ws, async (tx) => [
+        await communityEvent(tx, connectionId, `one-${randomUUID()}`),
+        await communityEvent(tx, connectionId, `two-${randomUUID()}`),
+      ]);
+      const link = await createTrackedLink(
+        t.db,
+        ws,
+        { target_url: 'https://events.example/all', channel: 'newsletter' },
+        user,
+        on,
+      );
+      await t.db.tenant(ws, async (tx) => {
+        await personalClick(tx, link.id, identityId, new Date(Date.now() - HOUR));
+        for (const event of events)
+          for (let n = 0; n < 5; n++)
+            await conversion(tx, connectionId, identityId, {
+              at: new Date(),
+              threadRef: event.threadRef,
+            });
+      });
+      for (let round = 0; round < 12; round++) {
+        const move = (n: number, dryRun: boolean) =>
+          updateTrackedLink(
+            t.db,
+            ws,
+            { id: link.id, event_id: events[(round + n) % 2]?.id as string },
+            user,
+            on,
+            { dryRun },
+          );
+        await Promise.all([move(0, false), move(1, true), move(0, true)]);
+      }
     });
 
     it('counts concurrent network arrivals on one recipient token', async () => {

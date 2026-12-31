@@ -243,6 +243,56 @@ describe('MCP wire and mapping contracts without sockets', () => {
       fragments: [{ field: 'employees', value: '42' }],
     });
   });
+  it('preserves an exact www employer key and still rejects other domains', () => {
+    const mapping = enrichmentMapping('mcp-example');
+    const domainKey = { kind: 'domain' as const, value: 'www.example.com' };
+    const lookup = (domain: string) =>
+      mapMcpResult(mapping, { result: { domain, employees: 42 } }, domainKey);
+    expect(lookup('WWW.Example.com.')).toEqual({
+      organisationDomain: domainKey.value,
+      fragments: [{ field: 'employees', value: '42' }],
+    });
+    expect(lookup('example.com')).toBeNull();
+    expect(lookup('other.example.com')).toBeNull();
+    expect(lookup('www.www.example.com')).toBeNull();
+    expect(lookup('https://www.example.com/')).toBeNull();
+    // The usual employer key: the provider's www. names the same company.
+    for (const domain of ['www.example.com', 'WWW.Example.com.', 'https://www.example.com/'])
+      expect(
+        mapMcpResult(
+          mapping,
+          { result: { domain, employees: 42 } },
+          { kind: 'domain', value: 'example.com' },
+        ),
+      ).toEqual({
+        organisationDomain: 'example.com',
+        fragments: [{ field: 'employees', value: '42' }],
+      });
+  });
+  it.each([true, false])('drops a boolean %s from every field it was sent in', (flag) => {
+    const mapping = enrichmentMapping('mcp-example');
+    expect(
+      mapMcpResult(
+        mapping,
+        { result: { email: flag, name: 'Ada', title: flag, company: flag, city: flag, url: flag } },
+        key,
+      ),
+    ).toEqual({ fragments: [{ field: 'name', value: 'Ada' }] });
+  });
+  it.each([true, false])('drops a boolean name %s and retains valid text fields', (name) => {
+    const mapping = enrichmentMapping('mcp-example');
+    expect(
+      mapMcpResult(mapping, { result: { name, title: 'Engineer', country: 'NA' } }, key),
+    ).toEqual({
+      fragments: [
+        { field: 'title', value: 'Engineer' },
+        { field: 'location_country', value: 'NA' },
+      ],
+    });
+    expect(mapMcpResult(mapping, { result: { name: String(name) } }, key)).toEqual({
+      fragments: [{ field: 'name', value: String(name) }],
+    });
+  });
   it('drops a value it cannot read as a cell rather than the whole paid result', () => {
     const mapping = enrichmentMapping('mcp-example');
     expect(

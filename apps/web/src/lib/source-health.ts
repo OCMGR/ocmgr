@@ -1,27 +1,9 @@
+import { isCompletedImport, sourceSuccessAt } from '@ocmgr/core';
 import type { Connection } from '../api/client.js';
 import { ago } from './since.js';
 import { legacySourceHealth } from './source-health-legacy.js';
 
-/**
- * Whether a connection is a source a person connected, rather than a
- * provenance row the engine keeps (`manual`, `enrichment:*`, `api:<client>`),
- * which it flags `internal`, or a write-only connection that holds the
- * credential a destination writes with. Nothing is read from those, so they
- * live under Destinations beside the sinks that use them
- * (Amplitude, Segment, Mixpanel, PostHog Analytics, BigQuery, Salesforce,
- * Snowflake, Postgres, S3, Google Sheets). Sources, the sidebar's health dot
- * and Home's source lines all show the same rows, through this one predicate.
- */
-export const isShownSource = (
-  connection: Pick<Connection, 'internal'> & {
-    direction?: Connection['direction'];
-    connector?: string;
-    kind?: string;
-  },
-): boolean =>
-  !connection.internal &&
-  connection.direction !== 'sink' &&
-  (connection.connector ?? connection.kind) !== 'judgment';
+export { isCompletedImport, isShownSource } from '@ocmgr/core';
 
 /**
  * Where one connection's page lives: a write-only connection is part of
@@ -40,22 +22,12 @@ export function sourceName(connection: Connection): string {
   return { pdl: 'People Data Labs', apollo: 'Apollo' }[connection.provider];
 }
 
-// For a one-off CSV or Slack export, this server state means the import finished and no newer file is staged.
-export function isCompletedImport(connection: Connection): boolean {
-  const kind = connection.connector ?? connection.kind;
-  return (
-    (kind === 'csv' || kind === 'slack-export') && connection.health?.state === 'no_recent_data'
-  );
-}
-
 /** Read the server's decision; only old servers use the compatibility interpreter. */
 export function sourceHealth(connection: Connection): { state: SourceState; sentence: string } {
   if (!connection.health) return legacySourceHealth(connection);
   const state = connection.health.state;
   if (isCompletedImport(connection)) {
-    const { lastRun, lastSuccessAt } = connection;
-    // Inbound uploads throttle updates to lastSuccessAt. The run records each batch's finish.
-    const at = (lastRun?.status === 'succeeded' ? lastRun.finishedAt : undefined) ?? lastSuccessAt;
+    const at = sourceSuccessAt(connection);
     return { state, sentence: at ? `Last imported ${ago(at)}` : 'Import complete' };
   }
   const words: Record<SourceState, string> = {

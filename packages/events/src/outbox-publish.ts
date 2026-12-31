@@ -103,7 +103,10 @@ export async function reserveWebhooksIn(tx: TenantTx, receipts: WebhookReceipt[]
     const rows = await tx.execute<{ id: string }>(
       sql`select e.id::text as id from outbound_events e
           where e.id = any(${sql.param(ids)}::uuid[]) and e.redacted_at is null
-          order by e.id for share`,
+            -- What was sent named somebody erased since, and its history went with them.
+            and not exists (select from outbound_publications p
+              where p.workspace_id = e.workspace_id and p.id = e.id and p.delivery_body_changed)
+          order by e.id for share of e`,
     );
     for (const row of rows.rows) present.add(row.id);
   }

@@ -103,6 +103,9 @@ import {
 } from './team-state.js';
 import {
   conversationTypeSql,
+  type ReplyClock,
+  threadKeySql,
+  threadMatchesSql,
   threadReplyContributionSql,
   unansweredThreadSql,
 } from './thread-activity.js';
@@ -1131,7 +1134,7 @@ export async function needsReplySql(
   settings: WorkspaceSettingsView,
   team = isOutsideCommunitySetSql(settings, sql`i.member_id`),
   bounded = false,
-  now?: Date,
+  now?: ReplyClock,
 ): Promise<SQL> {
   return sql`(not ${team} and ${await unansweredThreadSql(tx, settings.replySlaHours, sql`i.source_kind`, bounded, now)})`;
 }
@@ -1219,6 +1222,7 @@ export async function activityWhere(
     ids?: readonly string[];
   },
   settings: WorkspaceSettingsView,
+  replyClock?: ReplyClock,
 ): Promise<SQL> {
   ActivityReadValidation.parse(options);
   const parts = [sql`true`];
@@ -1360,8 +1364,10 @@ export async function activityWhere(
     const first = await firstContributionSql(tx, settings);
     parts.push(options.firstContribution ? first : sql`not ${first}`);
   }
-  if (options.needsReply === true) parts.push(await needsReplySql(tx, settings));
-  else if (options.needsReply === false) parts.push(sql`not ${await needsReplySql(tx, settings)}`);
+  if (options.needsReply !== undefined) {
+    const unanswered = await needsReplySql(tx, settings, undefined, false, replyClock);
+    parts.push(options.needsReply ? unanswered : sql`not ${unanswered}`);
+  }
   const title = options.title?.trim();
   if (title !== undefined && title !== '') {
     // One named key of `payload`, never the blob (ADR 0007), through the very
@@ -2078,11 +2084,6 @@ async function listBusyThreadsPage(
 ) {
   ActivityReadValidation.parse(options);
   const settings = await getWorkspaceSettings(tx);
-  const where = await activityWhere(
-    tx,
-    { team: false, initiatedByMember: true, ...options, activeOnly: true },
-    settings,
-  );
   // Healthy large root sets retain their spill-capable join. A disproved
   // near-empty estimate instead needs root-id exclusion, because the planner
   // would repeatedly scan the materialized roots for each matched event.
@@ -2124,7 +2125,7 @@ async function listBusyThreadsPage(
   let threadRef = key?.threadRef;
   if (key && typeof threadRef === 'object') {
     const [event] = await tx
-      .select({ ref: activityEvents.threadRef })
+      .select({ ref: threadKeySql(sql`${activityEvents.threadRef}`).mapWith(String) })
       .from(activityEvents)
       .where(
         and(
@@ -2141,6 +2142,12 @@ async function listBusyThreadsPage(
     key?.asOf ??
     (await tx.execute<{ t: string }>(sql`select now()::text as t`)).rows[0]?.t ??
     new Date().toISOString();
+  const where = await activityWhere(
+    tx,
+    { team: false, initiatedByMember: true, ...options, activeOnly: true },
+    settings,
+    { asOf },
+  );
   const after =
     key === undefined
       ? sql`true`
@@ -2164,9 +2171,10 @@ async function listBusyThreadsPage(
       title: string | null;
       answered: boolean;
       root_id: string | null;
+      original_ref: string | null;
     }>(sql`
     with matched as (
-      select a.workspace_id, a.connection_id, a.thread_ref, a.occurred_at, a.id, a.ref, a.type,
+      select a.workspace_id, a.connection_id, ${threadKeySql(sql`a.thread_ref`)} as thread_ref, a.occurred_at, a.id, a.ref, a.type,
              i.source_kind, i.member_id,
              ${threadReplyContributionSql(sql`i.source_kind`, sql`a.type`, sql`a.external_id`, sql`a.thread_ref`)} as reply_contribution,
              ${eventTone} as tone, ${eventNegative} as negative_tone
@@ -2174,11 +2182,11 @@ async function listBusyThreadsPage(
       where ${where} and ${conversation} and a.created_at <= ${asOf}::timestamptz
     ),
     roots as (
-      select t.workspace_id, t.connection_id, t.thread_ref, fr.occurred_at, fr.id
+      select t.workspace_id, t.connection_id, t.thread_ref, fr.occurred_at, fr.id, fr.thread_ref as original_ref
       from (select distinct workspace_id, connection_id, thread_ref from matched) t
       left join lateral (
-        select e.occurred_at, e.id from ${activityEvents} e
-        where e.thread_ref = t.thread_ref and e.connection_id = t.connection_id
+        select e.occurred_at, e.id, e.thread_ref from ${activityEvents} e
+        where ${threadMatchesSql(sql`e.thread_ref`, sql`t.thread_ref`)} and e.connection_id = t.connection_id
           ${boundedRoots ? sql`and e.workspace_id = t.workspace_id` : sql``}
           and e.type not in (${passive}) and ${conversationTypeSql(sql`e.type`)}
           and e.created_at <= ${asOf}::timestamptz
@@ -2203,8 +2211,7 @@ async function listBusyThreadsPage(
     )
     -- The root id is looked up after the limit: a cheap-looking scalar subquery
     -- is projected below the sort, scanning roots once per ranked thread.
-    select page.*,
-           (select r.id from roots r where r.connection_id = page.connection_id and r.thread_ref = page.thread_ref) as root_id
+    select page.*, r.id as root_id, r.original_ref
     from (
     select connection_id, thread_ref, cursor_event_id, source, ref, replies, participants, last_at, tone, negative,
            last_at::text as last_at_text,
@@ -2239,6 +2246,7 @@ async function listBusyThreadsPage(
     order by replies desc, participants desc, last_at desc, connection_id, thread_ref
     limit ${limit + 1} offset ${offset}
     ) page
+    left join roots r on r.connection_id = page.connection_id and r.thread_ref = page.thread_ref
     order by page.replies desc, page.participants desc, page.last_at desc, page.connection_id, page.thread_ref
   `)
   ).rows;
@@ -2248,7 +2256,7 @@ async function listBusyThreadsPage(
   const needing = new Set<string>();
   if (rootIds.length > 0) {
     const team = await outsideCommunityFlagSql(tx, settings, sql`i.member_id`);
-    const predicate = await needsReplySql(tx, settings, team, boundedRoots);
+    const predicate = await needsReplySql(tx, settings, team, boundedRoots, { asOf });
     const states = await tx.execute<{ id: string }>(sql`
       select a.id ${activityFrom(boundedRoots, false)}
       where a.id in (${sql.join(
@@ -2263,7 +2271,7 @@ async function listBusyThreadsPage(
     tone: row.tone,
     negative: row.negative,
     connectionId: row.connection_id,
-    threadRef: row.thread_ref,
+    threadRef: row.original_ref ?? row.thread_ref,
     source: row.source,
     ...(row.ref === null ? {} : { ref: row.ref }),
     replies: row.replies,

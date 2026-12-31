@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { TenantTx } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
+import { lockWorkspace } from '@ocmgr/vault';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -77,6 +78,7 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
       let erasing: ReturnType<typeof redactMember> | undefined;
       try {
         await t.db.tenant(ws, async (tx) => {
+          if (lock === 'case') await lockWorkspace(tx, 'shared');
           const held = await tx.execute(
             lock === 'case'
               ? sql`select id from outcome_cases where next_check<=now() for update skip locked`
@@ -270,6 +272,12 @@ describe.skipIf(databaseUrl() === null)('outcome erasure', () => {
     });
     if (other) {
       await redactMember(t.db, ws, { memberId: other, reason: 'erase third account first' });
+      // As such an erasure left it before it kept other people's activity.
+      await t.superuser.query(
+        `update outbound_events set redacted_at = now(),
+           payload = payload - array['activity_id', 'identity_id', 'type', 'ref'] where id = $1`,
+        [moved],
+      );
       await t.db.tenant(ws, async (tx) => {
         expect(
           (await tx.execute(sql`select activity_id from outbound_events where id=${moved}`)).rows,

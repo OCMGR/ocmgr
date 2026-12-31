@@ -32,6 +32,61 @@ function streamOf(mapping: Mapping, name: string): StreamMapping {
 }
 
 describe('catalogue', () => {
+  it.each(['commonroom-upload', 'commonroom-export'])(
+    'keeps country codes, split names and relative LinkedIn profiles in %s',
+    (id) => {
+      const mapping = mappingById(id, catalogue);
+      const plan = planFor(streamOf(mapping, 'contacts'), [
+        'first_name',
+        'last_name',
+        'country',
+        'linkedin',
+        'full_name',
+        'city',
+        'location',
+      ]);
+      const read = (...row: string[]) =>
+        applyRecord(
+          mapping,
+          'contacts',
+          row,
+          { connectionId: 'csv', ingestRunId: 'import', observedAt: '2026-11-01T00:00:00.000Z' },
+          { plan },
+        );
+      expect(read(' Na ', 'Chen', ' NA ', 'in/River').fragments).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: 'name', value: 'Na Chen' }),
+          expect.objectContaining({ field: 'location_country', value: 'NA' }),
+          expect.objectContaining({ field: 'xref', value: 'linkedin:river' }),
+        ]),
+      );
+      expect(read('Na', 'Chen', 'NA').externalId).toBe(read('Na', 'Chen', '').externalId);
+      expect(read('Na', 'Chen', '', 'in/River').externalId).toBe(
+        read('Na', 'Chen', '', 'River').externalId,
+      );
+      expect(read('Na', 'N/A', 'na').fragments).toEqual([]);
+      expect(read('NA', 'Chen', 'N/A').fragments).toMatchObject([{ field: 'name', value: 'Chen' }]);
+      expect(read('Na', 'Chen', '', '', 'Ada').fragments).toMatchObject([
+        { field: 'name', value: 'Ada' },
+      ]);
+      const country = (...row: string[]) =>
+        read(...row)
+          .fragments.filter((f) => f.field === 'location_country')
+          .map((f) => f.value);
+      // A second NA is a tool's marker for an empty cell, as R writes one.
+      expect(country('Ada', 'Byron', 'NA', 'NA', '', 'London')).toEqual([]);
+      expect(country('Ada', 'Byron', 'NA', '', '', 'NA')).toEqual([]);
+      expect(country('Ada', 'Byron', 'NA', '', '', 'Windhoek')).toEqual(['NA']);
+      // A country spelled out in the combined location says more than the code.
+      expect(country('Ada', 'Byron', 'NA', '', '', '', 'Bristol, United Kingdom')).toEqual([
+        'United Kingdom',
+      ]);
+      expect(country('Ada', 'Byron', 'NA', '', '', '', 'Windhoek')).toEqual(['NA']);
+      expect(country('Ada', 'Byron', 'France', '', '', '', 'Bristol, United Kingdom')).toEqual([
+        'France',
+      ]);
+    },
+  );
   it.each([
     ['123456', '89ae6d8401508adaabfa9c9fadf94e4a', '123456'],
     // V8 parsed the milliseconds as .640 when constructing the original key.

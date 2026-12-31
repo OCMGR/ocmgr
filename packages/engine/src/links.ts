@@ -31,7 +31,6 @@ import {
   normaliseSlug,
   RANDOM_SLUG_ALPHABET,
   RANDOM_SLUG_LENGTH,
-  setQueryValue,
   slugSuggestionCandidates,
   stripTrailingCharacters,
   TakedownTrackedLinkInput,
@@ -42,6 +41,7 @@ import {
 import { lockWorkspace, schema, type TenantDb, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { z } from 'zod';
+import { reresolveLinkEvent } from './attribution.js';
 import { chunk } from './chunk.js';
 import { csvCell } from './csv.js';
 import { auditEmailReveal, type RevealSurface } from './email-reveal-audit.js';
@@ -53,9 +53,11 @@ import {
   attributionPlanRecovery,
   cursorInstant,
   decodeLinkCursor,
+  displayLinkInstant,
   encodeLinkCursor,
   previousLinkClick,
 } from './link-sql.js';
+import { finalUrl, linkBase } from './link-url.js';
 import { findSegmentRow } from './segment-store.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
 
@@ -215,12 +217,6 @@ export async function linkHostChoices(
   ];
 }
 
-export function linkBase(settings: LinkSettings, host: string, slug: string): string {
-  return host === settings.instanceHost
-    ? `${settings.instanceScheme}://${host}/l/${slug}`
-    : `https://${host}/${slug}`;
-}
-
 /** The validated destination. Parsed with URL, never a pattern. */
 function parseTarget(raw: string): { url: string; warnings: string[] } {
   let url: URL;
@@ -257,7 +253,7 @@ interface UtmInputs {
   term?: string | null;
 }
 
-/** `utm_content` carries the first random slug, so the tuple names one link for good. */
+/** Generated `utm_content` keeps the first random slug across label edits. */
 function utms(input: UtmInputs) {
   return {
     utmSource: input.source,
@@ -268,37 +264,6 @@ function utms(input: UtmInputs) {
       (input.content === null ? input.firstSlug : `${input.content}.${input.firstSlug}`),
     utmTerm: input.term ?? null,
   };
-}
-
-export function finalUrl(link: {
-  targetUrl: string;
-  utmPolicy: string;
-  utmSource: string;
-  utmMedium: string;
-  utmCampaign: string | null;
-  utmContent: string;
-  utmTerm: string | null;
-}): string {
-  const url = new URL(link.targetUrl);
-  // A pasted destination may contain a previous visitor's token. Only the
-  // redirect can add a fresh one after checking GPC and the user agent.
-  if (url.searchParams.has('oc_click')) setQueryValue(url, 'oc_click', null);
-  if (link.utmPolicy === 'off') return url.href;
-  const pairs: [string, string | null][] = [
-    ['utm_source', link.utmSource],
-    ['utm_medium', link.utmMedium],
-    ['utm_campaign', link.utmCampaign],
-    ['utm_content', link.utmContent],
-    ['utm_term', link.utmTerm],
-  ];
-  for (const [key, value] of pairs) {
-    // Campaigns can be explicitly cleared. A term, by contrast, is optional
-    // at creation and an omitted term leaves the destination's own one intact.
-    if (value === null && key !== 'utm_campaign') continue;
-    if (link.utmPolicy === 'override' || (value !== null && !url.searchParams.has(key)))
-      setQueryValue(url, key, value);
-  }
-  return url.href;
 }
 
 /** The target without query, fragment or trailing slash, as event URLs are compared. */
@@ -515,7 +480,8 @@ async function views(
         })),
       counts: counts.get(row.id) ?? NO_COUNTS,
       createdAt: iso(row.createdAt),
-      updatedAt: iso(row.updatedAt),
+      // Older links can have the transaction start as their initial update.
+      updatedAt: iso(row.updatedAt < row.createdAt ? row.createdAt : row.updatedAt),
       archivedAt: row.archivedAt === null ? null : iso(row.archivedAt),
       takenDownAt: row.takenDownAt === null ? null : iso(row.takenDownAt),
       takenDownReason: row.takenDownReason,
@@ -680,6 +646,9 @@ export async function createTrackedLink(
       const [row] = await tx
         .insert(schema.trackedLinks)
         .values({
+          // The transaction may have started well before this insert.
+          createdAt: sql`statement_timestamp()`,
+          updatedAt: sql`statement_timestamp()`,
           host,
           slug: custom ?? first,
           targetUrl: target.url,
@@ -767,7 +736,9 @@ export async function updateTrackedLink(
   const held = wanted === undefined ? new Map() : await runtime.holders(before.host, [wanted]);
   const dryRun = options.dryRun === true;
   return writeThenView(db, workspaceId, settings, dryRun, async (tx) => {
-    if (!dryRun) await lockWorkspace(tx, 'exclusive', 'links.update');
+    // A new event settles registrations too, in the order every other writer uses.
+    if (!dryRun || input.event_id !== undefined)
+      await lockWorkspace(tx, 'exclusive', 'links.update');
     const link = await loadLink(tx, input.id);
     checkExpected(
       input.expected,
@@ -901,6 +872,8 @@ export async function updateTrackedLink(
         pick(patch as Record<string, unknown>),
       );
     }
+    if (patch.communityEventId !== undefined && patch.communityEventId !== link.communityEventId)
+      await reresolveLinkEvent(tx, link.id);
     return link.id;
   });
 }
@@ -1153,7 +1126,7 @@ export async function listLinkClicks(
   return {
     clicks: page.map((row) => ({
       id: row.id,
-      clickedAt: iso(row.at),
+      clickedAt: displayLinkInstant(row.at),
       via: row.via,
       uaClass: row.ua_class,
       suspect: row.suspect,

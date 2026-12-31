@@ -421,6 +421,58 @@ describe('Home digest', () => {
     expect(screen.queryByText(/Questions with no reply/)).toBeNull();
   });
 
+  it('only names a quiet source when the metric has evidence for it', async () => {
+    const result = digestFixture();
+    if (!result.kpis) throw new Error('Missing KPIs');
+    result.kpis.active_members = { value: 8, previous: 20 };
+    result.kpis.new_members = { value: 0, previous: 0 };
+    result.kpis.returning_members = { value: 8, previous: 20 };
+    // Older servers rounded a 49.95% decline up to the warning threshold.
+    result.kpis.contributions = {
+      value: 1001,
+      previous: 2000,
+      quiet_source: { connection_id: 'old', name: 'Older', last_event_at: '2026-10-01T00:00:00Z' },
+    };
+    result.needs_you?.items.splice(4, 1, {
+      kind: 'sources',
+      open: true,
+      total: 2,
+      needing_attention: 2,
+      oldest_success_at: null,
+      problems: ['Recent', 'Unused'].map((name) => ({
+        connection_id: name,
+        name,
+        kind: 'github',
+        since: null,
+        health: { state: 'attention' as const, reason: 'verify_failed' as const },
+      })),
+    });
+    server.use(http.get('/v1/digest', () => HttpResponse.json(result)));
+    mountAt('/');
+    expect(await screen.findByText('Sources need attention')).toBeVisible();
+    expect(screen.queryAllByText(/^(Recent|Unused|Older) quiet$/)).toHaveLength(0);
+    expect(screen.getAllByText(/^▼ 60%/)).toHaveLength(2);
+    expect(screen.getByText('flat')).toBeVisible();
+  });
+
+  it('distinguishes an unavailable source check from a flat metric', async () => {
+    const result = digestFixture();
+    if (!result.kpis) throw new Error('Missing KPIs');
+    result.kpis.active_members = { value: 5, previous: 10 };
+    result.kpis.returning_members = { value: 5, previous: 10 };
+    result.kpis.new_members = { value: 0, previous: 0 };
+    result.needs_you?.items.splice(4, 1, {
+      kind: 'sources',
+      open: false,
+      error: { code: 'CONNECTOR', message: 'Unavailable' },
+    });
+    server.use(http.get('/v1/digest', () => HttpResponse.json(result)));
+    mountAt('/');
+    await screen.findByText('Sources: Couldn’t check');
+    expect(screen.getAllByText('Couldn’t check sources')).toHaveLength(2);
+    expect(screen.getByText('flat')).toBeVisible();
+  });
+
   it('uses a neutral label naming the quiet source, with detail on hover', async () => {
     const result = digestFixture();
     if (result.kpis) {

@@ -6,7 +6,13 @@ import {
   object,
   type ProviderOptions,
   providerRequest,
+  textValue,
 } from '@ocmgr/enrichment-core';
+
+function unlessBlank(value: unknown, fallback: unknown): unknown {
+  return value == null || (typeof value === 'string' && !value.trim()) ? fallback : value;
+}
+
 export function createApollo(options: ProviderOptions = {}): EnrichmentAdapter {
   const origin = 'https://api.apollo.io';
   return {
@@ -47,19 +53,20 @@ export function createApollo(options: ProviderOptions = {}): EnrichmentAdapter {
       );
       if (response.status === 404) return null;
       const envelope = object(response.body);
-      if (envelope.match_confidence === 'none' || envelope.match_confidence === 'low') return null;
+      const confidence = textValue(envelope.match_confidence)?.toLowerCase();
+      if (confidence === 'none' || confidence === 'low') return null;
       const person = object(envelope.person),
         organisation = object(person.organization);
       return mappedResult(
         {
           title: person.title,
-          company: person.organization_name ?? organisation.name,
+          company: unlessBlank(person.organization_name, organisation.name),
           location_city: person.city,
           location_country: person.country,
           url: person.linkedin_url,
           employees: organisation.estimated_num_employees,
         },
-        organisation.primary_domain ?? organisation.website_url,
+        unlessBlank(organisation.primary_domain, organisation.website_url),
       );
     },
   };

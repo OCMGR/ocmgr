@@ -1,9 +1,9 @@
 import {
   applyJsonRecord,
   HubSpotPropertyMap,
-  isEmptyValue,
   type Mapping,
   MappingBudget,
+  nameParts,
 } from '@ocmgr/connector-catalogue';
 import {
   type BackfillPage,
@@ -294,8 +294,12 @@ export function mapHubSpotRecords(
     const emitted = new Set(mapped.fragments.map((f) => f.field));
     for (const [key, field] of Object.entries(CRM_CONTACT_PROFILE_FIELDS))
       validate(key, emitted.has(field));
+    // The same rule the mapping joined the name with, so a surname `Na` that is
+    // in the name is not also reported as invalid.
+    const half = (key: string) => (assertion.properties[key] ?? '').trim();
+    const parts = nameParts(CRM_CONTACT_NAME_PROPERTIES.map(half));
     for (const key of CRM_CONTACT_NAME_PROPERTIES)
-      validate(key, emitted.has('name') && !isEmptyValue(assertion.properties[key] ?? ''));
+      validate(key, emitted.has('name') && parts.includes(half(key)));
   }
   return {
     fragments,

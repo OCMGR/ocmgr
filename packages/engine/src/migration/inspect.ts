@@ -1,10 +1,20 @@
+import { compareInstants } from '@ocmgr/core';
 import { MigrationSourceError, OtherSourceWorkspaceError } from '../errors.js';
 import {
   type DatasetCapability,
   MIGRATION_DATASETS,
   type MigrationInspection,
+  type MigrationPage,
   type MigrationSource,
 } from './types.js';
+
+function oldestActivity(pages: MigrationPage[]): string | null {
+  let oldest: string | null = null;
+  for (const page of pages)
+    for (const { occurredAt } of page.records)
+      if (occurredAt && (!oldest || compareInstants(occurredAt, oldest) < 0)) oldest = occurredAt;
+  return oldest;
+}
 
 /** Bounded read-only probe. Sampling is evidence of access, never proof of completeness. */
 export async function inspectMigration(
@@ -35,6 +45,7 @@ export async function inspectMigration(
     try {
       const first = await source.page(dataset, null);
       if (first.rejected) throw new MigrationSourceError('contract');
+      const sampled = [first];
       capability.sampled = first.records.length;
       capability.total = first.total;
       if (first.nextCursor) {
@@ -45,18 +56,25 @@ export async function inspectMigration(
           second.nextCursor === first.nextCursor
         )
           throw new MigrationSourceError('contract');
+        sampled.push(second);
         capability.sampled += second.records.length;
         capability.pagination = 'verified';
       } else capability.pagination = 'single-page';
       if (dataset === 'activities') {
-        try {
-          const oldest = await source.page(dataset, null, { oldest: true });
-          capability.oldestActivity = oldest.records.reduce<string | null>(
-            (date, r) => (r.occurredAt && (!date || r.occurredAt < date) ? r.occurredAt : date),
-            null,
-          );
-        } catch {
-          capability.reason = 'Activity access works; oldest-first retrieval is unverified.';
+        if (source.transport === 'bundle') {
+          // Bundle files are in export order and cannot request an oldest-first sort.
+          if (sampled.at(-1)?.nextCursor)
+            capability.reason =
+              'The sample ends before the bundle does. Oldest activity is unverified.';
+          else capability.oldestActivity = oldestActivity(sampled);
+        } else {
+          try {
+            const oldest = await source.page(dataset, null, { oldest: true });
+            if (oldest.rejected) throw new MigrationSourceError('contract');
+            capability.oldestActivity = oldestActivity([oldest]);
+          } catch {
+            capability.reason = 'Activity access works; oldest-first retrieval is unverified.';
+          }
         }
       }
       capability.status = 'available';
