@@ -227,52 +227,69 @@ describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
     return cookies;
   }
 
-  it('SCIM deactivation cancels the invitation of somebody who has not joined', async () => {
+  it('the directory cancels the invitation of somebody it has turned off', async () => {
     const f = await fixture();
     const directory = await scim(f);
-    const turn = (active: boolean) =>
-      directory.request(`/Users/${directory.id}`, 'PATCH', {
+    const cookies = await signIn(f, `owner@${f.domain}`);
+    const organizationId = f.workspaceId;
+    const change = async (path: string, value: unknown) => {
+      const response = await directory.request(`/Users/${directory.id}`, 'PATCH', {
         schemas: [PATCH],
-        Operations: [{ op: 'replace', path: 'active', value: active }],
+        Operations: [{ op: 'replace', path, value }],
       });
-    // An owner removed them, and then invited them again.
-    await h.auth.db
-      .delete(schema.authMember)
-      .where(
-        and(
-          eq(schema.authMember.organizationId, f.workspaceId),
-          eq(schema.authMember.userId, f.personId),
-        ),
-      );
-    expect((await turn(false)).status).toBe(200);
-    const statuses = async () =>
-      Object.fromEntries(
-        (
-          await h.auth.db
-            .select({ id: schema.authInvitation.id, status: schema.authInvitation.status })
-            .from(schema.authInvitation)
-            .where(inArray(schema.authInvitation.id, Object.values(f.invitations)))
-        ).map((row) => [row.id, row.status]),
-      );
-    expect(await statuses()).toEqual({
-      [f.invitations.person]: 'canceled',
-      [f.invitations.somebody]: 'pending',
-      [f.invitations.elsewhere]: 'pending',
+      expect(response.status).toBe(200);
+    };
+    const invite = async () => {
+      const sent = await h.call('/auth/organization/invite-member', {
+        cookies,
+        body: { organizationId, email: f.email, role: 'member' },
+      });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+      return (sent.body as { id: string }).id;
+    };
+    const status = async (id: string) =>
+      (
+        await h.auth.db
+          .select({ status: schema.authInvitation.status })
+          .from(schema.authInvitation)
+          .where(eq(schema.authInvitation.id, id))
+      )[0]?.status;
+
+    const removed = await h.call('/auth/organization/remove-member', {
+      cookies,
+      body: { organizationId, memberIdOrEmail: f.email },
     });
+    expect(removed.status).toBe(200);
+    const before = await invite();
+    await change('active', false);
+    expect(await status(before)).toBe('canceled');
+    // It wins over a later invitation too, as it does over a membership.
+    const after = await invite();
+    await change('displayName', 'New name');
+    expect(await status(after)).toBe('canceled');
+    expect(await status(f.invitations.somebody)).toBe('pending');
+    expect(await status(f.invitations.elsewhere)).toBe('pending');
+
     const history = await h.t.db.tenant(f.workspaceId, (tx) =>
       tx
         .select()
         .from(schema.auditEvents)
-        .where(eq(schema.auditEvents.action, 'workspace_user.invitation_canceled')),
+        .where(
+          and(
+            eq(schema.auditEvents.action, 'workspace_user.invitation_canceled'),
+            eq(schema.auditEvents.actorType, 'scim'),
+          ),
+        ),
     );
-    expect(history).toMatchObject([
-      {
-        actorType: 'scim',
+    expect(history.map((entry) => entry.subjects)).toEqual(
+      expect.arrayContaining([{ invitationId: before }, { invitationId: after }]),
+    );
+    expect(history).toHaveLength(2);
+    for (const entry of history)
+      expect(entry).toMatchObject({
         actorId: directory.connectionId,
-        subjects: { invitationId: f.invitations.person },
         after: { status: 'canceled', reason: 'invitee_turned_off_in_directory' },
-      },
-    ]);
+      });
   });
 
   it('SCIM deactivation revokes the person’s keys in that workspace only', async () => {
