@@ -526,7 +526,7 @@ describe.skipIf(databaseUrl() === null)('Circle events and presence through inge
       occurredAt: before,
       payload: { eventId: '5' },
     });
-    const fixture = async () => {
+    const fixture = async (startsAt = at) => {
       const ws = await seedWorkspace(t.system);
       const connectionId = await t.db.tenant(ws, (tx) => seedConnection(tx, 'circle'));
       const config = CircleConfig.parse({ communityId: '123', monthlyRequestBudget: 100 });
@@ -552,7 +552,7 @@ describe.skipIf(databaseUrl() === null)('Circle events and presence through inge
             id: 5,
             space: { community_id: 123 },
             name: 'Report fixture',
-            starts_at: at,
+            starts_at: startsAt,
             location_type: 'virtual',
           });
           if (!event) throw new Error('missing fixture event');
@@ -732,6 +732,16 @@ describe.skipIf(databaseUrl() === null)('Circle events and presence through inge
       await f.read({ answers: [['30', 1, 'yes', before]] });
       await f.read({});
       expect(await f.counts()).toEqual(both(1));
+    });
+
+    it('withdraws only before the precise event start within the same millisecond', async () => {
+      const f = await fixture('2026-09-01T11:00:00.621756+01:00');
+      await f.read({ answers: [['30', 1, 'yes', before]] });
+      const read = (readAt: string) => f.read({ rosters: [{ ...f.roster(), readAt }] });
+      await read('2026-09-01T10:00:00.621756Z');
+      expect(await f.counts()).toEqual(both(1));
+      await read('2026-09-01T10:00:00.6217559Z');
+      expect(await f.counts()).toEqual(both(0));
     });
 
     it('leaves registrations alone when the roster was read after the event started', async () => {

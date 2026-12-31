@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ActivityEvent, BackfillPage, RecordedMilestoneType } from '@ocmgr/core';
 import { inSet, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
@@ -194,5 +194,29 @@ export async function previousMilestones(tx: TenantTx, connection: string, rows:
         and case when p.step is null then e.source='journey_completed'
           else e.source='milestone_completed' and e.evidence_key=p.step end)`);
   for (const row of found.rows) keys.add(row.key);
+  return keys;
+}
+
+/**
+ * The first activity for an attempt and result keeps its original key, including
+ * when repairing an old snapshot. If a correction returns to that result, the
+ * key is taken. Give that transition one new key under the member lock. A retry
+ * sees the result in the pre-write snapshot and never allocates another key.
+ */
+export async function returningQuizKeys(
+  tx: TenantTx,
+  connection: string,
+  before: ReadonlySet<string>,
+  after: ReadonlySet<string>,
+) {
+  const changed = [...after].filter((key) => !before.has(key));
+  const keys = new Map<string, string>();
+  if (!changed.length) return keys;
+  const t = schema.activityEvents;
+  const existing = await tx
+    .select({ key: t.externalId })
+    .from(t)
+    .where(and(eq(t.connectionId, connection), inSet(t.externalId, changed, 'text')));
+  for (const { key } of existing) keys.set(key, `${key}:return:${randomUUID()}`);
   return keys;
 }

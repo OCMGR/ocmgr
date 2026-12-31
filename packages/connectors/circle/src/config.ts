@@ -58,6 +58,8 @@ export const CircleConfig = z
     },
   );
 export type CircleConfig = z.infer<typeof CircleConfig>;
+/** Bound both account and provider row history while reading one event. */
+export const MAX_ROSTER_ROWS = 5000;
 export const CircleCursor = z
   .object({
     scope: z.string(),
@@ -87,11 +89,14 @@ export const CircleCursor = z
     eventsNextPage: z.number().int().min(1).nullable().default(null),
     /**
      * Who this event's roster has listed so far, for when its last page is read.
-     * Account keys and answers only, and only while one event is being read.
+     * Keep RSVP ids separately. One account can have several distinct answers.
      */
     roster: z
       .strictObject({
-        listed: z.array(z.tuple([z.string().max(64), z.string().max(64).nullable()])).max(5000),
+        listed: z
+          .array(z.tuple([z.string().max(64), z.string().max(64).nullable()]))
+          .max(MAX_ROSTER_ROWS),
+        rsvpIds: z.array(PositiveId).max(MAX_ROSTER_ROWS).optional(),
         rows: z.number().int().min(0),
         total: z.number().int().min(0).nullable(),
         partial: z.boolean(),
