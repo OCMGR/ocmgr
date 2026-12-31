@@ -22,7 +22,6 @@
  * `within_last` evaluated against `statement_timestamp()` in SQL rather than baked in when the
  * sink was saved.
  */
-
 import {
   type OrganisationCondition,
   type OrganisationFilter,

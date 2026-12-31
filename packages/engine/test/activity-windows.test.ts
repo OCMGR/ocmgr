@@ -179,6 +179,14 @@ describe.skipIf(databaseUrl() === null)('trailing activity counts', () => {
         await tx.execute<{ due: WindowCrossing[] }>(sql`select ${windowPage(current, 10)} as due`)
       ).rows;
       expect(row?.due).toMatchObject([{ kind: 'expiry', id: expiring }]);
+      await advanceWindow(tx, current, row?.due ?? []);
+      const [moved] = await tx.select().from(schema.sinks).where(sql`id=${sink.id}`);
+      if (!moved) throw Error('missing sink');
+      // A handled expiry must not come back, or the scan would never move past it.
+      const [next] = (
+        await tx.execute<{ due: WindowCrossing[] }>(sql`select ${windowPage(moved, 10)} as due`)
+      ).rows;
+      expect(next?.due).toEqual([]);
     });
   });
 

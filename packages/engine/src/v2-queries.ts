@@ -10,7 +10,6 @@
  * Both functions here take the whole page and answer for the whole page, in one
  * statement.
  */
-
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { activityWindow } from './activity-window.js';

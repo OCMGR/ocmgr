@@ -30,7 +30,6 @@
  * the histogram is counts, and `title` — the only personal field on the screen
  * — is behind `include`, like every other opt-in projection in this API.
  */
-
 import type { SegmentFilter, SourceKind } from '@ocmgr/core';
 import {
   anyEstimateDisproved,

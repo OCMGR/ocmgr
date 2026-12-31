@@ -9,7 +9,6 @@
  * Kept apart from `organisations.ts` so a sink renderer can read it without
  * importing the rebuild and everything that imports.
  */
-
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { activityWindow } from './activity-window.js';

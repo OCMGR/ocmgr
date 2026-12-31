@@ -20,7 +20,6 @@
  * generic-source side without a verified email, is never auto-linked
  * probabilistically whatever core decided.
  */
-
 import {
   type ActivityShape,
   type Actor,

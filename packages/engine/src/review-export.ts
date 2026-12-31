@@ -8,7 +8,6 @@
  * Emails are masked to `j***@domain` in cards and evidence: the file is meant
  * to be shared for hand-checking, not to be a data export.
  */
-
 import {
   buildProfile,
   type Identity,

@@ -17,7 +17,6 @@
  * Tombstoned members are followed to their survivor (`merged_into`) rather than
  * returned, so an id an agent cached before a merge keeps working.
  */
-
 import type {
   FirstCameVia,
   GamificationView,
