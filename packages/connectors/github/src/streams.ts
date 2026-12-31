@@ -138,19 +138,18 @@ function gqlUnavailableReason(
   return reason;
 }
 
-/** `true` when GitHub's `link` header offers a `rel="next"`. */
-function hasNextLink(headers: Record<string, string | number | undefined>): boolean | null {
+/** A filtered page may be short and still have a next link. Fall back to
+ * the row count only when GitHub supplied no pagination header. */
+export function hasNextRestPage(
+  headers: Record<string, string | number | undefined>,
+  count: number,
+  perPage: number,
+): boolean {
   const link = headers.link;
-  if (typeof link !== 'string' || link.length === 0) return null;
+  if (typeof link !== 'string' || !link.trim()) return count >= perPage;
   return /;\s*rel="next"/.test(link);
 }
 
-/**
- * Fetch a REST list page and remember every embedded user. Paging follows the
- * `link` header when GitHub sends one: a short page is not proof that the list
- * ended (filtered lists can return fewer than `per_page` and still have a next
- * page), and a page that happens to be exactly full is not proof that it did not.
- */
 async function restList<T>(
   client: GitHubClient,
   page: StreamPage,
@@ -160,8 +159,7 @@ async function restList<T>(
   pageNo: number,
 ): Promise<T[]> {
   const res = await client.request<T[]>(route, { ...params, per_page: perPage, page: pageNo });
-  const next = hasNextLink(res.headers);
-  const more = next ?? res.data.length >= perPage;
+  const more = hasNextRestPage(res.headers, res.data.length, perPage);
   page.nextPage = more ? pageNo + 1 : null;
   return res.data;
 }
@@ -186,7 +184,7 @@ query($owner: String!, $name: String!, $first: Int!, $after: String) {
 interface StargazersData {
   repository: {
     stargazers: {
-      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      pageInfo: PageInfo;
       edges: Array<{ starredAt: string; node: GqlAuthor | null }>;
     };
   } | null;
@@ -251,9 +249,11 @@ interface DiscussionComments {
   pageInfo: PageInfo;
   nodes: (DiscussionComment | null)[];
 }
-function nextGraphqlPage(info: PageInfo | undefined): string | null {
-  if (!info?.hasNextPage) return null;
-  if (!info.endCursor) throw new Error('github: missing discussion page cursor');
+function nextGraphqlPage(info: PageInfo, after: string | null, stream: string): string | null {
+  if (info?.hasNextPage === false) return null;
+  if (info?.hasNextPage !== true || typeof info.endCursor !== 'string' || !info.endCursor.trim())
+    throw new Error(`github: missing ${stream} page cursor`);
+  if (info.endCursor === after) throw new Error(`github: ${stream} cursor did not advance`);
   return info.endCursor;
 }
 
@@ -267,7 +267,7 @@ interface GqlAuthor {
 interface DiscussionsData {
   repository: {
     discussions: {
-      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      pageInfo: PageInfo;
       nodes: Array<{
         number: number;
         title?: string;
@@ -377,10 +377,7 @@ export async function fetchStream(
             ),
           );
         }
-        page.nextPage =
-          stargazers.pageInfo.hasNextPage && stargazers.pageInfo.endCursor !== null
-            ? stargazers.pageInfo.endCursor
-            : null;
+        page.nextPage = nextGraphqlPage(stargazers.pageInfo, after, 'stargazer');
         break;
       }
       case 'forks': {
@@ -583,9 +580,9 @@ export async function fetchStream(
             const node = (await readParent(false)) ? await readParent(true) : null;
             if (!node) page.unavailableChildren = 1;
             if (node) addComments(node.replies, walk.number, parent);
-            const after = node ? nextGraphqlPage(node.replies.pageInfo) : null;
-            if (after === walk.replyAfter)
-              throw new Error('github: discussion reply cursor did not advance');
+            const after = node
+              ? nextGraphqlPage(node.replies.pageInfo, walk.replyAfter ?? null, 'discussion reply')
+              : null;
             continueWalk({
               ...walk,
               replyParents: after ? walk.replyParents : walk.replyParents.slice(1),
@@ -613,9 +610,11 @@ export async function fetchStream(
               break;
             }
             addComments(discussion.comments, walk.number);
-            const after = nextGraphqlPage(discussion.comments.pageInfo);
-            if (after && after === walk.commentsAfter)
-              throw new Error('github: discussion comment cursor did not advance');
+            const after = nextGraphqlPage(
+              discussion.comments.pageInfo,
+              walk.commentsAfter,
+              'discussion comment',
+            );
             continueWalk({
               ...walk,
               commentsAfter: after,
@@ -645,9 +644,7 @@ export async function fetchStream(
           throw new Error(
             `github: discussions query returned partial data: ${res.errors.map((e) => e.message).join('; ')}`,
           );
-        const nextDiscussion = nextGraphqlPage(discussions.pageInfo);
-        if (nextDiscussion && nextDiscussion === after)
-          throw new Error('github: discussion cursor did not advance');
+        const nextDiscussion = nextGraphqlPage(discussions.pageInfo, after, 'discussion');
         // The root query deliberately fetches one discussion: its child queue
         // stays bounded even when every top-level comment has many replies.
         if (discussions.nodes.length > 1)
@@ -675,7 +672,7 @@ export async function fetchStream(
           continueWalk({
             number: d.number,
             nextDiscussion,
-            commentsAfter: nextGraphqlPage(d.comments.pageInfo),
+            commentsAfter: nextGraphqlPage(d.comments.pageInfo, null, 'discussion comment'),
             replyParents: parents(d.comments),
           });
         }
