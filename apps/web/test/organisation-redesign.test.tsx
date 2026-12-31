@@ -90,6 +90,19 @@ beforeEach(() => {
   );
 });
 
+it('shows a just-completed CRM write as synced just now', async () => {
+  server.use(
+    http.get('/v1/sink-deliveries', () =>
+      HttpResponse.json({
+        deliveries: [{ status: 'sent', sentAt: new Date().toISOString() }],
+        total: 1,
+      }),
+    ),
+  );
+  mountAt('/organisations/domain:acme.com');
+  expect(await screen.findByText('synced just now')).toBeVisible();
+});
+
 it('builds a community pre-call brief, unions champions and scopes lists without changing headline counts', async () => {
   const { user, router } = mountAt('/organisations/domain:acme.com');
   await screen.findByText('Retry the import');

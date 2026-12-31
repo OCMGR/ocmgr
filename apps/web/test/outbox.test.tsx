@@ -48,6 +48,42 @@ beforeEach(() => {
   );
 });
 afterEach(() => vi.unstubAllGlobals());
+it('distinguishes deliveries with the same local time after clocks go back', async () => {
+  vi.stubEnv('TZ', 'America/Los_Angeles');
+  try {
+    const times = ['2026-11-01T09:27:48Z', '2026-11-01T08:27:48Z'];
+    server.use(
+      http.get('/v1/events/outbox', () =>
+        HttpResponse.json({
+          deliveries: times.map((createdAt, index) => ({
+            ...receipt,
+            id: `r${index}`,
+            createdAt,
+            updatedAt: createdAt,
+          })),
+        }),
+      ),
+    );
+    mountAt('/outbox');
+    const table = await screen.findByRole('table', { name: 'Deliveries' });
+    await within(table).findAllByRole('row', { name: /New member/ });
+    const labels = times.map((iso) => table.querySelector(`time[datetime="${iso}"]`)?.textContent);
+    expect(labels).toEqual(
+      times.map((iso) =>
+        new Date(iso).toLocaleTimeString(undefined, {
+          hour12: false,
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          timeZoneName: 'shortOffset',
+        }),
+      ),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it('starts compact, distinguishes a receipt from a chat update and pages by cursor', async () => {
   const { user } = mountAt('/outbox');
   await user.click(await screen.findByRole('button', { name: 'Filter' }));
