@@ -302,20 +302,20 @@ export async function adoptMemberLabels(
     move.tags = movedTags.rows.map((r) => r.tag_id).sort();
     // The status of a filter match is about this person. It gets a membership of
     // its own to show, and the one that arrives waits behind it as it was
-    // (`keepDuplicates`). An undone merge takes the made one away again.
-    if (only === undefined)
-      await tx.execute(sql`
+    // (`keepDuplicates`). An undone merge takes the made one away again. An
+    // erasure that gives a row back keeps nothing behind: only the status changes.
+    const movedSegments = await tx.execute<{ segment_id: string }>(sql`
+      with followed as materialized (
+        select f.* from ${segmentMemberships} f
+        where f.member_id = ${to}::uuid and f.left_at is null and f.kind = 'filter' and ${hasFollowUp}
+          and f.segment_id in (select segment_id from ${segmentMembers} where member_id = ${from}::uuid)
+      ), made as (
         insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until)
         select f.workspace_id, f.segment_id, f.member_id, 'system', ${MADE_BY_MERGE}, ${now}::timestamptz,
           f.status, f.set_by_type, f.set_by_id, f.snoozed_until
-        from ${segmentMemberships} f
-        join ${segmentMembers} s on s.segment_id = f.segment_id and s.member_id = ${from}::uuid
-        where f.member_id = ${to}::uuid and f.left_at is null and f.kind = 'filter' and ${hasFollowUp}
+        from followed f where ${only === undefined}::boolean
         on conflict do nothing
-      `);
-    // An erasure that gives a row back has nobody to keep it for.
-    const movedSegments = await tx.execute<{ segment_id: string }>(sql`
-      with moved as (
+      ), moved as (
         insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until, origin_identity_id, origin_member_id)
         select s.workspace_id, s.segment_id, ${to}::uuid, s.created_by_type, s.created_by_id, s.created_at,
           case when f.id is null then s.status else f.status end,
@@ -324,9 +324,9 @@ export async function adoptMemberLabels(
           case when f.id is null then s.snoozed_until else f.snoozed_until end,
           ${origin('s.origin_identity_id')}, ${writtenOn('s.origin_member_id', from)}
         from ${segmentMembers} s
-        left join ${segmentMemberships} f on f.segment_id = s.segment_id
-          and f.member_id = ${to}::uuid and f.left_at is null and f.kind = 'filter' and ${hasFollowUp}
+        left join followed f on f.segment_id = s.segment_id
         where s.member_id = ${from}::uuid and ${among(sql`s.segment_id`, 'segments')}
+          and (f.id is null or ${only !== undefined}::boolean)
         on conflict do nothing
         returning segment_id
       )
