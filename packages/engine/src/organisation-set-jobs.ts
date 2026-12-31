@@ -97,6 +97,7 @@ function clockDependent(node: unknown): boolean {
     value.field === 'organisation.activity_90d' ||
     value.op === 'within_last' ||
     value.op === 'not_within_last' ||
+    value.op === 'within_next' ||
     Object.values(value).some((child) =>
       Array.isArray(child) ? child.some(clockDependent) : clockDependent(child),
     )

@@ -204,7 +204,7 @@ export function filterReferences(tx: TenantTx, mode: Mode, labels?: Record<strin
  */
 export async function pinLegacyFilterReferences(tx: TenantTx): Promise<void> {
   const convert = filterReferences(tx, 'legacy');
-  for (const table of [schema.sinks, schema.routingRules]) {
+  for (const table of [schema.sinks, schema.routingRules, schema.organisationSets]) {
     const rows = await tx.select({ id: table.id, filter: table.filter }).from(table);
     for (const row of rows) {
       const filter = await convert(row.filter);

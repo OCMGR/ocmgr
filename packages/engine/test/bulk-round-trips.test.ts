@@ -146,7 +146,8 @@ describe.skipIf(databaseUrl() === null)('bulk label paths are not per-member', (
       // Imports need only tag definitions, whether new, existing or revived;
       // usage-count plan probes must not increase their query cost.
       // A new field definition reads once whether its name overlaps another's.
-      expect(counter.count()).toBeLessThan(31);
+      // A revived tag also takes the fence and reads the organisation sets, once.
+      expect(counter.count()).toBeLessThan(state === 'deleted' ? 33 : 31);
       const tag = await t.db.tenant(ws, (tx) => getTag(tx, tagName));
       expect(tag.memberCount).toBe(N);
       expect(tag.deletedAt).toBeUndefined();

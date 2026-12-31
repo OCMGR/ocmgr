@@ -6,6 +6,7 @@ import {
   type OrganisationFilter,
   parseOrganisationFilter,
   SegmentFilterError,
+  segmentReferencesTag,
 } from '@ocmgr/core';
 import { lockWorkspace, requireGraphFence, schema, type TenantTx } from '@ocmgr/db';
 import { recordEvents } from '@ocmgr/events';
@@ -20,6 +21,7 @@ import {
 } from './organisation-community.js';
 import { organisationPredicate } from './organisation-filter.js';
 import { expectedFilterReferences, filterReferences } from './segment-filter-references.js';
+import { canonicalJson } from './segment-store.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js';
 
 const sets = schema.organisationSets;
@@ -275,7 +277,10 @@ export async function refreshOrganisationSetPage(
   generation?: string | null,
 ) {
   await lockWorkspace(tx, 'exclusive', 'organisation.sets.page');
-  const set = await getSet(tx, id);
+  const set = await getSet(tx, id, true);
+  const revision = { definitionVersion: set.definitionVersion, generation: set.refreshGeneration };
+  // Archiving closes all memberships. A page already in the queue has no work left.
+  if (set.deletedAt) return { next: undefined, ...revision };
   // A bulk rebuild or settings change can invalidate already-committed pages
   // without changing the filter. Legacy jobs lack the generation and restart.
   const current =
@@ -300,11 +305,7 @@ export async function refreshOrganisationSetPage(
     .update(sets)
     .set({ evaluatedAt: next ? null : sql`now()` })
     .where(eq(sets.id, id));
-  return {
-    next,
-    definitionVersion: set.definitionVersion,
-    generation: set.refreshGeneration,
-  };
+  return { next, ...revision };
 }
 export async function refreshOrganisationSet(tx: TenantTx, id: string) {
   await lockWorkspace(tx, 'exclusive', 'organisation.sets.refresh');
@@ -333,12 +334,16 @@ export async function refreshOrganisationSet(tx: TenantTx, id: string) {
   await tx.update(sets).set({ evaluatedAt: sql`now()` }).where(eq(sets.id, id));
   return { set: await view(tx, id), entered, left };
 }
-async function materialiseSaved(tx: TenantTx, id: string) {
+async function canRefreshInline(tx: TenantTx) {
   const rows = await tx
     .select({ id: schema.organisations.id })
     .from(schema.organisations)
-    .limit(ORGANISATION_SET_INLINE_LIMIT + 1);
-  if (rows.length <= ORGANISATION_SET_INLINE_LIMIT) await refreshOrganisationSet(tx, id);
+    .offset(ORGANISATION_SET_INLINE_LIMIT)
+    .limit(1);
+  return rows.length === 0;
+}
+async function materialiseSaved(tx: TenantTx, id: string) {
+  if (await canRefreshInline(tx)) return (await refreshOrganisationSet(tx, id)).set;
   return view(tx, id);
 }
 export async function createOrganisationSet(
@@ -376,7 +381,7 @@ export async function updateOrganisationSet(
     checkExpected(expected, { ...old, filter });
   }
   const filter = input.filter ? await savedFilter(tx, input.filter) : old.filter;
-  const changed = JSON.stringify(filter) !== JSON.stringify(old.filter);
+  const changed = canonicalJson(filter) !== canonicalJson(old.filter);
   await tx
     .update(sets)
     .set({
@@ -431,14 +436,45 @@ export async function evaluateOrganisationSetsFor(
 }
 export { ORGANISATION_FIELDS };
 
+/** A deleted reference closes the whole filter. Restoring it can admit even
+ * companies that never carried the tag, so assignment changes alone miss them. */
+export async function organisationSetTagAvailabilityChanged(
+  tx: TenantTx,
+  tagId: string,
+  defer = false,
+) {
+  await lockWorkspace(tx, 'exclusive', 'organisation.sets.evaluate');
+  const live = await tx
+    .select({ id: sets.id, filter: sets.filter })
+    .from(sets)
+    .where(isNull(sets.deletedAt));
+  const resolve = filterReferences(tx, 'legacy');
+  const ids: string[] = [];
+  for (const set of live)
+    if (segmentReferencesTag(await resolve(set.filter), tagId)) ids.push(set.id);
+  if (!ids.length) return;
+  if (defer || !(await canRefreshInline(tx))) {
+    await markOrganisationSetsStale(tx, { setIds: ids });
+    return;
+  }
+  for (const id of ids) await refreshOrganisationSet(tx, id);
+}
+
 export async function markOrganisationSetsStale(
   tx: TenantTx,
-  options: { sharedDerived?: boolean | undefined } = {},
+  options: { sharedDerived?: boolean | undefined; setIds?: readonly string[] } = {},
 ) {
   if (options.sharedDerived) await requireGraphFence(tx, 'profile.derived');
   else await lockWorkspace(tx, 'exclusive', 'organisation.sets.stale');
   await tx
     .update(sets)
     .set({ evaluatedAt: null, refreshGeneration: sql`gen_random_uuid()` })
-    .where(isNull(sets.deletedAt));
+    .where(
+      and(
+        isNull(sets.deletedAt),
+        options.setIds
+          ? sql`${sets.id} = any(${sql.param([...options.setIds])}::uuid[])`
+          : undefined,
+      ),
+    );
 }
