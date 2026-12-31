@@ -25,7 +25,7 @@ import {
 } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
@@ -698,20 +698,23 @@ describe.skipIf(databaseUrl() === null)('send a member card', () => {
     for (const value of attrs.retained) expect(rendered).toContain(value);
   });
 
-  it('labels two accounts on one source each with its own handle', async () => {
+  it('uses the acting handle on selected cards and the newest handle on profiles', async () => {
     // Chips must be keyed by account: using only the source would give both
     // GitHub accounts the last observed handle.
     const twoAccounts = await dbx.db.tenant(ws, async (tx) => {
       const [m] = await tx.insert(schema.members).values({}).returning({ id: schema.members.id });
       if (m === undefined) throw new Error('no member');
       const runId = await seedIngestRun(tx, source);
-      for (const [externalId, handle, observedAt] of [
-        ['101', 'ada-home', '2026-01-01T00:00:00.000Z'],
-        ['102', 'ada-work', '2026-02-01T00:00:00.000Z'],
+      // The older observation sorts first by identity and shares a millisecond with the newer.
+      const [home, work] = [crypto.randomUUID(), crypto.randomUUID()].sort();
+      if (!home || !work) throw new Error('missing account ids');
+      for (const [id, externalId, handle, observedAt] of [
+        [home, '101', 'ada-home', '2026-01-01T00:00:00.000001Z'],
+        [work, '102', 'ada-work', '2026-01-01T00:00:00.000002Z'],
       ] as const) {
         const [i] = await tx
           .insert(schema.identities)
-          .values({ connectionId: source, sourceKind: 'github', externalId, memberId: m.id })
+          .values({ id, connectionId: source, sourceKind: 'github', externalId, memberId: m.id })
           .returning({ id: schema.identities.id });
         if (i === undefined) throw new Error('no identity');
         await tx.insert(schema.observations).values({
@@ -721,9 +724,38 @@ describe.skipIf(databaseUrl() === null)('send a member card', () => {
           value: handle,
           valueNorm: handle,
           verified: false,
-          observedAt: new Date(observedAt),
+          observedAt: sql`${observedAt}::timestamptz`,
         });
       }
+      const [event] = await tx
+        .insert(schema.activityEvents)
+        .values({
+          identityId: home,
+          connectionId: source,
+          externalId: 'planned',
+          type: 'issue',
+          occurredAt: sql`now() + interval '1 day'`,
+          payload: { title: 'Planned' },
+        })
+        .returning();
+      if (!event) throw new Error('missing event');
+      const profile = await loadMemberCard(tx, m.id);
+      expect(profile.noActivity).toBe(true);
+      expect(profile.member.name).toBe('ada-work');
+      const selected = await loadMemberCard(tx, m.id, { activityId: event.id });
+      expect(selected.event.title).toBe('Planned');
+      expect(selected.member.name).toBe('ada-home');
+      expect(selected.member.identities).toEqual([{ source: 'github', handle: 'ada-work' }]);
+      // now() is stable within this transaction. Include the boundary itself.
+      await tx.insert(schema.activityEvents).values({
+        identityId: work,
+        connectionId: source,
+        externalId: 'current',
+        type: 'issue',
+        occurredAt: sql`now()`,
+        payload: { title: 'Current' },
+      });
+      expect((await loadMemberCard(tx, m.id)).event.title).toBe('Current');
       return m.id;
     });
     await sendMemberCard(
