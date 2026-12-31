@@ -16,7 +16,7 @@ import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
-import { analyticsParams } from './analytics.js';
+import { analyticsParams, reviveParameter, warnIfTruncated } from './analytics.js';
 import { writePrivateFile } from './private-file.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 import { read, write } from './tenant.js';
@@ -43,7 +43,7 @@ async function transaction<T extends object>(
 }
 async function jsonInput(value: string, flag: string): Promise<unknown> {
   const text = value.startsWith('@') ? await readFile(value.slice(1), 'utf8') : value;
-  return parseJsonFlag(text, flag);
+  return parseJsonFlag(text, flag, flag === '--params' ? reviveParameter : undefined);
 }
 type Options = GlobalOptions & {
   segment?: string;
@@ -178,7 +178,10 @@ export function registerReports(program: Command) {
     .description('One saved report, with its SQL, parameters and chart')
     .action(
       withOutput(async (out, opts: Options, id: string) =>
-        out.result(await transaction(opts, false, (tx) => getReport(tx, id, terminalActor()))),
+        out.result(
+          await transaction(opts, false, (tx) => getReport(tx, id, terminalActor())),
+          'literal',
+        ),
       ),
     );
   for (const action of ['create', 'update'] as const) {
@@ -220,6 +223,7 @@ export function registerReports(program: Command) {
                   terminalActor(),
                 ),
           ),
+          'literal',
         );
       }),
     );
@@ -236,7 +240,10 @@ export function registerReports(program: Command) {
     .command('run <id>')
     .description('Run a saved report and render its rows or its chart')
     .option('--param <k=v...>')
-    .option('--format <format>', 'json, csv, svg, png or vega (validated spec + rows)', 'json')
+    .option(
+      '--format <format>',
+      'json, csv, svg, png or vega (spec and rows as JSON). Omit for a terminal summary',
+    )
     .option('--theme <theme>', 'light or dark', 'light')
     .option('--compact', 'Render a 552 by 224 chart preview with axes and legends')
     .option(
@@ -286,8 +293,12 @@ export function registerReports(program: Command) {
               truncated: r.truncated,
               dryRun: opts.dryRun === true,
             });
-          } else if (r.data && r.format !== 'png' && !opts.json) out.raw(r.data);
-          else out.result(r);
+          } else if (opts.format === 'json' || opts.format === 'vega') {
+            out.result(r, 'json');
+          } else if (r.data && r.format !== 'png' && !opts.json) {
+            if (r.format === 'csv') warnIfTruncated(out, r);
+            out.raw(r.data);
+          } else out.result(r, 'literal');
         } finally {
           await h.close();
         }

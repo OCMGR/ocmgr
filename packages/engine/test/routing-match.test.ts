@@ -7,6 +7,7 @@
  * somebody else's chat, so the injection cases are not a formality.
  */
 import { describe, expect, it } from 'vitest';
+import { testMessage } from '../src/routing/test-send.js';
 import {
   locationOf,
   matchesRule,
@@ -220,6 +221,64 @@ const subject = (title: string) => ({
 });
 
 describe('buildRoutingMessage', () => {
+  it.each([
+    ['github', 'issue', 'opened an issue'],
+    ['github', 'pr', 'opened a pull request'],
+    ['github', 'discussion', 'started a discussion'],
+    ['github', 'comment', 'left a comment'],
+    ['circle', 'post_created', 'published a post'],
+    ['circle', 'comment_created', 'left a comment'],
+    ['discourse', 'post_created', 'replied'],
+  ] as const)('describes %s %s consistently on both cards', (source, type, verb) => {
+    const card = subject('Launch');
+    const event = { ...card.event, source, type };
+    for (const message of [
+      buildRoutingMessage({ ...card, event }),
+      buildOrganisationMessage({
+        organisation: { id: 'org', name: 'Lattice', members: 1 },
+        contributors: [],
+        latest: event,
+      }),
+    ]) {
+      expect(message.text).toContain(`${verb}: Launch`);
+      expect(JSON.stringify(message.blocks)).toContain(`${verb}: `);
+    }
+  });
+
+  it('keeps custom headlines and activity details together in the fallback', () => {
+    const card = subject('Launch');
+    const msg = buildRoutingMessage({ ...card, template: '  R&D news  ' });
+    expect(msg.text).toContain('R&amp;D news — Ada Lovelace opened an issue: Launch');
+    expect(JSON.stringify(msg.blocks)).toContain('R&amp;D news');
+    const fits = buildRoutingMessage({ ...card, template: '&'.repeat(100) });
+    expect(fits.text).toContain('&amp;'.repeat(100));
+    const long = buildRoutingMessage({ ...card, template: '&'.repeat(300) });
+    expect(long.text).toContain('&amp;… — Ada Lovelace opened an issue');
+    expect(long.text.length).toBeLessThanOrEqual(1000);
+  });
+
+  it.each([1, 168])('dates an unanswered sample beyond the %i hour threshold', (replyHours) => {
+    const now = new Date('2026-03-01T00:00:00Z');
+    const sample = { now, source: 'github', title: 'Launch' };
+    const message = testMessage({ ...sample, replyHours });
+    const at = Number(message.text.match(/<!date\^(\d+)/)?.[1]);
+    expect(at).toBe(now.getTime() / 1000 - replyHours * 3600 - 60);
+    expect(message.text).toContain(`at least ${replyHours}h`);
+    expect(testMessage(sample).text).toContain(now.toISOString());
+  });
+
+  it.each(['e\u0301', '👩‍💻'])(
+    'clips complete %s graphemes in titles and fallback text',
+    (glyph) => {
+      const start = 'a'.repeat(298);
+      const message = buildRoutingMessage(subject(`${start}${glyph} end`));
+      expect(message.text).toContain(`${start}…`);
+      expect(JSON.stringify(message.blocks)).toContain(`${start}…`);
+      expect(clipMrkdwn(`${start}${glyph} end`, 300)).toBe(`${start}…`);
+      expect(clip(`A${glyph}BC`, glyph.length + 2)).toBe(`A${glyph}…`);
+    },
+  );
+
   it('keeps the escaped title when an encoded link cannot fit the activity line', () => {
     const card = subject('Launch & Q&A');
     // The link itself fits, but including the member and verb puts it over 3,000.

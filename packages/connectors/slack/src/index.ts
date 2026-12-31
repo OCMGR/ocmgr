@@ -167,6 +167,10 @@ async function channelIds(archive: ExportArchive): Promise<Map<string, string>> 
   return out;
 }
 
+function archiveRoster(rows: unknown[], people = botAndPersonIds(rows).people) {
+  return { excludedUsers: nonPersonIds(rows), knownPeople: new Set(people) };
+}
+
 function exportPath(config: SlackExportConfig): string {
   if (!config.path)
     throw new Error('Choose a Slack export ZIP in the browser to import more history.');
@@ -276,8 +280,12 @@ export function createSlackExportConnector(
             }
             const ts = event.externalId.split(':').at(-1);
             const message = rows.find(
-              (m): m is SlackMessage =>
-                m !== null && typeof m === 'object' && 'ts' in m && m.ts === ts,
+              (m): m is { text?: unknown } =>
+                m !== null &&
+                typeof m === 'object' &&
+                'ts' in m &&
+                (typeof m.ts === 'string' || typeof m.ts === 'number') &&
+                String(m.ts) === ts,
             );
             if (!message) continue;
             const body = transientBody(message.text).body;
@@ -484,7 +492,7 @@ export function createSlackExportConnector(
                 publicFolders.add(row.name);
             }
         }
-        let excludedUsers: Set<string> | undefined;
+        let roster: ReturnType<typeof archiveRoster> | undefined;
         let nonPersonAccounts: BackfillPage['nonPersonAccounts'];
         for (let i = start; i < end; i += 1) {
           const file = files[i];
@@ -498,13 +506,13 @@ export function createSlackExportConnector(
           // stepping over or carrying on would import every bot as a person. A
           // real archive always has this file (`openExport` requires it) and the
           // users page below already refuses one that is not an array.
-          if (file.kind !== 'users' && excludedUsers === undefined) {
+          if (file.kind !== 'users' && !roster) {
             const usersFile = files.find((f) => f.kind === 'users');
             if (usersFile === undefined)
               throw new Error('This archive has no users.json, so its bots cannot be identified');
             const rows = await archive.readJson<unknown>(usersFile.name);
             if (!Array.isArray(rows)) throw new Error(`${usersFile.name} is not an array of users`);
-            excludedUsers = nonPersonIds(rows);
+            roster = archiveRoster(rows);
           }
           try {
             if (file.kind === 'users') {
@@ -515,6 +523,7 @@ export function createSlackExportConnector(
                 throw new Error(`${file.name} is not an array of users`);
               }
               nonPersonAccounts = { ...botAndPersonIds(rows), observedAt: ctx.now() };
+              roster = archiveRoster(rows, nonPersonAccounts.people);
               // The same verified-email decision the API path applies
               // (`emailVerification`): a compliance export carries addresses,
               // and somebody else's Slack Connect member, an invitation nobody
@@ -555,7 +564,7 @@ export function createSlackExportConnector(
                 // Carry the folder-name key so the engine recognises a row
                 // imported under it rather than adding a copy.
                 ...(id !== folder ? { previousChannel: folder } : {}),
-                ...(excludedUsers ? { excludedUsers } : {}),
+                ...roster,
               });
               fragments.push(...parsed.fragments);
               activities.push(...parsed.activities);

@@ -3,7 +3,7 @@
  * measured by when people were seen rather than what they contributed.
  * `?view=presence` makes it linkable, and `/presence` redirects there.
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { PresenceChart, windowDays } from '../src/screens/Presence.js';
@@ -47,6 +47,28 @@ const PRESENCE = {
 beforeEach(() => {
   reset();
   server.use(http.get('/v1/presence', () => HttpResponse.json(PRESENCE)));
+});
+
+it('advances a rolling Presence window when the tab wakes after UTC midnight', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date('2026-12-31T23:58:00Z'));
+    const visits: URLSearchParams[] = [];
+    server.use(
+      http.get('/v1/presence', ({ request }) => {
+        visits.push(new URL(request.url).searchParams);
+        return HttpResponse.json(PRESENCE);
+      }),
+    );
+    mountAt('/activity?view=presence&member=018f0000-0000-7000-8000-000000000010');
+    await waitFor(() => expect(visits.at(-1)?.get('to')).toBe('2026-12-31'));
+    vi.setSystemTime(new Date('2027-01-01T00:05:00Z'));
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(visits.at(-1)?.get('to')).toBe('2027-01-01'));
+    expect(visits.at(-1)?.get('from')).toBe('2026-12-03');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('opens the member profile’s presence link without workspace totals or exports', async () => {

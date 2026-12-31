@@ -10,9 +10,12 @@ import {
   amplitudeTrack,
   amplitudeUserId,
 } from './amplitude.js';
+import { type AnalyticsAdmission, analyticsAdmissionExpired } from './analytics-admission.js';
 import { mixpanelAdapter, posthogAdapter, segmentAdapter } from './analytics-vendors.js';
 import { scheduleBatchFlush } from './batch-window.js';
 import type { SinkOutcome } from './sinks.js';
+
+export { analyticsAdmissionExpired };
 
 export type AnalyticsEvent = {
   userId: string;
@@ -38,7 +41,7 @@ export type AnalyticsGroup = {
   unset?: string[];
   userId?: string;
 };
-export type AnalyticsContext = {
+export type AnalyticsContext = AnalyticsAdmission & {
   config: Record<string, unknown>;
   credentials: Record<string, string>;
   fetch?: typeof fetch;
@@ -46,20 +49,7 @@ export type AnalyticsContext = {
   now?: () => Date;
   attempt?: number;
   backfill?: boolean;
-  /** Last moment a request may start and still finish inside the delivery's lease. */
-  admissionDeadline?: number;
 };
-/** Once the lease ends, an erasure can go out. A late write would bring the person back. */
-export function analyticsAdmissionExpired(ctx: AnalyticsContext): SinkOutcome | undefined {
-  if (ctx.admissionDeadline === undefined || Date.now() < ctx.admissionDeadline) return undefined;
-  return {
-    status: 'retry',
-    seconds: 1,
-    paced: true,
-    reason: 'Analytics admission expired',
-    waitReason: 'admission_deadline',
-  };
-}
 export const AnalyticsDeletionReceipt = z.object({
   state: z.literal('requested'),
   userIds: z.array(z.string()),
@@ -108,6 +98,9 @@ export interface AnalyticsAdapter {
 const amplitudeContext = (ctx: AnalyticsContext) => ({
   region: ctx.config.region === 'eu' ? ('eu' as const) : ('us' as const),
   apiKey: ctx.credentials.apiKey ?? '',
+  ...(ctx.now ? { now: ctx.now } : {}),
+  ...(ctx.admissionDeadline !== undefined ? { admissionDeadline: ctx.admissionDeadline } : {}),
+  ...(ctx.admissionDeadlines ? { admissionDeadlines: ctx.admissionDeadlines } : {}),
   secretKey: ctx.credentials.secretKey ?? '',
   ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
   ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -278,7 +271,10 @@ export function createAnalyticsBatcher(): AnalyticsDispatch {
       try {
         const outcomes = await dispatchAnalytics(
           first.adapter,
-          first.ctx,
+          {
+            ...first.ctx,
+            admissionDeadlines: live.map((r) => r.ctx.admissionDeadline ?? Infinity),
+          },
           live.map((r) => r.write),
         );
         live.forEach((r, i) => {

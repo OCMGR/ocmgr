@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { visibleWorkflowItem } from '@ocmgr/events';
-import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, notInArray, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   conflict,
@@ -37,6 +37,8 @@ type Cause = {
   client: string;
   silent?: boolean;
   request?: boolean;
+  /** The same operation can happen again after it recovered, and then counts again. */
+  repeats?: boolean;
   due?: Date;
   assignee?: string;
 };
@@ -181,19 +183,45 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
   if (!item) return unavailable();
   const episode = item.episode + Number(!!item.closedAt);
   // The occurrence trigger binds the item to its subscription for all writer versions.
-  const [added] = await tx
+  let [added] = await tx
     .insert(links)
     .values({ ...o, itemId: item.id, episode })
     .onConflictDoNothing()
     .returning();
-  if (!added) return item;
+  // An open occurrence is already counted, and a person closed a reviewed one.
+  if (!added && c.repeats)
+    [added] = await tx
+      .update(links)
+      .set({ state: 'open', episode })
+      .where(
+        and(
+          eq(links.itemId, item.id),
+          eq(links.operation, o.operation),
+          notInArray(links.state, ['open', 'reviewed']),
+        ),
+      )
+      .returning();
+  // The run still asks, but for something else.
+  const reason = c.repeats && item.kind === 'request' ? c.reason : item.reason;
+  if (!added) {
+    if (item.closedAt || reason === item.reason) return item;
+    const [changed] = await tx
+      .update(items)
+      .set({ reason, version: item.version + 1, updatedAt: new Date() })
+      .where(eq(items.id, item.id))
+      .returning();
+    return changed ?? unavailable();
+  }
   const reopened = !!item.closedAt;
+  // Another question is news to everybody who follows new requests.
+  const action = reopened && item.kind !== 'request' ? 'reopened' : 'opened';
   const [next] = await tx
     .update(items)
     .set({
       episode,
+      reason,
       closedAt: null,
-      state: reopened ? 'open' : item.state,
+      state: reopened ? (item.kind === 'request' ? 'needs_input' : 'open') : item.state,
       impact: reopened ? 1 : item.impact + 1,
       version: item.version + Number(!created.length),
       updatedAt: new Date(),
@@ -202,15 +230,7 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     .returning();
   if (!next) return unavailable();
   if (created.length || reopened)
-    await journal(
-      tx,
-      next,
-      'system',
-      reopened ? 'reopened' : 'opened',
-      `opened-${episode}`,
-      undefined,
-      c.silent,
-    );
+    await journal(tx, next, 'system', action, `opened-${episode}`, undefined, c.silent);
   return next;
 }
 

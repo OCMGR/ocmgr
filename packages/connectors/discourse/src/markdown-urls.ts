@@ -15,8 +15,10 @@ const MAX_PARSED_LENGTH = 8_000;
  * the parser can tell where such a link goes, and a claim that is missing does
  * less harm than one for the wrong account. */
 export function markdownUrls(text: string): string[] {
-  if (!text.includes(']:') && !text.includes('](')) return extractUrls(text);
-  if (text.length > MAX_PARSED_LENGTH) return [];
+  const hasLinks = text.includes(']:') || text.includes('](');
+  if (text.length > MAX_PARSED_LENGTH) return hasLinks ? [] : extractUrls(text);
+  if (!hasLinks && (!text.includes('/') || !/[*_]/.test(text))) return extractUrls(text);
+  let visible: string[] | undefined;
   const nodes = fromMarkdown(text).children.slice().reverse();
   const definitions = new Map<string, string>();
   const references: { start: number; end: number; id: string }[] = [];
@@ -25,7 +27,23 @@ export function markdownUrls(text: string): string[] {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) {
-      if (node.type === 'definition') {
+      if (node.type === 'emphasis' || node.type === 'strong') {
+        // Blank only actual emphasis delimiters at a prose boundary. Keep
+        // UTF-16 offsets stable for the spans below and leave URI paths alone.
+        const previous = visible?.[start - 1] ?? text[start - 1];
+        const startsWord =
+          previous === undefined ||
+          /\s/.test(previous) ||
+          (/[("'>]/.test(previous) && (start === 1 || /\s/.test(text[start - 2] ?? '')));
+        const next = visible?.[end] ?? text[end];
+        const endsWord = next === undefined || /[\s.,;:!?)\]}>"']/.test(next);
+        if (startsWord && endsWord) {
+          const width = node.type === 'strong' ? 2 : 1;
+          visible ??= text.split('');
+          visible.fill(' ', start, start + width);
+          visible.fill(' ', end - width, end);
+        }
+      } else if (node.type === 'definition') {
         spans.set(start, { end });
         if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
       } else if (node.type === 'link' || node.type === 'image') {
@@ -50,5 +68,5 @@ export function markdownUrls(text: string): string[] {
     const url = definitions.get(id);
     if (url !== undefined) spans.set(start, { end, url });
   }
-  return extractUrls(text, spans);
+  return extractUrls(visible?.join('') ?? text, spans);
 }

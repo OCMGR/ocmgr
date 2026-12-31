@@ -233,6 +233,7 @@ describe.skipIf(databaseUrl() === null)('erasure and thread titles across connec
     kind:
       | 'discourse'
       | 'flarum'
+      | 'vanilla'
       | 'stackoverflow'
       | 'dev'
       | 'circle'
@@ -404,6 +405,52 @@ describe.skipIf(databaseUrl() === null)('erasure and thread titles across connec
       ref: `${base}/d/5/2`,
       payload: { discussion_id: '5', post_id: '9', parentExternalId: 'discussion:5' },
     });
+    expect(JSON.stringify([...byId.values()]).toLowerCase()).not.toContain('lovelace');
+  });
+
+  it('strips a Vanilla discussion’s title from the address of other people’s replies', async () => {
+    const base = 'https://vanilla.example';
+    const { byId } = await scenario('vanilla', [
+      {
+        rows: [
+          row(
+            'discussion:12',
+            'ada',
+            'vanilla.discussion.created',
+            T0,
+            `${base}/discussion/12/ada-lovelace-hello`,
+            { recordId: '12', discussionId: '12' },
+          ),
+          row(
+            'comment:9',
+            'bo',
+            'vanilla.comment.created',
+            '2026-08-01T11:00:00Z',
+            `${base}/discussion/12/ada-lovelace-hello/p2#Comment_9`,
+            { recordId: '9', discussionId: '12' },
+          ),
+          row(
+            'comment:10',
+            'bo',
+            'vanilla.comment.created',
+            '2026-08-01T12:00:00Z',
+            `${base}/discussion/comment/10#Comment_10`,
+            { recordId: '10', discussionId: '12' },
+          ),
+          row(
+            'comment:11',
+            'bo',
+            'vanilla.comment.created',
+            '2026-08-01T13:00:00Z',
+            `${base}/discussion/13/engines#Comment_11`,
+            { recordId: '11', discussionId: '13' },
+          ),
+        ],
+      },
+    ]);
+    expect(byId.get('comment:9')?.ref).toBe(`${base}/discussion/12#Comment_9`);
+    expect(byId.get('comment:10')?.ref).toBe(`${base}/discussion/comment/10#Comment_10`);
+    expect(byId.get('comment:11')?.ref).toBe(`${base}/discussion/13/engines#Comment_11`);
     expect(JSON.stringify([...byId.values()]).toLowerCase()).not.toContain('lovelace');
   });
 

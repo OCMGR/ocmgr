@@ -59,6 +59,69 @@ describe('reviewed Amplitude transport', () => {
       expect(JSON.parse(options?.body as string).events.length).toBeLessThanOrEqual(2000);
     }
   });
+  it.each([false, true])(
+    'splits rejected profile batches, stopping at one row (groups=%s)',
+    async (groups) => {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_, options) => {
+        const form = new URLSearchParams(String(options?.body));
+        const rows = JSON.parse(form.get('identification') ?? '[]');
+        return response({}, rows.length > 1 || rows[0].bad ? 413 : 200);
+      });
+      const rows = ['first', 'second', 'third'].map((id) => ({
+        [groups ? 'group_value' : 'user_id']: id,
+        bad: id === 'second',
+      }));
+      expect(await amplitudeIdentify(ctx(fetch), rows, groups)).toMatchObject([
+        { status: 'ok', farId: 'first' },
+        { status: 'skipped', code: 413 },
+        { status: 'ok', farId: 'third' },
+      ]);
+      expect(fetch).toHaveBeenCalledTimes(5);
+    },
+  );
+  it('respects Retry-After without shortening a daily hold or sending later profile chunks', async () => {
+    const limited = (body: object = {}, retry = '300') =>
+      Response.json(body, { status: 429, headers: { 'Retry-After': retry } });
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(limited())
+      .mockResolvedValueOnce(limited({ exceeded_daily_quota_users: ['member-id'] }))
+      .mockResolvedValueOnce(response({}, 413))
+      .mockResolvedValueOnce(limited({}, 'Tue, 01 Dec 2026 00:05:00 GMT'));
+    const local = { ...ctx(fetch), now: () => new Date('2026-12-01T00:00:00Z') };
+    expect(await amplitudeTrack(local, [event()], true)).toMatchObject([
+      { status: 'retry', seconds: 300 },
+    ]);
+    expect(await amplitudeTrack(local, [event()])).toMatchObject([
+      { status: 'retry', seconds: 86400 },
+    ]);
+    expect(
+      await amplitudeIdentify(local, [{ user_id: 'first' }, { user_id: 'second' }]),
+    ).toMatchObject([
+      { status: 'retry', seconds: 300 },
+      { status: 'retry', seconds: 300 },
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+  it('rechecks admission on the valid subset after a partial refusal', async () => {
+    const deadline = 8e15;
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => {
+        clock.mockReturnValue(deadline);
+        return response({ silenced_events: [1] }, 400);
+      });
+      expect(
+        await amplitudeTrack({ ...ctx(fetch), admissionDeadline: deadline }, [event(), event(1)]),
+      ).toMatchObject([
+        { status: 'retry', paced: true, waitReason: 'admission_deadline' },
+        { status: 'skipped' },
+      ]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it('holds unsent chunks after a batch rate limit instead of immediately sending them', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response({}, 429));
     const result = await amplitudeTrack(

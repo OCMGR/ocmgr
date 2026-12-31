@@ -104,6 +104,16 @@ it('groups moved segments and keeps the existing detail and usage links', async 
   ).toHaveAttribute('href', '/segments?open=seg-1');
 });
 
+it('phrases a fresh segment count without a second time suffix', async () => {
+  server.use(
+    http.get('/v1/segments/seg-1', () =>
+      HttpResponse.json({ ...SEGMENTS[0], evaluatedAt: new Date().toISOString() }),
+    ),
+  );
+  mountAt('/segments?open=seg-1');
+  expect(await screen.findByText(/counted just now$/)).toBeVisible();
+});
+
 it('shows the segment movement preview and keeps the use flow reachable in the hero', async () => {
   const { user } = mountAt('/segments?open=seg-1');
   expect(await screen.findByRole('heading', { name: /This week/ })).toBeVisible();

@@ -6,7 +6,7 @@ import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { isEnter } from '../lib/enter.js';
 import { usePageTitle } from '../lib/page-title.js';
-import { byDay, clock, localDate, localMidnight, zone, zoneName } from '../lib/since.js';
+import { byDay, clock, localDate, localMidnight, zoneName } from '../lib/since.js';
 import { wording } from '../lib/workflow-labels.js';
 import { Select, TextInput } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -69,7 +69,7 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
                 : 'No step reports';
   const subject = r.subject ?? (r.origin === 'slack' ? 'Slack' : undefined);
   const time = (
-    <time dateTime={r.at} title={at.toLocaleString()}>
+    <time className="whitespace-normal" dateTime={r.at} title={at.toLocaleString()}>
       {clock(r.at)}
     </time>
   );
@@ -360,7 +360,7 @@ export function Automations() {
             ) : (
               <TableHead sticky>
                 <Th className="w-[124px]" sorted="descending">
-                  Time ({zone()})
+                  Time (local)
                 </Th>
                 <Th>Workflow</Th>
                 <Th width="w-[12%]">Runs in</Th>

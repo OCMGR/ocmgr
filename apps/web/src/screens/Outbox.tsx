@@ -18,7 +18,7 @@ import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { agentSessionHref, zapHistory } from '../lib/href.js';
 import { usePageTitle } from '../lib/page-title.js';
-import { byDay, clock, localFormatter, zone, zoneName } from '../lib/since.js';
+import { byDay, clock, localFormatter, zoneName } from '../lib/since.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from '../lib/sink-mappings.js';
 import { wording } from '../lib/workflow-labels.js';
 import { Confirm } from '../ui/Confirm.js';
@@ -960,7 +960,7 @@ function Deliveries({
             ) : (
               <TableHead sticky>
                 <Th width={medium ? 'w-[132px]' : 'w-[108px]'} sorted="descending">
-                  Time{medium && ` (${zone()})`}
+                  Time{medium && ' (local)'}
                 </Th>
                 <Th width="w-[150px]">Result</Th>
                 <Th>Event</Th>
@@ -1047,7 +1047,7 @@ function Deliveries({
                                 <Outcome d={d} />
                               </span>
                               <time
-                                className="block text-fine tabular-nums text-muted"
+                                className="block whitespace-normal text-fine tabular-nums text-muted"
                                 dateTime={d.createdAt}
                               >
                                 {clock(d.createdAt)}
@@ -1057,7 +1057,11 @@ function Deliveries({
                         ) : (
                           <>
                             <Td kind="meta">
-                              <time dateTime={d.createdAt} title={stamp(d.createdAt)}>
+                              <time
+                                className="whitespace-normal"
+                                dateTime={d.createdAt}
+                                title={stamp(d.createdAt)}
+                              >
                                 {clock(d.createdAt)}
                               </time>
                             </Td>
@@ -1478,7 +1482,7 @@ function History({ phone }: { phone: boolean }) {
           ) : (
             <TableHead sticky>
               <Th width="w-[132px]" sorted="descending">
-                Time ({zone()})
+                Time (local)
               </Th>
               <Th width="w-[26%]">Event</Th>
               <Th>What happened</Th>
@@ -1508,7 +1512,11 @@ function History({ phone }: { phone: boolean }) {
                 <GroupHead label={day} colSpan={columns} />
                 {group.map((e) => {
                   const summary = eventSummary(e.topic, e.payload);
-                  const time = <time dateTime={e.occurredAt}>{clock(e.occurredAt)}</time>;
+                  const time = (
+                    <time className="whitespace-normal" dateTime={e.occurredAt}>
+                      {clock(e.occurredAt)}
+                    </time>
+                  );
                   return (
                     <TableRow
                       key={e.id}

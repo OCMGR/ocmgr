@@ -215,4 +215,85 @@ describe.skipIf(databaseUrl() === null)('enrichment across a concurrent merge', 
       expect(calls).toBe(1);
     },
   );
+
+  it('asks again about whoever is left when the looked-up account is split off', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { member, ada } = await t.db.tenant(ws, async (tx) => {
+      const source = await seedConnection(tx);
+      const people = [];
+      for (const value of ['ada@acme.test', 'bea@acme.test']) {
+        // Bea's activity keeps the member, and is enough to be looked up on.
+        const person = await seedIdentity(tx, source, { activity: people.length ? 4 : 1 });
+        await tx.insert(schema.observations).values({
+          identityId: person.id,
+          field: 'email',
+          value,
+          valueNorm: value,
+          verified: true,
+          observedAt: new Date(),
+          ingestRunId: await seedIngestRun(tx, source),
+        });
+        people.push(person);
+      }
+      const [ada, bea] = people as [(typeof people)[0], (typeof people)[0]];
+      const merged = await mergeMembers(tx, {
+        memberId: bea.memberId,
+        otherMemberId: ada.memberId,
+      });
+      const [provider] = await tx
+        .insert(schema.connections)
+        .values({
+          kind: 'enrichment',
+          name: 'PDL',
+          config: { connector: 'enrichment', provider: 'pdl' },
+        })
+        .returning({ id: schema.connections.id });
+      await setCredentials(tx, provider?.id as string, { apiKey: 'fake-key' });
+      await setWorkspaceSettings(tx, { enrichmentCaps: { pdl: 10, apollo: 0 } });
+      await tx.insert(schema.enrichmentRequests).values({ memberId: merged.memberId });
+      return { member: merged.memberId, ada: ada.id };
+    });
+    const asked: string[] = [];
+    const job = enrichmentJobs([
+      {
+        id: 'pdl',
+        costRank: 10,
+        keyKinds: ['email'],
+        rateLimit: 100000,
+        fieldsReturned: ['title'],
+        supports: (kind) => kind === 'email',
+        verify: async () => true,
+        lookup: async (key) => {
+          asked.push(key.value);
+          if (asked.length === 1)
+            await t.db.tenant(ws, (tx) =>
+              splitMemberIdentity(tx, ada, {
+                by: { type: 'user' },
+                reason: 'Wrong person',
+                allowPinned: true,
+              }),
+            );
+          return { fragments: [{ field: 'title', value: `About ${key.value}` }] };
+        },
+      },
+    ]).process;
+    const request = async (later: number) => {
+      await job.run(
+        { workspaceId: ws, memberId: member },
+        {
+          jobId: 'enrichment-split-test',
+          jobName: job.name,
+          db: t.db,
+          now: () => new Date(Date.now() + later),
+          log: () => {},
+          enqueue: async () => null,
+        },
+      );
+      const rows = await t.db.tenant(ws, (tx) => tx.select().from(schema.enrichmentRequests));
+      return rows.find((row) => row.memberId === member);
+    };
+    expect(await request(0)).toMatchObject({ pending: true, lastStatus: 'busy' });
+    expect(await request(5000)).toMatchObject({ pending: false, lastStatus: 'enriched' });
+    expect(asked).toEqual(['ada@acme.test', 'bea@acme.test']);
+  });
 });

@@ -110,11 +110,20 @@ export async function redactOutboundEvents(
   // last event after the moment its audit row says the fact left.
   const factCopy = (at: SQL) =>
     scopeOverlapsWhere({ windows: [...factWindows] }, sql`${events.payload}->>'member_id'`, at, at);
-  await tx
+  // An activity on somebody else's account, recorded while the erased person
+  // held that account: every field but the member id is about whoever holds it
+  // now. A sink or an outcome that has not read it yet would otherwise never
+  // hear of that activity, since the event is the only word it gets.
+  const holder = sql`(case when ${events.topic} = 'activity.created' then (
+    select i.member_id from identities i join members m on m.id = i.member_id
+    where i.id = (${events.payload}->>'identity_id')::uuid and m.status = 'active'
+      and i.id::text <> all(${identities}) and i.member_id <> all(${erased})) end)`;
+  const changed = await tx
     .update(events)
     .set({
-      payload: sql`coalesce((select jsonb_object_agg(key, value) from jsonb_each(${events.payload}) where key = any(${retained})), '{}'::jsonb) || jsonb_build_object('redacted_at', ${now.toISOString()}::text)`,
-      redactedAt: now,
+      payload: sql`case when ${holder} is not null then ${events.payload} || jsonb_build_object('member_id', ${holder})
+        else coalesce((select jsonb_object_agg(key, value) from jsonb_each(${events.payload}) where key = any(${retained})), '{}'::jsonb) || jsonb_build_object('redacted_at', ${now.toISOString()}::text) end`,
+      redactedAt: sql`case when ${holder} is null then ${now.toISOString()}::timestamptz end`,
     })
     // Never an erasure notice. `member.redacted` is ids by construction, and
     // its `identity_ids` are what every subscriber and sink deletes by: a
@@ -136,11 +145,22 @@ export async function redactOutboundEvents(
            or (${events.topic} not in ${SOURCE_TIMED_TOPICS}
                and ${scopeWhere(scope, sql`named.id`, sql`${events.occurredAt}`)}))
      ))
+    -- An earlier erasure can have given it a member newer than the event.
+    or (${events.topic} = 'activity.created' and ${events.payload}->>'member_id' = any(${erased}::text[]))
     or (${events.payload} ? 'profile' and (${factCopy(sql`${events.createdAt}`)}
       or (${events.topic} not in ${SOURCE_TIMED_TOPICS} and ${factCopy(sql`${events.occurredAt}`)})))
     or ${events.payload}->>'identity_id' = any(${identities})
     or ${events.payload}->'identity_ids' ?| ${identities}
     or ${events.payload}->>'a_identity_id' = any(${identities})
     or ${events.payload}->>'b_identity_id' = any(${identities})
-  )`);
+  )`)
+    .returning({ id: events.id, redactedAt: events.redactedAt });
+  // What a workflow did with such an event was about the erased person. A
+  // cleared event takes its history with it by trigger; a kept one does not.
+  const kept = changed.filter((row) => row.redactedAt === null).map((row) => row.id);
+  for (let from = 0; from < kept.length; from += 1000)
+    await tx.execute(sql`select erase_workflow_dispatches(${tx.workspaceId}::uuid,
+      array(select key || suffix
+        from jsonb_array_elements_text(${JSON.stringify(kept.slice(from, from + 1000))}::jsonb) key,
+          (values (''), ('.commonroom')) spelling(suffix)))`);
 }

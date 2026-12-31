@@ -14,6 +14,7 @@ import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { chunk } from '../chunk.js';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { resolveMemberIds } from '../member-resolution.js';
+import { entryMember } from '../outcome-groups.js';
 import {
   activityOrganisationIds,
   renderOrganisationSubjects,
@@ -22,12 +23,12 @@ import {
 } from '../sinks-render.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
 import {
+  channelLabel,
   descriptiveActivity,
   descriptiveEvent,
   type Experiment,
   testEvent,
 } from './analytics-taxonomy.js';
-import { testMember } from './analytics-tests.js';
 import { sinkSelects, UUID } from './configuration.js';
 import { possibleSinkCopy } from './copy-evidence.js';
 import type { LoadedSink } from './runtime.js';
@@ -188,7 +189,10 @@ export function analyticsActivityEvent(input: {
           type: input.type,
           payload: input.payload,
           tags,
-          ref,
+          ref:
+            input.source === 'slack' && input.ref?.startsWith('#')
+              ? channelLabel(input.ref.slice(1))
+              : ref,
           url,
           container,
           title,
@@ -578,7 +582,7 @@ export async function analyticsProperties(
     const caseId = row.analyticsEvent.caseId;
     const [entry] = (
       await tx.execute<{ experiment: Partial<Experiment>; member: string | null }>(sql`
-        select ${testMember} as member, outcome_experiment(plan_id, revision, definition, group_index) as experiment
+        select ${entryMember} as member, outcome_experiment(plan_id, revision, definition, group_index) as experiment
         from outcome_cases c where id = ${caseId ?? null}::uuid and member_id is not null`)
     ).rows;
     if (!entry?.experiment.experiment_id)

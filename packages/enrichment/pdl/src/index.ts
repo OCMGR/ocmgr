@@ -7,6 +7,17 @@ import {
   type ProviderOptions,
   providerRequest,
 } from '@ocmgr/enrichment-core';
+
+const minimumLikelihood = 6;
+
+function meetsMinimumLikelihood(value: unknown): boolean {
+  // The request already sets the minimum. Check any returned score too,
+  // accepting decimal text without coercing other JSON types into numbers.
+  if (value == null) return true;
+  if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) value = Number(value);
+  return typeof value === 'number' && Number.isFinite(value) && value >= minimumLikelihood;
+}
+
 /** PDL charges for matches; verification uses its free autocomplete endpoint. */
 export function createPdl(options: ProviderOptions = {}): EnrichmentAdapter {
   const origin = 'https://api.peopledatalabs.com';
@@ -37,14 +48,17 @@ export function createPdl(options: ProviderOptions = {}): EnrichmentAdapter {
         apiKey,
         {
           method: 'POST',
-          body: { [key.kind === 'email' ? 'email' : 'profile']: key.value, min_likelihood: 6 },
+          body: {
+            [key.kind === 'email' ? 'email' : 'profile']: key.value,
+            min_likelihood: minimumLikelihood,
+          },
         },
         options,
       );
       if (response.status === 404) return null;
       const envelope = object(response.body);
+      if (!meetsMinimumLikelihood(envelope.likelihood)) return null;
       const person = object(envelope.data);
-      if (typeof envelope.likelihood === 'number' && envelope.likelihood < 6) return null;
       return mappedResult(
         {
           title: person.job_title,

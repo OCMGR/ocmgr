@@ -561,6 +561,13 @@ describe('a Tightknit feed new to a polling connection', () => {
     const polled = poll.activities.map((a) => a.externalId);
     expect(polled).toContain('msg:C0RANDOM:1791190000.000200');
     expect(polled).not.toContain('msg:C0RANDOM:1788264000.000100');
+    // The original floor survives a second poll. A post arriving late
+    // between that floor and the watermark must still be collected.
+    tk.postsByFeed.get('feed-2')?.splice(1, 0, post('late', at(0.1), 1791189000.0003));
+    h.setNow(at(0.75));
+    const again = (await h.run()).activities.map((a) => a.externalId);
+    expect(again).toContain('msg:C0RANDOM:1791189000.000300');
+    expect(again).not.toContain('msg:C0RANDOM:1788264000.000100');
     // An explicit walk ignores the marks, so the old post is not lost for good.
     h.setNow(at(1));
     const walk = await h.run(SlackApiCursor.parse({ stream: 'users' }));

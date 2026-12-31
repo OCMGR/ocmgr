@@ -55,6 +55,33 @@ const base = `https://graph.microsoft.com/v1.0/teams/${teamId}`;
 const reply = (data: unknown) => request.mockResolvedValueOnce(Response.json(data));
 
 describe('Teams routing', () => {
+  it('keeps literal dimensions and backticks in linked and unlinked activity titles', () => {
+    const title = 'Volume 5*8*7 and `units`';
+    for (const link of [{}, { url: 'https://example.org/activity' }]) {
+      const event = {
+        ...link,
+        source: 'github',
+        type: 'issue',
+        title,
+        occurredAt: '2026-09-15T12:00:00Z',
+      };
+      const member = { id: '1', name: 'Ada', identities: [{ source: 'slack', handle: 'ada' }] };
+      const card = teamsBody(buildRoutingMessage({ member, event })).body.content;
+      expect(card).toContain('<strong>Ada</strong>');
+      expect(card).toContain('<code>slack:ada</code>');
+      expect(card).toContain(title);
+      const org = teamsBody(
+        buildOrganisationMessage({
+          organisation: { id: '1', name: 'Lattice', members: 1 },
+          contributors: [],
+          latest: event,
+        }),
+      ).body.content;
+      expect(org).toContain('<strong>Latest activity</strong>');
+      expect(org).toContain(title);
+    }
+  });
+
   it('uses directory-scoped OAuth and refuses missing write grants', async () => {
     expect(describeConnector('teams', 'https://datum.example')?.auth).toMatchObject({
       kind: 'oauth2',

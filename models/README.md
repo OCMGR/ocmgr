@@ -187,3 +187,110 @@ What the model leaves out:
 - Changed settings, a paused connection, rate limits, and a page that is saved in more than one part.
 - Rows that change at the source after they were read. The model only counts new ones.
 - An import that a person starts from a named page. When a restart comes after it reads the connection and before it registers its run, it can take the position of the newer import, and pages are skipped until somebody imports from the beginning again.
+
+## Access
+
+One workspace while its owners remove, demote and invite people, and while people issue API keys and connect agents. Every request has two steps, as in the code: a first check, and then a transaction that locks the workspace. Anything can happen between the two.
+Code: `packages/auth/src/scim.ts` (`wrapAdapter`), `live-access.ts`, `connectors.ts` and `enterprise-grants.ts` in the same folder; `packages/db/src/workspace-access.ts` and `api-keys.ts`.
+Tests: `packages/auth/test/access-orderings.test.ts` runs each faulty order against the real code and a real database, and `apps/api/test/oauth-consent-race.test.ts` does it for the real **Allow** page. `last-owner-race.test.ts` and `departed-member-keys.test.ts` in the same folder, and `packages/cli/test/admin-users.test.ts`, test the same rules in other ways.
+
+| Rule | Meaning |
+|---|---|
+| `OnlyOwners` | A change that needs an owner is made only by somebody who is an owner at that moment. |
+| `KeysWithinRole` | A working API key never does more than the role of the person who issued it. |
+| `KeysOfMembers` | A working API key belongs to somebody who is in the workspace. |
+| `NothingFromBefore` | When somebody leaves and joins again, no agent from before works until they connect it again. |
+| `DisconnectHolds` | An agent that somebody disconnected does not work again by itself. |
+| `SomebodyOwns` | The workspace always has an owner. |
+
+The model found six faulty orders:
+
+| | Order | Result before the repair |
+|---|---|---|
+| A1 | Two owners remove or demote each other at the same time, and there is a third owner. | Both changes were made. The second one came from somebody who was no longer an owner. |
+| A2 | A person accepts an invitation while its sender loses ownership. | The person joined with the role in the invitation. |
+| A3 | An owner creates an API key while another owner demotes them. | The former owner got a working `admin` key. |
+| A4 | An owner has an `admin` key and becomes a member. | The key kept working. |
+| A5 | A person leaves and joins again later. | The agents that they connected before worked again. Only a SCIM removal ended them. |
+| A6 | A person selects **Allow** for an agent while an owner removes them, and they join again later. | The agent worked. |
+
+`fail-binding`, `fail-generation`, `fail-key-member`, `fail-key-removal` and `fail-last-owner` switch off protections that the code already had.
+
+`fail-key-member` and `fail-last-owner` each switch off two protections, because either one is enough for that rule.
+
+The model has one step for each change. The code takes several locks in it, always in this order: the workspace, the person, the membership, and then sessions, grants and keys. The tests hold one of those rows, to show that two changes do not block each other.
+
+What the model leaves out:
+
+- Requests that do not change who can use the workspace. An administrator's other requests are checked once, at the start.
+- The scopes of an agent. Each request compares them with the person's role at that moment.
+- MCP event subscriptions. They stop with the grant that made them.
+- An invitation that is sent again, and the name of the workspace. Both check the owner like the other changes, and the tests cover them.
+- Keys and agents from before this repair. A key above the role of its issuer keeps working until somebody revokes it or changes the role again.
+- An invitation whose sender is not an owner any more. Nobody can accept it, but it can be accepted again if the sender becomes an owner again before it expires.
+- Sessions, two-factor sign-in, and the rule that requires single sign-on.
+- Permission that an owner gives to a workflow or a gateway.
+
+## Runs
+
+One event that an agent handles in one or two runs. The agent reports progress, asks people for a decision, and hands a step to a second executor. Reports can be repeated, delayed or arrive in another order, and the plan of the workflow can change. A request is an entry in Needs attention that asks for a decision. Nobody can close one by hand. Only the run that asked can.
+Code: `packages/engine/src/workflow.ts`, `attention.ts`, `automation-callback.ts` and `attention-job.ts`.
+Tests: `packages/engine/test/approval-orderings.test.ts` runs each faulty order against the real code and a real database.
+
+| Rule | Meaning |
+|---|---|
+| `QuestionIsShown` | While a run waits for an answer, people see the question. |
+| `RequestIsAlive` | An open request is one that its run still asks. After a change of the plan, this is true again when the job has run, within about a minute. |
+| `LastReportWins` | When every report arrived, the run shows what the last one said. |
+| `EndHolds` | A run that ended does not change. |
+
+The model found three faulty orders:
+
+| | Order | Result before the repair |
+|---|---|---|
+| R1 | An agent asks for approval, continues, and asks again on the same attempt of the same step. | The second question was not shown. |
+| R2 | A run ends while a question is open. | The question stayed open, and nobody could close it. |
+| R3 | The plan of a workflow changes while a run waits for an answer. | The run could not report any more, so its question stayed open. |
+
+The run that ends asks nothing: if its last report still says that a step waits, no question opens.
+
+`fail-new-run`, `fail-live` and `fail-order` switch off protections that the code already had.
+
+What the model leaves out:
+
+- Failures. They use the same code as questions, but a person can close them.
+- The locks on single rows. The job skips the questions that a report holds, and takes the others 500 at a time. The tests run the job next to a report.
+- The attempts of a step, and the reason of a question. A question replaces those of earlier attempts, and a late report of an earlier attempt decides nothing. The tests cover both.
+- A run that ends as `skipped`. The code treats it like `completed`.
+- A question whose event is older than 14 days. The run cannot answer it any more. The question stays visible on purpose.
+- An agent whose key or subscription ends while it waits. Its questions stay open for the owners.
+- The delivery to the agent, and the claim that n8n, Zapier and Discourse make before they start. `packages/engine/test/workflow-providers.performance.test.ts` tests the claim.
+- More than two runs for one event, and more than three reports for each run.
+
+## Approvals
+
+Permission for agents to use the actions of one protected connection. Agents ask, owners decide, and agents call. A decision and a call each have two steps, and in between owners can lose their role, the connection can move to another account, and the service can change an action.
+Code: `packages/engine/src/gateway-requests.ts`, `gateway-transport.ts`, `gateway-catalogue.ts` and `gateway.ts`.
+Tests: `packages/engine/test/approval-orderings.test.ts`.
+
+| Rule | Meaning |
+|---|---|
+| `OwnerDecides` | Whoever decides is an owner when the decision is saved. |
+| `OneDecision` | A request is decided once, and never after it expired. |
+| `ApprovedAsReviewed` | An approval gives what the owner reviewed, to the account that they saw. |
+| `CallIsAllowed` | A call leaves only while it is allowed. |
+
+The model found one faulty order:
+
+| | Order | Result before the repair |
+|---|---|---|
+| R4 | An owner decides, and loses ownership while Datum asks the service for its actions. | The decision was saved. |
+
+The other `fail` configurations switch off protections that the code already had.
+
+What the model leaves out:
+
+- What a call may read about a member, and what its answer shows. The gateway tests cover both.
+- The moment between a changed action at the service and the next call. Each call compares the action with the approved one, but the service can change it after that.
+- An agent that is disconnected after it asked. An owner can still approve the request, because the permission belongs to the connection and not to the agent.
+- A gateway without a protected policy.

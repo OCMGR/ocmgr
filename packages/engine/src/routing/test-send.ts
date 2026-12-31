@@ -150,6 +150,9 @@ export function testMessage(options: {
   template?: string;
   publicUrl?: string;
 }): { text: string; blocks: readonly unknown[] } {
+  // The reply rule matches only after the threshold. Give the sample a
+  // minute of margin so the displayed time also shows that it qualifies.
+  const ageMs = options.replyHours ? options.replyHours * 3_600_000 + 60_000 : 0;
   return buildRoutingMessage({
     sample: true,
     ...(options.firstTimeContributor ? { firstTimeContributor: true } : {}),
@@ -169,7 +172,7 @@ export function testMessage(options: {
       source: options.source,
       title: options.title,
       ...(options.place !== undefined ? { place: options.place } : {}),
-      occurredAt: options.now.toISOString(),
+      occurredAt: new Date(options.now.getTime() - ageMs).toISOString(),
     },
     ...(options.publicUrl !== undefined ? { memberUrl: options.publicUrl } : {}),
     ...(options.template !== undefined ? { template: options.template } : {}),

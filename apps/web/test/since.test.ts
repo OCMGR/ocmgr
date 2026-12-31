@@ -1,5 +1,13 @@
 import { expect, it, vi } from 'vitest';
-import { dayKey, localInstant, localMidnight } from '../src/lib/since.js';
+import {
+  ago,
+  clock,
+  dayKey,
+  localInstant,
+  localMidnight,
+  membershipYears,
+  shortAgo,
+} from '../src/lib/since.js';
 
 it('rejects missing local times instead of silently moving an activity or snooze', () => {
   vi.stubEnv('TZ', 'America/New_York');
@@ -41,6 +49,60 @@ it('ends a date filter at the next local midnight across short and long days', (
     expect(localMidnight('2024-03-10', true)).toBe('2024-03-11T04:00:00.000Z');
     expect(localMidnight('2024-11-03')).toBe('2024-11-03T04:00:00.000Z');
     expect(localMidnight('2024-11-03', true)).toBe('2024-11-04T05:00:00.000Z');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('rounds the original duration once and keeps sub-minute activity recent', () => {
+  const now = Date.parse('2026-06-18T12:00:00Z');
+  const age = (ms: number) => ago(new Date(now - ms).toISOString(), now);
+  expect(age(59999)).toBe('just now');
+  expect(age(60000)).toBe('1m ago');
+  expect(age(90 * 60000 - 1)).toBe('1h ago');
+  expect(age(90 * 60000)).toBe('2h ago');
+  expect(age(537 * 86400000)).toBe('1y ago');
+  expect(age(540 * 86400000)).toBe('2y ago');
+  expect(ago(undefined, now)).toBe('not seen');
+});
+
+it('shows future dates in both compact and sentence labels, allowing sub-minute clock skew', () => {
+  const now = Date.parse('2026-06-18T12:00:00Z');
+  expect(ago('2026-06-18T12:00:59Z', now)).toBe('just now');
+  expect(ago('2026-06-18T12:01:00Z', now)).toBe('in 1m');
+  expect(shortAgo('2026-06-20T12:00:00Z', now)).toBe('in 2d');
+  expect(ago('2026-06-20T12:00:00Z', now)).toBe('in 2d');
+});
+
+it('counts anniversaries on the join calendar, including leap days and local time changes', () => {
+  vi.stubEnv('TZ', 'America/Los_Angeles');
+  try {
+    const years = (start: string, end: string) => membershipYears(start, new Date(end));
+    expect(years('2015-04-07T12:15Z', '2017-04-07T11:55Z')).toBe(1);
+    expect(years('2020-10-03T12:23Z', '2022-10-03T12:57Z')).toBe(2);
+    expect(years('2024-02-29T00:00Z', '2025-02-28T23:59Z')).toBe(0);
+    expect(years('2024-02-29T00:00Z', '2025-03-01T00:00Z')).toBe(1);
+    // Noon locally changes from 20:00 UTC to 19:00 UTC across these years.
+    expect(years('2023-03-10T20:00Z', '2024-03-10T18:59Z')).toBe(0);
+    expect(years('2023-03-10T20:00Z', '2024-03-10T19:00Z')).toBe(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('distinguishes the two occurrences of a half-hour clock rollback', () => {
+  vi.stubEnv('TZ', 'Australia/Lord_Howe');
+  try {
+    const later = '2026-04-04T16:00:00Z';
+    expect(clock(later)).toBe(
+      new Date(later).toLocaleTimeString(undefined, {
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    );
+    expect(clock('2026-04-04T14:45:00Z')).not.toBe(clock('2026-04-04T15:15:00Z'));
   } finally {
     vi.unstubAllEnvs();
   }

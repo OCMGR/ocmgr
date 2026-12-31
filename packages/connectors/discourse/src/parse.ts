@@ -351,7 +351,7 @@ export function profileFragments(
   options: UserFragmentOptions,
 ): IdentityFragment[] {
   const id = userExternalId(profile.id);
-  const bio = profile.bio_raw ?? profile.bio_excerpt ?? null;
+  const bio = profile.bio_raw?.trim() ? profile.bio_raw : (profile.bio_excerpt ?? null);
   const out = present([
     fragment(ctx, id, 'name', profile.name),
     fragment(ctx, id, 'title', profile.title),
@@ -831,10 +831,10 @@ export function parsePost(
   const identityExternalId = userExternalId(authorId);
   const occurredAt = post.created_at ?? ctx.now();
   const isFirst = post.post_number === 1;
+  const slug = typeof post.category_slug === 'string' ? post.category_slug.trim() : '';
   const category =
     typeof post.category_id === 'number'
-      ? (options.categoryNames?.get(post.category_id) ??
-        (typeof post.category_slug === 'string' ? post.category_slug : String(post.category_id)))
+      ? (options.categoryNames?.get(post.category_id) ?? (slug || String(post.category_id)))
       : null;
   const text = typeof post.raw === 'string' ? post.raw : null;
 
