@@ -577,7 +577,8 @@ Without verified email addresses, you may need to review more duplicate accounts
 
 Run both together where you can: the export brings years of activity, the API
 brings the addresses that tie it to GitHub. They are separate connections with
-separate identities, and the matcher joins them.
+separate identities, and the matcher joins them. When both are pinned to the
+same workspace id, Datum stores a message that both connections read once.
 
 **Export messages use the channel ID** in `msg:<channel id>:<ts>`.
 Datum reads the ID from `channels.json`, `groups.json` or `mpims.json`. Activity shows `#<name>`.
@@ -615,8 +616,9 @@ acknowledged as unverifiable from that archive. `ok:true` does not confirm it.
 
 With the same correct ID on both connections, the matcher treats them as one
 Slack workspace read twice. Same-name pairs still pay the same-source penalty, and one address on an account in each counts once
-against the "shared mailbox" cap. Without a pin, backfill cannot
-make those cross-connection distinctions; native Slack data webhooks refuse
+against the "shared mailbox" cap. A message, reaction or join that both
+connections read is stored and counted once. Without a pin, backfill cannot
+make those cross-connection distinctions, so shared messages count twice; native Slack data webhooks refuse
 the delivery until `teamId` is set.
 
 After installing the Slack app, `ocmgr connection verify <id> --json`
@@ -1022,7 +1024,7 @@ record is still limited to 1 MiB. A Slack export entry (`users.json` included)
 may decompress to at most 64 MiB, and the archive may hold at most 100,000
 entries; `OCMGR_SLACK_EXPORT_MAX_ENTRY_BYTES` and
 `OCMGR_SLACK_EXPORT_MAX_ENTRIES` raise them. Do not split an export across two
-`slack-export` connections, which counts everyone in both halves twice; a
+`slack-export` connections, which adds everyone in both halves twice; a
 workspace too large for one export belongs on the Slack Web API connector.
 The "Import and provider response budgets" section of
 [Deployment and recovery](https://ocmgr.com/docs/self-hosting/operations) lists every limit.
