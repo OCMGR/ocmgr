@@ -816,6 +816,30 @@ describe.skipIf(databaseUrl() === null)('the segment filter language', () => {
       expect(await matches('after', '.650697')).toEqual([]);
     });
 
+    it.each([
+      '2026-05-10 09:15:00 UT+0600',
+      '2026-05-10 09:15:00.5GMT+0600',
+      '2026-05-10T09:15:00UTC+6',
+    ])('reads %s as six hours ahead of UTC', async (value) => {
+      await t.db.tenant(ws, async (tx) => {
+        await setCustomField(tx, {
+          field: 'visited',
+          valueType: 'date',
+          memberId: memberOf.get('ada') as string,
+          value: '2026-05-10',
+        });
+        // An import keeps the source's spelling.
+        await tx
+          .update(schema.memberCustomValues)
+          .set({ value })
+          .where(sql`field_id = (select id from custom_fields where key = 'visited')`);
+      });
+      const on = (op: 'before' | 'after', cutoff: string) =>
+        selects({ field: 'contact.custom.visited', op, value: cutoff });
+      expect(await on('after', '2026-05-10T03:15:00Z')).toEqual(['ada']);
+      expect(await on('before', '2026-05-10T03:15:01Z')).toEqual(['ada']);
+    });
+
     it('skips imported numbers outside the database range when comparing a field', async () => {
       await t.db.tenant(ws, async (tx) => {
         const { fieldId } = await setCustomField(tx, {

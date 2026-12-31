@@ -46741,7 +46741,7 @@
                             "additionalProperties": {
                               "type": "string"
                             },
-                            "description": "Current display names keyed by the stable tag/segment ids in definitions and status filters."
+                            "description": "Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`."
                           },
                           "automatic_statuses": {
                             "type": "integer",
@@ -47290,7 +47290,7 @@
                       "additionalProperties": {
                         "type": "string"
                       },
-                      "description": "Current display names keyed by the stable tag/segment ids in definitions and status filters."
+                      "description": "Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`."
                     },
                     "automatic_statuses": {
                       "type": "integer",
@@ -47683,7 +47683,7 @@
                       "additionalProperties": {
                         "type": "string"
                       },
-                      "description": "Current display names keyed by the stable tag/segment ids in definitions and status filters."
+                      "description": "Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`."
                     },
                     "automatic_statuses": {
                       "type": "integer",
@@ -48569,7 +48569,7 @@
                       "additionalProperties": {
                         "type": "string"
                       },
-                      "description": "Current display names keyed by the stable tag/segment ids in definitions and status filters."
+                      "description": "Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`."
                     },
                     "automatic_statuses": {
                       "type": "integer",
@@ -49327,7 +49327,7 @@
                       "additionalProperties": {
                         "type": "string"
                       },
-                      "description": "Current display names keyed by the stable tag/segment ids in definitions and status filters."
+                      "description": "Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`."
                     },
                     "automatic_statuses": {
                       "type": "integer",
@@ -77947,7 +77947,7 @@
                             "additionalProperties": {
                               "type": "string"
                             },
-                            "description": "Current tag and segment names keyed by the stable ids in the saved filter."
+                            "description": "Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`."
                           },
                           "id": {
                             "type": "string",
@@ -78488,7 +78488,7 @@
                       "additionalProperties": {
                         "type": "string"
                       },
-                      "description": "Current tag and segment names keyed by the stable ids in the saved filter."
+                      "description": "Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`."
                     },
                     "id": {
                       "type": "string",
@@ -78737,7 +78737,7 @@
                       "additionalProperties": {
                         "type": "string"
                       },
-                      "description": "Current tag and segment names keyed by the stable ids in the saved filter."
+                      "description": "Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`."
                     },
                     "id": {
                       "type": "string",
@@ -79326,7 +79326,7 @@
                       "additionalProperties": {
                         "type": "string"
                       },
-                      "description": "Current tag and segment names keyed by the stable ids in the saved filter."
+                      "description": "Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`."
                     },
                     "id": {
                       "type": "string",

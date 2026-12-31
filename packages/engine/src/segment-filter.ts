@@ -971,7 +971,7 @@ async function compileCustomField(
  * trailing zeroes so differently padded spellings compare equal.
  */
 function customDateCondition(base: SQL, text: SQL, op: SegmentOperator, value: unknown): SQL {
-  const zoned = sql`regexp_replace(${text}, '[[:space:]]+(GMT|UTC)([+-][0-9]{1,2}(:?[0-9]{2})?)$', ' \\2', 'i')`;
+  const zoned = sql`regexp_replace(${text}, '[[:space:]]*(GMT|UTC?)([+-][0-9]{1,2}(:?[0-9]{2})?)$', ' \\2', 'i')`;
   const truncated = sql`regexp_replace(${zoned}, '([0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6})[0-9]+', '\\1')`;
   const stamp = sql`(case when ${text} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
     and pg_input_is_valid(${truncated}, 'timestamptz') then ${truncated}::timestamptz end)`;

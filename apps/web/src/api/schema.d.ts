@@ -22225,7 +22225,7 @@ export interface operations {
                 /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
                 pagesDone: number;
               };
-              /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+              /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
               referenceLabels: {
                 [key: string]: string;
               };
@@ -22489,7 +22489,7 @@ export interface operations {
               /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
               pagesDone: number;
             };
-            /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+            /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels: {
               [key: string]: string;
             };
@@ -22668,7 +22668,7 @@ export interface operations {
               /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
               pagesDone: number;
             };
-            /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+            /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels: {
               [key: string]: string;
             };
@@ -23057,7 +23057,7 @@ export interface operations {
               /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
               pagesDone: number;
             };
-            /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+            /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels: {
               [key: string]: string;
             };
@@ -23417,7 +23417,7 @@ export interface operations {
               /** @description Pages committed in the current or most recent walk. Zero while waiting for its first page. */
               pagesDone: number;
             };
-            /** @description Current display names keyed by the stable tag/segment ids in definitions and status filters. */
+            /** @description Current display names for the ids in definitions and status filters: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels: {
               [key: string]: string;
             };
@@ -33794,7 +33794,7 @@ export interface operations {
                * @description Archive timestamp; archived sinks remain readable and still owe erasures.
                */
               archivedAt: string | null;
-              /** @description Current tag and segment names keyed by the stable ids in the saved filter. */
+              /** @description Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`. */
               referenceLabels?: {
                 [key: string]: string;
               };
@@ -34047,7 +34047,7 @@ export interface operations {
              * @description Archive timestamp; archived sinks remain readable and still owe erasures.
              */
             archivedAt: string | null;
-            /** @description Current tag and segment names keyed by the stable ids in the saved filter. */
+            /** @description Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels?: {
               [key: string]: string;
             };
@@ -34156,7 +34156,7 @@ export interface operations {
              * @description Archive timestamp; archived sinks remain readable and still owe erasures.
              */
             archivedAt: string | null;
-            /** @description Current tag and segment names keyed by the stable ids in the saved filter. */
+            /** @description Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels?: {
               [key: string]: string;
             };
@@ -34485,7 +34485,7 @@ export interface operations {
              * @description Archive timestamp; archived sinks remain readable and still owe erasures.
              */
             archivedAt: string | null;
-            /** @description Current tag and segment names keyed by the stable ids in the saved filter. */
+            /** @description Current names for the ids in the saved filter: tag and segment ids, and custom fields as `contact.custom.<id>`. */
             referenceLabels?: {
               [key: string]: string;
             };
