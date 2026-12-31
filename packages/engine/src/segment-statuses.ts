@@ -36,6 +36,9 @@ export function joinFollowUps(first: MergeFollowUps, second: MergeFollowUps): Me
   return result;
 }
 
+/** The filter sets the others again by itself. */
+const manualStatus = sql`src.set_by_type in ('user','operator','api')`;
+
 /** Only a new match in the merge's own evaluation can inherit follow-up.
  * Existing memberships win, and later re-entry starts fresh. Re-evaluate
  * automatic choices from the combined profile even when carrying a snooze.
@@ -51,15 +54,14 @@ export async function carryFilterFollowUp(
     return source && row.direction === 'entered' ? [{ source, target: row.id }] : [];
   });
   if (!pairs.length) return;
-  const manual = sql`src.set_by_type in ('user','operator','api')`;
   const joined = sql`jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as pair(source uuid, target uuid)
     join segment_memberships src on src.id = pair.source`;
   const carried = (
     await tx.execute<{ source: string }>(sql`
     update segment_memberships dst set
-      status = case when ${manual} then src.status end,
-      set_by_type = case when ${manual} then src.set_by_type end,
-      set_by_id = case when ${manual} then src.set_by_id end,
+      status = case when ${manualStatus} then src.status end,
+      set_by_type = case when ${manualStatus} then src.set_by_type end,
+      set_by_id = case when ${manualStatus} then src.set_by_id end,
       snoozed_until = src.snoozed_until
     from ${joined}
     where dst.id = pair.target and dst.segment_id = src.segment_id and dst.left_at is null
@@ -67,11 +69,29 @@ export async function carryFilterFollowUp(
     returning src.id as source
   `)
   ).rows.map((row) => row.source);
-  // Follow-up that came to the source with an earlier merge is still about the
-  // first person, when nobody changed it since.
   await tx.execute(sql`
-    with recursive earlier as (
-      select src.id as source, (src.entered_reason->>'follow_up')::uuid as id from ${joined}
+    with recursive ${firstOwners(sql`select unnest(${sql.param(carried)}::uuid[]) as id`)}
+    update segment_memberships sm
+    set left_reason = (sm.left_reason - 'follow_up_kept') || case when sm.id = went.id
+      then jsonb_build_object('follow_up_to', went.target) else '{}'::jsonb end
+    from (
+      select coalesce(first.id, pair.source) as id, pair.source, pair.target
+      from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as pair(source uuid, target uuid)
+      left join first on first.source = pair.source
+      where pair.source = any(${sql.param(carried)}::uuid[])
+    ) went
+    where sm.id in (went.id, went.source)
+  `);
+}
+
+/**
+ * CTEs for `with recursive`. Follow-up that came to a membership with an
+ * earlier merge is still about the first person, when nobody changed it since:
+ * `first` has the membership of that person (`id`) for each `source` in `rows`.
+ */
+const firstOwners = (rows: SQL) => sql`earlier as (
+      select src.id as source, (src.entered_reason->>'follow_up')::uuid as id
+      from segment_memberships src where src.id in (${rows})
       union
       select e.source, (r.entered_reason->>'follow_up')::uuid
       from earlier e join segment_memberships r on r.id = e.id
@@ -85,36 +105,25 @@ export async function carryFilterFollowUp(
         and r.set_by_id is not distinct from src.set_by_id
         and r.snoozed_until is not distinct from src.snoozed_until
       order by src.id, r.left_at desc
-    )
-    update segment_memberships sm
-    set left_reason = sm.left_reason || jsonb_build_object('follow_up_to', went.target)
-    from (
-      select coalesce(first.id, pair.source) as id, pair.target
-      from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as pair(source uuid, target uuid)
-      left join first on first.source = pair.source
-      where pair.source = any(${sql.param(carried)}::uuid[])
-    ) went
-    where sm.id = went.id
-  `);
-}
+    )`;
 
 /**
  * After an undone merge, take the follow-up that came with another person off
  * the members that this person is no longer on, unless somebody changed it
- * there. Returns it for the evaluation that follows: the person gets it back
- * when the filter matches them again.
+ * there. Then give each person who came apart what is theirs, also when the
+ * survivor never got it because they were in the segment already. Returns it
+ * for the evaluation that follows: the person gets it back when the filter
+ * matches them again.
  */
 export async function returnFollowUps(
   tx: TenantTx,
   memberIds: readonly string[],
 ): Promise<MergeFollowUps> {
-  const result = new Map<string, Map<string, string>>();
-  if (!memberIds.length) return result;
-  const manual = sql`src.set_by_type in ('user','operator','api')`;
+  if (!memberIds.length) return new Map();
   const same = sql`(dst.status is not distinct from w.status and dst.set_by_type is not distinct from w.set_by_type
     and dst.set_by_id is not distinct from w.set_by_id)`;
   const ids = sql`${sql.param([...memberIds])}::uuid[]`;
-  const { rows } = await tx.execute<{ segment_id: string; holder: string; source: string }>(sql`
+  await tx.execute(sql`
     with recursive came as (
       select dst.id, (dst.entered_reason->>'follow_up')::uuid as source
       from segment_memberships dst
@@ -123,10 +132,10 @@ export async function returnFollowUps(
       select c.id, (r.entered_reason->>'follow_up')::uuid
       from came c join segment_memberships r on r.id = c.source
     ), away as materialized (
-      select dst.id, src.id as source, src.segment_id, i.member_id as holder, src.snoozed_until,
-        case when ${manual} then src.status end as status,
-        case when ${manual} then src.set_by_type end as set_by_type,
-        case when ${manual} then src.set_by_id end as set_by_id
+      select dst.id, dst.member_id, src.id as source, src.snoozed_until,
+        case when ${manualStatus} then src.status end as status,
+        case when ${manualStatus} then src.set_by_type end as set_by_type,
+        case when ${manualStatus} then src.set_by_id end as set_by_id
       from came c
       join segment_memberships dst on dst.id = c.id
       join segment_memberships src on src.id = c.source and src.left_reason->>'follow_up_to' = dst.id::text
@@ -141,10 +150,71 @@ export async function returnFollowUps(
         snoozed_until = case when dst.snoozed_until is not distinct from w.snoozed_until then null else dst.snoozed_until end
       from away w where dst.id = w.id
     )
-    update segment_memberships src set left_reason = src.left_reason - 'follow_up_to'
+    update segment_memberships src
+    set left_reason = (src.left_reason - 'follow_up_to') || jsonb_build_object('follow_up_kept', w.member_id)
     from away w where src.id = w.source
-    returning w.segment_id, w.holder, w.source
   `);
+  return takeKept(tx, ids);
+}
+
+/**
+ * Follow-up on closed memberships that no other member has (`follow_up_kept`
+ * names the member of the person that it has to come apart from). A member that
+ * leaves the segment and comes back starts fresh: only coming apart counts.
+ *
+ * A member has one follow-up in a segment. The person that the member stands
+ * for comes first; the others wait until they part from that person too.
+ */
+async function takeKept(tx: TenantTx, ids: SQL): Promise<MergeFollowUps> {
+  const { rows } = await tx.execute<{ segment_id: string; holder: string; source: string }>(sql`
+    with recursive marked as materialized (
+      select src.id, src.segment_id, (src.left_reason->>'follow_up_kept')::uuid as kept
+      from members m join segment_memberships src on src.member_id = m.id
+      where m.anchor_identity_id in (select id from identities where member_id = any(${ids}))
+        and src.left_reason->>'follow_up_kept' is not null
+    ), ${firstOwners(sql`select id from marked`)}, own as (
+      select distinct on (coalesce(first.id, k.id)) coalesce(first.id, k.id) as id, k.segment_id, k.kept
+      from marked k left join first on first.source = k.id
+      order by coalesce(first.id, k.id), first.id is null
+    ), placed as (
+      select own.*, r.member_id as was, person.member_id as holder, r.left_at,
+        person.id = holds.anchor_identity_id as anchor, dst.id as open,
+        -- Nobody chose anything here: the membership can still take it.
+        dst.id is null or (person.id = holds.anchor_identity_id and dst.kind = 'filter' and dst.snoozed_until is null
+          and (dst.set_by_type = 'system' or (dst.status is null and dst.set_by_type is null))) as free,
+        person.member_id = any(${ids}) and person.member_id <> other.member_id as apart
+      from own
+      join segment_memberships r on r.id = own.id
+      join members m on m.id = r.member_id
+      join identities person on person.id = m.anchor_identity_id
+      join members holds on holds.id = person.member_id
+      left join members survivor on survivor.id = own.kept
+      left join identities other on other.id = survivor.anchor_identity_id
+      left join segment_memberships dst on dst.segment_id = own.segment_id
+        and dst.member_id = person.member_id and dst.left_at is null
+    ), chosen as (
+      select distinct on (segment_id, holder) * from placed where apart and free
+      order by segment_id, holder, anchor desc, left_at desc
+    ), filled as (
+      update segment_memberships dst set
+        status = case when ${manualStatus} then src.status else dst.status end,
+        set_by_type = case when ${manualStatus} then src.set_by_type else dst.set_by_type end,
+        set_by_id = case when ${manualStatus} then src.set_by_id else dst.set_by_id end,
+        snoozed_until = src.snoozed_until
+      from chosen c join segment_memberships src on src.id = c.id
+      where dst.id = c.open
+    ), changed as (
+      update segment_memberships sm set left_reason = (sm.left_reason - 'follow_up_kept') || case
+        when p.id is null or p.id = c.id then '{}'::jsonb
+        else jsonb_build_object('follow_up_kept', case when p.apart then coalesce(c.was, p.holder) else p.kept end) end
+      from (select id from marked union select id from own) every
+      left join placed p on p.id = every.id
+      left join chosen c on c.segment_id = p.segment_id and c.holder = p.holder
+      where sm.id = every.id
+    )
+    select segment_id, holder, id as source from chosen where open is null
+  `);
+  const result = new Map<string, Map<string, string>>();
   for (const row of rows) {
     const transfers = result.get(row.segment_id) ?? new Map<string, string>();
     transfers.set(row.holder, row.source);
