@@ -166,6 +166,23 @@ it('reports CSV labels skipped for lack of a matching profile in run history', a
   ).toBeVisible();
 });
 
+it('explains skipped team tags in run history', async () => {
+  server.use(
+    http.get('/v1/connections/:id/runs', () =>
+      HttpResponse.json({
+        runs: [{ ...runs.runs[0], counts: { reservedTeamTags: 2 } }],
+      }),
+    ),
+  );
+  mountAt('/sources/c1');
+  const recent = await screen.findByRole('region', { name: 'Recent runs' });
+  expect(
+    await within(recent).findByText(
+      '2 reserved team tags skipped. A workspace admin can assign the team tag.',
+    ),
+  ).toBeVisible();
+});
+
 it('labels the Circle presence fallback when run history is unavailable', async () => {
   server.use(
     http.get('/v1/connections', () =>

@@ -2282,6 +2282,12 @@ function RunRow({ run, connectorKind }: { run: Run | ConnectionRun; connectorKin
             {localHourMinute(new Date(run.startedAt))}
           </time>
         </div>
+        {'counts' in run && !!run.counts.reservedTeamTags && (
+          <span className="mt-0.5 block pl-3 text-fine text-muted">
+            {counted(run.counts.reservedTeamTags, 'reserved team tag')} skipped. A workspace admin
+            can assign the team tag.
+          </span>
+        )}
         {'counts' in run && error && (
           <span className="mt-0.5 block pl-3 text-fine text-muted">{safeStatus(error)}</span>
         )}

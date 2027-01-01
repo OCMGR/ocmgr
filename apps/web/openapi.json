@@ -54440,6 +54440,10 @@
                               "skippedLabels": {
                                 "type": "integer",
                                 "minimum": 0
+                              },
+                              "reservedTeamTags": {
+                                "type": "integer",
+                                "minimum": 0
                               }
                             },
                             "additionalProperties": false

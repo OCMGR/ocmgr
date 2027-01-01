@@ -172,6 +172,9 @@ export const piecePollFailedSql = (k: SQL) => sql<boolean>`exists(
     and p.last_error not in (${PIECE_BUSY_MESSAGE}, ${PIECE_RATE_LIMIT_MESSAGE})
     and to_jsonb(p.last_error) is distinct from w.value)`;
 
+export const RESERVED_TEAM_TAG_WARNING =
+  'Reserved team tag skipped; staff classification requires workspace administration.';
+
 export const CSV_SKIPPED_LABELS_WARNING =
   'Skipped CSV tags, segments or custom values without a matching profile in the file.';
 
