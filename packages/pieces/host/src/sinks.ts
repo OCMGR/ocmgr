@@ -151,7 +151,8 @@ export type SinkOutcome =
    * Come back. `seconds` is the vendor's own `Retry-After` where it named one.
    * `paced` says this call made no request at all — the host held the delivery
    * back under a quota it keeps itself, or its worker had no capacity to run a
-   * piece — so the attempt it was given is not spent.
+   * piece — so the attempt it was given is not spent. A Sheets check also sets
+   * it when the tab changed between its reads: it wrote nothing and learned nothing.
    */
   | {
       status: 'retry';

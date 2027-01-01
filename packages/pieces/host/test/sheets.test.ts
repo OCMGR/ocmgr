@@ -13,6 +13,7 @@ import {
   columnLetter,
   invokeSheetAction,
   SHEETS_MAX_ROWS,
+  SHEETS_READ_ROWS,
   SheetsPacer,
   sheetHeader,
 } from '../src/sheets.js';
@@ -92,6 +93,67 @@ describe('google-sheets sink', () => {
     expect(await check(fakeSheets({}), 'key_property_check')).toMatchObject({
       status: 'skipped',
       code: 400,
+    });
+  });
+
+  describe.each([
+    { mapping: members, tab: 'ocmgr_members' },
+    { mapping: organisations, tab: 'ocmgr_organisations' },
+  ])('$tab', ({ mapping, tab }) => {
+    const header = sheetHeader(mapping);
+    it('requires an empty tab before initializing', async () => {
+      for (const rows of [
+        [[], ['existing']],
+        [[], ['', '', 0]],
+        [Array(header.length).fill('').concat('Notes')],
+      ]) {
+        const sheet = fakeSheets({ [tab]: rows });
+        for (const op of ['key_property_check', 'key_property_create'] as const)
+          expect(await check(sheet, op, mapping)).toMatchObject({ status: 'skipped', code: 409 });
+        expect(sheet.tabs[tab]).toEqual(rows);
+        expect(sheet.asked.some((r) => r.method === 'PUT')).toBe(false);
+      }
+    });
+
+    it('keeps existing keys writable at the row limit and refuses another append', async () => {
+      const sheet = fakeSheets({
+        [tab]: [header, ...Array.from({ length: SHEETS_MAX_ROWS - 2 }, (_, i) => [String(i)])],
+      });
+      const write = (key: string, name: string) =>
+        run(sheet, 'upsert', { key, fields: { name } }, mapping);
+      expect(await write('last', 'Last')).toMatchObject({ status: 'ok' });
+      expect(await write('extra', 'Extra')).toMatchObject({
+        status: 'skipped',
+        code: 413,
+        issue: 'sheet_limit',
+      });
+      expect(sheet.tabs[tab]).toHaveLength(SHEETS_MAX_ROWS);
+      expect(await write('last', 'Updated')).toMatchObject({ status: 'ok' });
+      expect(sheet.tabs[tab]?.at(-1)?.[header.indexOf('name')]).toBe('Updated');
+      expect(sheet.asked.filter((r) => r.url.endsWith(':append'))).toHaveLength(1);
+    });
+  });
+
+  it('keeps erasure working when several new members reach the row limit together', async () => {
+    const sheet = fakeSheets({
+      ocmgr_members: [
+        HEADER,
+        ...Array.from({ length: SHEETS_MAX_ROWS - 2 }, (_, i) => [String(i), `Name ${i}`]),
+      ],
+    });
+    const added = await Promise.all(
+      ['a', 'b', 'c', 'd'].map((key) => run(sheet, 'upsert', { key, fields: { name: key } })),
+    );
+    expect(added.every((outcome) => outcome.status === 'ok')).toBe(true);
+    expect(sheet.tabs.ocmgr_members?.length).toBeGreaterThan(SHEETS_MAX_ROWS);
+    expect(
+      await run(sheet, 'redact', { key: '7', fields: { name: '', redacted: true } }),
+    ).toMatchObject({ status: 'ok', farId: '9' });
+    expect(sheet.tabs.ocmgr_members?.[8]?.[HEADER.indexOf('name')]).toBe('');
+    expect(await check(sheet, 'key_property_check')).toMatchObject({ status: 'ok' });
+    expect(await run(sheet, 'upsert', { key: 'e', fields: { name: 'e' } })).toMatchObject({
+      status: 'skipped',
+      issue: 'sheet_limit',
     });
   });
 
@@ -353,16 +415,36 @@ describe('google-sheets sink', () => {
     });
   });
 
-  it('refuses a malformed response instead of creating a header over existing data', async () => {
+  it('refuses unreadable tab contents instead of creating a header', async () => {
     const sheet = fakeSheets({ ocmgr_members: [HEADER] });
     const invoke = sheet.runtime.invoke;
     sheet.runtime.invoke = async (...args) => {
       const result = await invoke(...args);
-      if (result.ok) result.result.body = {};
+      if (result.ok && sheet.asked.at(-1)?.url.includes('/values/')) result.result.body = {};
       return result;
     };
     expect(await check(sheet, 'key_property_create')).toMatchObject({ status: 'retry' });
-    expect(sheet.asked.map((r) => r.method)).toEqual(['GET']);
+    expect(sheet.asked.map((r) => r.method)).toEqual(['GET', 'GET']);
+  });
+
+  it.each(['check', 'create'])('reserves all three calls before %s', async (op) => {
+    const sheet = fakeSheets();
+    const pacer = new SheetsPacer(15, () => 0);
+    const connection = ctx();
+    const invoke = () =>
+      invokeSheetAction(connection, {
+        sink: members,
+        piece,
+        op,
+        key: '',
+        fields: {},
+        runtime: sheet.runtime,
+        pacer,
+      });
+    expect((await invoke()).status).toBe(op === 'check' ? 'skipped' : 'ok');
+    expect(sheet.asked).toHaveLength(3);
+    expect(await invoke()).toMatchObject({ status: 'retry', paced: true });
+    expect(sheet.asked).toHaveLength(3);
   });
 
   it('keeps cleanup repairable when the tab disappears after the last read', async () => {
@@ -458,12 +540,12 @@ describe('google-sheets sink', () => {
   });
 
   it('refuses to search a tab longer than the bounded key read', async () => {
-    const rows = [HEADER, ...Array.from({ length: SHEETS_MAX_ROWS }, (_, i) => [`m-${i}`])];
+    const rows = [HEADER, ...Array.from({ length: SHEETS_READ_ROWS }, (_, i) => [`m-${i}`])];
     const sheet = fakeSheets({ ocmgr_members: rows });
     expect(
       await run(sheet, 'upsert', { key: 'not-there', fields: { member_id: 'not-there' } }),
     ).toMatchObject({ status: 'skipped', code: 413 });
-    expect(sheet.tabs.ocmgr_members).toHaveLength(SHEETS_MAX_ROWS + 1);
+    expect(sheet.tabs.ocmgr_members).toHaveLength(SHEETS_READ_ROWS + 1);
   });
 
   it.each(['upsert', 'redact', 'merge', 'dissolve'] as const)(
@@ -478,7 +560,7 @@ describe('google-sheets sink', () => {
       const rows = [
         header,
         row,
-        ...Array.from({ length: SHEETS_MAX_ROWS - 1 }, (_, i) => [`other-${i}`]),
+        ...Array.from({ length: SHEETS_READ_ROWS - 1 }, (_, i) => [`other-${i}`]),
         [...row],
       ];
       const sheet = fakeSheets({ [tab]: rows });
@@ -501,7 +583,7 @@ describe('google-sheets sink', () => {
 
   it('refuses erasure when trailing empty keys hide a duplicate beyond the window', async () => {
     const row = HEADER.map((field) => (field === 'member_id' ? 'target' : `old ${field}`));
-    const rows = [HEADER, row, ...Array.from({ length: SHEETS_MAX_ROWS - 1 }, () => []), [...row]];
+    const rows = [HEADER, row, ...Array.from({ length: SHEETS_READ_ROWS - 1 }, () => []), [...row]];
     const sheet = fakeSheets({ ocmgr_members: rows });
     expect(
       await run(sheet, 'redact', { key: 'target', fields: { name: '', redacted: true } }),

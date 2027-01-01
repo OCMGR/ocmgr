@@ -16,6 +16,7 @@ import {
   missingSinkScopes,
   runSinkLiveCheck,
   SEGMENT_NO_DELETION_TOKEN,
+  SHEETS_PIECE,
   type SinkAction,
   SinkLiveCheckOptions,
   type SinkMapping,
@@ -117,6 +118,7 @@ export async function verifySink(
   });
   sinkId = loaded.sink.id;
   const provision = loaded.mapping.sink.provision;
+  const sheet = loaded.mapping.sink.piece === SHEETS_PIECE;
   validateWarehouseSinkConfig(
     loaded.mapping.sink.piece,
     loaded.connection.config,
@@ -502,6 +504,7 @@ export async function verifySink(
       if (made.status === 'retry' && made.paced) return busy(made.reason);
       created = made.status === 'ok';
       if (created) outcome = await invokeSinkAction(ctx, { ...invocation, action: check });
+      else if (sheet) outcome = made;
       if (outcome.status === 'retry' && outcome.paced) return busy(outcome.reason);
     }
   }
@@ -519,28 +522,24 @@ export async function verifySink(
     return { ok: false, message: reason, details: { ...details, hint: reason } };
   }
   if (outcome.status !== 'ok') {
-    const hint =
-      loaded.mapping.sink.key_property_hint ??
-      `Create a text property named ${loaded.mapping.sink.key_property} on the far side, then run verify again.`;
     const reason = outcome.reason;
+    const hint = sheet
+      ? reason
+      : (loaded.mapping.sink.key_property_hint ??
+        `Create a text property named ${loaded.mapping.sink.key_property} on the far side, then run verify again.`);
     await save({ lastError: reason.slice(0, 2000), verifiedAt: null });
     await audit(false, { reason });
     return {
       ok: false,
-      // A spreadsheet the grant cannot reach is not a missing key property, and
-      // the transport's reason already names the repair.
-      message:
-        provision !== undefined && outcome.status === 'skipped' && outcome.code === 403
-          ? reason
-          : loaded.mapping.sink.key_property_create !== undefined
-            ? `The key property ${loaded.mapping.sink.key_property} is not there and could not be created (${reason}).`
-            : `The key property ${loaded.mapping.sink.key_property} could not be checked (${reason}).`,
+      // Sheets checks the whole layout. The transport names the repair.
+      message: sheet
+        ? reason
+        : loaded.mapping.sink.key_property_create !== undefined
+          ? `The key property ${loaded.mapping.sink.key_property} is not there and could not be created (${reason}).`
+          : `The key property ${loaded.mapping.sink.key_property} could not be checked (${reason}).`,
       details: {
         ...details,
-        hint:
-          provision !== undefined && outcome.status === 'skipped' && outcome.code === 403
-            ? reason
-            : hint,
+        hint,
         ...(provisioned ? { provisioned } : {}),
       },
     };
@@ -644,9 +643,8 @@ export function legacyGrantNote(
 export function keyFieldIsUsable(response: unknown, mapping: SinkMapping): boolean {
   const body = (response as { body?: Record<string, unknown> } | undefined)?.body;
   if (!body) return false;
-  // A sheet's "key property" is its header row: the host read it and compared it
-  // with the mapping's columns, creating it on an empty tab.
-  if (mapping.sink.piece === '@activepieces/piece-google-sheets') return body.header === 'matches';
+  // The host checks the mapped header, allocated row count and literal keys.
+  if (mapping.sink.piece === SHEETS_PIECE) return body.header === 'matches';
   if (
     mapping.sink.piece === '@activepieces/piece-snowflake' ||
     mapping.sink.adapter === 'bigquery' ||
