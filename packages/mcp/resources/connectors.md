@@ -577,7 +577,9 @@ Without verified email addresses, you may need to review more duplicate accounts
 
 Run both together where you can: the export brings years of activity, the API
 brings the addresses that tie it to GitHub. They are separate connections with
-separate identities, and the matcher joins them.
+separate identities. When both have the same `teamId`, the matcher joins each
+person's two Slack accounts, even if their name or picture has changed. After you set
+or correct a `teamId`, run `ocmgr match --all` to compare the accounts already stored.
 
 **Do not let their dates overlap.** Datum stores what each connection reads. A message
 that both read counts twice in activity, rankings and segments, and activity cannot be
@@ -593,7 +595,7 @@ If you already imported history through the API, end the export on the day that
 history starts instead. If Slack does not offer a range that ends there, messages after
 that day count twice in the channels that both connections read.
 
-The export also has channels that the app is not in. Messages there never count twice,
+The export also has channels that the app was never in. Messages there count once,
 but an earlier end date leaves the newer ones out. Invite the app to those channels first
 if you need them.
 
@@ -1043,8 +1045,8 @@ record is still limited to 1 MiB. A Slack export entry (`users.json` included)
 may decompress to at most 64 MiB, and the archive may hold at most 100,000
 entries; `OCMGR_SLACK_EXPORT_MAX_ENTRY_BYTES` and
 `OCMGR_SLACK_EXPORT_MAX_ENTRIES` raise them. Do not split an export across two
-`slack-export` connections: messages in both halves count twice, and so does
-everyone, unless both connections have the same `teamId`. A workspace too large
+`slack-export` connections: messages in both halves count twice, and people
+can too, unless both connections have the same `teamId`. A workspace too large
 for one export belongs on the Slack Web API connector.
 The "Import and provider response budgets" section of
 [Deployment and recovery](https://ocmgr.com/docs/self-hosting/operations) lists every limit.

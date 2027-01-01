@@ -327,28 +327,39 @@ export async function neighbourhood(tx: TenantTx, ids: readonly string[]): Promi
  * messages has none.
  */
 async function sameSlackAccounts(tx: TenantTx, ids: readonly string[]): Promise<string[]> {
-  const workspaces = new Map<string, string[]>();
-  for (const [connection, population] of await populationKeys(tx))
-    workspaces.set(population, [...(workspaces.get(population) ?? []), connection]);
+  const populations = await populationKeys(tx);
   const out: string[] = [];
-  for (const [populationKey, connections] of workspaces) {
+  for (const slice of chunk(ids)) {
+    const seeds = await tx
+      .select({ externalId: identities.externalId, connectionId: identities.connectionId })
+      .from(identities)
+      .where(and(inSet(identities.id, slice, 'uuid'), eq(identities.sourceKind, 'slack')));
+    const ref = (row: (typeof seeds)[number]) =>
+      slackAccountRef({
+        sourceKind: 'slack',
+        externalId: row.externalId,
+        populationKey: populations.get(row.connectionId),
+      });
+    const wanted = new Set(seeds.flatMap((seed) => ref(seed) ?? []));
+    const workspaces = new Set(
+      seeds.flatMap((seed) => (ref(seed) ? (populations.get(seed.connectionId) ?? []) : [])),
+    );
+    const connections = [...populations].flatMap(([id, key]) => (workspaces.has(key) ? id : []));
     if (connections.length < 2) continue;
-    for (const slice of chunk(ids)) {
-      const inWorkspace = inSet(identities.connectionId, connections, 'uuid');
-      const seeds = await tx
-        .select({ externalId: identities.externalId, sourceKind: identities.sourceKind })
-        .from(identities)
-        .where(and(inSet(identities.id, slice, 'uuid'), inWorkspace));
-      const accounts = seeds.flatMap((seed) =>
-        slackAccountRef({ ...seed, populationKey }) === null ? [] : [seed.externalId],
+    const rows = await tx
+      .select({
+        id: identities.id,
+        externalId: identities.externalId,
+        connectionId: identities.connectionId,
+      })
+      .from(identities)
+      .where(
+        and(
+          inSet(identities.connectionId, connections, 'uuid'),
+          inSet(identities.externalId, [...new Set(seeds.map((s) => s.externalId))], 'text'),
+        ),
       );
-      if (accounts.length === 0) continue;
-      const rows = await tx
-        .select({ id: identities.id })
-        .from(identities)
-        .where(and(inWorkspace, inSet(identities.externalId, accounts, 'text')));
-      for (const row of rows) out.push(row.id);
-    }
+    for (const row of rows) if (wanted.has(ref(row) ?? '')) out.push(row.id);
   }
   return out;
 }

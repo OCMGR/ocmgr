@@ -91,6 +91,12 @@ describe.skipIf(databaseUrl() === null)('one Slack account read by two connectio
     }
   });
 
+  it('links them when a workspace ID was saved with a space after it', async () => {
+    const ws = await seedWorkspace(t.system);
+    await pair(ws, { ...same, team: 'T0123ABCD ' });
+    expect(await match(ws)).toEqual({ 'deterministic:same_account': 1 });
+  });
+
   it('links them however many other workspaces hold the same ID', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

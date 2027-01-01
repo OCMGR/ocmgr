@@ -568,15 +568,15 @@ export interface CandidatePairOptions {
 
 /**
  * The workspace and account ID that Slack gave this account, or null when either
- * is missing or is not a real Slack ID: a cleaned-up export can hold `unknown` or
- * a username instead, which says nothing about who somebody is. Two connections
- * that give the same value read one account.
+ * is missing or does not look like one of Slack's: a cleaned-up export can hold
+ * `unknown`, `USER00001` or a username instead, which says nothing about who
+ * somebody is. Two connections that give the same value read one account.
  */
 export function slackAccountRef(
   identity: Pick<Identity, 'sourceKind' | 'externalId' | 'populationKey'>,
 ): string | null {
   return identity.sourceKind === 'slack' &&
-    /^[UW][0-9A-Z]{7,}$/.test(identity.externalId) &&
+    /^(?!USER|UNKNOWN|UNASSIGNED)[UW][0-9A-Z]{7,}$/.test(identity.externalId) &&
     /^slack:[TE][0-9A-Z]{7,}$/.test(identity.populationKey ?? '')
     ? `${identity.populationKey}:${identity.externalId}`
     : null;

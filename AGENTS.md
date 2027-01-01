@@ -872,8 +872,9 @@ without a human.
 An ordinary Slack export carries no email addresses: 0 of 3,518 identities across two real
 communities, and 0 of 750 in a third (a compliance export does, read under the
 Web API's verification rule). Since ADR 0006's deterministic tier is
-mostly verified email, an **export-only install has no deterministic tier** —
-every duplicate account goes to the review queue, and the auto-link rate that
+mostly verified email, an **export-only install has almost no deterministic tier**
+(only two exports pinned to the same `teamId` link an account to itself) —
+every other duplicate account goes to the review queue, and the auto-link rate that
 the fixture harness shows (80.4% of links from the deterministic tier, and
 verified email alone 50.3% of *every* link — 62.5% of the deterministic ones)
 does not materialise. Say so when someone

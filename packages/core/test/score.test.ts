@@ -995,6 +995,8 @@ describe('probabilistic signals', () => {
     it.each([
       ['a placeholder account ID', { externalId: 'unknown' }],
       ['a username as the account ID', { externalId: 'alex.smith' }],
+      ['a made-up account ID', { externalId: 'USER00001' }],
+      ['a made-up word as the account ID', { externalId: 'UNASSIGNED' }],
       ['a blank workspace ID', { populationKey: 'slack:   ' }],
       ['a workspace ID that is not one', { populationKey: 'slack:acme' }],
     ])('does not take %s for one account', (_name, wrong) => {
