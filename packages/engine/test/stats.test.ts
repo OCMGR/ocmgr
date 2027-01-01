@@ -8,7 +8,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { listOrganisations, stats, tagMember } from '../src/index.js';
+import { listOrganisations, redactMember, stats, tagMember } from '../src/index.js';
 
 describe.skipIf(databaseUrl() === null)('workspace organisation headline', () => {
   let t: TestDatabase;
@@ -68,5 +68,59 @@ describe.skipIf(databaseUrl() === null)('workspace organisation headline', () =>
       ]);
       expect((await stats(tx)).organisations).toBe(page.total);
     });
+  });
+
+  it('leaves out what an erased member keeps stored', async () => {
+    const ws = await seedWorkspace(t.system);
+    const totals = () =>
+      t.db.tenant(ws, async (tx) => {
+        const { identities, activityEvents } = await stats(tx);
+        return [identities.total, identities.accounts, identities.bySource.github, activityEvents];
+      });
+    const erased = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      await seedIdentity(tx, connection, { activity: 2 });
+      return (await seedIdentity(tx, connection, { activity: 3 })).memberId;
+    });
+    expect(await totals()).toEqual([2, 2, 2, 5]);
+    await redactMember(t.db, ws, { memberId: erased, reason: 'Erase' });
+    expect(await totals()).toEqual([1, 1, 1, 2]);
+  });
+
+  it('never counts more than there was while people are erased and arrive', async () => {
+    let statements = 1;
+    for (let after = 0; after < statements; after++) {
+      const ws = await seedWorkspace(t.system);
+      const { connection, memberId } = await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        return {
+          connection,
+          memberId: (await seedIdentity(tx, connection, { activity: 1 })).memberId,
+        };
+      });
+      const counted = await t.db.tenant(ws, async (tx) => {
+        // Under the query builder too, so that no read goes past it.
+        type Query = (...query: unknown[]) => Promise<unknown>;
+        const { client } = (tx as unknown as { session: { client: { query: Query } } }).session;
+        const { query } = client;
+        statements = 0;
+        client.query = async (...args) => {
+          const result = await query.apply(client, args);
+          if (statements++ === after) {
+            await redactMember(t.db, ws, { memberId, reason: 'Erase' });
+            await t.db.tenant(ws, (other) => seedIdentity(other, connection, { activity: 1 }));
+          }
+          return result;
+        };
+        try {
+          return await stats(tx);
+        } finally {
+          client.query = query;
+        }
+      });
+      expect([0, 1], `after statement ${after}`).toContain(counted.activityEvents);
+      expect([0, 1], `after statement ${after}`).toContain(counted.members.active);
+    }
+    expect(statements).toBeGreaterThan(3);
   });
 });

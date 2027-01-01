@@ -14,6 +14,7 @@ import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js'
 
 const {
   activityEvents,
+  auditEvents,
   connections,
   identities,
   links,
@@ -72,6 +73,30 @@ export interface Stats {
   review: { open: number; byStatus: Record<string, number> };
 }
 
+/**
+ * Every activity the feed can list: what an erased member did stays stored, and
+ * is not counted. One statement, so an erasure or an import that commits
+ * meanwhile is in both numbers or in neither. The erased accounts come first and
+ * each looks up its own activity: usually there are few, and often none.
+ */
+async function countActivity(tx: TenantTx): Promise<number> {
+  const { rows } = await tx.execute<{ n: number }>(sql`
+    with erased as (
+      select i.id from ${identities} i where not ${notErasureTombstoneSql(sql`i.member_id`)}
+      union
+      select t.id::uuid from ${auditEvents} e cross join lateral jsonb_array_elements_text(
+        case when jsonb_typeof(e.subjects->'twinIdentityIds') = 'array'
+          then e.subjects->'twinIdentityIds' else '[]'::jsonb end) t(id)
+      where e.action = 'member.redacted' and t.id is not null
+    )
+    select ((select count(*) from ${activityEvents}) - coalesce(sum(hidden.n), 0))::int as n
+    from erased cross join lateral (
+      select count(*) as n from ${activityEvents} a
+      where a.workspace_id = ${tx.workspaceId} and a.identity_id = erased.id
+    ) hidden`);
+  return rows[0]?.n ?? 0;
+}
+
 /** The single row of a `count(*)` query, or 0. */
 async function count(query: Promise<{ n: number }[]>): Promise<number> {
   const [row] = await query;
@@ -88,7 +113,8 @@ export async function stats(
    * Grouped by connection as well as kind, so the provenance rows can be told
    * apart with the same classifier Sources and setup status use: a `generic`
    * source somebody configured and an `api:<client>` provenance row share a
-   * source kind and must not share a line.
+   * source kind and must not share a line. An erased member keeps its accounts
+   * (the redactor cannot move them), and nobody holds those.
    */
   const byConnection = await tx
     .select({
@@ -100,6 +126,7 @@ export async function stats(
     })
     .from(identities)
     .innerJoin(connections, eq(connections.id, identities.connectionId))
+    .where(notErasureTombstoneSql(sql`${identities.memberId}`))
     .groupBy(
       identities.sourceKind,
       connections.name,
@@ -125,22 +152,20 @@ export async function stats(
     .select({ status: reviewItems.status, n })
     .from(reviewItems)
     .groupBy(reviewItems.status);
-  const memberStatus = await tx
-    .select({ status: members.status, n })
-    .from(members)
-    .groupBy(members.status);
   /*
    * Erased members and holders tombstoned by erasure keep their `active`
    * status: an erasure changes no member row, and the redactor cannot move
    * their accounts. They must still be excluded from both the `active` and
    * `community` counts.
    */
-  const [erasedHolders] = await tx
-    .select({ n })
+  const memberStatus = await tx
+    .select({
+      status: members.status,
+      n: sql<number>`(count(*) filter (where ${members.status} <> 'active'
+        or ${notErasureTombstoneSql(sql`${members.id}`)}))::int`,
+    })
     .from(members)
-    .where(
-      and(eq(members.status, 'active'), sql`not ${notErasureTombstoneSql(sql`${members.id}`)}`),
-    );
+    .groupBy(members.status);
   /*
    * People holding more than one account: the same people `active` counts.
    * An erased member keeps its accounts (the redactor cannot move them), so a
@@ -267,9 +292,9 @@ export async function stats(
       accounts: sum(byConnection) - carried,
     },
     observations: await count(tx.select({ n }).from(observations)),
-    activityEvents: await count(tx.select({ n }).from(activityEvents)),
+    activityEvents: await countActivity(tx),
     members: {
-      active: (memberStatus.find((r) => r.status === 'active')?.n ?? 0) - (erasedHolders?.n ?? 0),
+      active: memberStatus.find((r) => r.status === 'active')?.n ?? 0,
       tombstone: memberStatus.find((r) => r.status === 'tombstone')?.n ?? 0,
       multiIdentity: multi?.n ?? 0,
       community: communityRow?.community ?? 0,

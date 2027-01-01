@@ -1,0 +1,17 @@
+{
+  "projects": ["@ocmgr/engine*", "@ocmgr/events*", "@ocmgr/auth", "@ocmgr/mcp*", "@ocmgr/api*"],
+  "filters": [
+    "packages/engine/test/concurrency-backfill.test.ts",
+    "packages/engine/test/concurrency-credentials.test.ts",
+    "packages/engine/test/concurrency-graph.test.ts",
+    "packages/engine/test/concurrency-runs.test.ts",
+    "packages/events/test/held-random-orders.test.ts",
+    "packages/auth/test/concurrency-access.test.ts",
+    "packages/mcp/test/numbers.test.ts",
+    "apps/api/test/numbers-api.test.ts"
+  ],
+  "seconds": 300,
+  "orders": 5000,
+  "communities": 20,
+  "minutes": 90
+}
