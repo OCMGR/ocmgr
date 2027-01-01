@@ -116,7 +116,7 @@ export const followUpOfExplicit = (row: 'em' | 'l' | 'r', now: Date, paths: Acco
           and ${value}
         -- While the row waited behind another one, an edit there was about that one.
         order by (a.subjects ->> 'memberId' = ${r}.origin_member_id::text or exists (
-            select 1 from members h where h.id::text = a.subjects ->> 'memberId'
+            select 1 from members h where h.id = (a.subjects ->> 'memberId')::uuid
               and h.anchor_identity_id = ${r}.origin_identity_id)) desc,
           a.created_at desc limit 1) w on true
     ) else '{}'::jsonb end`;
