@@ -135,4 +135,38 @@ describe.skipIf(databaseUrl() === null)('activity keys across import pages', () 
     for (const mismatch of mismatches) expect((await write([mismatch])).tone).toEqual([]);
     expect((await write([event])).tone).toMatchObject([{ body: event.body }]);
   });
+
+  it('reads an edit to a post that its forum moved to another topic', async () => {
+    const ws = await seedWorkspace(t.system);
+    const connectionId = await t.db.tenant(ws, (tx) => seedConnection(tx, 'discourse'));
+    const write = (topic: number, body: string) =>
+      t.db.tenant(ws, async (tx) => {
+        let tone: ToneEvent[] = [];
+        await ingest(tx, {
+          connectionId,
+          ingestRunId: await seedIngestRun(tx, connectionId),
+          fragments: [],
+          activities: [
+            {
+              connectionId,
+              source: 'discourse',
+              externalId: 'post:7',
+              identityExternalId: 'user:1',
+              type: 'post_created',
+              occurredAt: '2025-03-12T12:00:00Z',
+              payload: { topic_id: topic },
+              body,
+            },
+          ],
+          onToneEvents: (events) => {
+            tone = events;
+          },
+        });
+        return tone;
+      });
+    await write(1, 'The post before the move.');
+    expect(await write(2, 'The post after the move.')).toMatchObject([
+      { body: 'The post after the move.', threadRef: 'discourse:topic:1' },
+    ]);
+  });
 });

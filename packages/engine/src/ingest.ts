@@ -1387,6 +1387,7 @@ export async function ingest(
       candidates.push(a);
       bodies.set(a.externalId, candidates);
     }
+    const customerIds = connection.kind === 'generic' || connection.kind === 'csv';
     const toneEvents: ToneEvent[] = [];
     for (const slice of chunk([...bodies.keys()])) {
       const rows = await tx
@@ -1406,13 +1407,15 @@ export async function ingest(
         );
       for (const row of rows) {
         // Accept edits only for the author, type and conversation we retained.
+        // A platform's own post ID is still that post after a moderator moves
+        // it. The customer chooses pushed and CSV IDs and can use one twice.
         const a = bodies
           .get(row.externalId)
           ?.find(
             (candidate) =>
               known.get(candidate.identityExternalId)?.id === row.identityId &&
               candidate.type === row.type &&
-              threadRefOf(candidate) === row.threadRef,
+              (!customerIds || threadRefOf(candidate) === row.threadRef),
           );
         if (!a?.body) continue;
         const p = a.payload;
