@@ -142,6 +142,9 @@ export async function stats(
     .from(links)
     .where(and(isNull(links.removedAt), accountLinkSql(sql`${links}`)))
     .groupBy(links.method);
+  // One set of carrier connection IDs for the workspace, read once per
+  // statement whatever the number of identities it is compared with.
+  const carriers = sql`all(array(select c.id from ${connections} c where ${carrierConnectionSql(sql`c`)}))`;
   const byStatus = await tx
     .select({ status: reviewItems.status, n })
     .from(reviewItems)
@@ -170,16 +173,13 @@ export async function stats(
   // inactive parents as one set instead. Use that shape only
   // after disproving the member estimate: the healthy hash join is cheaper,
   // and the disproved small estimate also keeps the exclusion subplan hashed.
-  // One set of carrier connection IDs for the workspace, independent of the
-  // number of identities scanned by either plan.
-  const carriers = sql`(select c.id from ${connections} c where ${carrierConnectionSql(sql`c`)})`;
   const [multi] = (await needsBoundedMemberLookup(tx))
     ? (
         await tx.execute<{ n: number }>(sql`
           select count(*)::int as n from (
             select i.member_id from ${identities} i
             where i.member_id not in (select m.id from ${members} m where m.status <> 'active')
-              and i.connection_id not in ${carriers}
+              and i.connection_id <> ${carriers}
               and ${notErasureTombstoneSql(sql`i.member_id`)}
             group by i.member_id having count(*) > 1
           ) multi
@@ -194,7 +194,7 @@ export async function stats(
             and(
               eq(members.status, 'active'),
               notErasureTombstoneSql(sql`${members.id}`),
-              sql`${identities.connectionId} not in ${carriers}`,
+              sql`${identities.connectionId} <> ${carriers}`,
             ),
           )
           .groupBy(identities.memberId)
@@ -233,10 +233,10 @@ export async function stats(
    */
   /*
    * People by source, counted the way the member `source` filter selects them
-   * (`exists` an identity of that kind, whatever connection it came through),
-   * over the default Members population. `identities.bySource` stays the
-   * Sources header's number, which leaves provenance rows out; the two answer
-   * different questions and a picker needs this one.
+   * (`memberSourceSql`: a linked account of that kind, never a carrier row),
+   * over the default Members population. `identities.bySource` counts the
+   * accounts instead; the two answer different questions and a picker needs
+   * this one.
    *
    * Both numbers come from one statement. The team predicate reads the tag
    * and verified-address sets once, then tests each member against them.
@@ -248,9 +248,9 @@ export async function stats(
    * tuplestore, keeping aggregate memory constant.
    *
    * Only kinds held by real accounts get a line (`bySource` above): adding a
-   * correction or manual activity must not introduce a source. Within those
-   * kinds the source filter counts any identity, including provenance. Carrier
-   * rows remain in the totals. A kind no community member holds is left out.
+   * correction or manual activity must not introduce a source, or add anybody
+   * to one. Carrier rows remain in the totals. A kind no community member
+   * holds is left out.
    *
    * Two constraints prevent quadratic work when tenant statistics are absent:
    * - the account lookup names the composite `(workspace_id, member_id)` key,
@@ -277,6 +277,7 @@ export async function stats(
       cross join lateral (
         select array_agg(i.source_kind) as kinds from ${identities} i
         where i.workspace_id = m.workspace_id and i.member_id = m.id
+          and i.connection_id <> ${carriers}
       ) k
       where m.status = 'active' and ${notErasureTombstoneSql(sql`m.id`)} and not ${isOutsideCommunitySetSql(settings)}
     `)

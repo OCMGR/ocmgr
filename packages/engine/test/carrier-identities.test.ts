@@ -136,23 +136,29 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
   it.each([
     ['enrichment', 'enrichment:pdl'],
     ['self', 'manual'],
-  ])('still selects members by %s facts, a kind nobody has an account of', async (kind, source) => {
-    const ws = await seedWorkspace(t.system);
-    await t.db.tenant(ws, async (tx) => {
-      const connection = await seedConnection(tx);
-      const { memberId } = await seedIdentity(tx, connection);
-      const { memberId: other } = await seedIdentity(tx, connection);
-      await addIdentityFragment(tx, { memberId, source, field: 'title', value: 'Contributor' });
-      const selected = async (op: 'any_of' | 'none_of', value: string[]) =>
-        (await previewSegment(tx, { filter: { field: 'contact.sources', op, value } })).sample.map(
-          (member) => member.memberId,
-        );
-      expect(await selected('any_of', [kind])).toEqual([memberId]);
-      expect(await selected('none_of', [kind])).toEqual([other]);
-      expect(await selected('any_of', [kind, 'generic'])).toEqual([memberId]);
-      expect((await renderSinkSubject(tx, memberId))?.sources).toEqual(['github']);
-    });
-  });
+  ] as const)(
+    'still selects members by %s facts, a kind nobody has an account of',
+    async (kind, source) => {
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        const { memberId } = await seedIdentity(tx, connection);
+        const { memberId: other } = await seedIdentity(tx, connection);
+        await addIdentityFragment(tx, { memberId, source, field: 'title', value: 'Contributor' });
+        const selected = async (op: 'any_of' | 'none_of', value: string[]) =>
+          (
+            await previewSegment(tx, { filter: { field: 'contact.sources', op, value } })
+          ).sample.map((member) => member.memberId);
+        expect(await selected('any_of', [kind])).toEqual([memberId]);
+        expect(await selected('none_of', [kind])).toEqual([other]);
+        expect(await selected('any_of', [kind, 'generic'])).toEqual([memberId]);
+        expect((await listMembers(tx, { source: kind })).members.map((m) => m.memberId)).toEqual([
+          memberId,
+        ]);
+        expect((await renderSinkSubject(tx, memberId))?.sources).toEqual(['github']);
+      });
+    },
+  );
 
   it('distinguishes a generic account from a generic profile fragment of the same source kind', async () => {
     const ws = await seedWorkspace(t.system);
@@ -171,9 +177,10 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       const selected = async (op: 'any_of' | 'none_of') =>
         (await previewSegment(tx, { filter: { field: 'contact.sources', op, value: ['generic'] } }))
           .count;
-      // Broad source search intentionally includes provenance.
-      expect((await searchMembers(tx, { source: 'generic' })).members).toHaveLength(1);
-      expect((await listMembers(tx, { source: 'generic' })).members).toHaveLength(1);
+      // The list, search and a segment saved from either select the same people.
+      expect((await searchMembers(tx, { source: 'generic' })).members).toHaveLength(0);
+      expect((await listMembers(tx, { source: 'generic' })).total).toBe(0);
+      expect((await stats(tx)).members.bySource).toEqual({ github: 1 });
       expect((await previewSegment(tx, { source: 'generic' })).count).toBe(0);
       expect(await selected('any_of')).toBe(0);
       expect(await selected('none_of')).toBe(1);
@@ -187,6 +194,9 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       expect(await selected('any_of')).toBe(1);
       expect(await selected('none_of')).toBe(0);
       expect((await previewSegment(tx, { source: 'generic' })).count).toBe(1);
+      expect((await searchMembers(tx, { source: 'generic' })).members).toHaveLength(1);
+      expect((await listMembers(tx, { source: 'generic' })).total).toBe(1);
+      expect((await stats(tx)).members.bySource).toEqual({ generic: 1, github: 1 });
       expect((await renderSinkSubject(tx, memberId))?.sources).toEqual(['generic', 'github']);
       expect((await stats(tx)).members.multiIdentity).toBe(1);
     });

@@ -25561,7 +25561,7 @@ export interface operations {
               multiIdentity: number;
               /** @description Active community members. The count excludes staff and members whose accounts are all classified as bots. */
               community: number;
-              /** @description Community members with an account on each source kind, including provenance. Counts the same set as search_members(source, team:false), without its 10,000 total cap; identities.bySource counts accounts and excludes provenance. */
+              /** @description Community members with an account on each source kind, leaving out provenance. Counts the same set as search_members(source, team:false), without its 10,000 total cap; identities.bySource counts accounts. */
               bySource: {
                 [key: string]: number;
               };

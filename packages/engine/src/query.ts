@@ -54,6 +54,7 @@ import {
   accountSourcesSql,
   carrierConnectionSql,
   carrierIdentitySql,
+  memberSourceSql,
 } from './carriers.js';
 import { chunk } from './chunk.js';
 import { maskEmailValues } from './email-masking.js';
@@ -200,9 +201,7 @@ export function memberFilters(options: SearchMembersOptions, boundedTags = false
   // Exclude erased members and holders tombstoned with them.
   const parts = [sql`m.status = 'active' and ${notErasureTombstoneSql(sql`m.id`)}`];
   if (options.source !== undefined) {
-    parts.push(
-      sql`exists (select 1 from ${identities} si where si.member_id = m.id and si.source_kind = ${options.source})`,
-    );
+    parts.push(memberSourceSql([options.source]));
   }
   if (options.company !== undefined && options.company !== '') {
     parts.push(sql`p.attrs->>'company' ilike ${`%${likeEscape(options.company)}%`}`);

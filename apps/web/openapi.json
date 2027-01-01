@@ -54965,7 +54965,7 @@
                           "additionalProperties": {
                             "type": "integer"
                           },
-                          "description": "Community members with an account on each source kind, including provenance. Counts the same set as search_members(source, team:false), without its 10,000 total cap; identities.bySource counts accounts and excludes provenance."
+                          "description": "Community members with an account on each source kind, leaving out provenance. Counts the same set as search_members(source, team:false), without its 10,000 total cap; identities.bySource counts accounts."
                         }
                       },
                       "required": [

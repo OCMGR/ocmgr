@@ -89,6 +89,21 @@ export function carrierIdentitySql(alias: SQL = sql`i`): SQL<boolean> {
       and ${carrierConnectionSql(sql`cc`)})`;
 }
 
+/**
+ * Members (`m`) on any of these source kinds. Member search, the Members list
+ * and the segment compiler share it, so a segment saved from a list selects
+ * the people it showed. Both outer keys are correlated: with stale statistics,
+ * member_id alone scans the workspace's accounts once per member.
+ */
+export function memberSourceSql(kinds: readonly string[]): SQL<boolean> {
+  const account = sql`not ${carrierIdentitySql(sql`si`)}`;
+  const facts = kinds.filter((kind) => CARRIER_ONLY_KINDS.includes(kind));
+  return sql<boolean>`exists (select 1 from ${schema.identities} si
+    where si.workspace_id = m.workspace_id and si.member_id = m.id
+      and si.source_kind = any(${sql.param(kinds)}::source_kind[])
+      and ${facts.length === 0 ? account : sql`(si.source_kind = any(${sql.param(facts)}::source_kind[]) or ${account})`})`;
+}
+
 /** Linked accounts among an aggregate's identity rows; carriers never count. */
 export function accountCountSql(alias: SQL = sql`i`): SQL<number> {
   return sql<number>`(count(distinct ${alias}.id) filter (where not ${carrierIdentitySql(alias)}))::int`;
