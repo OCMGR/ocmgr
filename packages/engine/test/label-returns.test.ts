@@ -1824,6 +1824,61 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     }
   });
 
+  it('an erasure finds the text that an edit of a membership by hand replaced', async () => {
+    const p = await people(2);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta', definition: everybody });
+      await evaluateSegmentsFor(tx, [0, 1].map(p.id));
+    });
+    const linkId = await mergeNow(p, 0, 1);
+    const apart = () => new Promise((resolve) => setTimeout(resolve, 150));
+    const write = (status: string, snooze_until: string | null) =>
+      p.run((tx) =>
+        setSegmentMemberStatus(
+          tx,
+          { segment: 'Beta', memberId: p.id(0), status, snooze_until },
+          by,
+        ),
+      );
+    await write('about both', later);
+    await undoPinned(p, linkId);
+    await apart();
+    await p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [p.id(0)] }));
+    await write('their own', null);
+    await redactMember(t.db, p.ws, {
+      memberId: await p.holder(1),
+      reason: 'asked',
+      actor: { type: 'user', id: 'owner' },
+    });
+    const left = await quotes(p);
+    expect(left.filter((q) => q.text?.includes('about both'))).toEqual([]);
+    expect(
+      left.filter((q) => q.text?.startsWith('snoozed 2') || / snoozed 2/.test(q.text)),
+    ).toEqual([]);
+    expect((await seen(p, 0)).status).toBe('their own');
+  });
+
+  it('gives back the status and the snooze when only the snooze was changed between two merges', async () => {
+    // Which of the two the new member stands for is chance: several times.
+    for (const first of [0, 0, 0, 0, 0, 0, 1, 1]) {
+      const p = await matched(3);
+      await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
+      await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
+      const theirs = await seen(p, 2);
+      const inner = await mergeNow(p, 1, 2);
+      const snooze_until = new Date(Date.now() + 9 * 86_400_000).toISOString();
+      await p.run((tx) =>
+        setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(1), snooze_until }, by),
+      );
+      const outer = await mergeNow(p, 0, 1);
+      await undoPinned(p, first ? inner : outer);
+      if (!first)
+        expect(await seen(p, 1)).toMatchObject({ status: 'person 2', snoozedUntil: snooze_until });
+      await undoPinned(p, first ? outer : inner);
+      expect(await seen(p, 2), `first ${first}`).toEqual(theirs);
+    }
+  });
+
   it.each(['as it was', 'changed', 'by hand'])(
     'gives a status back after a merge that 0.10.0 made (%s)',
     async (since) => {
@@ -1855,18 +1910,23 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       if (since === 'by hand')
         await p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [p.id(0)] }));
       // What it left: two ids in the reasons, and none of the columns.
-      await t.system.execute(sql`
-        update segment_memberships src
-        set left_reason = src.left_reason || jsonb_build_object('follow_up_to', dst.id)
-        from segment_memberships dst
-        where src.workspace_id = ${p.ws} and dst.segment_id = src.segment_id
-          and src.member_id = ${p.id(1)} and dst.member_id = ${p.id(0)} and dst.left_at is null`);
-      await t.system.execute(sql`
-        update segment_memberships set follow_up = null, waits_behind = null
-        where workspace_id = ${p.ws}`);
-      await t.system.execute(
-        sql`update segment_members set follow_up = null where workspace_id = ${p.ws}`,
-      );
+      // Inside the workspace: nothing outside it sees the rows.
+      const blank = await p.run(async (tx) => {
+        const named = await tx.execute(sql`
+          update segment_memberships src
+          set left_reason = src.left_reason || jsonb_build_object('follow_up_to', dst.id)
+          from segment_memberships dst
+          where dst.segment_id = src.segment_id and src.member_id = ${p.id(1)}::uuid
+            and src.left_at is not null and dst.member_id = ${p.id(0)}::uuid and dst.left_at is null`);
+        const rows = await tx.execute(
+          sql`update segment_memberships set follow_up = null, waits_behind = null where follow_up is not null`,
+        );
+        const added = await tx.execute(
+          sql`update segment_members set follow_up = null where follow_up is not null`,
+        );
+        return [named.rowCount, rows.rowCount, added.rowCount];
+      });
+      expect(blank).toEqual([1, 2, since === 'by hand' ? 1 : 0]);
       const file = readFileSync(
         join(MIGRATIONS_FOLDER, '0407_segment_follow_up.sql'),
         'utf8',

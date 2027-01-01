@@ -54,37 +54,41 @@ BEGIN
     PERFORM set_config('app.workspace_id', ws::text, true);
     -- No merge, undo or erasure at the same time.
     PERFORM public.lock_workspace(ws);
+    -- The estimates can be far too low, and a nested loop reads the log for each merge.
+    SET LOCAL enable_nestloop = off;
     WITH source AS MATERIALIZED (
-      SELECT src.id, src.segment_id, src.status, src.set_by_type, src.set_by_id, src.snoozed_until,
+      SELECT src.id, src.segment_id, src.member_id, src.status, src.set_by_type, src.set_by_id, src.snoozed_until,
         dst.id AS copy, dst.member_id AS holder, behind.anchor_identity_id AS behind,
         jsonb_build_object('account', m.anchor_identity_id, 'member', src.member_id) AS whose,
         src.entered_at, src.left_at,
-        src.status IS NOT NULL AND src.set_by_type IN ('user', 'api', 'operator') AS chosen,
-        (SELECT max(a.created_at) FROM audit_events a
-          WHERE a.workspace_id = ws AND a.action = 'segment.member_status_changed'
-            AND a.subjects ->> 'segmentId' = src.segment_id::text AND a.subjects ->> 'memberId' = src.member_id::text
-            AND a.created_at BETWEEN src.entered_at AND src.left_at
-            AND (a.after IS NULL OR a.before ->> 'status' IS DISTINCT FROM a.after ->> 'status'
-              OR a.before ->> 'snoozedUntil' IS NOT DISTINCT FROM a.after ->> 'snoozedUntil')) AS status_at,
-        (SELECT max(a.created_at) FROM audit_events a
-          WHERE a.workspace_id = ws AND a.action = 'segment.member_status_changed'
-            AND a.subjects ->> 'segmentId' = src.segment_id::text AND a.subjects ->> 'memberId' = src.member_id::text
-            AND a.created_at BETWEEN src.entered_at AND src.left_at
-            AND (a.after IS NULL
-              OR a.before ->> 'snoozedUntil' IS DISTINCT FROM a.after ->> 'snoozedUntil')) AS snooze_at
+        src.status IS NOT NULL AND src.set_by_type IN ('user', 'api', 'operator') AS chosen
       FROM segment_memberships src
       JOIN segment_memberships dst ON dst.workspace_id = ws AND dst.id = (src.left_reason ->> 'follow_up_to')::uuid
       JOIN members m ON m.workspace_id = ws AND m.id = src.member_id AND m.anchor_identity_id IS NOT NULL
       JOIN members behind ON behind.workspace_id = ws AND behind.id = dst.member_id
       WHERE src.workspace_id = ws AND src.left_at IS NOT NULL AND src.follow_up IS NULL
         AND src.left_reason ->> 'follow_up_to' IS NOT NULL
+    ), edits AS MATERIALIZED (
+      -- The log is read once, and not at all without such a merge.
+      SELECT a.subjects ->> 'segmentId' AS segment, a.subjects ->> 'memberId' AS member, a.created_at,
+        a.after IS NULL OR a.before ->> 'status' IS DISTINCT FROM a.after ->> 'status'
+          OR a.before ->> 'snoozedUntil' IS NOT DISTINCT FROM a.after ->> 'snoozedUntil' AS of_status,
+        a.after IS NULL OR a.before ->> 'snoozedUntil' IS DISTINCT FROM a.after ->> 'snoozedUntil' AS of_snooze
+      FROM audit_events a
+      WHERE a.workspace_id = ws AND a.action = 'segment.member_status_changed' AND EXISTS (SELECT 1 FROM source)
+    ), latest AS MATERIALIZED (
+      SELECT s.id, max(e.created_at) FILTER (WHERE e.of_status) AS status_at,
+        max(e.created_at) FILTER (WHERE e.of_snooze) AS snooze_at
+      FROM source s JOIN edits e ON e.segment = s.segment_id::text AND e.member = s.member_id::text
+        AND e.created_at BETWEEN s.entered_at AND s.left_at
+      GROUP BY s.id
     ), parts AS MATERIALIZED (
       SELECT source.*,
         CASE WHEN chosen THEN jsonb_strip_nulls(whose || jsonb_build_object('at', coalesce(status_at, entered_at),
           'until', CASE WHEN status_at IS NULL THEN left_at END)) END AS status_part,
         CASE WHEN snoozed_until IS NOT NULL THEN jsonb_strip_nulls(whose || jsonb_build_object('at', coalesce(snooze_at, entered_at),
           'until', CASE WHEN snooze_at IS NULL THEN left_at END)) END AS snooze_part
-      FROM source WHERE chosen OR snoozed_until IS NOT NULL
+      FROM source LEFT JOIN latest USING (id) WHERE chosen OR snoozed_until IS NOT NULL
     ), waits AS (
       UPDATE segment_memberships sm SET waits_behind = p.behind, follow_up = jsonb_strip_nulls(jsonb_build_object(
           'status', p.status_part || '{"waits": true}'::jsonb, 'snooze', p.snooze_part || '{"waits": true}'::jsonb))

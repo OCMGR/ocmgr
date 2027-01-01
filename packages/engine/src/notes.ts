@@ -497,6 +497,23 @@ export async function setSegmentMemberStatus(
       ${table === schema.segmentMemberships ? sql`and left_at is null` : sql``}`);
     changes.push(...selected);
   }
+  // The filter's membership can still have what the one that somebody added by
+  // hand took over. Nobody reads it there, and it is older than this edit.
+  const replaced = [...explicit.values()].filter(changed).map((r) => r.member_id);
+  if (replaced.length)
+    await tx.execute(sql`update segment_memberships set
+      ${sql.join(
+        [
+          ...(input.status === undefined
+            ? []
+            : [sql`status = null, set_by_type = null, set_by_id = null`]),
+          ...(snooze === undefined ? [] : [sql`snoozed_until = null`]),
+        ],
+        sql`, `,
+      )}
+      where segment_id = ${segment.id}::uuid and left_at is null
+        and member_id = any(${sql.param(replaced)}::uuid[])
+        and coalesce(status, set_by_type::text, snoozed_until::text) is not null`);
   if (changes.length)
     await tx.insert(schema.auditEvents).values(
       changes.map((r) => ({

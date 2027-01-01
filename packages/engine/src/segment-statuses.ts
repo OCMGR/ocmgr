@@ -103,7 +103,7 @@ async function writeFollowUps(
       set_by_type = case when w.follow_up ? 'status' then w.set_by_type else dst.set_by_type end,
       set_by_id = case when w.follow_up ? 'status' then w.set_by_id else dst.set_by_id end,
       snoozed_until = case when w.follow_up ? 'snooze' then w.snoozed_until else dst.snoozed_until end,
-      follow_up = w.follow_up
+      follow_up = coalesce(dst.follow_up, '{}'::jsonb) || w.follow_up
     from jsonb_to_recordset(${JSON.stringify(writes)}::jsonb) as w(target uuid, status text,
       set_by_type actor_type, set_by_id text, snoozed_until timestamptz, follow_up jsonb)
     where dst.id = w.target and dst.left_at is null and dst.kind = 'filter'`);
@@ -248,13 +248,23 @@ export async function returnFollowUps(
   const { rows: held } = await tx.execute<{
     member_id: string;
     anchor: string | null;
-    open: { id: string; segment: string; blank: boolean }[] | null;
+    open:
+      | {
+          id: string;
+          segment: string;
+          filter: boolean;
+          /** Nobody chose a status, or a snooze, here. */
+          empty: Record<FollowUpKind, boolean>;
+          follow_up: FollowUp | null;
+        }[]
+      | null;
   }>(sql`
     select m.id as member_id, m.anchor_identity_id as anchor, (
       select jsonb_agg(jsonb_build_object('id', sm.id, 'segment', sm.segment_id,
-        -- Nobody chose anything here.
-        'blank', sm.kind = 'filter' and sm.snoozed_until is null
-          and (sm.set_by_type = 'system' or (sm.status is null and sm.set_by_type is null))))
+        'filter', sm.kind = 'filter', 'follow_up', sm.follow_up, 'empty', jsonb_build_object(
+          'status', sm.set_by_type is not distinct from 'system'
+            or (sm.status is null and sm.set_by_type is null),
+          'snooze', sm.snoozed_until is null)))
       from segment_memberships sm where sm.member_id = m.id and sm.left_at is null
         and sm.segment_id = any(${sql.param([...new Set(rows.map((r) => r.segment_id))])}::uuid[])) as open
     from members m where m.id = any(${sql.param(holders)}::uuid[])`);
@@ -284,7 +294,14 @@ export async function returnFollowUps(
     theirs.sort((a, b) => written(b) - written(a) || Number(b.row.open) - Number(a.row.open));
     const best = theirs.find((t) => t.part.account === holder?.anchor) ?? (theirs[0] as Theirs);
     const { account } = best.part;
-    const free = open === undefined || (open.blank && account === holder?.anchor);
+    // Also when they show one half of it already: the other half can have waited
+    // for somebody else to leave.
+    const free =
+      open === undefined ||
+      (open.filter &&
+        account === holder?.anchor &&
+        FOLLOW_UP_KINDS.every((k) => open.empty[k] || open.follow_up?.[k]?.account === account));
+    const empty = (kind: FollowUpKind) => open === undefined || open.empty[kind];
     if (free) {
       const got: FollowUpValues = {
         status: null,
@@ -294,7 +311,14 @@ export async function returnFollowUps(
         follow_up: {},
       };
       for (const { row, kind, part } of theirs) {
-        if (part.account !== account || got.follow_up[kind]) continue;
+        if (part.account !== account || got.follow_up[kind] || !empty(kind)) continue;
+        got.follow_up[kind] = shown(part);
+        const { snoozed_until, ...status } = values(row);
+        Object.assign(got, kind === 'snooze' ? { snoozed_until } : status);
+      }
+      // The member showed the other half with it, of somebody who is still here.
+      for (const { row, kind, part } of theirs) {
+        if (row !== best.row || got.follow_up[kind] || !empty(kind)) continue;
         got.follow_up[kind] = shown(part);
         const { snoozed_until, ...status } = values(row);
         Object.assign(got, kind === 'snooze' ? { snoozed_until } : status);
@@ -304,10 +328,14 @@ export async function returnFollowUps(
         const transfers = result.get(first.segment_id) ?? new Map<string, FollowUpValues>();
         result.set(first.segment_id, transfers.set(home, got));
       }
-      // They have it: nothing of theirs waits in this segment any more.
+      // They have it: no status of theirs waits in this segment any more, or no
+      // snooze. The other one can still wait, for the next person to come apart.
+      const given = FOLLOW_UP_KINDS.filter(
+        (kind) => !empty(kind) || got.follow_up[kind]?.account === account,
+      );
       for (const row of closed.get(`${first.segment_id}|${account}`) ?? []) {
         const follow_up = { ...row.follow_up };
-        for (const kind of FOLLOW_UP_KINDS)
+        for (const kind of given)
           if (follow_up[kind]?.account === account)
             follow_up[kind] = shown(follow_up[kind] as FollowUpPart);
         const waits = FOLLOW_UP_KINDS.some((kind) => follow_up[kind]?.waits);
@@ -379,8 +407,10 @@ export async function applyAutomaticStatuses(
       update segment_members em set status = c.status, set_by_type = 'system', set_by_id = null
       from changed c where c.explicit and em.segment_id = ${segmentId}::uuid and em.member_id = c.member_id
     ), filter_updates as (
-      update segment_memberships sm set status = c.status, set_by_type = 'system', set_by_id = null
-      from changed c where not c.explicit and sm.segment_id = ${segmentId}::uuid and sm.member_id = c.member_id and sm.left_at is null
+      -- What a membership by hand took over from the filter's is replaced there too.
+      update segment_memberships sm set status = case when c.explicit then null else c.status end,
+        set_by_type = case when c.explicit then null else 'system'::actor_type end, set_by_id = null
+      from changed c where (not c.explicit or sm.status is not null or sm.set_by_type is not null) and sm.segment_id = ${segmentId}::uuid and sm.member_id = c.member_id and sm.left_at is null
     ) select member_id, before, status from changed
   `)
   ).rows;
