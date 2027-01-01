@@ -916,6 +916,13 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
       'alter table inbound_events drop column outages, drop column failed_at',
     );
     await target.pool.query('alter table ops.hosting_state drop column ends_at');
+    await target.pool.query(`drop policy agent_feedback_retention on agent_feedback;
+      drop policy agent_feedback_retention_read_bound on agent_feedback;
+      drop policy agent_feedback_retention_delete_bound on agent_feedback;
+      drop trigger agent_feedback_no_update on agent_feedback;
+      drop trigger agent_feedback_no_delete on agent_feedback;
+      create trigger agent_feedback_immutable before update or delete on agent_feedback
+        for each row execute function history_immutable()`);
     await target.pool.query(`delete from drizzle.__drizzle_migrations
       where created_at >= 1798697345493`);
     await s.overlay(target.url, hourly);
