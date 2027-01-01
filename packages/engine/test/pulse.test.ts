@@ -1,5 +1,5 @@
 import { schema } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -172,6 +172,23 @@ describe.skipIf(databaseUrl() === null)('Pulse over the tenant graph', () => {
     expect(p.sources).toEqual([{ source: 'github', events: 57, lastEventAt: expect.any(String) }]);
     expect(p.recentEvents).toHaveLength(6);
     expect(p.recentEvents.every((e) => !e.team && e.occurredAt <= p.asOf)).toBe(true);
+  });
+  it('keeps the latest source timestamp as precise as recent activity across buckets', async () => {
+    const isolated = await seedWorkspace(t.system);
+    const pulse = await t.db.tenant(isolated, async (tx) => {
+      const c = await seedConnection(tx);
+      const person = await seedIdentity(tx, c);
+      await tx.execute(sql`
+        insert into activity_events (connection_id, identity_id, external_id, type, occurred_at)
+        select ${c}::uuid, ${person.id}::uuid, age::text, 'message',
+               date_trunc('second', now()) - age
+        from unnest(array[interval '2 days', interval '0.999877 seconds',
+                          interval '0.999873 seconds']) as times(age)
+      `);
+      return communityPulse(tx);
+    });
+    expect(pulse.sources[0]?.lastEventAt).toMatch(/\.000127Z$/);
+    expect(pulse.sources[0]?.lastEventAt).toBe(pulse.recentEvents[0]?.occurredAt);
   });
   it('filters sources on the server and gives an honest quiet/empty window', async () => {
     const p = await t.db.tenant(ws, (tx) => communityPulse(tx, 'slack'));

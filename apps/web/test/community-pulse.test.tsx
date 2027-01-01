@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Stats } from '../src/api/client.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { reset, STATS, server } from './server.js';
 
 const sample = (): NonNullable<Stats['pulse']> => ({
@@ -132,6 +132,20 @@ describe('Reports community pulse', () => {
     expect(await screen.findByText(`${label} vs previous day`)).toBeVisible();
   });
 
+  it('rounds source shares up at exact half points', async () => {
+    const pulse = sample();
+    pulse.events = 40;
+    pulse.sources = [
+      { source: 'github', events: 23, lastEventAt: pulse.asOf },
+      { source: 'slack', events: 17, lastEventAt: pulse.asOf },
+    ];
+    server.use(http.get('/v1/stats', () => HttpResponse.json({ ...STATS, pulse })));
+    mountAt('/reports');
+    const sources = within(await screen.findByRole('region', { name: 'Sources' }));
+    expect(await sources.findByText('58%')).toBeVisible();
+    expect(sources.getByText('43%')).toBeVisible();
+  });
+
   it('says "the last day" for a one-day window', async () => {
     server.use(
       http.get('/v1/stats', () =>
@@ -246,15 +260,15 @@ describe('Reports community pulse', () => {
   });
 
   it('keeps the last snapshot on screen, greyed, while a new source loads', async () => {
-    let release: (() => void) | undefined;
+    const pending = deferredResponse();
     server.use(
       http.get('/v1/stats', async ({ request }) => {
         const url = new URL(request.url);
         if (!url.searchParams.has('pulse')) return HttpResponse.json(STATS);
-        if (url.searchParams.get('source') === 'github')
-          await new Promise<void>((resolve) => {
-            release = resolve;
-          });
+        if (url.searchParams.get('source') === 'github') {
+          await pending.promise;
+          return HttpResponse.json({ ...STATS, pulse: { ...sample(), activeMembers: 2 } });
+        }
         return HttpResponse.json({ ...STATS, pulse: { ...sample(), activeMembers: 4, events: 3 } });
       }),
     );
@@ -269,10 +283,15 @@ describe('Reports community pulse', () => {
     expect(within(figures).getByText('4')).toBeVisible();
     expect(within(figures).queryByText('—')).toBeNull();
     expect(screen.getByText('Updating…')).toBeVisible();
+    const pause = screen.getByRole('button', { name: 'Pause updates' });
+    expect(pause).toBeDisabled();
+    await user.click(pause);
     expect(screen.getByRole('list', { name: 'Mapped locations' })).toBeInTheDocument();
     expect(screen.getByText('Ada Lovelace')).toBeVisible();
-    act(() => release?.());
+    act(() => pending.resolve());
     await waitFor(() => expect(figures).toHaveAttribute('aria-busy', 'false'));
+    expect(within(figures).getByText('2')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Pause updates' })).toBeEnabled();
   });
 
   it('shows large figures and the change in full', async () => {
