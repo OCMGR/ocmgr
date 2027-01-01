@@ -130,7 +130,12 @@ describe.skipIf(databaseUrl() === null)('analytics execution', () => {
       { kind: 'self', name: 'manual', config: { provenance: 'manual' } },
       // A configured source may carry a provenance-like name.
       { kind: 'csv', name: 'api:list', config: { connector: 'csv' } },
+      { kind: 'github', name: 'manual', config: { connector: 'github' } },
+      { kind: 'csv', name: 'enrichment:list', config: { connector: 'csv' } },
       { kind: 'slack', name: 'no selector', config: {} },
+      // A JSON null is the same as no value.
+      { kind: 'generic', name: 'api:null', config: { connector: null } },
+      { kind: 'slack', name: 'ordinary', config: { connector: null, manual: null } },
     ] as const;
     const listed = await t.db.tenant(own, async (tx) => {
       const everything = await tx
@@ -164,9 +169,11 @@ describe.skipIf(databaseUrl() === null)('analytics execution', () => {
     expect(new Map(reported as [string, string[]][])).toEqual(
       new Map(listed as [string, string[]][]),
     );
-    expect(rows.map((row) => String(row.sources)).sort()).toEqual(
-      ['', '', '', '', 'csv', 'csv,generic,github,slack', 'generic', 'github', 'slack'].sort(),
-    );
+    expect(rows.map((row) => String(row.sources)).sort()).toEqual([
+      ...['', '', '', '', ''],
+      ...['csv', 'csv', 'csv,generic,github,slack'],
+      ...['generic', 'github', 'github', 'slack', 'slack'],
+    ]);
   });
   /*
    * The guard resolves every qualified name against these lists without a
