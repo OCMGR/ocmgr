@@ -55,7 +55,9 @@ export interface RoutingCandidate {
   channelName?: string;
   /** Discourse's numeric category id, as a string. */
   categoryId?: string;
+  /** Legacy category field (usually the slug) and the discovery label. */
   categoryName?: string;
+  categoryDisplayName?: string;
   /** GitHub's `owner/name`. */
   repoName?: string;
   /** The member's tags, lowercased. */
@@ -153,7 +155,11 @@ export function matchesRule(rule: RoutingRuleMatcher, candidate: RoutingCandidat
   if (
     f.category_ids !== undefined &&
     f.category_ids.length > 0 &&
-    !anyOf(f.category_ids, [candidate.categoryId, candidate.categoryName])
+    !anyOf(f.category_ids, [
+      candidate.categoryId,
+      candidate.categoryName,
+      candidate.categoryDisplayName,
+    ])
   ) {
     return false;
   }
@@ -190,7 +196,7 @@ export function locationOf(
   payload: unknown,
 ): Pick<
   RoutingCandidate,
-  'channelId' | 'channelName' | 'categoryId' | 'categoryName' | 'repoName'
+  'channelId' | 'channelName' | 'categoryId' | 'categoryName' | 'categoryDisplayName' | 'repoName'
 > {
   const p = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<
     string,
@@ -217,9 +223,11 @@ export function locationOf(
   if (source === 'discourse') {
     const categoryId = str('category_id');
     const categoryName = str('category');
+    const categoryDisplayName = str('category_name');
     return {
       ...(categoryId !== undefined ? { categoryId } : {}),
       ...(categoryName !== undefined ? { categoryName } : {}),
+      ...(categoryDisplayName !== undefined ? { categoryDisplayName } : {}),
     };
   }
   if (source === 'github') {

@@ -33,7 +33,7 @@ import { type SourceKind, TEAMS_CHANNEL_ID, TEAMS_DM_PREFIX, TEAMS_USER_ID } fro
 
 import { schema } from '@ocmgr/db';
 
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 
 import { RoutingFilter } from '../routing-match.js';
 
@@ -126,6 +126,12 @@ export const ROUTING_RELEASED = 'Released by the reconnect; posting on the next 
  * that comparison.
  */
 export const ROUTING_ANCHOR_GRACE_SECONDS = 300;
+
+/** Inclusive lower bound for rule r. Keep both anchors at PostgreSQL precision. */
+export function routingCutoffSql(connectionCreatedAt: SQL): SQL {
+  return sql`greatest(r.created_at, ${connectionCreatedAt})
+    - make_interval(secs => ${ROUTING_ANCHOR_GRACE_SECONDS})`;
+}
 
 // ---------------------------------------------------------------------------
 // Rules

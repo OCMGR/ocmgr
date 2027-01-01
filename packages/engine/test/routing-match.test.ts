@@ -103,6 +103,30 @@ describe('matchesRule', () => {
     expect(matchesRule(r, candidate({ firstOnSource: false }))).toBe(false);
   });
 
+  it('matches the Discourse category ID, slug and discovery name independently', () => {
+    const event = candidate({
+      source: 'discourse',
+      type: 'like',
+      ...locationOf('discourse', null, {
+        category_id: 106,
+        category: 'help-5301',
+        category_name: 'Help Desk',
+      }),
+    });
+    const matches = (category: string) =>
+      matchesRule(
+        rule({
+          source: 'discourse',
+          filter: RoutingFilter.parse({ category_ids: [category] }),
+        }),
+        event,
+      );
+    expect(matches('106')).toBe(true);
+    expect(matches('help-5301')).toBe(true);
+    expect(matches('HELP DESK')).toBe(true);
+    expect(matches('Help')).toBe(false);
+  });
+
   it('only treats a leading hash as optional for channels', () => {
     const discourse = rule({
       source: 'discourse',

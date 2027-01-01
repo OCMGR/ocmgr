@@ -339,7 +339,14 @@ class ForumListing<T> {
       return rows;
     } catch (err) {
       if (err instanceof ConnectorRateLimitError || typeof lookup === 'string') throw err;
-      if ('category' in lookup) return cached?.rows;
+      if ('category' in lookup) {
+        // Every post and like can ask. Keep what is known and wait a minute, so
+        // a forum that times out does not hold up each delivery in turn.
+        const rows = cached?.rows ?? new Map<number, T>();
+        if (this.byConnection.size >= 256 && !cached) this.byConnection.clear();
+        this.byConnection.set(key, { at: this.clock(), rows });
+        return rows;
+      }
       // The inbound worker retries errors with retryAfterSeconds, with no limit
       // of its own. After a day the delivery fails where somebody can see it.
       if (now - Date.parse(ctx.now()) >= BADGE_RETRY_MS) throw err;
@@ -414,6 +421,10 @@ export function flattenCategories(
   return out;
 }
 
+function categoriesById(categories: readonly DiscourseCategoryRef[]) {
+  return new Map(categories.map((category) => [category.id, category]));
+}
+
 export function createDiscourseConnector(
   options: DiscourseConnectorOptions = {},
 ): Connector<DiscourseConfig, DiscourseCursor, DiscourseDiscovery> {
@@ -424,19 +435,10 @@ export function createDiscourseConnector(
   // pacing survives the page boundary. A fresh client per page would forget it
   // every time, which is exactly when a paged walk spends its budget fastest.
   const lastCall = { at: null as number | null };
-  /**
-   * Connection → category `id → slug`, for `topic_created` deliveries.
-   *
-   * The backfill stores a topic's category as its slug, and a routing rule or a
-   * segment may name it that way (`https://ocmgr.com/docs/routing/rules`), but the topic payload a
-   * webhook carries has only `category_id` — so a new topic arrived as category
-   * `"7"`, a rule naming `support` never fired for it, and the `post_created`
-   * for post #1, which does carry the slug, mints the same `topic:<id>` and is
-   * dropped as the duplicate it is. One `/categories.json` per connection is
-   * remembered for a while; a category it has not heard of is asked about again
-   * at most once a minute.
-   */
-  const webhookCategories = new ForumListing<string>(options.now);
+  // A topic webhook and post #1 share an event ID. Whichever arrives first
+  // must have the same category metadata as a backfill. Replies and likes
+  // share this bounded listing so we need no per-post lookups.
+  const webhookCategories = new ForumListing<DiscourseCategoryRef>(options.now);
   /** Shared by webhook deliveries and queued walk pages. */
   const badgeListing = new ForumListing<DiscourseBadge>(options.now);
 
@@ -465,29 +467,6 @@ export function createDiscourseConnector(
     const categories = res.data.category_list?.categories;
     if (categories == null) throw new Error('Discourse returned an invalid category list.');
     return flattenCategories(categories);
-  };
-
-  /** `id → slug` for a `topic_created` delivery's category; `undefined` for anything else. */
-  const webhookCategoryNames = async (
-    ctx: ConnectorContext<DiscourseConfig>,
-    req: WebhookRequest,
-  ): Promise<ReadonlyMap<number, string> | undefined> => {
-    const event = Object.entries(req.headers).find(
-      ([k]) => k.toLowerCase() === 'x-discourse-event',
-    )?.[1];
-    if (event !== 'topic_created') return undefined;
-    let categoryId: unknown;
-    try {
-      categoryId = (JSON.parse(req.rawBody) as { topic?: { category_id?: unknown } })?.topic
-        ?.category_id;
-    } catch {
-      return undefined; // parseEvent says what is wrong with the body
-    }
-    if (typeof categoryId !== 'number') return undefined;
-    return webhookCategories.get(ctx, { category: categoryId }, async () => {
-      const categories = await listCategories(clientFor(ctx));
-      return new Map(categories.map((c) => [c.id, c.slug]));
-    });
   };
 
   /** The badges the forum lists, in id order; `null` when it refuses. */
@@ -1074,7 +1053,7 @@ export function createDiscourseConnector(
         posts: ctx.config.posts,
         badges: ctx.config.badges,
       };
-      const categoryNames = new Map(categories.map((c) => [c.id, c.slug]));
+      const categoryNames = categoriesById(categories);
       const activityOptions: ActivityOptions = { baseUrl: client.baseUrl, categoryNames };
 
       const clientStats = (extra: Record<string, number> = {}): Record<string, number> => ({
@@ -1139,7 +1118,7 @@ export function createDiscourseConnector(
         const selected = selectedCategories(await listCategories(client), ctx);
         const category = selected.find((row) => row.id === saved.id);
         if (!category) return done([], [], { skippedCategories: 1 }, step());
-        activityOptions.categoryNames = new Map(selected.map((row) => [row.id, row.slug]));
+        activityOptions.categoryNames = categoriesById(selected);
         const page = await topicsPage(client, ctx, category, cur.page, activityOptions);
         if (page.unavailable) {
           warnings.add(
@@ -1203,19 +1182,33 @@ export function createDiscourseConnector(
       // that has already discovered gets the labels, and the connector does not
       // grow a second code path for the case that it has not.
       const labels = fieldLabels.get(ctx.ingestRunId);
-      const categoryNames = await webhookCategoryNames(ctx, req);
       const badgeNames = await webhookBadgeNames(ctx, req);
-      return parseEvent(req, ctx, {
+      const result = parseEvent(req, ctx, {
         baseUrl,
         storeText: ctx.config.storeText,
         includeStaged: ctx.config.includeStaged,
         includeSuspended: ctx.config.includeSuspended,
         badges: ctx.config.badges,
-        ...(categoryNames !== undefined ? { categoryNames } : {}),
         ...(badgeNames !== undefined ? { badgeNames } : {}),
         ...(ctx.config.idp !== undefined ? { idp: ctx.config.idp } : {}),
         ...(labels !== undefined ? { userFieldLabels: labels } : {}),
       });
+      // Only accepted activities need a listing. Preserve an explicit webhook
+      // slug or name when the cached listing is older than the delivery.
+      for (const { payload } of result.activities) {
+        const id = payload.category_id;
+        if (typeof id !== 'number') continue;
+        const needsSlug = payload.category === String(id);
+        if (!needsSlug && payload.category_name) continue;
+        const listing = await webhookCategories.get(ctx, { category: id }, async () =>
+          categoriesById(await listCategories(clientFor(ctx))),
+        );
+        const category = listing?.get(id);
+        if (!category) continue;
+        if (needsSlug && category.slug) payload.category = category.slug;
+        if (category.name) payload.category_name ??= category.name;
+      }
+      return result;
     },
   };
 }
