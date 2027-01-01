@@ -115,9 +115,17 @@ export const followUpOfExplicit = (row: 'em' | 'l' | 'r', now: Date, paths: Acco
           and a.before ->> ${field}::text is distinct from a.after ->> ${field}::text
           and ${value}
         -- While the row waited behind another one, an edit there was about that one.
-        order by (a.subjects ->> 'memberId' = ${r}.origin_member_id::text or exists (
-            select 1 from members h where h.id = (a.subjects ->> 'memberId')::uuid
-              and h.anchor_identity_id = ${r}.origin_identity_id)) desc,
+        -- One that somebody changed again there is not what the row has now.
+        order by ((a.subjects ->> 'memberId' = ${r}.origin_member_id::text or exists (
+              select 1 from members h where h.id = (a.subjects ->> 'memberId')::uuid
+                and h.anchor_identity_id = ${r}.origin_identity_id))
+            and not exists (select 1 from ${auditEvents} n
+              where n.action = 'segment.member_status_changed'
+                and n.subjects ->> 'segmentId' = ${r}.segment_id::text
+                and n.subjects ->> 'memberId' = a.subjects ->> 'memberId'
+                and n.created_at > a.created_at
+                and n.before ->> ${field}::text is distinct from n.after ->> ${field}::text))
+            is true desc,
           a.created_at desc limit 1) w on true
     ) else '{}'::jsonb end`;
   return sql`case when ${r}.origin_identity_id is null or ${r}.origin_identity_id =

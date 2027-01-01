@@ -2606,4 +2606,24 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     await p.undo(bc);
     expect((await seen(p, b)).snoozedUntil).toBe(later);
   });
+
+  it('an erasure takes a snooze that was written again while two were one', async () => {
+    const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+    const p = await everyoneIn(3);
+    const date = '2150-01-01T00:00:00.000Z';
+    await (await p.beta(1)).add();
+    await (await p.beta(1)).write({ snooze_until: date });
+    await (await p.beta(1)).write({ snooze_until: null });
+    await apart();
+    const link = await p.merge(0, 1);
+    await apart();
+    await (await p.beta(0)).write({ snooze_until: date });
+    await apart();
+    await (await p.beta(0)).remove();
+    await apart();
+    await undoPinned(p, link);
+    await apart();
+    await redactMember(t.db, p.ws, { memberId: await p.holder(0), reason: 'asked', actor: by });
+    expect((await seen(p, 1)).snoozedUntil).toBeNull();
+  }, 30_000);
 });
