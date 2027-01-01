@@ -579,6 +579,19 @@ Run both together where you can: the export brings years of activity, the API
 brings the addresses that tie it to GitHub. They are separate connections with
 separate identities, and the matcher joins them.
 
+**Do not let their dates overlap.** Datum stores what each connection reads. A message
+that both read counts twice in activity, rankings and segments, and activity cannot be
+removed later. To avoid this:
+
+1. Connect the API, set up its webhook, and leave `history` off.
+2. Check that new messages arrive.
+3. In Slack, under **Export date range**, choose a range that ends on the day they
+   started to arrive. Only that day then counts twice. If Slack does not offer such a
+   range, everything from that day to the end of the export counts twice.
+4. Import the export.
+
+Two export connections for one workspace also count twice where their dates overlap.
+
 **Export messages use the channel ID** in `msg:<channel id>:<ts>`.
 Datum reads the ID from `channels.json`, `groups.json` or `mpims.json`. Activity shows `#<name>`.
 If a channel changes names between exports, Datum uses the ID to avoid duplicate messages.
