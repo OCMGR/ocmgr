@@ -67,7 +67,7 @@ import {
 } from './erasedGuard.js';
 import { InvalidCursorError } from './errors.js';
 import { readGamification } from './gamification.js';
-import { memberTimestamp, parseInstantBound } from './instant.js';
+import { instantKey, memberTimestamp, parseInstantBound } from './instant.js';
 import { displayedJudgments } from './judgment.js';
 import type { JudgmentEvidence } from './judgment-state.js';
 import { memberLabels, NO_LABELS } from './labels.js';
@@ -1751,8 +1751,8 @@ export async function explainMember(tx: TenantTx, memberId: string): Promise<Exp
     const rows = await tx
       .select({
         ...getTableColumns(links),
-        createdAt: sql<string>`${links.createdAt}::text`,
-        removedAt: sql<string | null>`${links.removedAt}::text`,
+        createdAt: instantKey(sql`${links.createdAt}`),
+        removedAt: instantKey(sql`${links.removedAt}`),
       })
       .from(links)
       .where(
