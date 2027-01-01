@@ -12,6 +12,7 @@
  *   erasure never stop, and nothing is deleted.
  * - From `pausedAt`: ingest and background jobs stop too. Webhooks are still
  *   received and held, and a new state starts everything again.
+ * - `endsAt` is only shown: a cancelled subscription works until the control plane says it ended.
  *
  * A self-hosted instance never asks: callers pass `hosted: false` and no query runs.
  */

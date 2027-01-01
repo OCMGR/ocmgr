@@ -1,7 +1,7 @@
 /**
  * The hosted read-only switch over HTTP, against a real database.
  *
- * Billing lives in the control plane; this instance only hears a status and two
+ * Billing lives in the control plane; this instance only hears a status and its
  * dates. Three things are asserted here because each is a property of the *app*:
  *
  * 1. `POST /webhooks/control/hosting` verifies a signature over the bytes that
