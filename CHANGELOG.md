@@ -20,6 +20,36 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.11.0] - 2027-01-01
+
+### Breaking changes
+
+- **Keep weekday reminders personal and queue them once per local day** ([#335](https://github.com/OCMGR/ocmgr/pull/335))
+
+  - If a script or agent turns on workspace alerts (`PUT /v1/attention-notifications`, `set_attention_preferences` or `ocmgr attention notify`, with `target: workspace`), leave out `summary` or send `false`. Datum now refuses `summary: true` there with `FORBIDDEN`. Before, Datum saved it but never sent a workspace summary.
+  - Personal weekday summaries work as before, and saved workspace alerts keep sending.
+
+### Added
+
+- Show when a cancelled hosted subscription ends ([#336](https://github.com/OCMGR/ocmgr/pull/336)). Settings → Usage shows the date, and `workspace_stats`, `ocmgr stats --json` and `GET /v1/stats` return it as `hosting.endsAt`. On a self-hosted instance it is always `null`.
+- Join a person's two Slack accounts when an export and the live connection both have them ([#338](https://github.com/OCMGR/ocmgr/pull/338)). Datum links the two accounts on Slack's account ID when both connections have the same `teamId`. To join accounts that are already stored, run `ocmgr match --all` once after the upgrade, and again when you set or correct a `teamId`. You can undo a link, and the two then stay apart. A message that both connections read still counts twice: for a new export, end its date range on the day that live messages started to arrive. If the live connection also imported history, end the export on the day that this history starts.
+- Delete stored feedback about Datum after one year ([#341](https://github.com/OCMGR/ocmgr/pull/341)). This includes self-hosted instances. Each piece of feedback is deleted one year after somebody sent it with `submit_feedback`, `ocmgr feedback send` or `POST /v1/feedback`. To keep it for longer, save `ocmgr feedback list --limit 200 --json` for each workspace before that date, and repeat with `--cursor <nextCursor>` until `nextCursor` is `null`. Copies emailed to `OCMGR_FEEDBACK_EMAIL` stay in that mailbox.
+
+### Fixed
+
+- Keep organisation sets current after tag changes, filter saves and scheduled refreshes ([#324](https://github.com/OCMGR/ocmgr/pull/324)). A set that was already wrong after you deleted or restored a tag can stay wrong: refresh it once with `ocmgr organisations sets refresh <id>`. If the filters of older sets still name their tags, Datum now saves those as tag IDs the next time that somebody renames or archives a tag.
+- Prevent skipped repositories, duplicate activity and missing profiles in GitHub imports ([#325](https://github.com/OCMGR/ocmgr/pull/325)). An import that has already listed your repositories keeps its list. To find repositories that it missed, start a new backfill with `ocmgr ingest <connectionId> --cursor null`.
+- Leave erased people out of the workspace totals and the older members API ([#328](https://github.com/OCMGR/ocmgr/pull/328)). Totals can go down after the upgrade if you have erased somebody.
+- Prevent skipped Stack Overflow answers and comments after tag changes, sync pauses and daily sweeps ([#329](https://github.com/OCMGR/ocmgr/pull/329)). The upgrade doesn't restart completed imports, so comments that an earlier sweep missed can stay missing. Sweeps can now use more of your Stack Overflow API quota.
+- Prevent duplicate Zapier notes, fix contact and segment lookups, and preserve precise member timestamps ([#331](https://github.com/OCMGR/ocmgr/pull/331)). The Zapier fixes need the new version of the Zapier integration, which is released separately. Before you replay a Zapier event from before the upgrade, check that its note doesn't exist already. `firstSeen` and `lastSeen` of members and accounts can now have up to six decimal places in REST, MCP and CLI results. Update a client that expects exactly three.
+- Preserve activity links, channel names and microsecond attendance timestamps ([#332](https://github.com/OCMGR/ocmgr/pull/332)). `observedAt` on attendance records and in exports can now also have up to six decimal places. Links that an earlier version didn't store can't come back.
+- Keep Slack export retries from changing bot classifications, blocking imports or adding activity ([#333](https://github.com/OCMGR/ocmgr/pull/333)). For up to 14 days after the upgrade, Datum can accept an export from before the upgrade once more if the user list has changed since. It skips messages that are already stored, but adds messages that the changed list now includes.
+- Give each person their own segment status back when a merge is undone ([#334](https://github.com/OCMGR/ocmgr/pull/334)). This includes the snooze. A status that somebody sets on the merged member stays with the member that keeps its ID. Merges made before 0.10.0 have no record of whose status it was, so undoing one works as before. If you run separate workers, upgrade them together with the app.
+- **Breaking:** Keep weekday reminders personal and queue them once per local day ([#335](https://github.com/OCMGR/ocmgr/pull/335)). Reminders in a named time zone now follow the worker's time zone rules, so the time of a reminder can change where the database has different rules.
+- Remove duplicate Slack and Teams destinations and fix missing names and Slack’s discovery limit ([#337](https://github.com/OCMGR/ocmgr/pull/337)). Two people or channels with the same name but different IDs both stay in the list.
+- Keep rarer segment statuses and snoozes with their person after an undone merge ([#339](https://github.com/OCMGR/ocmgr/pull/339)). For example, when somebody took the merged member off the segment by hand before the undo, or when three people were merged one after the other. For some merges made on 0.10.0, an undo can still lose the second person's status, for example when both people already matched the segment's filter.
+- Fix Discourse category routing for posts and likes and honor the exact five-minute cutoff ([#340](https://github.com/OCMGR/ocmgr/pull/340)). A routing rule can now match a category's display name as well as its ID and slug. A rule that names a category can therefore start to match another category with that display name, such as a subcategory: use the category ID to match only one. This applies to new activity.
+
 ## [0.10.0] - 2026-12-31
 
 ### Breaking changes
@@ -638,6 +668,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.11.0]: https://github.com/OCMGR/ocmgr/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/OCMGR/ocmgr/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/OCMGR/ocmgr/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/OCMGR/ocmgr/compare/v0.8.0...v0.8.1
