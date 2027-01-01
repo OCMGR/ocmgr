@@ -68,7 +68,11 @@ import {
   compileAutomaticStatuses,
   type MergeFollowUps,
 } from './segment-statuses.js';
-import { type AccountCountChange, recordMembershipDetails } from './segment-transition-details.js';
+import {
+  type AccountCountChange,
+  keptByHand,
+  recordMembershipDetails,
+} from './segment-transition-details.js';
 import {
   getWorkspaceSettings,
   isOutsideCommunitySetSql,
@@ -1933,28 +1937,55 @@ export async function segmentHistory(
       change: SegmentChange | null;
       size_after: number | null;
     }>(sql`
-      select t.id, t.member_id, t.kind, t.direction, t.at, to_char(t.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at, t.reason, t.change, t.size_after,
+      with page as materialized (
+        select t.*
+        from (
+          -- 0.10.0 kept two ids of its own in the reasons.
+          select sm.id, sm.segment_id, sm.member_id, sm.kind, 'entered' as direction,
+                 sm.entered_at as at, sm.entered_reason - 'follow_up' as reason, sm.change, sm.size_after
+          from ${segmentMemberships} sm
+          union all
+          select sm.id, sm.segment_id, sm.member_id, sm.kind, 'left' as direction,
+                 sm.left_at as at, sm.left_reason - 'follow_up_to' as reason, sm.left_change, sm.left_size_after
+          from ${segmentMemberships} sm
+          where sm.left_at is not null
+          union all
+          select ae.id, (ae.subjects->>'segmentId')::uuid, (ae.subjects->>'memberId')::uuid,
+            coalesce(ae.after->>'reason', 'manual') as kind, 'status' as direction,
+            ae.created_at as at, jsonb_build_object('by', coalesce(ae.after->>'reason','manual'), 'actorType', ae.actor_type, 'actorId', ae.actor_id, 'before', ae.before->'status', 'status', ae.after->'status', 'setByType', ae.after->>'setByType', 'snoozedUntil', ae.after->'snoozedUntil', 'beforeSnoozedUntil', ae.before->'snoozedUntil') as reason, null::jsonb as change, null::int as size_after
+          from audit_events ae where ae.action = 'segment.member_status_changed'
+            and ae.subjects->>'segmentId' = ${row.id}
+        ) t
+        where ${sql.join(parts, sql` and `)}
+        order by t.at desc, t.member_id desc, t.direction desc, t.id desc
+        limit ${limit + 1}
+      ), imported as (
+        -- A snapshot may span multiple writes with the same extraction time.
+        -- Pair the recorded sizes with members in history order across the
+        -- whole tie, even across pages. Preserve gaps (e.g. later team tags)
+        -- and never supply a size to an unstamped legacy row.
+        select sm.id, sm.entered_at, sm.size_after,
+          row_number() over (partition by sm.entered_at order by sm.member_id desc, sm.id desc) as place
+        from ${segmentMemberships} sm
+        where sm.segment_id = ${segmentId}::uuid and sm.size_after is not null
+          and sm.entered_reason->>'by' in ('migration.snapshot', 'ingest.labels')
+          and sm.entered_at in (select at from page where direction = 'entered'
+            and reason->>'by' in ('migration.snapshot', 'ingest.labels'))
+          and ${community}
+      ), sizes as materialized (
+        -- One list for each time, read by position. Joining the members of a
+        -- large import to its sizes can compare every one with every other.
+        select entered_at, array_agg(size_after order by size_after desc) as of_place
+        from imported group by entered_at
+      )
+      select t.id, t.member_id, t.kind, t.direction, t.at, to_char(t.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at, t.reason, t.change,
+             coalesce(s.of_place[i.place], t.size_after) as size_after,
              ${memberNotErasedSql(sql`t.member_id`)} as not_erased
-      from (
-        -- 0.10.0 kept two ids of its own in the reasons.
-        select sm.id, sm.segment_id, sm.member_id, sm.kind, 'entered' as direction,
-               sm.entered_at as at, sm.entered_reason - 'follow_up' as reason, sm.change, sm.size_after
-        from ${segmentMemberships} sm
-        union all
-        select sm.id, sm.segment_id, sm.member_id, sm.kind, 'left' as direction,
-               sm.left_at as at, sm.left_reason - 'follow_up_to' as reason, sm.left_change, sm.left_size_after
-        from ${segmentMemberships} sm
-        where sm.left_at is not null
-        union all
-        select ae.id, (ae.subjects->>'segmentId')::uuid, (ae.subjects->>'memberId')::uuid,
-          coalesce(ae.after->>'reason', 'manual') as kind, 'status' as direction,
-          ae.created_at as at, jsonb_build_object('by', coalesce(ae.after->>'reason','manual'), 'actorType', ae.actor_type, 'actorId', ae.actor_id, 'before', ae.before->'status', 'status', ae.after->'status', 'setByType', ae.after->>'setByType', 'snoozedUntil', ae.after->'snoozedUntil', 'beforeSnoozedUntil', ae.before->'snoozedUntil') as reason, null::jsonb as change, null::int as size_after
-        from audit_events ae where ae.action = 'segment.member_status_changed'
-          and ae.subjects->>'segmentId' = ${row.id}
-      ) t
-      where ${sql.join(parts, sql` and `)}
+      from page t
+      left join (select id, entered_at, place from imported where id in (select id from page)) i
+        on i.id = t.id and t.direction = 'entered'
+      left join sizes s on s.entered_at = i.entered_at
       order by t.at desc, t.member_id desc, t.direction desc, t.id desc
-      limit ${limit + 1}
     `)
   ).rows;
   const page = rows.slice(0, limit);
@@ -1989,16 +2020,18 @@ export async function segmentHistory(
                         : 'status changed by hand',
                 },
               }
-            : r.kind === 'filter'
-              ? {
-                  change: {
-                    summary:
-                      r.direction === 'entered'
-                        ? 'matched the filter'
-                        : 'no longer matches the filter',
-                  },
-                }
-              : {}),
+            : r.direction === 'left' && r.reason?.by === 'promoted-to-explicit'
+              ? { change: keptByHand }
+              : r.kind === 'filter'
+                ? {
+                    change: {
+                      summary:
+                        r.direction === 'entered'
+                          ? 'matched the filter'
+                          : 'no longer matches the filter',
+                    },
+                  }
+                : {}),
       ...(r.size_after === null ? {} : { sizeAfter: r.size_after }),
     })),
   };

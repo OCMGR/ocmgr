@@ -69,7 +69,10 @@ export function CommunityPulse() {
         .flatMap((c) => (c.lastSuccessAt ? [c.lastSuccessAt] : []))
         .sort()
         .at(-1);
-      return { kind, count: recent?.events ?? 0, lastEvent: recent?.lastEventAt, lastRun };
+      const count = recent?.events ?? 0;
+      // Scale before dividing so exact half points like 23/40 stay exact.
+      const share = pulse?.events ? (count * 100) / pulse.events : 0;
+      return { kind, count, share, lastEvent: recent?.lastEventAt, lastRun };
     })
     .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
   const change = pulse ? percentChange(pulse.events, pulse.previousEvents) : null;
@@ -245,16 +248,13 @@ export function CommunityPulse() {
                     {sourceName(row.kind)}
                   </button>
                   <span aria-hidden="true" className="flex">
-                    <span
-                      className="h-1 bg-accent"
-                      style={{ width: `${pulse?.events ? (row.count / pulse.events) * 100 : 0}%` }}
-                    />
+                    <span className="h-1 bg-accent" style={{ width: `${row.share}%` }} />
                   </span>
                   <span className="text-right tabular-nums">
                     {pulse ? grouped(row.count) : '—'}
                   </span>
                   <span className="text-right text-fine tabular-nums text-muted">
-                    {pulse?.events ? Math.round((row.count / pulse.events) * 100) : 0}%
+                    {Math.round(row.share)}%
                   </span>
                   <span
                     className="hidden truncate text-right text-fine text-muted @[400px]/sources:block"
@@ -305,7 +305,7 @@ export function CommunityPulse() {
               action={
                 <Control
                   variant="ghost"
-                  disabled={!data}
+                  disabled={!data || stale}
                   onClick={() => setFrozen(paused ? undefined : data)}
                 >
                   {paused ? 'Resume updates' : 'Pause updates'}

@@ -109,12 +109,14 @@ from cohorts c left join active a on a.member_id = c.member_id
 group by 1 order by 1;
 `,
   'segment-movement': `-- segment_name is null for a segment deleted since; its movement still counts.
-with moves as (
+with memberships as (
+ select member_id, segment_id, entered_at, left_at from analytics.segment_memberships where not is_team
+), moves as (
  select s.member_id, s.segment_id, 'entered' as kind, s.entered_at as at
- from analytics.segment_memberships s join analytics.members m on m.member_id = s.member_id where not m.is_team
+ from memberships s
  union all
  select s.member_id, s.segment_id, 'left' as kind, s.left_at as at
- from analytics.segment_memberships s join analytics.members m on m.member_id = s.member_id where not m.is_team and s.left_at is not null
+ from memberships s where s.left_at is not null
 )
 select mv.segment_id, sg.name as segment_name, mv.kind, date_trunc('week', mv.at)::date as week,
  count(distinct mv.member_id)::int as members
@@ -185,8 +187,10 @@ with bounds as (
  select 'members'::text as line, null::text as source, null::text as venue,
  count(distinct sm.member_id)::int as total, null::int as registrations,
  null::int as attendees, null::numeric as attendance_rate
- from analytics.segment_memberships sm join analytics.segments s on s.segment_id = sm.segment_id
- cross join bounds b where s.name = $2 and not sm.is_team
+ from analytics.segment_memberships sm cross join bounds b
+ -- One segment's history, rather than every one: names are unique.
+ where sm.segment_id = (select s.segment_id from analytics.segments s where s.name = $2)
+ and not sm.is_team
  and sm.entered_at < b.hi and (sm.left_at is null or sm.left_at >= b.hi)
  union all
  select 'active_members', null::text, null::text,
