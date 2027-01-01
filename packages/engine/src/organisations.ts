@@ -74,6 +74,7 @@ import {
   TagNotFoundError,
 } from './errors.js';
 import { impactWeight, impactWindow } from './impact.js';
+import { memberTimestamp } from './instant.js';
 import { UUID } from './label-helpers.js';
 import { organisationLinks } from './link-reads.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
@@ -1888,7 +1889,7 @@ export async function getOrganisation(
              p.attrs->>'name' as name,
              p.attrs->>'handle' as handle,
              p.attrs->>'title' as title,
-             om.first_seen::text as first_seen, om.last_seen::text as last_seen,
+             ${memberTimestamp(sql`om.first_seen`)} as first_seen, ${memberTimestamp(sql`om.last_seen`)} as last_seen,
              ${await teamFlagSql(tx, settings, sql`om.member_id`)} as is_team
       from ${organisationMembers} om
       ${profiles}

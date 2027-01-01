@@ -387,7 +387,8 @@ describe.skipIf(databaseUrl() === null)('most-active ranking before page histogr
       const ranking = text.slice(0, text.indexOf('picked as materialized'));
       expect(ranking).toContain('count(*)::int as n');
       expect(ranking).toContain('activity_events');
-      expect(ranking).not.toContain('extract(epoch');
+      expect(text).toContain('a.occurred_at::date');
+      expect(ranking).not.toContain('a.occurred_at::date');
       expect(text).not.toContain('analytics_private');
       if (!benchmark) return;
       const explained = await tx.execute<{ 'QUERY PLAN': { Plan: Plan }[] }>(
@@ -403,7 +404,7 @@ describe.skipIf(databaseUrl() === null)('most-active ranking before page histogr
       // bucket aggregate and its raw reads; a whole-statement bound would reject
       // pass 1's intentional scalar count. A global histogram must fail below.
       const histogram = nodes(root).filter((n) =>
-        n['Group Key']?.some((key) => /bucket|floor\(/.test(key)),
+        n['Group Key']?.some((key) => /bucket|occurred_at\)?::date/.test(key)),
       );
       expect(histogram.length).toBeGreaterThan(0);
       for (const aggregate of histogram) {
