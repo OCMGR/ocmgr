@@ -339,7 +339,14 @@ class ForumListing<T> {
       return rows;
     } catch (err) {
       if (err instanceof ConnectorRateLimitError || typeof lookup === 'string') throw err;
-      if ('category' in lookup) return cached?.rows;
+      if ('category' in lookup) {
+        // Every post and like can ask. Keep what is known and wait a minute, so
+        // a forum that times out does not hold up each delivery in turn.
+        const rows = cached?.rows ?? new Map<number, T>();
+        if (this.byConnection.size >= 256 && !cached) this.byConnection.clear();
+        this.byConnection.set(key, { at: this.clock(), rows });
+        return rows;
+      }
       // The inbound worker retries errors with retryAfterSeconds, with no limit
       // of its own. After a day the delivery fails where somebody can see it.
       if (now - Date.parse(ctx.now()) >= BADGE_RETRY_MS) throw err;

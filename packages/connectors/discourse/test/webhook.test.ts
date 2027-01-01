@@ -384,6 +384,34 @@ describe('events', () => {
     expect(fake.calls.filter((path) => path === '/categories.json')).toHaveLength(1);
   });
 
+  it('asks a failing forum for its categories at most once a minute', async () => {
+    let clock = Date.parse('2024-02-04T12:00:00Z');
+    let calls = 0;
+    const source = createDiscourseConnector({
+      fetch: async () => {
+        calls += 1;
+        return new Response(null, { status: 503 });
+      },
+      sleep: async () => {},
+      now: () => clock,
+      maxRetries: 0,
+    });
+    const ctx = ctxFor();
+    const like = {
+      post: { id: 9006, user_id: 12, topic_id: 101, category_id: 4, category_slug: 'news' },
+      user: { id: 13 },
+    };
+    const deliver = () => source.handleWebhook?.(ctx, delivery('post_liked', { like }));
+    for (let i = 0; i < 3; i += 1) {
+      const result = await deliver();
+      expect(result?.activities[0]?.payload).toMatchObject({ category_id: 4, category: 'news' });
+    }
+    expect(calls).toBe(1);
+    clock += 60_000;
+    await deliver();
+    expect(calls).toBe(2);
+  });
+
   it('reloads category labels after the impersonated forum user changes', async () => {
     const fake = fakeDiscourse();
     const source = createDiscourseConnector({ fetch: fake.fetch, sleep: async () => {} });
