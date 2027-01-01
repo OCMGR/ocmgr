@@ -49,6 +49,7 @@ import {
   accountSourcesSql,
   carrierConnectionSql,
   carrierIdentitySql,
+  memberSourceSql,
 } from './carriers.js';
 import { hasAvatarSql } from './entity-images.js';
 import {
@@ -311,9 +312,7 @@ function memberListFilterParts(
     );
   }
   if (options.source !== undefined) {
-    parts.push(
-      sql`exists (select 1 from ${identities} si where si.member_id = m.id and si.source_kind = ${options.source})`,
-    );
+    parts.push(memberSourceSql([options.source]));
   }
   if (options.connection !== undefined) {
     parts.push(

@@ -865,7 +865,7 @@ function SourcePicker({
    * The kinds offered are the configured sources (`identities.bySource`, which
    * leaves provenance-only kinds such as enrichment out: nobody connected
    * them). The count beside each is people, counted the way the filter selects
-   * them — any account of that kind, an API push included — so it is what
+   * them — a linked account of that kind — so it is what
    * choosing the option shows. A connection's count is its
    * accounts, which is what `list_connections` knows.
    */

@@ -14,6 +14,7 @@ import {
   databaseUrl,
   freshDatabase,
   seedConnection,
+  seedIdentity,
   seedIngestRun,
   seedWorkspace,
   type TestDatabase,
@@ -34,6 +35,9 @@ import {
   stats,
 } from '../src/index.js';
 import { listMembers } from '../src/members-list.js';
+import { previewSegment } from '../src/segment-surface.js';
+import { captureAccountCounts } from '../src/segment-transition-details.js';
+import { renderSinkSubject } from '../src/sinks-render.js';
 
 async function account(
   tx: TenantTx,
@@ -93,6 +97,108 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
         sources: [],
         linkCount: 0,
       });
+      const counts = await captureAccountCounts(tx, [carrier.memberId]);
+      expect(counts.get(carrier.memberId)).toBe(0);
+      expect((await renderSinkSubject(tx, carrier.memberId))?.sources).toEqual([]);
+    });
+  });
+
+  it('counts manual activity as provenance without adding a second account', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { memberId } = await t.db.tenant(ws, async (tx) =>
+      seedIdentity(tx, await seedConnection(tx)),
+    );
+    const receipt = await t.db.tenant(ws, (tx) =>
+      pushSourceData(tx, {
+        id: 'manual',
+        payload: {
+          member_id: memberId,
+          id: 'talk',
+          type: 'talk',
+          title: 'Talk',
+          occurred_at: new Date().toISOString(),
+        },
+      }),
+    );
+    await processInbound(t.db, ws, receipt.inbound_event_id);
+    await t.db.tenant(ws, async (tx) => {
+      const counts = await stats(tx);
+      expect(counts.members.multiIdentity).toBe(0);
+      expect(counts.identities).toEqual({
+        total: 2,
+        accounts: 1,
+        provenance: 1,
+        bySource: { github: 1 },
+      });
+    });
+  });
+
+  it.each([
+    ['enrichment', 'enrichment:pdl'],
+    ['self', 'manual'],
+  ] as const)(
+    'still selects members by %s facts, a kind nobody has an account of',
+    async (kind, source) => {
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        const { memberId } = await seedIdentity(tx, connection);
+        const { memberId: other } = await seedIdentity(tx, connection);
+        await addIdentityFragment(tx, { memberId, source, field: 'title', value: 'Contributor' });
+        const selected = async (op: 'any_of' | 'none_of', value: string[]) =>
+          (
+            await previewSegment(tx, { filter: { field: 'contact.sources', op, value } })
+          ).sample.map((member) => member.memberId);
+        expect(await selected('any_of', [kind])).toEqual([memberId]);
+        expect(await selected('none_of', [kind])).toEqual([other]);
+        expect(await selected('any_of', [kind, 'generic'])).toEqual([memberId]);
+        expect((await listMembers(tx, { source: kind })).members.map((m) => m.memberId)).toEqual([
+          memberId,
+        ]);
+        expect((await renderSinkSubject(tx, memberId))?.sources).toEqual(['github']);
+      });
+    },
+  );
+
+  it('distinguishes a generic account from a generic profile fragment of the same source kind', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { memberId } = await t.db.tenant(ws, async (tx) =>
+      seedIdentity(tx, await seedConnection(tx)),
+    );
+    await t.db.tenant(ws, (tx) =>
+      addIdentityFragment(tx, {
+        memberId,
+        source: 'api:example',
+        field: 'title',
+        value: 'Contributor',
+      }),
+    );
+    await t.db.tenant(ws, async (tx) => {
+      const selected = async (op: 'any_of' | 'none_of') =>
+        (await previewSegment(tx, { filter: { field: 'contact.sources', op, value: ['generic'] } }))
+          .count;
+      // The list, search and a segment saved from either select the same people.
+      expect((await searchMembers(tx, { source: 'generic' })).members).toHaveLength(0);
+      expect((await listMembers(tx, { source: 'generic' })).total).toBe(0);
+      expect((await stats(tx)).members.bySource).toEqual({ github: 1 });
+      expect((await previewSegment(tx, { source: 'generic' })).count).toBe(0);
+      expect(await selected('any_of')).toBe(0);
+      expect(await selected('none_of')).toBe(1);
+      expect((await renderSinkSubject(tx, memberId))?.sources).toEqual(['github']);
+      await tx.insert(schema.identities).values({
+        memberId,
+        connectionId: await seedConnection(tx, 'generic'),
+        sourceKind: 'generic',
+        externalId: 'real-account',
+      });
+      expect(await selected('any_of')).toBe(1);
+      expect(await selected('none_of')).toBe(0);
+      expect((await previewSegment(tx, { source: 'generic' })).count).toBe(1);
+      expect((await searchMembers(tx, { source: 'generic' })).members).toHaveLength(1);
+      expect((await listMembers(tx, { source: 'generic' })).total).toBe(1);
+      expect((await stats(tx)).members.bySource).toEqual({ generic: 1, github: 1 });
+      expect((await renderSinkSubject(tx, memberId))?.sources).toEqual(['generic', 'github']);
+      expect((await stats(tx)).members.multiIdentity).toBe(1);
     });
   });
 
@@ -170,8 +276,13 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       expect(totals.identities).toEqual({
         total: 4,
         bySource: { github: 1, slack: 1 },
-        provenance: 1,
+        provenance: 2,
         accounts: 2,
+      });
+      expect(totals.members.multiIdentity).toBe(1);
+      expect(await renderSinkSubject(tx, memberId)).toMatchObject({
+        sources: ['github', 'slack'],
+        activity_90d: 1,
       });
       const audit = await tx.select().from(schema.auditEvents);
       expect(audit.filter((row) => row.action === 'member.merged')).toHaveLength(1);

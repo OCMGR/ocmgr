@@ -461,10 +461,10 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     });
     // Provenance-only kinds do not get source lines, but their members remain
     // in the totals. For visible kinds, the count must agree with the `source`
-    // filter, including api:<client> identities of the configured generic kind.
+    // filter, and both leave out api:<client> rows of a configured kind.
     expect(result.stats.members.active).toBe(4);
     expect(result.stats.members.community).toBe(4);
-    expect(result.stats.members.bySource).toEqual({ generic: 3 });
+    expect(result.stats.members.bySource).toEqual({ generic: 1 });
     expect(result.stats.members.bySource).toEqual(result.listed);
   });
   it('keeps reflected keys and encoded credentials out of the stored verification result', async () => {

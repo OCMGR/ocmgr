@@ -62,6 +62,13 @@ export function carrierConnectionSql(alias: SQL): SQL<boolean> {
   )`;
 }
 
+/**
+ * Source kinds only carriers have: a hand correction and an enrichment result
+ * (`kindFor` in `fragments.ts`). Nobody holds an account of these kinds, so a
+ * filter that names one asks for the facts.
+ */
+export const CARRIER_ONLY_KINDS: readonly string[] = ['self', 'enrichment'];
+
 /** This workspace's carrier connection ids: a handful at most, read once per call. */
 export async function carrierConnectionIds(tx: TenantTx): Promise<string[]> {
   const rows = await tx.execute<{ id: string }>(
@@ -80,6 +87,21 @@ export function carrierIdentitySql(alias: SQL = sql`i`): SQL<boolean> {
   return sql<boolean>`exists (select 1 from ${schema.connections} cc
     where cc.workspace_id = ${alias}.workspace_id and cc.id = ${alias}.connection_id
       and ${carrierConnectionSql(sql`cc`)})`;
+}
+
+/**
+ * Members (`m`) on any of these source kinds. Member search, the Members list
+ * and the segment compiler share it, so a segment saved from a list selects
+ * the people it showed. Both outer keys are correlated: with stale statistics,
+ * member_id alone scans the workspace's accounts once per member.
+ */
+export function memberSourceSql(kinds: readonly string[]): SQL<boolean> {
+  const account = sql`not ${carrierIdentitySql(sql`si`)}`;
+  const facts = kinds.filter((kind) => CARRIER_ONLY_KINDS.includes(kind));
+  return sql<boolean>`exists (select 1 from ${schema.identities} si
+    where si.workspace_id = m.workspace_id and si.member_id = m.id
+      and si.source_kind = any(${sql.param(kinds)}::source_kind[])
+      and ${facts.length === 0 ? account : sql`(si.source_kind = any(${sql.param(facts)}::source_kind[]) or ${account})`})`;
 }
 
 /** Linked accounts among an aggregate's identity rows; carriers never count. */

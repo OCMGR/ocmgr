@@ -2,10 +2,9 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { accountLinkSql, isCarrierConnection } from './carriers.js';
+import { accountLinkSql, carrierConnectionSql, isCarrierConnection } from './carriers.js';
 import { chunk } from './chunk.js';
 import { notErasureTombstoneSql } from './erasedGuard.js';
-import { isProvenanceConnection } from './fragments.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { organisationReadySql } from './organisation-erasure.js';
 import { excludedOrganisationSql } from './organisation-exclusion-state.js';
@@ -40,10 +39,8 @@ export interface Stats {
     /** Accounts on configured sources, by source kind; provenance rows are not a source. */
     bySource: Record<string, number>;
     /**
-     * Accounts on provenance connections (`isProvenanceConnection`: manual
-     * contributions, `api:<client>` pushes, enrichment results). Counted here
-     * rather than under a source kind, so a Home line is never drawn for them
-     * and nothing is missing from `total`.
+     * All carrier rows, including manual activity actors. Together with the
+     * accounts under `bySource` these add up to `total`.
      */
     provenance: number;
     /**
@@ -135,19 +132,19 @@ export async function stats(
     );
   const bySource = new Map<string, number>();
   let provenance = 0;
-  let carried = 0;
   for (const row of byConnection) {
     const config = { connector: row.connector, manual: row.manual };
-    if (isCarrierConnection({ name: row.name, config })) carried += row.n;
-    if (isProvenanceConnection({ name: row.name, config })) provenance += row.n;
-    if (!isCarrierConnection({ name: row.name, config }))
-      bySource.set(row.source, (bySource.get(row.source) ?? 0) + row.n);
+    if (isCarrierConnection({ name: row.name, config })) provenance += row.n;
+    else bySource.set(row.source, (bySource.get(row.source) ?? 0) + row.n);
   }
   const byMethod = await tx
     .select({ method: links.method, n })
     .from(links)
     .where(and(isNull(links.removedAt), accountLinkSql(sql`${links}`)))
     .groupBy(links.method);
+  // One set of carrier connection IDs for the workspace, read once per
+  // statement whatever the number of identities it is compared with.
+  const carriers = sql`all(array(select c.id from ${connections} c where ${carrierConnectionSql(sql`c`)}))`;
   const byStatus = await tx
     .select({ status: reviewItems.status, n })
     .from(reviewItems)
@@ -182,6 +179,7 @@ export async function stats(
           select count(*)::int as n from (
             select i.member_id from ${identities} i
             where i.member_id not in (select m.id from ${members} m where m.status <> 'active')
+              and i.connection_id <> ${carriers}
               and ${notErasureTombstoneSql(sql`i.member_id`)}
             group by i.member_id having count(*) > 1
           ) multi
@@ -192,7 +190,13 @@ export async function stats(
           .select({ memberId: identities.memberId })
           .from(identities)
           .innerJoin(members, eq(members.id, identities.memberId))
-          .where(and(eq(members.status, 'active'), notErasureTombstoneSql(sql`${members.id}`)))
+          .where(
+            and(
+              eq(members.status, 'active'),
+              notErasureTombstoneSql(sql`${members.id}`),
+              sql`${identities.connectionId} <> ${carriers}`,
+            ),
+          )
           .groupBy(identities.memberId)
           .having(sql`count(*) > 1`)
           .as('multi'),
@@ -229,10 +233,10 @@ export async function stats(
    */
   /*
    * People by source, counted the way the member `source` filter selects them
-   * (`exists` an identity of that kind, whatever connection it came through),
-   * over the default Members population. `identities.bySource` stays the
-   * Sources header's number, which leaves provenance rows out; the two answer
-   * different questions and a picker needs this one.
+   * (`memberSourceSql`: a linked account of that kind, never a carrier row),
+   * over the default Members population. `identities.bySource` counts the
+   * accounts instead; the two answer different questions and a picker needs
+   * this one.
    *
    * Both numbers come from one statement. The team predicate reads the tag
    * and verified-address sets once, then tests each member against them.
@@ -244,9 +248,9 @@ export async function stats(
    * tuplestore, keeping aggregate memory constant.
    *
    * Only kinds held by real accounts get a line (`bySource` above): adding a
-   * correction or manual activity must not introduce a source. Within those
-   * kinds the source filter counts any identity, including provenance. Carrier
-   * rows remain in the totals. A kind no community member holds is left out.
+   * correction or manual activity must not introduce a source, or add anybody
+   * to one. Carrier rows remain in the totals. A kind no community member
+   * holds is left out.
    *
    * Two constraints prevent quadratic work when tenant statistics are absent:
    * - the account lookup names the composite `(workspace_id, member_id)` key,
@@ -273,6 +277,7 @@ export async function stats(
       cross join lateral (
         select array_agg(i.source_kind) as kinds from ${identities} i
         where i.workspace_id = m.workspace_id and i.member_id = m.id
+          and i.connection_id <> ${carriers}
       ) k
       where m.status = 'active' and ${notErasureTombstoneSql(sql`m.id`)} and not ${isOutsideCommunitySetSql(settings)}
     `)
@@ -289,7 +294,7 @@ export async function stats(
       total: sum(byConnection),
       bySource: Object.fromEntries(bySource),
       provenance,
-      accounts: sum(byConnection) - carried,
+      accounts: sum(byConnection) - provenance,
     },
     observations: await count(tx.select({ n }).from(observations)),
     activityEvents: await countActivity(tx),

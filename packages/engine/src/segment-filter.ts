@@ -74,7 +74,7 @@ import {
   NON_CONTRIBUTION_SQL,
   RECORDED_MILESTONE_SQL,
 } from './analytics-contribution.js';
-import { carrierConnectionSql } from './carriers.js';
+import { carrierIdentitySql, memberSourceSql } from './carriers.js';
 import { observationRetractedSql } from './crm-field-states.js';
 import { verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
@@ -712,9 +712,7 @@ async function compileCondition(
         : sql`not ${isOutsideCommunitySetSql(settings)}`;
     }
     case 'contact.sources': {
-      const kinds = value as string[];
-      const has = sql`exists (select 1 from ${identities} si
-        where si.member_id = m.id and si.source_kind = any(${sql.param(kinds)}::source_kind[]))`;
+      const has = memberSourceSql(value as string[]);
       return op === 'none_of' ? sql`not ${has}` : has;
     }
     // Keep both outer keys correlated: with stale tenant statistics, member_id
@@ -725,9 +723,7 @@ async function compileCondition(
         // Linked accounts: a correction's or manual activity's carrier row is
         // not one (`carriers.ts`).
         sql`(select count(*) from ${identities} si where si.workspace_id = m.workspace_id and si.member_id = m.id
-          and not exists (select 1 from ${schema.connections} sc
-            where sc.workspace_id = si.workspace_id and sc.id = si.connection_id
-              and ${carrierConnectionSql(sql`sc`)}))`,
+          and not ${carrierIdentitySql(sql`si`)})`,
         op,
         value,
       );
