@@ -125,7 +125,7 @@ export const setup: ConnectorSetup = {
     {
       human_url: 'https://slack.com/services/export',
       what_to_say:
-        'Export your workspace history from Slack, then choose the ZIP in Datum. If the Slack app is already connected, end the export date range on the day its messages started to arrive, because later ones count twice. See https://ocmgr.com/docs/sources/slack/#import-a-slack-export for limits and CLI instructions.',
+        'Export your workspace history from Slack, then choose the ZIP in Datum. If the Slack app is already connected, end the export date range on the day its messages start, because messages that both read count twice. See https://ocmgr.com/docs/sources/slack/#import-a-slack-export for limits and CLI instructions.',
     },
   ],
   verify: {

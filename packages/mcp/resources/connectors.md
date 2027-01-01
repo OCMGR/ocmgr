@@ -586,9 +586,16 @@ removed later. To avoid this:
 1. Connect the API, set up its webhook, and leave `history` off.
 2. Check that new messages arrive.
 3. In Slack, under **Export date range**, choose a range that ends on the day they
-   started to arrive. Only that day then counts twice. If Slack does not offer such a
-   range, everything from that day to the end of the export counts twice.
+   started to arrive. Only messages from that day can then count twice.
 4. Import the export.
+
+If you already imported history through the API, end the export on the day that
+history starts instead. If Slack does not offer a range that ends there, messages after
+that day count twice in the channels that both connections read.
+
+The export also has channels that the app is not in. Messages there never count twice,
+but an earlier end date leaves the newer ones out. Invite the app to those channels first
+if you need them.
 
 Two export connections for one workspace also count twice where their dates overlap.
 
@@ -1036,8 +1043,9 @@ record is still limited to 1 MiB. A Slack export entry (`users.json` included)
 may decompress to at most 64 MiB, and the archive may hold at most 100,000
 entries; `OCMGR_SLACK_EXPORT_MAX_ENTRY_BYTES` and
 `OCMGR_SLACK_EXPORT_MAX_ENTRIES` raise them. Do not split an export across two
-`slack-export` connections, which counts everyone in both halves twice; a
-workspace too large for one export belongs on the Slack Web API connector.
+`slack-export` connections: messages in both halves count twice, and so does
+everyone, unless both connections have the same `teamId`. A workspace too large
+for one export belongs on the Slack Web API connector.
 The "Import and provider response budgets" section of
 [Deployment and recovery](https://ocmgr.com/docs/self-hosting/operations) lists every limit.
 

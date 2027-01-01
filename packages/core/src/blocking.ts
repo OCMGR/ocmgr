@@ -61,7 +61,7 @@ import type {
  */
 // The version also covers transactionally maintained employer-domain counts.
 // A rollback writer must force their rebuild before they can be read again.
-export const BLOCKING_KEY_VERSION = 21;
+export const BLOCKING_KEY_VERSION = 20;
 
 /** Per-key-value cap on the number of identities before a value is dropped from blocking. */
 export const BLOCKING_CAPS: Readonly<Record<BlockingKeyKind, number>> = {
@@ -414,15 +414,6 @@ export function blockingKeys(identity: Identity, options: BlockingKeyOptions = {
 
   const github = githubProfileEvidence(identity);
   addClaimedUrl(github?.stableId ?? null);
-  // Slack's own ID for the account, so that two readings of one workspace meet
-  // even when the name, the picture and the address have all changed since. An
-  // erased account has nothing left to read, and keeps no key.
-  if (
-    identity.sourceKind === 'slack' &&
-    identity.observations.length > 0 &&
-    /^[UW][0-9A-Z]{7,}$/.test(identity.externalId)
-  )
-    addUrlRef(`account:slack:${identity.externalId}`, false);
   const firstNames = new Set<string>();
   const domains = new Set<string>();
   const avatarKind = latestValue(identity.observations, 'avatar_kind');
@@ -573,6 +564,37 @@ export interface CandidatePairOptions {
   caps?: Partial<Record<BlockingKeyKind, number>>;
   /** Active negative assertions; checked at member level. */
   negatives?: readonly NegativeAssertion[];
+}
+
+/**
+ * The workspace and account ID that Slack gave this account, or null when either
+ * is missing or is not a real Slack ID: a cleaned-up export can hold `unknown` or
+ * a username instead, which says nothing about who somebody is. Two connections
+ * that give the same value read one account.
+ */
+export function slackAccountRef(
+  identity: Pick<Identity, 'sourceKind' | 'externalId' | 'populationKey'>,
+): string | null {
+  return identity.sourceKind === 'slack' &&
+    /^[UW][0-9A-Z]{7,}$/.test(identity.externalId) &&
+    /^slack:[TE][0-9A-Z]{7,}$/.test(identity.populationKey ?? '')
+    ? `${identity.populationKey}:${identity.externalId}`
+    : null;
+}
+
+/**
+ * Keys that bring two readings of one Slack account together even when the name,
+ * picture and address have all changed, or were never read. Worked out for each
+ * match and never stored, because the workspace comes from the connection's
+ * settings, which can change.
+ */
+export function slackAccountKeys(
+  identities: readonly Pick<Identity, 'id' | 'sourceKind' | 'externalId' | 'populationKey'>[],
+): IdentityKey[] {
+  return identities.flatMap((identity) => {
+    const ref = slackAccountRef(identity);
+    return ref === null ? [] : [{ identityId: identity.id, kind: 'url', value: `account:${ref}` }];
+  });
 }
 
 function pairKey(a: string, b: string): string {

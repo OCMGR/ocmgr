@@ -26,6 +26,7 @@ import {
   latestValue,
   observationXrefKey,
   selfRefs,
+  slackAccountRef,
 } from './blocking.js';
 import {
   companyDomainFromEmail,
@@ -840,6 +841,8 @@ function oneAccountReadTwice(a: View, b: View): boolean {
   if (named !== b.id.populationKey) return false;
   if (a.id.sourceKind !== b.id.sourceKind) return false;
   if (a.id.externalId.length === 0 || a.id.externalId !== b.id.externalId) return false;
+  // A placeholder in a cleaned-up export is not an account ID, however often it appears.
+  if (a.id.sourceKind === 'slack' && slackAccountRef(a.id) === null) return false;
   const ca = a.id.connectionId;
   const cb = b.id.connectionId;
   return typeof ca === 'string' && typeof cb === 'string' && ca.length > 0 && ca !== cb;

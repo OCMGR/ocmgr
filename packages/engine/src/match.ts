@@ -45,6 +45,8 @@ import {
   type ScoringConfig,
   type ScoringContext,
   scorePair,
+  slackAccountKeys,
+  slackAccountRef,
   upsertReviewItem,
   urlKey,
   xrefKey,
@@ -81,7 +83,7 @@ import { erasedGraphMembers } from './graph-erasure.js';
 import { judgmentEnabled, type ShadowJudgmentReport, type ShadowPair } from './judgment.js';
 import { assertKeysCurrent, repairScopedKeyless, scopedKeylessIds } from './key-version.js';
 import { rebuildKeys } from './keys.js';
-import { connectionReadings, type IdentityScope, loadIdentities } from './load.js';
+import { connectionReadings, type IdentityScope, loadIdentities, populationKeys } from './load.js';
 import { MatchTimer, type MatchTiming } from './match-timing.js';
 import { MatcherBusyError } from './matcher-busy.js';
 import { evaluateMatchedFollowUps } from './segment-membership.js';
@@ -314,6 +316,38 @@ export async function neighbourhood(tx: TenantTx, ids: readonly string[]): Promi
         .from(source)
         .where(sql`${exactKey} = any(${sql.param(batch)}::text[])`);
       for (const r of rows) out.add(r.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * The same Slack accounts as the given ones, read by another connection to the same
+ * workspace. They need not share a blocking key: an account known only from its
+ * messages has none.
+ */
+async function sameSlackAccounts(tx: TenantTx, ids: readonly string[]): Promise<string[]> {
+  const workspaces = new Map<string, string[]>();
+  for (const [connection, population] of await populationKeys(tx))
+    workspaces.set(population, [...(workspaces.get(population) ?? []), connection]);
+  const out: string[] = [];
+  for (const [populationKey, connections] of workspaces) {
+    if (connections.length < 2) continue;
+    for (const slice of chunk(ids)) {
+      const inWorkspace = inSet(identities.connectionId, connections, 'uuid');
+      const seeds = await tx
+        .select({ externalId: identities.externalId, sourceKind: identities.sourceKind })
+        .from(identities)
+        .where(and(inSet(identities.id, slice, 'uuid'), inWorkspace));
+      const accounts = seeds.flatMap((seed) =>
+        slackAccountRef({ ...seed, populationKey }) === null ? [] : [seed.externalId],
+      );
+      if (accounts.length === 0) continue;
+      const rows = await tx
+        .select({ id: identities.id })
+        .from(identities)
+        .where(and(inWorkspace, inSet(identities.externalId, accounts, 'text')));
+      for (const row of rows) out.push(row.id);
     }
   }
   return out;
@@ -1071,6 +1105,7 @@ async function matchPass(
     } else {
       loadScope = [...(await neighbourhood(tx, seeds))];
     }
+    loadScope = [...new Set([...loadScope, ...(await sameSlackAccounts(tx, seeds))])];
   }
   let loaded = await loadIdentities(tx, loadScope);
   if (lockedScope) {
@@ -1217,7 +1252,9 @@ async function matchPass(
   };
 
   // -- candidates -----------------------------------------------------------
-  const cand = candidatePairs(matchable, keys, counts, { negatives });
+  const cand = candidatePairs(matchable, [...keys, ...slackAccountKeys(matchable)], counts, {
+    negatives,
+  });
   const inScope =
     scoped === null ? cand.pairs : cand.pairs.filter((p) => scoped.has(p.a) || scoped.has(p.b));
   const pairs = inScope.filter((p) => {
