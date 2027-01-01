@@ -105,7 +105,11 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
     'keeps one membership for somebody in the segment %s when a merge is undone',
     async (how) => {
       const ws = await seedWorkspace(t.system);
-      const filter = { field: 'contact.tags', op: 'any_of', value: ['champion'] } as const;
+      const filter = {
+        field: 'contact.tags' as const,
+        op: 'any_of' as const,
+        value: ['champion'],
+      };
       const { other, person, segmentId } = await t.db.tenant(ws, async (tx) => {
         const c = await seedConnection(tx);
         const other = await seedIdentity(tx, c, { memberCreatedAt: before });
