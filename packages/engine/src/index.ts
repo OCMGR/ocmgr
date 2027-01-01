@@ -74,6 +74,7 @@ export * from './avatars.js';
 export * from './backfill.js';
 export * from './backfill-jobs.js';
 export * from './charts.js';
+export { commonRoomFields, commonRoomNumericId, joinedItems } from './commonroom-fields.js';
 export * from './community-actions.js';
 export * from './connection-activation.js';
 export * from './connections.js';

@@ -915,6 +915,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
       await target.pool.query(
         `alter table ${table} drop column origin_identity_id, drop column origin_member_id`,
       );
+    await target.pool.query('alter table member_custom_values drop column items');
     await target.pool.query(
       'alter table inbound_events drop column outages, drop column failed_at',
     );

@@ -66,6 +66,7 @@ const KINDS = [
     primary: ['workspace_id', 'member_id', 'field_id'],
     content: [
       'value',
+      'items',
       'observed_at',
       'created_at',
       'updated_at',
@@ -608,10 +609,13 @@ export async function returnMemberLabels(
       out.customFields = [
         ...gone,
         ...written
-          .filter(
-            ({ place, row }) =>
-              had.get(`${place.memberId}|${place.key}`)?.label.value !== row.label.value,
-          )
+          .filter(({ place, row }) => {
+            const previous = had.get(`${place.memberId}|${place.key}`)?.label;
+            return (
+              previous?.value !== row.label.value ||
+              (previous?.items ?? null) !== (row.label.items ?? null)
+            );
+          })
           .map(({ place }) => place),
       ];
     else

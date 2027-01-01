@@ -1548,6 +1548,11 @@ export const memberCustomValues = pgTable(
     memberId: uuid('member_id').notNull(),
     fieldId: uuid('field_id').notNull(),
     value: text('value'),
+    /**
+     * The JSON text of the array a Common Room client sent, whose items `value`
+     * joins with ", " for every other reader. Null for a scalar.
+     */
+    items: text('items'),
     observedAt: timestamptz('observed_at').notNull().defaultNow(),
     createdAt: writeStamp('created_at'),
     // When the content was written here: a merge that moves the value keeps it.

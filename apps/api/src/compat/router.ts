@@ -19,10 +19,10 @@ import { filterInstant } from '@ocmgr/core';
 import { schema, type TenantTx, withoutDatabaseDeadline } from '@ocmgr/db';
 import {
   addToSegment,
+  commonRoomFields,
   createTag,
   deleteTag,
   getTag,
-  listCustomFields,
   listSegments,
   listTags,
   redactMember,
@@ -277,25 +277,7 @@ export function communityV1Router(deps: ServerDeps): Hono<ApiEnv> {
 
   app.get('/members/customFields', requireScope('read'), async (c) => {
     const principal = c.get('principal');
-    const { fields } = await deps.db.tenant(principal.workspaceId, (tx) =>
-      listCustomFields(tx, { entityType: 'contact' }),
-    );
-    // Their `id` is a number, and a push sends `customFields[].id` as one, so a
-    // field this workspace learned from a push answers with the number it was
-    // given. A field an import discovered from a CSV header has a *word* for a
-    // key and no number anywhere, so it gets the same stable fold of its uuid
-    // that contacts and segments use — their schema needs a number, and one
-    // that is at least deterministic beats breaking the response. `name` is the
-    // key either way, which is what a person matches on.
-    return c.json(
-      fields.map((f) => ({
-        id: /^\d+$/.test(f.key) ? Number(f.key) : numericId(f.id),
-        name: f.name,
-        type: f.valueType,
-        multivalue: false,
-        ...(f.providedBy !== undefined ? { providedBy: f.providedBy } : {}),
-      })),
-    );
+    return c.json(await deps.db.tenant(principal.workspaceId, commonRoomFields));
   });
 
   // A distinct path keeps clients on older servers from receiving a full
