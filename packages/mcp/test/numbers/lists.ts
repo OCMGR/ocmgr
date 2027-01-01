@@ -41,7 +41,7 @@ export async function checkMembers(c: Comparison, ask: Ask, facts: Facts): Promi
   const byMember = group(facts.activity, (a) => a.member);
   for (const member of items) {
     const mine = (byMember.get(member.memberId) ?? []).filter((a) => !recorded(a.type));
-    const recent = within(mine, from, from + 84 * DAY);
+    const recent = within(mine, from, facts.now + 1);
     const weeks = Array<number>(12).fill(0);
     for (const a of recent) {
       const week = Math.floor((a.at - from) / (7 * DAY));
@@ -78,7 +78,7 @@ export async function checkMembers(c: Comparison, ask: Ask, facts: Facts): Promi
     const since = dayOf(facts.now) - days * DAY;
     c.same(
       `members who contributed in ${days} days`,
-      people(facts.ours.filter((a) => a.at >= since && starts(a.type))),
+      people(within(facts.ours, since, facts.now + 1).filter((a) => starts(a.type))),
       await total({ contributed_since: iso(since) }),
     );
     c.same(
