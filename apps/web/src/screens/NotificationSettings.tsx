@@ -195,7 +195,7 @@ function Preferences({
       events: [...immediate],
       daily: personal && summary ? [...reminders] : [],
       first_failure: !personal && first,
-      summary,
+      summary: personal && summary,
       time: validTime ? time : savedTime,
       timezone,
     });
