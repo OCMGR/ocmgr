@@ -96,6 +96,45 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
     });
   });
 
+  it.each([
+    { source: 'api:clay', kind: 'generic', connector: 'generic' },
+    { source: 'enrichment:pdl', kind: 'enrichment', connector: 'enrichment' },
+  ] as const)('keeps a $source fact off a source with the same name', async (c) => {
+    const ws = await seedWorkspace(t.system);
+    const { configured, memberId } = await t.db.tenant(ws, async (tx) => {
+      const slack = await seedConnection(tx, 'slack');
+      const [row] = await tx
+        .insert(schema.connections)
+        .values({ kind: c.kind, name: c.source, config: { connector: c.connector } })
+        .returning({ id: schema.connections.id });
+      const run = await seedIngestRun(tx, slack);
+      const { memberId } = await account(tx, slack, 'slack', 'U-ADA', run);
+      return { configured: row?.id as string, memberId };
+    });
+    const add = (field: 'title' | 'company', value: string) =>
+      t.db.tenant(ws, (tx) =>
+        addIdentityFragment(tx, { memberId, source: c.source, field, value }),
+      );
+    const first = await add('title', 'Engineer');
+    expect(first.connectionId).not.toBe(configured);
+    // The next fact finds the row that the first one made.
+    expect(await add('company', 'Acme')).toMatchObject({
+      connectionId: first.connectionId,
+      identityId: first.identityId,
+      linked: false,
+    });
+    await t.db.tenant(ws, async (tx) => {
+      expect(await getMember(tx, memberId)).toMatchObject({
+        identityCount: 1,
+        sources: ['slack'],
+      });
+      expect((await listMembers(tx)).members[0]).toMatchObject({
+        identityCount: 1,
+        sources: ['slack'],
+      });
+    });
+  });
+
   it('a correction and a manual activity leave counts, sources and the anchor alone', async () => {
     const ws = await seedWorkspace(t.system);
     const { memberId, manual } = await t.db.tenant(ws, async (tx) => {
