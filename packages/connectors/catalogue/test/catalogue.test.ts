@@ -138,6 +138,21 @@ describe('catalogue', () => {
     expect(candidate(['17'])).toBe(false);
   });
 
+  it('sends only rows without a usable key to the mapper when it looks for a row hash', () => {
+    const contacts = streamOf(mappingById('commonroom-export', catalogue), 'contacts');
+    const plan = planFor(contacts, ['contact_token', 'primary_email', 'full_name']);
+    const candidate = csvIdentityCandidate(
+      contacts,
+      plan,
+      new Set(['row:abc', 'contact_token:t1']),
+    );
+    expect(candidate(['', '', 'Ada'])).toBe(true);
+    expect(candidate(['', 'support@example.test', 'Ada'])).toBe(true);
+    expect(candidate(['t1', '', 'Ada'])).toBe(true);
+    expect(candidate(['t2', '', 'Ada'])).toBe(false);
+    expect(candidate(['', 'ada@example.test', 'Ada'])).toBe(false);
+  });
+
   it.each([...catalogue.byId.keys()])('%s: samples pass', (id) => {
     const mapping = catalogue.byId.get(id);
     if (mapping === undefined) throw new Error(`no mapping ${id}`);

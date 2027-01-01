@@ -782,8 +782,9 @@ async function fileContext(
     for (const field of singleFields(record)) fields.add(field);
     if (fields.size) wanted.set(key, fields);
   }
-  // Only a label without a profile on this page can need a later row.
-  const missing = new Set([...labels].filter((id) => !profiles.has(id)));
+  // Only a label without a profile on this page can need a later row. A row
+  // hash covers the mapped cells, so no other row with that ID has a profile.
+  const missing = new Set([...labels].filter((id) => !profiles.has(id) && !id.startsWith('row:')));
   if (!wanted.size && !missing.size) return { single, owners };
 
   const candidate = csvIdentityCandidate(
