@@ -64,6 +64,48 @@ export const waitingFollowUp = (from: string, account: SQL, now: Date): SQL => {
 };
 
 /**
+ * `follow_up` for the membership by hand `row` (an alias, or a record with the
+ * same columns), also where it says nothing because the row itself is about
+ * another account than the member's. For a status or a snooze that leaves it.
+ */
+export const followUpOfExplicit = (row: 'em' | 'l' | 'r', now: Date): SQL => {
+  const r = sql.raw(row);
+  const part = (kind: FollowUpKind, chosen: SQL, value: SQL, field: string) => sql`
+    case when ${chosen} and not coalesce(${r}.follow_up ? ${kind}::text, false) then (
+      select jsonb_build_object(${kind}::text, jsonb_strip_nulls(jsonb_build_object(
+        'account', ${r}.origin_identity_id,
+        'member', coalesce(w.member, ${r}.origin_member_id::text, ${r}.member_id::text),
+        'at', coalesce(w.at, ${r}.created_at),
+        'until', case when w.at is null then ${now}::timestamptz end)))
+      from (select 1) one left join lateral (
+        select a.subjects ->> 'memberId' as member, a.created_at as at from ${auditEvents} a
+        where a.action = 'segment.member_status_changed'
+          and a.subjects ->> 'segmentId' = ${r}.segment_id::text
+          and a.subjects ->> 'memberId' in (${r}.member_id::text, ${r}.origin_member_id::text)
+          -- On its own member, the row can have taken over what the filter's had before.
+          and (a.created_at >= ${r}.created_at or a.subjects ->> 'memberId' = ${r}.origin_member_id::text)
+          and a.before ->> ${field}::text is distinct from a.after ->> ${field}::text
+          and ${value}
+        order by a.created_at desc limit 1) w on true
+    ) else '{}'::jsonb end`;
+  return sql`case when ${r}.origin_identity_id is null or ${r}.origin_identity_id =
+      (select anchor_identity_id from members where id = ${r}.member_id) then ${r}.follow_up
+    else nullif(coalesce(${r}.follow_up, '{}'::jsonb)
+      || ${part(
+        'status',
+        sql`${r}.status is not null and ${r}.set_by_type in ('user', 'api', 'operator')`,
+        sql`a.after ->> 'status' = ${r}.status`,
+        'status',
+      )}
+      || ${part(
+        'snooze',
+        sql`${r}.snoozed_until is not null`,
+        sql`(a.after ->> 'snoozedUntil')::timestamptz = ${r}.snoozed_until`,
+        'snoozedUntil',
+      )}, '{}'::jsonb) end`;
+};
+
+/**
  * Whether what was written there and then is about the erased person. Of a member
  * that is no more, the times that it held the person count, not its whole life:
  * the text can be on another member now, or wait for one.

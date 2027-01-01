@@ -18,6 +18,7 @@ export {
   FOLLOW_UP_KINDS,
   type FollowUpKind,
   type FollowUpPlace,
+  followUpOfExplicit,
 } from './follow-ups.js';
 export * from './hosting.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';

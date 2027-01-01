@@ -1,5 +1,5 @@
 import type { Actor } from '@ocmgr/core';
-import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { followUpOfExplicit, lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
@@ -225,13 +225,15 @@ export async function removeFromSegment(
   const row = await findSegmentRow(tx, input.segment);
   if (row === undefined) throw new SegmentNotFoundError(input.segment);
   const resolved = await resolveMemberIds(tx, input.memberIds);
-  // Preserve the hand-held status before removing its explicit reason.
+  // Preserve the hand-held status before removing its explicit reason, and whose
+  // it is: the row can have come with another person.
+  const removedAt = new Date();
   const requestedIds = [...new Set(resolved.values())];
   for (const slice of chunk(requestedIds)) {
     if (!slice.length) continue;
     await tx.execute(sql`update segment_memberships sm set status = em.status,
       set_by_type = em.set_by_type, set_by_id = em.set_by_id, snoozed_until = em.snoozed_until,
-      follow_up = em.follow_up
+      follow_up = ${followUpOfExplicit('em', removedAt)}
       from segment_members em where em.segment_id = ${row.id}::uuid
         and sm.segment_id = em.segment_id and sm.member_id = em.member_id and sm.left_at is null
         and ${inArray(sql`em.member_id`, slice)}`);

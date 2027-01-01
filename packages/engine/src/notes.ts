@@ -477,7 +477,7 @@ export async function setSegmentMemberStatus(
     await ownMemberships(
       tx,
       segment.id,
-      [...explicit.values()].filter(changed).map((r) => r.member_id),
+      [...explicit.values()].filter(statusChanged).map((r) => r.member_id),
       actor,
       new Date(),
     );
