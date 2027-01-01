@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { AUDIT_ACTIONS } from './audit-actions.js';
-import { accountLinkSql, carrierIdentitySql, linkCarrier } from './carriers.js';
+import {
+  accountLinkSql,
+  carrierConnectionIds,
+  carrierIdentitySql,
+  linkCarrier,
+} from './carriers.js';
 import { MergeMembersInputError } from './errors.js';
 import { ActorFilterValidation } from './query-enums.js';
 import { captureAccountCounts } from './segment-transition-details.js';
@@ -829,6 +834,22 @@ export interface ListAuditResult {
 }
 
 /**
+ * Removed links that attached a correction or an added fact, not an account.
+ *
+ * Read once, before the trail. Looked up per audit row instead, a workspace
+ * imported since the last ANALYZE read all its links again for every removal,
+ * and History timed out.
+ */
+async function removedAttachmentIds(tx: TenantTx): Promise<string[]> {
+  if ((await carrierConnectionIds(tx)).length === 0) return [];
+  const rows = await tx
+    .select({ id: links.id })
+    .from(links)
+    .where(and(isNotNull(links.removedAt), sql`not ${accountLinkSql(sql`${links}`)}`));
+  return rows.map((row) => row.id);
+}
+
+/**
  * The workspace's audit trail, newest first.
  *
  * This is what "History" behind the review queue reads, and it is deliberately
@@ -868,13 +889,10 @@ export async function listAudit(
   // Moving a correction during a split unlinks its old attachment. Keep the
   // raw event available by exact action, but don't count it as a merge undo.
   if (options.kind === 'undone' || (options.kind === undefined && options.action === undefined)) {
-    const linkId = sql`${auditEvents.subjects}->>'linkId'`;
-    // A missing link on a legacy event is no evidence of an internal attachment.
-    conditions.push(sql`(${auditEvents.action} <> 'link.removed' or coalesce((
-      select ${accountLinkSql(sql`l`)} from ${links} l
-      where l.workspace_id = ${auditEvents.workspaceId}
-        and l.id = case when pg_input_is_valid(${linkId}, 'uuid') then (${linkId})::uuid end
-    ), true))`);
+    const internal = await removedAttachmentIds(tx);
+    if (internal.length > 0)
+      conditions.push(sql`(${auditEvents.action} <> 'link.removed'
+        or coalesce(${auditEvents.subjects}->>'linkId', '') <> all(${sql.param(internal)}::text[]))`);
   }
   if (options.kind !== undefined)
     conditions.push(
