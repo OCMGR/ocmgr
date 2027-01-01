@@ -340,6 +340,50 @@ describe('events', () => {
     ).toMatchObject({ fragments: [] });
   });
 
+  it('skips the listing for ignored deliveries and complete category data', async () => {
+    const fake = fakeDiscourse();
+    const source = createDiscourseConnector({ fetch: fake.fetch, sleep: async () => {} });
+    const ctx = ctxFor();
+    const post = { id: 9006, user_id: 12, topic_id: 101, category_id: 4 };
+    const ignored = await source.handleWebhook?.(ctx, delivery('post_created', { post }));
+    expect(ignored?.activities).toEqual([]); // missing post timestamp
+    const like = {
+      post: { ...post, category_slug: 'news', category_name: 'Latest News' },
+      user: { id: 13 },
+    };
+    const result = await source.handleWebhook?.(ctx, delivery('post_liked', { like }));
+    expect(result?.activities[0]?.payload).toMatchObject({
+      category_id: 4,
+      category: 'news',
+      category_name: 'Latest News',
+    });
+    expect(fake.calls).not.toContain('/categories.json');
+  });
+
+  it('shares the category listing across posts and both like deliveries', async () => {
+    const fake = fakeDiscourse();
+    const source = createDiscourseConnector({ fetch: fake.fetch, sleep: async () => {} });
+    const ctx = ctxFor();
+    const post = {
+      id: 9006,
+      user_id: 12,
+      topic_id: 101,
+      post_number: 2,
+      category_id: 4,
+      created_at: '2024-02-04T12:00:00Z',
+    };
+    for (const event of ['post_created', 'post_liked', 'like_created']) {
+      const body = event === 'post_created' ? { post } : { like: { post, user: { id: 13 } } };
+      const result = await source.handleWebhook?.(ctx, delivery(event, body));
+      expect(result?.activities[0]?.payload).toMatchObject({
+        category_id: 4,
+        category: 'announcements',
+        category_name: 'Announcements',
+      });
+    }
+    expect(fake.calls.filter((path) => path === '/categories.json')).toHaveLength(1);
+  });
+
   it('reloads category labels after the impersonated forum user changes', async () => {
     const fake = fakeDiscourse();
     const source = createDiscourseConnector({ fetch: fake.fetch, sleep: async () => {} });
@@ -347,6 +391,7 @@ describe('events', () => {
       topic: {
         id: 101,
         title: 'A topic',
+        created_at: '2024-02-04T09:00:00Z',
         category_id: 4,
         created_by: { id: 12 },
       },
@@ -403,6 +448,7 @@ describe('events', () => {
     expect(topic?.activities[0]?.payload).toMatchObject({
       category_id: 4,
       category: 'announcements',
+      category_name: 'Announcements',
     });
 
     const reply = await handle('post_created', {
@@ -589,7 +635,14 @@ describe('events', () => {
     async (event) => {
       const result = await handle(event, {
         like: {
-          post: { id: 9005, user_id: 12, topic_id: 101, topic_slug: 'welcome-to-the-forum' },
+          post: {
+            id: 9005,
+            user_id: 12,
+            topic_id: 101,
+            topic_slug: 'welcome-to-the-forum',
+            category_id: 106,
+            category_slug: 'help-5301',
+          },
           user: { id: 13, username: 'grace' },
         },
       });
@@ -599,7 +652,11 @@ describe('events', () => {
         identityExternalId: '13',
         ref: `${BASE_URL}/t/welcome-to-the-forum/101/1`,
       });
-      expect(result?.activities[0]?.payload).toMatchObject({ liked_user_id: 12 });
+      expect(result?.activities[0]?.payload).toMatchObject({
+        liked_user_id: 12,
+        category_id: 106,
+        category: 'help-5301',
+      });
     },
   );
 

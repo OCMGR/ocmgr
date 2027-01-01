@@ -476,7 +476,11 @@ describe('backfill', () => {
       occurredAt: '2024-02-04T09:00:00.000Z',
       ref: `${BASE_URL}/t/welcome-to-the-forum/101`,
     });
-    expect(welcome?.payload).toMatchObject({ category_id: 4, category: 'announcements' });
+    expect(welcome?.payload).toMatchObject({
+      category_id: 4,
+      category: 'announcements',
+      category_name: 'Announcements',
+    });
     // A topic with no posters at all is counted, not invented.
     expect(total(pages, 'unattributedTopics')).toBe(1);
   });
@@ -517,6 +521,7 @@ describe('backfill', () => {
       type: 'post_created',
       identityExternalId: '13',
       ref: `${BASE_URL}/t/welcome-to-the-forum/101/2`,
+      payload: { category_id: 4, category: 'announcements', category_name: 'Announcements' },
     });
   });
 

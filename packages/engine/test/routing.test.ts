@@ -261,6 +261,29 @@ describe.skipIf(!hasDb)('routing', () => {
       ).toEqual([]);
     });
 
+    it('does not spend a reply page on a root just before the precise cutoff', async () => {
+      const rule = await seedRule({ filter: { needs_reply: { after_hours: 1 } } });
+      await dbx.db.tenant(ws, (tx) =>
+        tx.execute(sql`
+        update routing_rules set created_at = '2026-09-08T10:00:00.891462Z' where id = ${rule.id}::uuid`),
+      );
+      await seedActivity({
+        type: 'question',
+        threadRef: 'older',
+        occurredAt: '2026-09-08T09:55:00.891461Z',
+      });
+      const boundary = await seedActivity({
+        type: 'question',
+        threadRef: 'boundary',
+        occurredAt: '2026-09-08T09:55:00.891462Z',
+      });
+      const page = await dbx.db.tenant(ws, (tx) =>
+        sweepReplyRoutes(tx, rule.id, { now, limit: 1 }),
+      );
+      expect(page.created).toHaveLength(1);
+      expect(page.nextCursor?.id).toBe(boundary);
+    });
+
     it('continues beyond non-matching pages and honours rule and source anchors', async () => {
       const rule = await seedRule({
         filter: { needs_reply: { after_hours: 1 }, repo_names: ['wanted/repo'] },
@@ -1002,6 +1025,29 @@ describe.skipIf(!hasDb)('routing', () => {
       );
       expect((await dbx.db.tenant(ws, (tx) => evaluateActivity(tx, post))).matched).toHaveLength(1);
     });
+
+    it.each(['rule', 'connection'])(
+      'applies the five-minute grace to the microsecond for the %s',
+      async (anchor) => {
+        const rule = await seedRule();
+        const start = '2026-09-08T10:00:00.891462Z';
+        await dbx.db.tenant(ws, (tx) =>
+          tx.execute(
+            anchor === 'rule'
+              ? sql`update routing_rules set created_at = ${start}::timestamptz where id = ${rule.id}::uuid`
+              : sql`update connections set created_at = ${start}::timestamptz where id = ${sourceConnection}::uuid`,
+          ),
+        );
+        for (const fractional of ['891461', '891462', '891463']) {
+          const occurredAt = `2026-09-08T09:55:00.${fractional}Z`;
+          const id = await seedActivity({ occurredAt });
+          const result = await dbx.db.tenant(ws, (tx) => evaluateActivity(tx, id));
+          const eligible = fractional !== '891461';
+          expect(result.matched, occurredAt).toEqual(eligible ? [rule.id] : []);
+          expect(result.created, occurredAt).toHaveLength(eligible ? 1 : 0);
+        }
+      },
+    );
 
     it('does not announce what happened before the rule existed', async () => {
       /*

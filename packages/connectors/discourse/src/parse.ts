@@ -26,6 +26,7 @@ import {
   transientBody,
   urlKey,
 } from '@ocmgr/core';
+import type { DiscourseCategoryRef } from './config.js';
 import { markdownUrls } from './markdown-urls.js';
 
 type Ctx = Pick<ConnectorContext, 'connectionId' | 'ingestRunId'> & { now(): string };
@@ -94,13 +95,18 @@ export interface DiscourseProfile {
   user_fields?: Record<string, unknown> | null;
 }
 
+interface CategoryFields {
+  category_id?: number | null;
+  category_slug?: string | null;
+  category_name?: string | null;
+}
+
 /** A topic as a topic list serialises it (`TopicListItemSerializer`). */
-export interface DiscourseTopic {
+export interface DiscourseTopic extends CategoryFields {
   id: number;
   title?: string | null;
   slug?: string | null;
   created_at?: string | null;
-  category_id?: number | null;
   posts_count?: number | null;
   like_count?: number | null;
   views?: number | null;
@@ -113,7 +119,7 @@ export interface DiscourseTopic {
 }
 
 /** A post as `/posts.json` and the `post_created` webhook serialise it. */
-export interface DiscoursePost {
+export interface DiscoursePost extends CategoryFields {
   id: number;
   user_id?: number | null;
   username?: string | null;
@@ -125,8 +131,6 @@ export interface DiscoursePost {
   topic_id?: number | null;
   topic_slug?: string | null;
   topic_title?: string | null;
-  category_id?: number | null;
-  category_slug?: string | null;
   raw?: string | null;
   cooked?: string | null;
   reply_count?: number | null;
@@ -738,8 +742,24 @@ export function topicAuthorId(topic: DiscourseTopic): number | null {
 
 export interface ActivityOptions {
   baseUrl: string;
-  /** `id → slug` for the category ref, from discovery. */
-  categoryNames?: ReadonlyMap<number, string>;
+  /** Discovery records, or just slugs for callers with an older listing. */
+  categoryNames?: ReadonlyMap<number, string | Pick<DiscourseCategoryRef, 'slug' | 'name'>>;
+}
+
+function categoryPayload(row: CategoryFields, options: ActivityOptions) {
+  const id = typeof row.category_id === 'number' ? row.category_id : undefined;
+  const listed = id === undefined ? undefined : options.categoryNames?.get(id);
+  const slug = typeof listed === 'string' ? listed : listed?.slug;
+  const name = typeof listed === 'string' ? undefined : listed?.name;
+  // Keep the existing slug (or numeric fallback) for segments and older rules.
+  const category =
+    slug || (typeof row.category_slug === 'string' && row.category_slug.trim()) || id?.toString();
+  const displayName = name || (typeof row.category_name === 'string' && row.category_name.trim());
+  return {
+    ...(id !== undefined ? { category_id: id } : {}),
+    ...(category ? { category } : {}),
+    ...(displayName ? { category_name: displayName } : {}),
+  };
 }
 
 /**
@@ -758,10 +778,6 @@ export function topicActivity(
 ): ActivityEvent {
   const occurredAt = providerTimestamp(topic.created_at);
   if (!occurredAt) throw new Error('Invalid Discourse activity timestamp');
-  const category =
-    typeof topic.category_id === 'number'
-      ? (options.categoryNames?.get(topic.category_id) ?? String(topic.category_id))
-      : null;
   return {
     source: 'discourse',
     connectionId: ctx.connectionId,
@@ -773,8 +789,7 @@ export function topicActivity(
     payload: {
       topic_id: topic.id,
       ...(typeof topic.title === 'string' && topic.title.trim() ? { title: topic.title } : {}),
-      ...(typeof topic.category_id === 'number' ? { category_id: topic.category_id } : {}),
-      ...(category !== null ? { category: category } : {}),
+      ...categoryPayload(topic, options),
     },
     ingestRunId: ctx.ingestRunId,
   };
@@ -840,11 +855,6 @@ export function parsePost(
   const occurredAt = providerTimestamp(post.created_at);
   if (!occurredAt) return empty;
   const isFirst = post.post_number === 1;
-  const slug = typeof post.category_slug === 'string' ? post.category_slug.trim() : '';
-  const category =
-    typeof post.category_id === 'number'
-      ? (options.categoryNames?.get(post.category_id) ?? (slug || String(post.category_id)))
-      : null;
   const text = typeof post.raw === 'string' ? post.raw : null;
 
   const activity: ActivityEvent = {
@@ -866,8 +876,7 @@ export function parsePost(
       ...(typeof post.topic_title === 'string' && post.topic_title.trim()
         ? { title: post.topic_title }
         : {}),
-      ...(typeof post.category_id === 'number' ? { category_id: post.category_id } : {}),
-      ...(category !== null ? { category } : {}),
+      ...categoryPayload(post, options),
     },
     ingestRunId: ctx.ingestRunId,
   };
@@ -927,6 +936,7 @@ export function likeActivity(
     payload: {
       post_id: post.id,
       ...(typeof post.topic_id === 'number' ? { topic_id: post.topic_id } : {}),
+      ...categoryPayload(post, options),
       ...(typeof post.user_id === 'number' ? { liked_user_id: post.user_id } : {}),
     },
     ingestRunId: ctx.ingestRunId,

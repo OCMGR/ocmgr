@@ -7,9 +7,9 @@ import { needsReplySql } from '../query.js';
 import { getWorkspaceSettings } from '../team.js';
 import { evaluateActivity } from './evaluation.js';
 import {
-  ROUTING_ANCHOR_GRACE_SECONDS,
   RULE_CONFIGURATION_SELECT,
   type RuleConfigurationRow,
+  routingCutoffSql,
   ruleConfigurationView,
 } from './shared.js';
 
@@ -61,12 +61,12 @@ export async function sweepReplyRoutes(
     select a.id, a.occurred_at::text from activity_events a
     join identities i on i.id = a.identity_id
     join connections c on c.id = a.connection_id
+    join routing_rules r on r.id = ${rule.id}::uuid
     where ${await needsReplySql(tx, { ...settings, replySlaHours: rule.filter.needs_reply.after_hours }, undefined, false, now)}
       and not ${activityTaggedWithSql(sql`select id from tags where lower(name) = 'handled' and deleted_at is null`)}
       and ${notErasedIdentitySql(sql`i.id`)}
       and coalesce(a.payload->>'historical', 'false') <> 'true'
-      and a.occurred_at >= greatest(${rule.createdAt}::timestamptz, c.created_at)
-        - make_interval(secs => ${ROUTING_ANCHOR_GRACE_SECONDS})
+      and a.occurred_at >= ${routingCutoffSql(sql`c.created_at`)}
       ${row.reply_enabled_at ? sql`and a.occurred_at >= ${row.reply_enabled_at}::timestamptz` : sql``}
       ${rule.source ? sql`and i.source_kind = ${rule.source}` : sql``}
       and not exists(select 1 from deliveries d where d.rule_id = ${rule.id}::uuid and d.activity_id = a.id)

@@ -1,4 +1,4 @@
-import type { SourceKind } from '@ocmgr/core';
+import { preciseIsoTimestamp, type SourceKind } from '@ocmgr/core';
 import {
   anyEstimateDisproved,
   estimateDisproved,
@@ -26,10 +26,9 @@ import {
   connections,
   deliveries,
   identities,
-  iso,
-  ROUTING_ANCHOR_GRACE_SECONDS,
   RULE_CONFIGURATION_SELECT,
   type RuleConfigurationRow,
+  routingCutoffSql,
   ruleConfigurationView,
 } from './shared.js';
 
@@ -44,13 +43,13 @@ export interface CandidateRow {
   type: string;
   ref: string | null;
   payload: unknown;
-  occurred_at: Date | string;
+  occurred_at: string;
   member_id: string;
   identity_id: string;
   source_kind: SourceKind;
   is_team: boolean;
   first_on_source: boolean;
-  connection_created_at: Date | string;
+  connection_created_at: string;
 }
 
 function boundedRoutingActivity(tx: TenantTx) {
@@ -95,10 +94,10 @@ export async function routingCandidate(
   const boundedAssignments = await boundedRoutingAssignments(tx);
   const [row] = (
     await tx.execute<CandidateRow>(sql`
-      select a.id, a.type, a.ref, a.payload, a.occurred_at,
+      select a.id, a.type, a.ref, a.payload, a.occurred_at::text as occurred_at,
              (select t.label from activity_tone t where t.activity_event_id=a.id and t.redacted_at is null
                 and ${toneSureSql('t')}) as tone,
-             c.created_at as connection_created_at,
+             c.created_at::text as connection_created_at,
              i.member_id, i.id as identity_id, i.source_kind,
              ${isOutsideCommunitySql(settings, sql`i.member_id`)} as is_team,
              a.type not in ${MILESTONE_ONLY_SQL} and not exists (
@@ -195,8 +194,8 @@ export async function routingCandidate(
     activityId: row.id,
     source: row.source_kind,
     type: row.type,
-    occurredAt: iso(row.occurred_at),
-    connectionCreatedAt: iso(row.connection_created_at),
+    occurredAt: preciseIsoTimestamp(row.occurred_at),
+    connectionCreatedAt: preciseIsoTimestamp(row.connection_created_at),
     memberId: row.member_id,
     identityId: row.identity_id,
     tags: tagRows.map((t) => t.id),
@@ -280,9 +279,9 @@ export async function evaluateActivity(
    * `ROUTING_ANCHOR_GRACE_SECONDS` is the fuzz on both comparisons, because
    * one side of each is somebody else's clock.
    */
-  const noEarlierThan = new Date(
-    Date.parse(candidate.occurredAt) + ROUTING_ANCHOR_GRACE_SECONDS * 1000,
-  );
+  const cutoff = routingCutoffSql(sql`${candidate.connectionCreatedAt ?? null}::timestamptz`);
+  const ordinary = sql`(${candidate.occurredAt}::timestamptz >= ${cutoff})`;
+
   /*
    * A deliberate tag write is new metadata even on an old conversation, so a
    * tag-filtered rule created before the tag may announce an event the time
@@ -328,13 +327,9 @@ export async function evaluateActivity(
     join activity_events tagged on tagged.id = atg.activity_event_id
     join activity_events a on a.id = ${activityId}::uuid
     where ${sameActivityThreadSql()} and atg.removed_at is null`;
-  const afterConnection =
-    candidate.connectionCreatedAt === undefined ||
-    Date.parse(candidate.connectionCreatedAt) <= noEarlierThan.getTime();
   // The exception belongs to the matching tag. Adding an unrelated tag
   // after import cannot make an earlier tag eligible. Keep both timestamp
   // comparisons in Postgres (microseconds), then resolve legacy filter names.
-  const ordinary = sql`(${afterConnection} and r.created_at <= ${noEarlierThan.toISOString()}::timestamptz)`;
   const rows = await tx.execute<RuleConfigurationRow & { eligible_tags: string[] | null }>(sql`
     with tag_times as materialized (
       select atg.tag_id, max(atg.created_at) as added_at ${tagTimeFrom}
