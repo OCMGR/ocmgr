@@ -1,9 +1,10 @@
-import { schema } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { link, schema } from '@ocmgr/db';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  linkMeta,
   seedConnection,
   seedIdentity,
   seedWorkspace,
@@ -12,12 +13,16 @@ import {
 } from '../../db/test/harness.js';
 import { refreshAnalytics, runQuery } from '../src/analytics.js';
 import {
+  addToSegment,
   applyLabelAssertions,
   createSegment,
+  createTag,
   mergeMembers,
+  recomputeProfiles,
   redactMember,
   segmentHistoryFor,
   tagMember,
+  unmergeLink,
 } from '../src/index.js';
 import { getMetric } from '../src/metrics/index.js';
 import { METRIC_RECIPES } from '../src/metrics/recipes.js';
@@ -29,6 +34,15 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
   const before = new Date('2026-02-28T12:00:00Z');
   const movement = async (ws: string, team = false) =>
     (await getMetric(t.db, ws, { name: 'segment_movement', period, team })).rows;
+
+  const rowsOf = async (ws: string) => {
+    await t.db.tenant(ws, (tx) => refreshAnalytics(tx));
+    return (
+      await runQuery(t.db, ws, {
+        sql: 'select member_id, entered_at, left_at from analytics.segment_memberships order by entered_at',
+      })
+    ).rows;
+  };
 
   beforeAll(async () => {
     t = await freshDatabase();
@@ -85,6 +99,100 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
     expect(intervals.rows).toEqual([{ member_id: memberId, left_at: null }]);
     await redactMember(t.db, ws, { memberId, actor: userActor, reason: 'erasure request' });
     expect(await movement(ws, true)).toEqual([]);
+  });
+
+  it.each(['by hand', 'by its filter'])(
+    'keeps one membership for somebody in the segment %s when a merge is undone',
+    async (how) => {
+      const ws = await seedWorkspace(t.system);
+      const filter = { field: 'contact.tags', op: 'any_of', value: ['champion'] } as const;
+      const { other, person, segmentId } = await t.db.tenant(ws, async (tx) => {
+        const c = await seedConnection(tx);
+        const other = await seedIdentity(tx, c, { memberCreatedAt: before });
+        const person = await seedIdentity(tx, c, { memberCreatedAt: during });
+        await createTag(tx, { name: 'champion' });
+        const segment = await createSegment(tx, {
+          name: 'Undone',
+          ...(how === 'by hand' ? {} : { definition: { filter } }),
+        });
+        return { other, person, segmentId: segment.id };
+      });
+      await t.db.tenant(ws, async (tx) => {
+        const memberId = person.memberId;
+        if (how === 'by hand')
+          await addToSegment(tx, { segment: segmentId, memberIds: [memberId] });
+        else await tagMember(tx, { memberId, tag: 'champion' });
+      });
+      const [first] = await rowsOf(ws);
+      const merged = await t.db.tenant(ws, (tx) =>
+        mergeMembers(tx, {
+          memberId: other.memberId,
+          otherMemberId: person.memberId,
+          reason: 'same person',
+          actor: userActor,
+        }),
+      );
+      expect(await rowsOf(ws)).toEqual([{ ...first, member_id: other.memberId }]);
+      const linkId = merged.linkId;
+      if (!linkId) throw new Error('missing link');
+      await t.db.tenant(ws, (tx) =>
+        unmergeLink(tx, linkId, { by: userActor, allowPinned: true, reason: 'two people' }),
+      );
+      const again = await t.db.tenant(ws, (tx) =>
+        tx.query.identities.findFirst({ where: eq(schema.identities.id, person.id) }),
+      );
+      expect(again?.memberId).not.toBe(other.memberId);
+      const after = await rowsOf(ws);
+      // The person was in it throughout, and nobody else has their history.
+      expect(after.filter((r) => r.member_id === again?.memberId)).toEqual([
+        { ...first, member_id: again?.memberId },
+      ]);
+      const others = after.filter((r) => r.member_id === other.memberId);
+      if (how === 'by hand') expect(others).toEqual([]);
+      else
+        for (const row of others)
+          expect(Date.parse(String(row.entered_at))).toBeGreaterThan(
+            Date.parse(String(first?.entered_at)),
+          );
+    },
+  );
+
+  it('does not count a departure while the profile of a matched account waits to be rebuilt', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { a, b } = await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx);
+      const a = await seedIdentity(tx, c, { memberCreatedAt: before });
+      const b = await seedIdentity(tx, c, { memberCreatedAt: during });
+      await createTag(tx, { name: 'champion' });
+      await createSegment(tx, {
+        name: 'Matched',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['champion'] } },
+      });
+      return { a, b };
+    });
+    await t.db.tenant(ws, (tx) => tagMember(tx, { memberId: b.memberId, tag: 'champion' }));
+    const [first] = await rowsOf(ws);
+    // The matcher links in one job. Another rebuilds the profile later.
+    await t.db.tenant(ws, (tx) => link(tx, a.id, b.id, linkMeta()));
+    await t.db.tenant(ws, (tx) =>
+      recomputeProfiles(tx, [a.memberId, b.memberId], { membershipChanged: true }),
+    );
+    expect(await rowsOf(ws)).toEqual([{ ...first, member_id: a.memberId }]);
+  });
+
+  it('counts a return long after a merge as a move', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx);
+      const { id: segmentId } = await createSegment(tx, { name: 'Came back' });
+      const { memberId } = await seedIdentity(tx, c, { memberCreatedAt: before });
+      await tx.insert(schema.segmentMemberships).values([
+        { segmentId, memberId, enteredAt: before, leftAt: during, leftReason: { by: 'merged' } },
+        { segmentId, memberId, enteredAt: new Date('2026-03-08T12:00:00Z') },
+      ]);
+    });
+    // A merge closed the row, and the survivor did not match for three days.
+    expect(await rowsOf(ws)).toHaveLength(2);
   });
 
   it('distinguishes a legacy promotion from a real return at the same instant, even after segment deletion', async () => {
@@ -156,4 +264,40 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       expect(after.transitions.map((m) => m.sizeAfter)).toEqual([4, 2, 1]);
     });
   });
+
+  it('reads the history of a large import, and reports on a community with many linked accounts', async () => {
+    const ws = await seedWorkspace(t.system);
+    const people = 20_000;
+    const segmentId = await t.db.tenant(ws, async (tx) => {
+      const { id } = await createSegment(tx, { name: 'Large import' });
+      await tx.execute(
+        sql`insert into members(id) select gen_random_uuid() from generate_series(1, ${people})`,
+      );
+      await tx.execute(sql`
+        with pairs as (
+          select id, lead(id) over (order by id) as other, row_number() over (order by id) as n from members
+        )
+        update members m set status = 'tombstone', merged_into = pairs.other
+        from pairs where pairs.id = m.id and pairs.n % 10 = 1`);
+      await tx.execute(sql`
+        insert into segment_memberships(segment_id, member_id, kind, entered_at, entered_reason, size_after)
+        select ${id}::uuid, m.id, 'explicit', ${during}::timestamptz, '{"by":"migration.snapshot"}',
+          row_number() over (order by m.id desc)
+        from members m`);
+      await refreshAnalytics(tx);
+      return id;
+    });
+    await t.superuser.query('analyze members; analyze segment_memberships');
+    const page = await t.db.tenant(ws, (tx) => segmentHistoryFor(tx, segmentId, { limit: 3 }));
+    expect(page.transitions.map((m) => m.sizeAfter)).toEqual([people, people - 1, people - 2]);
+    const scorecard = await runQuery(t.db, ws, {
+      sql: METRIC_RECIPES['weekly-scorecard'],
+      params: { 1: period.start, 2: 'Large import' },
+    });
+    expect(scorecard.rows.find((r) => r.line === 'members')?.total).toBe(people * 0.9);
+    expect(await movement(ws)).toMatchObject([
+      { kind: 'entered', members: people * 0.9 },
+      { kind: 'left', members: 0 },
+    ]);
+  }, 30_000);
 });

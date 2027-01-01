@@ -187,8 +187,10 @@ with bounds as (
  select 'members'::text as line, null::text as source, null::text as venue,
  count(distinct sm.member_id)::int as total, null::int as registrations,
  null::int as attendees, null::numeric as attendance_rate
- from analytics.segment_memberships sm join analytics.segments s on s.segment_id = sm.segment_id
- cross join bounds b where s.name = $2 and not sm.is_team
+ from analytics.segment_memberships sm cross join bounds b
+ -- One segment's history, rather than every one: names are unique.
+ where sm.segment_id = (select s.segment_id from analytics.segments s where s.name = $2)
+ and not sm.is_team
  and sm.entered_at < b.hi and (sm.left_at is null or sm.left_at >= b.hi)
  union all
  select 'active_members', null::text, null::text,

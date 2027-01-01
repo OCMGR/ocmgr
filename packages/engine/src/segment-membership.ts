@@ -1962,21 +1962,26 @@ export async function segmentHistory(
         -- whole tie, even across pages. Preserve gaps (e.g. later team tags)
         -- and never supply a size to an unstamped legacy row.
         select sm.id, sm.entered_at, sm.size_after,
-          row_number() over (partition by sm.entered_at order by sm.member_id desc, sm.id desc) as member_rank,
-          row_number() over (partition by sm.entered_at order by sm.size_after desc, sm.id desc) as size_rank
+          row_number() over (partition by sm.entered_at order by sm.member_id desc, sm.id desc) as place
         from ${segmentMemberships} sm
         where sm.segment_id = ${segmentId}::uuid and sm.size_after is not null
           and sm.entered_reason->>'by' in ('migration.snapshot', 'ingest.labels')
           and sm.entered_at in (select at from page where direction = 'entered'
             and reason->>'by' in ('migration.snapshot', 'ingest.labels'))
           and ${community}
+      ), sizes as materialized (
+        -- One list for each time, read by position. Joining the members of a
+        -- large import to its sizes can compare every one with every other.
+        select entered_at, array_agg(size_after order by size_after desc) as of_place
+        from imported group by entered_at
       )
       select t.id, t.member_id, t.kind, t.direction, t.at, to_char(t.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at, t.reason, t.change,
-             coalesce(s.size_after, t.size_after) as size_after,
+             coalesce(s.of_place[i.place], t.size_after) as size_after,
              ${memberNotErasedSql(sql`t.member_id`)} as not_erased
       from page t
-      left join imported i on i.id = t.id and t.direction = 'entered'
-      left join imported s on s.entered_at = i.entered_at and s.size_rank = i.member_rank
+      left join (select id, entered_at, place from imported where id in (select id from page)) i
+        on i.id = t.id and t.direction = 'entered'
+      left join sizes s on s.entered_at = i.entered_at
       order by t.at desc, t.member_id desc, t.direction desc, t.id desc
     `)
   ).rows;
