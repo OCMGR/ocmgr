@@ -276,7 +276,8 @@ const definitions: Record<string, string> = {
   member_id: 'Canonical active person; erased members are excluded.',
   first_seen: 'Earliest identity first-seen time, falling back to member creation.',
   last_seen: 'Latest source-reported identity last-seen time.',
-  sources: 'Distinct source kinds for this person.',
+  sources:
+    'Source kinds the person has an account on; facts added by hand, an API client or enrichment are not accounts.',
   tags: 'Names of current, non-deleted member tags.',
   segments: 'IDs of current, non-deleted segments.',
   organisation_id: 'Derived organisation ID; lowest UUID if several.',
