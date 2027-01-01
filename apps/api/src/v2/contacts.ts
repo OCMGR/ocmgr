@@ -567,12 +567,11 @@ async function render(
               wanted.has(prefixed('customField', f.id).toLowerCase()) ||
               wanted.has(`cf_${f.key.toLowerCase()}`),
           )
-          .flatMap((f) => {
-            if (f.value === null) return [];
-            // ApiFieldValue is scalar. JSON text retains the item boundaries and types.
-            const value = customFieldValue(f.isArray ? 'string' : f.valueType, f.value);
-            return [[prefixed('customField', f.id), value]];
-          }),
+          .flatMap((f) =>
+            f.value === null
+              ? []
+              : [[prefixed('customField', f.id), customFieldValue(f.valueType, f.value)]],
+          ),
       );
     }
     if (wants(options, 'recentActivities')) {

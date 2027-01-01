@@ -33,7 +33,7 @@ import {
   TWITTER_RESERVED,
   transientBody,
 } from '@ocmgr/core';
-import { activityRefUrl } from '@ocmgr/engine';
+import { activityRefUrl, joinedItems } from '@ocmgr/engine';
 import type { CompatConnection } from './connection.js';
 import type { ApiActivity, ApiUser } from './schemas.js';
 
@@ -42,7 +42,8 @@ export interface HeldAttribute {
   key: string;
   value: string | null;
   valueType?: string;
-  isArray?: boolean;
+  /** What an array held; `value` joins it. */
+  items?: readonly unknown[];
 }
 
 export interface MappedUser {
@@ -161,13 +162,13 @@ export function mapUser(user: ApiUser, ctx: MapContext): MappedUser {
     key: string,
     value: string | null,
     valueType?: string,
-    isArray = false,
+    items?: readonly unknown[],
   ) => {
     held.push({
       namespace,
       key,
       value,
-      ...(isArray ? { isArray } : {}),
+      ...(items ? { items } : {}),
       ...(valueType !== undefined ? { valueType } : {}),
     });
   };
@@ -256,9 +257,9 @@ export function mapUser(user: ApiUser, ctx: MapContext): MappedUser {
     hold(
       'custom',
       key,
-      v === undefined || v === null ? null : Array.isArray(v) ? JSON.stringify(v) : String(v),
+      v === undefined || v === null ? null : Array.isArray(v) ? joinedItems(v) : String(v),
       text(field.value.type),
-      Array.isArray(v),
+      Array.isArray(v) ? v : undefined,
     );
   }
 

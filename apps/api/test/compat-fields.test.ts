@@ -4,6 +4,7 @@ import {
   processInbound,
   setCustomField,
 } from '@ocmgr/engine';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { nativeInboundPrepare } from '../src/native-webhooks.js';
 import { type ApiHarness, apiHarness, databaseUrl, post } from './harness.js';
@@ -105,7 +106,7 @@ describe.skipIf(databaseUrl() === null)('Common Room contact field round trips',
     );
     expect(await read('second')).not.toHaveProperty('43');
   });
-  it('keeps array boundaries on v1, preserves scalar text and emits JSON text on v2', async () => {
+  it('keeps array boundaries on v1 and preserves scalar text', async () => {
     const one = ['A, B', 'C'],
       two = ['A', 'B, C'];
     const { memberId } = await push('lists', [
@@ -113,20 +114,17 @@ describe.skipIf(databaseUrl() === null)('Common Room contact field round trips',
       field(52, []),
       field(53, [false, true], 'boolean'),
       field(54, JSON.stringify(one)),
+      // Half an emoji, where a source cut its text.
+      field(55, ['cut \ud83d', 'whole']),
     ]);
     expect(await read('lists')).toEqual({
       '51': one,
       '52': [],
       '53': [false, true],
       '54': JSON.stringify(one),
+      '55': ['cut \ufffd', 'whole'],
     });
     expect((await catalogue()).find((f) => f.id === 51)?.multivalue).toBe(true);
-    const item = await h.json<{ data: { customFields: Record<string, unknown> } }>(
-      `/api/v2/contacts/c_${memberId}?cols=cf_51`,
-    );
-    expect(Object.values(item.data.customFields)).toEqual([
-      { type: 'string', value: JSON.stringify(one) },
-    ]);
     await push('lists', [field(51, two), field(54, one)]);
     expect(await read('lists')).toMatchObject({ '51': two, '54': one });
     await h.t.db.tenant(h.workspaceId, (tx) =>
@@ -136,6 +134,55 @@ describe.skipIf(databaseUrl() === null)('Common Room contact field round trips',
     await push('lists', [field(51, JSON.stringify(two))]);
     expect((await read('lists'))['51']).toBe(JSON.stringify(two));
     expect((await catalogue()).find((f) => f.id === 51)?.multivalue).toBe(false);
+    // The same text with other items is another value, and so is the plain text.
+    await push('lists', [field(51, one)]);
+    await push('lists', [field(51, two)]);
+    expect((await read('lists'))['51']).toEqual(two);
+    await push('lists', [field(51, 'A, B, C')]);
+    expect((await read('lists'))['51']).toBe('A, B, C');
+  });
+  it('shows, filters and sends an array as text everywhere but v1', async () => {
+    const { memberId } = await push('texts', [
+      field(61, ['Gold']),
+      field(62, []),
+      field(63, [5], 'int'),
+      field(64, ['A', 'B']),
+    ]);
+    const { customFields } = await h.json<{ customFields: { key: string; value: string }[] }>(
+      `/v1/members/${memberId}?fields=custom`,
+    );
+    expect(Object.fromEntries(customFields.map((f) => [f.key, f.value]))).toEqual({
+      '61': 'Gold',
+      '62': '',
+      '63': '5',
+      '64': 'A, B',
+    });
+    const matches = async (key: string, op: string, value?: unknown) => {
+      const res = await h.json<{ count: number }>(
+        '/v1/segments/preview',
+        post({ filter: { all: [{ field: `contact.custom.${key}`, op, value }] } }),
+      );
+      return res.count;
+    };
+    expect(await matches('61', 'is', 'Gold')).toBe(1);
+    expect(await matches('62', 'is_not_empty')).toBe(0);
+    expect(await matches('63', 'eq', 5)).toBe(1);
+    const v2 = await h.json<{ data: { customFields: Record<string, unknown> } }>(
+      `/api/v2/contacts/c_${memberId}?cols=cf_61,cf_63,cf_64`,
+    );
+    expect(Object.values(v2.data.customFields)).toEqual(
+      expect.arrayContaining([
+        { type: 'string', value: 'Gold' },
+        { type: 'int', value: 5 },
+        { type: 'string', value: 'A, B' },
+      ]),
+    );
+    // An older writer changes the text alone, and then the text is the value.
+    await h.t.db.tenant(h.workspaceId, (tx) =>
+      tx.execute(sql`update member_custom_values set value = 'C' where value = 'A, B'
+        and member_id = ${memberId}::uuid`),
+    );
+    expect((await read('texts'))['64']).toBe('C');
   });
   it('resolves a named field on inbound replay without creating a second field', async () => {
     await h.t.db.tenant(h.workspaceId, (tx) => defineCustomField(tx, { key: 'clubs' }));

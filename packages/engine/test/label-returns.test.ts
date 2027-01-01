@@ -149,7 +149,7 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
 
   it('returns arrays with their account, including a value hidden by a scalar with identical text', async () => {
     const p = await people(2);
-    const text = '["A, B","C"]';
+    const text = 'A, B, C';
     await p.run(async (tx) => {
       await setCustomField(tx, { memberId: p.id(0), field: 'shared', value: text });
       await applyLabelAssertions(
@@ -159,7 +159,7 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
           externalId: 'second',
           key,
           value: text,
-          commonRoomValue: 'array',
+          items: ['A, B', 'C'],
         })),
         new Map([['second', p.accounts[1]?.id as string]]),
       );
@@ -169,7 +169,7 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       return p.run(async (tx) =>
         (await memberLabels(tx, [id]))
           .get(id)
-          ?.customFields.filter((f) => f.isArray)
+          ?.customFields.filter((f) => f.items)
           .map((f) => f.key),
       );
     };

@@ -77,11 +77,10 @@ export function compatLabels(externalId: string, held: readonly HeldAttribute[])
   return held.map((h) => ({
     kind: h.namespace === 'tag' ? ('tag' as const) : ('custom' as const),
     externalId,
-    ...(h.namespace === 'custom'
-      ? { commonRoomValue: h.isArray ? ('array' as const) : ('scalar' as const) }
-      : {}),
+    ...(h.namespace === 'custom' ? { commonRoomField: true as const } : {}),
     key: h.key,
     ...(h.value !== null ? { value: h.value } : {}),
+    ...(h.items ? { items: h.items } : {}),
     ...(h.valueType !== undefined ? { valueType: h.valueType } : {}),
     ...(h.namespace === 'profile' ? { providedBy: PROFILE_PROVIDER } : {}),
   }));

@@ -1,3 +1,4 @@
+import { wellFormed } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { ne, sql } from 'drizzle-orm';
 
@@ -38,6 +39,24 @@ function numbered<T extends { id: string; key: string }>(fields: T[]) {
   });
 }
 
+/** An array as the text every other reader shows, filters and sends. */
+export const joinedItems = (items: readonly unknown[]) => items.map(String).join(', ');
+
+/** The items to store, with half an emoji written as the database writes it in `value`. */
+export const itemsText = (items: readonly unknown[]) =>
+  JSON.stringify(items, (_key, v) => (typeof v === 'string' ? wellFormed(v) : v));
+
+/**
+ * The array behind a value, or undefined for a scalar. A writer that knows only
+ * the text (an older worker during an upgrade) leaves items that no longer say
+ * what the text does, and then the text is the value.
+ */
+export function customValueItems(value: string | null, items: string | null) {
+  if (items === null) return undefined;
+  const parsed = JSON.parse(items) as unknown[];
+  return joinedItems(parsed) === value ? parsed : undefined;
+}
+
 const { customFields, memberCustomValues } = schema;
 const contactField = ne(customFields.subject, 'organisation');
 
@@ -66,7 +85,7 @@ export async function commonRoomFields(tx: TenantTx) {
       type: customFields.valueType,
       providedBy: customFields.providedBy,
       archivedAt: customFields.archivedAt,
-      multivalue: sql<boolean>`exists(select from ${memberCustomValues} v where v.field_id = ${customFields.id} and v.is_array)`,
+      multivalue: sql<boolean>`exists(select from ${memberCustomValues} v where v.field_id = ${customFields.id} and v.items is not null)`,
     })
     .from(customFields)
     .where(contactField)

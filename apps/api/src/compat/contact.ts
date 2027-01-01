@@ -80,18 +80,6 @@ export interface Contact {
 
 export { numericId };
 
-function contactFieldValue(field: { value: string | null; isArray?: boolean }): unknown {
-  if (!field.isArray || field.value === null) return field.value;
-  // During a rolling upgrade, an older writer can replace just the text.
-  try {
-    const items: unknown = JSON.parse(field.value);
-    if (Array.isArray(items)) return items;
-  } catch {
-    // Keep ordinary scalar text readable.
-  }
-  return field.value;
-}
-
 /** How each lookup key is stored, so a query can find it. */
 function lookupSql(key: ContactLookupKey, value: string) {
   if (key === 'email') {
@@ -285,7 +273,7 @@ export async function renderContacts(
       custom_fields: (mine?.customFields ?? []).map((f) => ({
         name: f.name,
         type: f.valueType,
-        value: contactFieldValue(f),
+        value: f.items ?? f.value,
       })),
       member_id: memberId,
     };
