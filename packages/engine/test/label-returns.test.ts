@@ -2626,4 +2626,48 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     await redactMember(t.db, p.ws, { memberId: await p.holder(0), reason: 'asked', actor: by });
     expect((await seen(p, 1)).snoozedUntil).toBeNull();
   }, 30_000);
+
+  it('an erasure takes a snooze that was cleared and set again while two were one', async () => {
+    const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+    const p = await everyoneIn(3);
+    const date = '2150-01-01T00:00:00.000Z';
+    await (await p.beta(1)).add();
+    await (await p.beta(1)).write({ snooze_until: date });
+    await apart();
+    const link = await p.merge(0, 1);
+    await apart();
+    await (await p.beta(0)).write({ snooze_until: null });
+    await (await p.beta(0)).write({ snooze_until: date });
+    await apart();
+    await (await p.beta(0)).remove();
+    await apart();
+    await undoPinned(p, link);
+    await apart();
+    await redactMember(t.db, p.ws, { memberId: await p.holder(0), reason: 'asked', actor: by });
+    expect((await seen(p, 1)).snoozedUntil).toBeNull();
+  }, 30_000);
+
+  it('an erasure takes a snooze whose day somebody else got as well', async () => {
+    const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+    const p = await everyoneIn(4);
+    const date = '2150-01-01T00:00:00.000Z';
+    /** Merge person 3 into this one, do something there, and undo it. */
+    const during = async (i: number, f: () => Promise<unknown>) => {
+      const link = await p.merge(i, 3);
+      await apart();
+      await f();
+      await apart();
+      await undoPinned(p, link);
+      await apart();
+    };
+    await (await p.beta(3)).add();
+    await during(1, async () => (await p.beta(1)).write({ snooze_until: date }));
+    // The membership of person 3 waits here, behind the one of person 0.
+    await (await p.beta(0)).add();
+    await during(0, async () => (await p.beta(0)).write({ snooze_until: date }));
+    await during(2, async () => (await p.beta(2)).remove());
+    await redactMember(t.db, p.ws, { memberId: await p.holder(1), reason: 'asked', actor: by });
+    expect((await seen(p, 3)).snoozedUntil).toBeNull();
+    expect((await seen(p, 0)).snoozedUntil).toBe(date);
+  }, 30_000);
 });

@@ -91,6 +91,8 @@ export async function accountPaths(
  * another account than the member's. For a status or a snooze that leaves it.
  * `paths` are those of the rows' accounts: the row goes where its account goes,
  * and somebody can have written the status on any member along the way.
+ * A snooze says so itself now (`setSegmentMemberStatus`). For an older
+ * one this is the best guess, when several people had the same day.
  */
 export const followUpOfExplicit = (row: 'em' | 'l' | 'r', now: Date, paths: AccountPaths): SQL => {
   const r = sql.raw(row);

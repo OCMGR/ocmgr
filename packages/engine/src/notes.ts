@@ -492,6 +492,16 @@ export async function setSegmentMemberStatus(
       set_by_type = ${input.status === undefined ? sql`set_by_type` : sql`${actor.type}::actor_type`},
       set_by_id = ${input.status === undefined ? sql`set_by_id` : (actor.id ?? null)},
       snoozed_until = ${snooze === undefined ? sql`snoozed_until` : sql`${snooze}::timestamptz`}
+      ${
+        table === schema.segmentMembers && snooze != null
+          ? // On the row of another account, nothing else says where it was written.
+            sql`, follow_up = case when snoozed_until is distinct from ${snooze}::timestamptz
+                and origin_identity_id <> (select m.anchor_identity_id from members m where m.id = member_id)
+              then coalesce(follow_up, '{}'::jsonb) || jsonb_build_object('snooze', jsonb_build_object(
+                'account', origin_identity_id, 'member', member_id, 'at', ${new Date()}::timestamptz))
+              else follow_up end`
+          : sql``
+      }
       where segment_id = ${segment.id}::uuid and member_id in (${sql.join(
         selected.map((r) => sql`${r.member_id}::uuid`),
         sql`, `,
