@@ -2850,6 +2850,13 @@
       "when": 1798712991462,
       "tag": "0406_inbound_failed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 407,
+      "version": "7",
+      "when": 1798751261473,
+      "tag": "0407_segment_follow_up",
+      "breakpoints": true
     }
   ]
 }

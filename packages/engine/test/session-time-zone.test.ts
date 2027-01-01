@@ -68,7 +68,8 @@ describe.skipIf(databaseUrl() === null).each(['UTC', 'America/New_York', 'Austra
       inTenant(async (tx) => {
         await tx.execute(sql`insert into organisations(key, kind, name, member_count, first_seen)
           select 'domain:' || h || '.example', 'email_domain', 'Example ' || h, 0,
-            date_trunc('month', now(), 'UTC') + h * interval '1 hour'
+            -- Not after now, also in the first hours of a month.
+            least(date_trunc('month', now(), 'UTC') + h * interval '1 hour', now())
           from unnest(array[-2, 2]) h`);
         expect(await listOrganisations(tx, {})).toMatchObject({ total: 2, newThisMonth: 1 });
       }));

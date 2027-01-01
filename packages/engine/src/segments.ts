@@ -230,7 +230,8 @@ export async function removeFromSegment(
   for (const slice of chunk(requestedIds)) {
     if (!slice.length) continue;
     await tx.execute(sql`update segment_memberships sm set status = em.status,
-      set_by_type = em.set_by_type, set_by_id = em.set_by_id, snoozed_until = em.snoozed_until
+      set_by_type = em.set_by_type, set_by_id = em.set_by_id, snoozed_until = em.snoozed_until,
+      follow_up = em.follow_up
       from segment_members em where em.segment_id = ${row.id}::uuid
         and sm.segment_id = em.segment_id and sm.member_id = em.member_id and sm.left_at is null
         and ${inArray(sql`em.member_id`, slice)}`);

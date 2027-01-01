@@ -55,6 +55,7 @@ const KINDS = [
       'snoozed_until',
       'origin_identity_id',
       'origin_member_id',
+      'follow_up',
     ],
   },
   {
@@ -466,7 +467,7 @@ async function dropMadeByMerge(tx: TenantTx, after: Map<string, LabelRow[]>): Pr
   for (const rows of batches(shown))
     await tx.execute(sql`
       update segment_memberships sm set status = r.status, set_by_type = r.set_by_type,
-        set_by_id = r.set_by_id, snoozed_until = r.snoozed_until
+        set_by_id = r.set_by_id, snoozed_until = r.snoozed_until, follow_up = r.follow_up
       from jsonb_populate_recordset(null::segment_members, ${json(rows.map((r) => r.label))}) r
       join members m on m.id = r.member_id
       where sm.segment_id = r.segment_id and sm.member_id = r.member_id and sm.left_at is null
