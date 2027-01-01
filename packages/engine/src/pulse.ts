@@ -1,4 +1,4 @@
-import { SourceKind } from '@ocmgr/core';
+import { compareInstants, preciseIsoTimestamp, SourceKind } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -175,11 +175,14 @@ export async function communityPulse(tx: TenantTx, source?: string): Promise<Pul
   for (const row of grouped) {
     histogram[row.bucket] = (histogram[row.bucket] ?? 0) + row.events;
     const previous = sources.get(row.source);
-    const latest = new Date(row.latest).toISOString();
+    const latest = preciseIsoTimestamp(row.latest);
     sources.set(row.source, {
       source: row.source,
       events: (previous?.events ?? 0) + row.events,
-      lastEventAt: previous && previous.lastEventAt > latest ? previous.lastEventAt : latest,
+      lastEventAt:
+        previous && compareInstants(previous.lastEventAt, latest) > 0
+          ? previous.lastEventAt
+          : latest,
     });
   }
   const locations = new Map<string, Pulse['locations'][number]>();

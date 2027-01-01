@@ -65,6 +65,43 @@ describe('the activity map', () => {
   // is memoised for the life of the module, which is the point of it, so a
   // second test in this file would be handed the first one's answer.
 
+  it('combines shared coordinates after applying the city threshold and keeps the list separate', async () => {
+    const locations = [
+      ['Mainz', 8, 3],
+      ['Wiesbaden', 8, 4],
+      ['Mannheim', 8, 2],
+      ['Berlin', 13, 7],
+    ] as const;
+    const snapshot = pulse();
+    snapshot.activeMembers = snapshot.mappedMembers = snapshot.events = 16;
+    snapshot.locations = locations.map(([label, longitude, members]) => ({
+      key: label,
+      label,
+      longitude,
+      latitude: label === 'Berlin' ? 52 : 50,
+      members,
+      country: 'DE',
+      precision: 'city',
+    }));
+    server.use(http.get('/v1/stats', () => HttpResponse.json({ ...STATS, pulse: snapshot })));
+    const { user } = mountAt('/reports');
+    const map = await screen.findByRole('img', { name: /Approximate areas of recent member/ });
+    await waitFor(() => expect(map).toHaveTextContent('Mainz'));
+    const points = map.querySelectorAll('g');
+    expect(points).toHaveLength(2);
+    const shared = [...points].find((point) => point.textContent?.includes('Mainz'));
+    expect(shared).toHaveTextContent('7 active members across 2 areas');
+    expect(shared).toHaveTextContent('Wiesbaden');
+    expect(map).not.toHaveTextContent('Mannheim');
+    const radii = [...points].map((point) => point.querySelector('circle')?.getAttribute('r'));
+    expect(radii[0]).toEqual(radii[1]);
+    await user.click(screen.getByText('View locations and member counts'));
+    const list = screen.getByRole('list', { name: 'Mapped locations' });
+    expect(list).toHaveTextContent('Mainz: 3 active members');
+    expect(list).toHaveTextContent('Wiesbaden: 4 active members');
+    expect(list).not.toHaveTextContent('Mannheim');
+  });
+
   it('imports the rings as a URL, so they never re-enter the bundle', () => {
     // `?url` emits a hashed asset that `ocmgr serve` caches for a year. A plain
     // `import world from './world.json'` puts ten thousand coordinates into a
