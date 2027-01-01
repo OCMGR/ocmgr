@@ -182,7 +182,13 @@ describe('remote connection path policy', () => {
     expect(prepareConfig).not.toHaveBeenCalled();
   });
   it('checks merged and replaced updates even without a prepare hook', async () => {
-    const row = { id: 'connection', kind: 'files', workspaceId, config: { path: '/etc/passwd' } };
+    const row = {
+      id: 'connection',
+      kind: 'files',
+      name: 'Files',
+      workspaceId,
+      config: { path: '/etc/passwd' },
+    };
     const tx = {
       select: () => ({ from: () => ({ where: () => ({ limit: async () => [row] }) }) }),
     } as unknown as TenantTx;
