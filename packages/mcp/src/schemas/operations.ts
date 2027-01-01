@@ -202,7 +202,7 @@ export const WorkspaceStatsOutput = z.object({
       state: z
         .enum(['open', 'grace', 'read_only'])
         .describe(
-          'open: unrestricted. grace: a payment failed or the subscription is ending; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.',
+          'open: unrestricted, also until endsAt once somebody has cancelled. grace: a payment failed or the subscription has ended; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.',
         ),
       writes: z
         .boolean()

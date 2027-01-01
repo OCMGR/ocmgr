@@ -40,7 +40,8 @@ function notice({ status, state, readOnlyAt }: HostingState, owner: boolean): st
 /** What works now, and what stops. Under the status, so it does not repeat it. */
 function details({ state, message, readOnlyAt, endsAt }: HostingState): string {
   if (state === 'open')
-    return `${endsAt === null ? '' : `Ends on ${dayMonthYear(endsAt)}. `}Payment details and invoices are on the billing page.`;
+    // Missing when this page outlives a rollback to a version without the field.
+    return `${endsAt ? `Ends on ${dayMonthYear(endsAt)}. ` : ''}Payment details and invoices are on the billing page.`;
   if (state === 'read_only')
     return `${message} You can still read, search and export, but not make changes.`;
   return readOnlyAt === null

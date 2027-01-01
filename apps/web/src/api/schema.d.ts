@@ -25592,7 +25592,7 @@ export interface operations {
                */
               status: 'active' | 'past_due' | 'canceled' | null;
               /**
-               * @description open: unrestricted. grace: a payment failed or the subscription is ending; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.
+               * @description open: unrestricted, also until endsAt once somebody has cancelled. grace: a payment failed or the subscription has ended; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.
                * @enum {string}
                */
               state: 'open' | 'grace' | 'read_only';
