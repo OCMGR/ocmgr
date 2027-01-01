@@ -20,9 +20,12 @@ import {
 import {
   classifyError,
   createTag,
+  deleteTag,
   getSegment,
   getTag,
   ingest,
+  listMembers,
+  searchMembers,
   setCustomField,
   TagNotFoundError,
   tagMember,
@@ -163,6 +166,31 @@ describe.skipIf(databaseUrl() === null)('uuid-shaped label names', () => {
       untagOrganisation(tx, { organisation: 'domain:uuid-shadow.test', tag: id }),
     );
     expect(untagged).toMatchObject({ tagId: id, removed: true });
+  });
+
+  it('resolves member filters ID first, even if the ID is archived', async () => {
+    await t.db.tenant(ws, async (tx) => {
+      const real = await createTag(tx, { name: 'ID wins' });
+      const fallback = randomUUID();
+      const [shadow, legacy] = await tx
+        .insert(schema.tags)
+        .values([{ name: real.id }, { name: fallback }])
+        .returning();
+      if (!shadow || !legacy) throw new Error('missing tags');
+      await tagMember(tx, { memberId, tag: shadow.id });
+      await tagMember(tx, { memberId, tag: legacy.id });
+      const check = async () => {
+        for (const read of [searchMembers, listMembers]) {
+          const ref = real.id.toUpperCase();
+          expect((await read(tx, { tags: [ref] })).total).toBe(0);
+          expect((await read(tx, { tags: [ref, fallback] })).total).toBe(1);
+          expect((await read(tx, { tags: [shadow.id] })).total).toBe(1);
+        }
+      };
+      await check();
+      await deleteTag(tx, { tag: real.id });
+      await check();
+    });
   });
 
   it('reads a legacy UUID-named segment by its stable id', async () => {

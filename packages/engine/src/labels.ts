@@ -47,7 +47,7 @@ import { chunk } from './chunk.js';
 import { commonRoomFieldKeys, customValueItems, itemsText } from './commonroom-fields.js';
 import { BULK_MEMBER_LIMIT, TEAM_TAG } from './constants.js';
 import { auditDecision } from './decision-audit.js';
-import { erasedGuard } from './erasedGuard.js';
+import { erasedGuard, notErasedActivitySetSql } from './erasedGuard.js';
 import {
   BulkLimitError,
   CustomFieldSubjectError,
@@ -63,6 +63,7 @@ import { actorColumns, iso, UUID } from './label-helpers.js';
 import { isAscii, lowerNames } from './lower-names.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { dissolveOrphanedOrganisations } from './organisation-dissolution.js';
+import { listedOrganisationSql } from './organisation-exclusion-state.js';
 import { organisationSetTagAvailabilityChanged } from './organisation-sets.js';
 import { organisationTagsChanged } from './organisation-tags-changed.js';
 import { markDerivedDirty } from './profile-dirty.js';
@@ -198,7 +199,9 @@ function tagView(row: TagRow): TagView {
   };
 }
 
-/** Count assigned events with the same staff exclusion used by tag detail. */
+/** A thread is visible if any participant is in the community. A tag may
+ * still be on a reply that arrived before its root. Probe the rest of the
+ * thread only when the event holding the tag is itself outside the community. */
 async function tagActivityCountSql(
   tx: TenantTx,
   settings: WorkspaceSettingsView,
@@ -212,7 +215,7 @@ async function tagActivityCountSql(
   );
   const joins = bounded
     ? sql`cross join lateral (
-    select ae.id, ae.identity_id, ae.workspace_id from activity_events ae
+    select ae.id, ae.identity_id, ae.workspace_id, ae.connection_id, ae.thread_ref from activity_events ae
     where ae.workspace_id = atg.workspace_id and ae.id = atg.activity_event_id offset 0
   ) ae cross join lateral (
     select ai.member_id from identities ai
@@ -221,11 +224,49 @@ async function tagActivityCountSql(
     : sql`join activity_events ae on ae.id = atg.activity_event_id join identities ai on ai.id = ae.identity_id`;
   return {
     bounded,
-    sql: sql`(select count(*)::int from activity_tags atg ${joins}
-    where atg.tag_id = t.id and atg.removed_at is null
-      ${bounded ? sql`and atg.workspace_id = t.workspace_id` : sql``}
-      and not ${isOutsideCommunitySetSql(settings, sql`ai.member_id`)})`,
+    sql: sql`(select count(*)::int from (
+      select distinct ae.connection_id, ae.thread_ref, case when ae.thread_ref is null then ae.id end
+      from activity_tags atg ${joins}
+      where atg.tag_id = t.id and atg.removed_at is null
+        ${bounded ? sql`and atg.workspace_id = t.workspace_id` : sql``}
+        and (not ${isOutsideCommunitySetSql(settings, sql`ai.member_id`)}
+          or (ae.thread_ref is not null and exists (
+            select 1 from activity_events peer join identities pi on pi.id = peer.identity_id
+            where peer.workspace_id = ae.workspace_id and peer.connection_id = ae.connection_id
+              and peer.thread_ref = ae.thread_ref
+              and not ${isOutsideCommunitySetSql(settings, sql`pi.member_id`)}
+              and ${notErasedActivitySetSql(sql`pi.member_id`, sql`peer.identity_id`)}
+          )))
+    ) conversations)`,
   };
+}
+
+// Include live uses alongside declared kinds, including assignments made
+// before the directory knew about that kind. Use the same test before paging.
+function tagUseSql(type: string): SQL {
+  switch (type) {
+    case 'contact':
+      return sql`exists (select 1 from ${memberTags} mt where mt.tag_id = t.id)`;
+    case 'organization':
+      return sql`exists (select 1 from ${organisationTags} ot where ot.tag_id = t.id)`;
+    case 'activity':
+      return sql`exists (select 1 from ${activityTags} atg where atg.tag_id = t.id and atg.removed_at is null)`;
+    default:
+      return sql`false`;
+  }
+}
+
+function tagColumns(activityCount: SQL): SQL {
+  return sql`t.id, t.name, t.description, t.created_at, t.deleted_at,
+    t.entity_types || array_remove(array[
+      case when ${tagUseSql('contact')} then 'contact' end,
+      case when ${tagUseSql('organization')} then 'organization' end,
+      case when ${tagUseSql('activity')} then 'activity' end
+    ], null) as entity_types,
+    (select count(*)::int from ${memberTags} mt where mt.tag_id = t.id) as member_count,
+    (select count(*)::int from ${organisationTags} ot join ${schema.organisations} o on o.id = ot.organisation_id
+      where ot.tag_id = t.id and ${listedOrganisationSql(sql`o.key`)}) as organisation_count,
+    ${activityCount} as activity_count`;
 }
 
 export async function listTags(
@@ -245,14 +286,14 @@ export async function listTags(
     for (const [alias, canonical] of TAG_ENTITY_ALIASES) {
       if (canonical === type) spellings.push(alias);
     }
-    const matchesType = sql`t.entity_types && ${sql.param(spellings)}::text[]`;
+    const matchesType = sql`(t.entity_types && ${sql.param(spellings)}::text[] or ${tagUseSql(type)})`;
     if (options.legacyUnfilteredCursor && offset > 0) {
       // Translate unfiltered offsets to resume at the same tag. Filtered
       // cursors already count matching rows and skip this translation.
       const [skipped] = (
         await tx.execute<{ n: number }>(sql`
         select count(*)::int as n from (
-          select t.entity_types from ${tags} t where ${sql.join(parts, sql` and `)}
+          select t.id, t.entity_types from ${tags} t where ${sql.join(parts, sql` and `)}
           order by lower(t.name), t.id limit ${offset}
         ) t where ${matchesType}
       `)
@@ -277,10 +318,7 @@ export async function listTags(
     async () =>
       (
         await tx.execute<TagRow>(sql`
-      select t.id, t.name, t.description, t.entity_types, t.created_at, t.deleted_at,
-             (select count(*)::int from ${memberTags} mt where mt.tag_id = t.id) as member_count,
-             (select count(*)::int from ${organisationTags} ot where ot.tag_id = t.id) as organisation_count,
-             ${activityCount.sql} as activity_count
+      select ${tagColumns(activityCount.sql)}
       from ${tags} t
       where ${where}
       order by lower(t.name), t.id
@@ -368,10 +406,7 @@ async function findTagRow(tx: TenantTx, tag: string): Promise<TagRow | undefined
     async () =>
       (
         await tx.execute<TagRow>(sql`
-      select t.id, t.name, t.description, t.entity_types, t.created_at, t.deleted_at,
-             (select count(*)::int from ${memberTags} mt where mt.tag_id = t.id) as member_count,
-             (select count(*)::int from ${organisationTags} ot where ot.tag_id = t.id) as organisation_count,
-             ${activityCount.sql} as activity_count
+      select ${tagColumns(activityCount.sql)}
       from ${tags} t
       where ${lookup.match}
       ${lookup.order}
@@ -683,15 +718,18 @@ export async function deleteTag(
   if (row === undefined || row.deleted_at !== null) throw new TagNotFoundError(input.tag);
   if (isReservedTeamTag(row.name)) throw new ReservedTagError(row.name, 'deleted');
   const affectedSegments = await segmentsUsingTag(tx, row.id);
-  if (input.dryRun)
+  if (input.dryRun) {
+    // Archiving also removes the annotations retained on excluded companies and aliases.
+    const organisations = await tx.$count(organisationTags, eq(organisationTags.tagId, row.id));
     return {
       id: row.id,
       name: row.name,
       dryRun: true,
       affectedSegments,
       members: row.member_count,
-      organisations: row.organisation_count,
+      organisations,
     };
+  }
   await pinLegacyFilterReferences(tx);
   const now = input.now ?? new Date();
   const removed = await tx
@@ -720,17 +758,7 @@ export async function deleteTag(
     tx,
     removedOrgs.map((r) => r.organisationId),
   );
-  /*
-   * A segment whose filter names this tag has just changed shape for everybody
-   * who carried it, so the people who were in it because of the tag leave here
-   * rather than at whatever hour the sweep next runs. Bounded by
-   * the tag's own membership: deleting a tag nobody carries evaluates nothing.
-   *
-   * That includes the people of every organisation that carried it — a member
-   * filter can name `organisation.tags` — and each surviving organisation says
-   * its tags changed, as `untagOrganisation` does: an organisation sink maps
-   * `tags`, and nothing else would tell it.
-   */
+  // An organisation tag can affect every member of the company.
   const affected = new Set(removed.map((r) => r.memberId));
   // Each carrier lost a tag, exactly as `untagMember` would have taken it off
   // them, and a sink mapping `/tags` hears it the same way.
@@ -740,7 +768,8 @@ export async function deleteTag(
     await organisationTagsChanged(tx, org, affected);
   }
   await organisationSetTagAvailabilityChanged(tx, row.id);
-  await evaluateSegmentsFor(tx, [...affected], { now, by: 'tag.deleted' });
+  if (affected.size) await evaluateSegmentsFor(tx, [...affected], { now, by: 'tag.deleted' });
+  else await recoverBrokenSegments(tx, { recheck: affectedSegments.map((s) => s.id) });
   const actor: Actor = input.actor ?? { type: 'user' };
   await tx.insert(auditEvents).values({
     actorType: actor.type,

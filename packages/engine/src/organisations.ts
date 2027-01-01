@@ -2,7 +2,11 @@ import { activityWindow } from './activity-window.js';
 import { boundPage } from './bound-cursor.js';
 import { carrierIdentitySql } from './carriers.js';
 import { hasLogoSql } from './entity-images.js';
-import { excludedOrganisationSql, organisationExclusion } from './organisation-exclusion-state.js';
+import {
+  excludedOrganisationSql,
+  listedOrganisationSql,
+  organisationExclusion,
+} from './organisation-exclusion-state.js';
 import { maskEmailsIn } from './review-export.js';
 /**
  * Organisations: who the community's people work for, derived and materialised.
@@ -1562,10 +1566,7 @@ async function listOrganisationsPage(
     identityId: sql`i.id`,
   });
 
-  const parts = [
-    sql`not exists (select 1 from organisation_aliases a where a.alias_key = o.key and a.removed_at is null)`,
-    sql`not ${excludedOrganisationSql(sql`o.key`)}`,
-  ];
+  const parts = [listedOrganisationSql(sql`o.key`)];
   let selection: SQL | undefined;
   if (options.organisationIds !== undefined) {
     const keys = await resolveOrganisationKeys(tx, options.organisationIds);

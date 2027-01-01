@@ -189,6 +189,24 @@ it('pins team first, counts organizations and lists archived tags with their dat
   expect(screen.queryByRole('button', { name: 'Archive tag early adopter' })).toBeNull();
 });
 
+it('links each count by the tag’s own ID when its name looks like a different ID', async () => {
+  const id = '12345678-1234-4234-8234-123456789abc';
+  const name = 'abcdef12-3456-4789-8123-abcdef123456';
+  server.use(
+    http.get('/v1/tags', () =>
+      HttpResponse.json({
+        tags: [{ ...TAGS[0], id, name, memberCount: 1, organisationCount: 1, activity_count: 1 }],
+      }),
+    ),
+  );
+  mountAt('/tags');
+  const row = await screen.findByRole('row', { name: new RegExp(name) });
+  const links = within(row).getAllByRole('link');
+  expect(links).toHaveLength(3);
+  for (const link of links)
+    expect(link).toHaveAttribute('href', expect.stringContaining(`tag=${id}`));
+});
+
 it.each(['team', 'champion'])('opens all member assignments for %s', async (tag) => {
   const { user, router } = mountAt('/tags');
   await user.click(await screen.findByRole('link', { name: new RegExp(`members tagged ${tag}$`) }));

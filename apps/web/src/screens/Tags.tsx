@@ -35,6 +35,7 @@ import { useSegments } from '../api/segments.js';
 import { type TagRow, useAllTags, useCreateTag, useDeleteTag } from '../api/tags.js';
 import { counted } from '../lib/counted.js';
 import { isEnter } from '../lib/enter.js';
+import { isUuid } from '../lib/routing-draft.js';
 import { shortAgo } from '../lib/since.js';
 import { useEditForm } from '../lib/use-edit-form.js';
 import { Confirm } from '../ui/Confirm.js';
@@ -391,6 +392,8 @@ function Row({
   const phone = usePhone();
   const canWrite = useCanWrite();
   const reserved = tag.name === 'team';
+  // A legacy UUID-shaped name could select another tag by its ID.
+  const tagRef = isUuid(tag.name) ? tag.id : tag.name;
   const update = useUpdateTag();
   const toast = useToast();
   const form = useEditForm(
@@ -522,7 +525,7 @@ function Row({
       >
         <Link
           to="/activity"
-          search={{ view: 'all', tag: tag.name }}
+          search={{ view: 'all', tag: tagRef }}
           className={cx('hover:underline', tag.activity_count ? 'text-ink' : 'text-muted')}
         >
           {grouped(tag.activity_count ?? 0)}
@@ -540,7 +543,7 @@ function Row({
         ) : (
           <Link
             to="/members"
-            search={{ tag: tag.name, team: true }}
+            search={{ tag: tagRef, team: true }}
             className="text-ink hover:underline"
             aria-label={`${counted(tag.memberCount, 'member')} tagged ${tag.name}`}
           >
@@ -558,7 +561,7 @@ function Row({
         {tag.organisationCount > 0 ? (
           <Link
             to="/organisations"
-            search={{ tag: tag.name, team: true, min: 0, corporate: false }}
+            search={{ tag: tagRef, team: true, min: 0, corporate: false }}
             className="hover:underline"
             aria-label={`${counted(tag.organisationCount, 'organization')} tagged ${tag.name}`}
           >

@@ -453,12 +453,13 @@ export function isBrokenFilterAt(value: Date | string | null | undefined): boole
  * with nobody saving it. Every segment and tag save and every hook asks
  * (`evaluateSegmentsFor`, even with nobody to re-check), rather than only a
  * save that changed the broken segment's own definition.
- * Marked segments only, and all of them: a referrer two hops up recovers with
- * the one it names.
+ * Include every marked segment so a referrer two hops up recovers with the
+ * one it names. An archive can also invalidate filters without moving any
+ * carriers. Check those references in the same pass.
  */
 export async function recoverBrokenSegments(
   tx: TenantTx,
-  options: EvaluateSegmentsOptions = {},
+  { recheck = [], ...options }: EvaluateSegmentsOptions & { recheck?: readonly string[] } = {},
 ): Promise<string[]> {
   const marked = (
     await tx
@@ -466,9 +467,11 @@ export async function recoverBrokenSegments(
       .from(segments)
       .where(and(isNull(segments.deletedAt), eq(segments.evaluatedAt, BROKEN_FILTER_AT)))
   ).map((r) => r.id);
-  if (marked.length === 0) return [];
+  if (marked.length === 0 && recheck.length === 0) return [];
   const stillBroken: string[] = [];
-  await liveSegments(tx, marked, stillBroken);
+  const newlyBroken: string[] = [];
+  await liveSegments(tx, [...marked, ...recheck], stillBroken, 'exclusive', newlyBroken);
+  await markBroken(tx, newlyBroken);
   const recovered = marked.filter((id) => !stillBroken.includes(id));
   /*
    * Walk recovered filters here, as `createSegment` walks a new filter. Leaving
