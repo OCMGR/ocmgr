@@ -141,7 +141,18 @@ export function fakeSheets(
     }
     const m = /^values\/([^:]+)(:append)?$/.exec(rest);
     if (!m) return { ok: false as const, error: 'http' as const, httpStatus: 404 };
-    const r = parse(decodeURIComponent(m[1] as string));
+    const a1 = decodeURIComponent(m[1] as string);
+    const wholeTab = /^'([^']+)'$/.exec(a1);
+    if (wholeTab) {
+      expect(p.method).toBe('GET');
+      expect(query.valueRenderOption).toBe('FORMULA');
+      const grid = tabs[wholeTab[1] as string];
+      if (!grid) return { ok: false as const, error: 'http' as const, httpStatus: 400 };
+      let end = grid.length;
+      while (end && !grid[end - 1]?.some((v) => v !== '' && v != null)) end--;
+      return ok({ range: a1, ...(end ? { values: grid.slice(0, end) } : {}) });
+    }
+    const r = parse(a1);
     const grid = tabs[r.tab];
     if (grid === undefined) return { ok: false as const, error: 'http' as const, httpStatus: 400 };
     if (m[2]) {
