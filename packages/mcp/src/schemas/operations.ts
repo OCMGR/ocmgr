@@ -62,6 +62,10 @@ export const AuditView = z.object({
     .record(z.string(), z.unknown())
     .describe('The ids it touched: `{linkId, survivor, loser, moved: [...]}` and so on.'),
   reason: z.string().optional().describe('The reason recorded at the time.'),
+  groupId: z
+    .uuid()
+    .optional()
+    .describe('The group this event belongs to. Pass it to undo_bulk_action to reverse the group.'),
   undoOf: z
     .string()
     .optional()

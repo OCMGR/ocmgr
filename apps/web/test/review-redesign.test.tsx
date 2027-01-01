@@ -17,7 +17,7 @@ const preview = {
     left: [{ id: 'seg-2', name: 'Newcomers', before: 5, after: 4 }],
   },
 };
-function laneServer({ refuse = false, fail = false } = {}) {
+function laneServer({ refuse = false, fail = false, skipCount = 0 } = {}) {
   const decided = new Set<string>();
   const batches: Record<string, unknown>[] = [];
   const undos: Record<string, unknown>[] = [];
@@ -66,8 +66,10 @@ function laneServer({ refuse = false, fail = false } = {}) {
     }),
     http.post('/v1/audit-groups/:id/undo', async ({ request }) => {
       undos.push((await request.json()) as Record<string, unknown>);
-      decided.clear();
-      return HttpResponse.json({});
+      const removed = decided.size - skipCount;
+      for (const id of [...decided].slice(0, removed)) decided.delete(id);
+      const skipped = [...decided].map((linkId) => ({ linkId, reason: 'already undone' }));
+      return HttpResponse.json({ ...(removed ? {} : { unchanged: true }), skipped, removed });
     }),
   );
   return {
@@ -127,6 +129,22 @@ describe('approved review layout', () => {
     await waitFor(() =>
       expect(undos).toEqual([{ reason: 'undo batch merge', allow_relink: true }]),
     );
+  });
+
+  it.each([
+    [2, 'No merges were undone.'],
+    [1, 'Undid 1 merge. Skipped 1.'],
+  ] as const)('reports an undo with %i skipped merges', async (skipCount, message) => {
+    laneServer({ skipCount });
+    const { user } = mountAt('/review');
+    await user.click(
+      await screen.findByRole('checkbox', { name: 'Select all high-confidence pairs' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Merge selected (2)' }));
+    await user.click(screen.getByRole('button', { name: 'Merge 2' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText('Batch merge undone.')).not.toBeInTheDocument();
   });
 
   it('a batch merge carries the R reason and shows it before confirming (F-members-22)', async () => {

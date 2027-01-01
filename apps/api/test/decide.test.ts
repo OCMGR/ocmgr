@@ -126,6 +126,33 @@ describe.skipIf(databaseUrl() === null)('POST /v1/review/{id}:decide', () => {
     expect(await undo.json()).toMatchObject({ removed: 2 });
   });
 
+  it('finds a skip group in audit history and reports a no-change retry', async () => {
+    const { reviewItemId } = await seed(h.workspaceId, 'skip-group');
+    const batch = (await h.json(
+      '/v1/review:decide',
+      post({ ids: [reviewItemId], decision: 'skip' }),
+    )) as { groupId: string };
+    const { events } = (await h.json('/v1/audit?action=review.decided', {
+      token: h.adminToken,
+    })) as {
+      events: { groupId?: string; subjects: { reviewItemId?: string } }[];
+    };
+    const event = events.find((row) => row.subjects.reviewItemId === reviewItemId);
+    expect(event?.groupId).toBe(batch.groupId);
+    const undo = () =>
+      h.json(`/v1/audit-groups/${event?.groupId}/undo`, {
+        ...post({ reason: 'Restore queue' }),
+        token: h.adminToken,
+      });
+    expect(await undo()).toMatchObject({ reviewsChanged: 1, skippedReviewItemIds: [] });
+    expect(await statusOf(h.workspaceId, reviewItemId)).toBe('open');
+    expect(await undo()).toMatchObject({
+      unchanged: true,
+      reviewsChanged: 0,
+      skippedReviewItemIds: [reviewItemId],
+    });
+  });
+
   it('rejects invalid batch inputs and queue bounds before writing', async () => {
     const { reviewItemId } = await seed(h.workspaceId, 'batch-validation');
     for (const ids of [

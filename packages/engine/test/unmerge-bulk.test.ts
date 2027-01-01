@@ -110,7 +110,7 @@ describe.skipIf(databaseUrl() === null)('bulk unmerge', () => {
     const forced = await t.db.tenant(workspace, (tx) =>
       bulkUnmerge(tx, { ...options, dryRun: true, allowPinned: true }),
     );
-    expect(forced).toMatchObject({ selected: 1, pinned: 1, erased: 1, preview: [] });
+    expect(forced).toMatchObject({ selected: 1, pinned: 0, erased: 1, preview: [] });
   });
 
   const membersOf = (workspace: string, ids: readonly string[]) =>
@@ -240,15 +240,18 @@ describe.skipIf(databaseUrl() === null)('bulk unmerge', () => {
     expect(timid.pinned).toBe(2);
     expect(await t.db.tenant(ws, (tx) => countLinks(tx, { connectionId }))).toBe(2);
 
-    const forced = await t.db.tenant(ws, (tx) =>
-      bulkUnmerge(tx, {
-        filter: { connectionId },
-        by: userActor,
-        reason: 'the pins were mine and they were wrong',
-        allowPinned: true,
-      }),
-    );
-    expect(forced.removed).toBe(2);
+    const force = (dryRun: boolean) =>
+      t.db.tenant(ws, (tx) =>
+        bulkUnmerge(tx, {
+          dryRun,
+          filter: { connectionId },
+          by: userActor,
+          reason: 'the pins were mine and they were wrong',
+          allowPinned: true,
+        }),
+      );
+    expect(await force(true)).toMatchObject({ selected: 2, pinned: 0 });
+    expect(await force(false)).toMatchObject({ selected: 2, removed: 2, pinned: 0 });
   });
 
   it('refuses a bulk undo with no reason, as the caller’s USAGE rather than INTERNAL', async () => {
@@ -452,5 +455,8 @@ describe.skipIf(databaseUrl() === null)('bulk unmerge', () => {
     expect(result.skipped).toEqual([
       { linkId: pair.linkId, reason: 'those accounts are merged again already' },
     ]);
+    expect(result.unchanged).toBe(true);
+    const retry = await t.db.tenant(ws, (tx) => undoGroup(tx, result.groupId, { by: userActor }));
+    expect(retry).toMatchObject({ unchanged: true, removed: 0, relinked: 0, revoked: 0 });
   });
 });

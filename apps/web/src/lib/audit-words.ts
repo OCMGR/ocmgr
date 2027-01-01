@@ -19,6 +19,8 @@ export const ACTION_WORDS: Record<string, string> = {
   'member.labels_not_carried': 'left tags, segments or custom fields behind in a split',
   'member.fields_resolved': 'resolved references for a gateway call',
   'review.decided': 'decided a review item',
+  'bulk.undo_skipped': 'attempted a batch undo with no changes',
+  'review.skip_undone': 'undid a skipped review',
   'review.reopened': 'reopened a review item',
   'negative_assertion.added': 'recorded that two accounts are different people',
   'negative_assertion.revoked': 'withdrew a “not the same” decision',

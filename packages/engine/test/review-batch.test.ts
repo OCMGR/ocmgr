@@ -11,9 +11,11 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { addIdentityFragment } from '../src/fragments.js';
 import {
   addToSegment,
   createSegment,
+  listAudit,
   loadReviewQueue,
   redactMember,
   resolveReviewItem,
@@ -314,6 +316,130 @@ describe.skipIf(databaseUrl() === null)('review batches and previews', () => {
       });
     },
   );
+
+  it('counts real generic accounts but excludes profile fragments from both previews', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const { id, a, b } = await pair(tx);
+      for (const source of ['manual', 'api:local', 'enrichment:pdl'])
+        await addIdentityFragment(tx, {
+          memberId: a.memberId,
+          source,
+          field: 'title',
+          value: 'Organizer',
+        });
+      const preview = () =>
+        resolveReviewItem(tx, { reviewItemId: id, decision: 'merge', dryRun: true });
+      expect((await preview()).preview?.member.sources).toEqual(['github']);
+      await tx.insert(schema.identities).values({
+        connectionId: await seedConnection(tx, 'generic'),
+        sourceKind: 'generic',
+        externalId: 'real',
+        memberId: b.memberId,
+      });
+      const expected = ['github', 'generic'];
+      expect((await preview()).preview?.member.sources).toEqual(expected);
+      const batch = await resolveReviewItems(tx, { ids: [id], decision: 'merge', dryRun: true });
+      expect(batch.preview?.[0]?.preview.member.sources).toEqual(expected);
+    });
+  });
+
+  it('reverses only current skips and keeps each reversal discoverable in audit history', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const first = await pair(tx);
+      const later = await pair(tx);
+      const now = new Date();
+      const batch = await resolveReviewItems(tx, {
+        ids: [first.id, later.id],
+        decision: 'skip',
+        actor,
+        now,
+      });
+      if (!batch.groupId) throw new Error('skip batch missing group');
+      await resolveReviewItem(tx, { reviewItemId: later.id, decision: 'not_same', actor });
+      const undo = (id: string) => undoGroup(tx, id, { by: actor, now });
+      const read = async (id: string) =>
+        (await tx.select().from(schema.reviewItems).where(eq(schema.reviewItems.id, id)))[0];
+      const reversed = await undo(batch.groupId);
+      expect(reversed).toMatchObject({ reviewsChanged: 1, skippedReviewItemIds: [later.id] });
+      expect(await read(first.id)).toMatchObject({ status: 'open', skippedAtScore: null });
+      expect(await read(later.id)).toMatchObject({ status: 'rejected' });
+      const history = (await listAudit(tx, { limit: 50 })).events;
+      const original = history.find(
+        (e) => e.groupId === batch.groupId && e.subjects.reviewItemId === first.id,
+      );
+      expect(original?.id).toBe(batch.decided[0]?.auditIds[0]);
+      expect(history.find((e) => e.groupId === reversed.groupId)).toMatchObject({
+        action: 'review.skip_undone',
+        undoOf: original?.id,
+      });
+      const redo = await undo(reversed.groupId);
+      expect(await read(first.id)).toMatchObject({ status: 'skipped', skippedAtScore: 0.95 });
+      expect(await undo(batch.groupId)).toMatchObject({ unchanged: true, reviewsChanged: 0 });
+      expect((await read(first.id))?.status).toBe('skipped');
+      expect((await undo(redo.groupId)).reviewsChanged).toBe(1);
+      expect((await read(first.id))?.status).toBe('open');
+      await resolveReviewItem(tx, { reviewItemId: first.id, decision: 'skip', actor, now });
+      expect((await undo(batch.groupId)).unchanged).toBe(true);
+      expect((await read(first.id))?.status).toBe('skipped');
+    });
+  });
+
+  it('leaves a skipped pair alone after an account is erased', async () => {
+    const ws = await seedWorkspace(t.system);
+    const p = await t.db.tenant(ws, (tx) => pair(tx));
+    const batch = await t.db.tenant(ws, (tx) =>
+      resolveReviewItems(tx, { ids: [p.id], decision: 'skip', actor }),
+    );
+    await redactMember(t.db, ws, { memberId: p.a.memberId, reason: 'Erasure request' });
+    const result = await t.db.tenant(ws, (tx) =>
+      undoGroup(tx, batch.groupId as string, { by: actor }),
+    );
+    expect(result).toMatchObject({ unchanged: true, skippedReviewItemIds: [p.id] });
+  });
+
+  it('leaves a skip alone once other accounts of the two members are said to differ', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const p = await pair(tx);
+      const other = await seedIdentity(tx, p.connection);
+      await link(tx, p.a.id, other.id, linkMeta());
+      const batch = await resolveReviewItems(tx, { ids: [p.id], decision: 'skip', actor });
+      const [aIdentityId, bIdentityId] = [other.id, p.b.id].sort() as [string, string];
+      await tx
+        .insert(schema.negativeAssertions)
+        .values({ aIdentityId, bIdentityId, authorType: 'user', groupId: randomUUID() });
+      expect(await undoGroup(tx, batch.groupId as string, { by: actor })).toMatchObject({
+        unchanged: true,
+        skippedReviewItemIds: [p.id],
+      });
+    });
+  });
+
+  it('reads only the pair’s own assertions when it reverses a skip', async () => {
+    const ws = await seedWorkspace(t.system);
+    const batch = await t.db.tenant(ws, async (tx) => {
+      const p = await pair(tx);
+      await tx.execute(sql`with m as (
+          insert into members(id) select gen_random_uuid() from generate_series(1,5001) returning id
+        ) insert into identities(connection_id,source_kind,external_id,member_id)
+          select ${p.connection}::uuid,'github','other-'||id,id from m`);
+      await tx.execute(sql`insert into negative_assertions(a_identity_id,b_identity_id,author_type,group_id)
+        select least(a,b),greatest(a,b),'user',gen_random_uuid() from (
+          select id a, lead(id) over (order by id) b from identities where external_id like 'other-%'
+        ) pairs where b is not null`);
+      return resolveReviewItems(tx, { ids: [p.id], decision: 'skip', actor });
+    });
+    await t.superuser.query('analyze identities; analyze negative_assertions');
+    await t.db.tenant(ws, async (tx) => {
+      expect((await undoGroup(tx, batch.groupId as string, { by: actor })).reviewsChanged).toBe(1);
+      const { rows } = await tx.execute<{ read: number }>(sql`
+        select (seq_tup_read + coalesce(idx_tup_fetch, 0))::int as read
+        from pg_stat_xact_user_tables where relname = 'negative_assertions'`);
+      expect(rows[0]?.read).toBeLessThan(100);
+    });
+  });
 
   it.each(['not_same', 'skip'] as const)(
     'rolls back %s dry runs without a merge preview',

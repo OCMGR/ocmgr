@@ -14,16 +14,24 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  type SeededIdentity,
   seedConnection,
+  seedIdentity,
   seedIngestRun,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { ingest, rebuildKeys, recomputeProfiles, resolveReviewItem } from '../src/index.js';
+import {
+  ingest,
+  rebuildKeys,
+  recomputeProfiles,
+  resolveReviewItem,
+  resolveReviewItems,
+} from '../src/index.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
 import { unmergeLink } from '../src/unmerge.js';
-import { bulkUnmerge } from '../src/unmerge-bulk.js';
+import { bulkUnmerge, undoGroup } from '../src/unmerge-bulk.js';
 
 const T0 = '2026-09-01T00:00:00.000Z';
 const NAME = 'Ada Lovelace';
@@ -188,6 +196,47 @@ describe.skipIf(databaseUrl() === null)('erasure and operator reasons', () => {
       null,
     ]);
   });
+
+  it.each(['not_same', 'skip'] as const)(
+    'nulls the reasons typed on undoing a %s batch and on repeating the undo',
+    async (decision) => {
+      const space = await seedWorkspace(t.system);
+      const by = { type: 'user' as const };
+      const decided = async (reason: string) =>
+        t.db.tenant(space, async (tx) => {
+          const connectionId = await seedConnection(tx, 'github');
+          const [a, b] = [
+            await seedIdentity(tx, connectionId),
+            await seedIdentity(tx, connectionId),
+          ].sort((x, y) => (x.id < y.id ? -1 : 1)) as [SeededIdentity, SeededIdentity];
+          const [item] = await tx
+            .insert(schema.reviewItems)
+            .values({
+              aIdentityId: a.id,
+              bIdentityId: b.id,
+              score: 0.7,
+              logit: 0.8,
+              breakdown: { tier: 'probabilistic', signals: [], evidence: [] },
+            })
+            .returning({ id: schema.reviewItems.id });
+          const { groupId } = await resolveReviewItems(tx, { ids: [item?.id ?? ''], decision });
+          await undoGroup(tx, groupId ?? '', { by, reason });
+          const repeat = await undoGroup(tx, groupId ?? '', { by, reason });
+          expect(repeat.unchanged).toBe(true);
+          return a.memberId;
+        });
+      const person = await decided(`${NAME} is one person after all`);
+      await decided('Fox Bystander is one person after all');
+      await redactMember(t.db, space, { memberId: person, reason: 'erasure request' });
+      const kept = JSON.stringify(
+        await t.db.tenant(space, (tx) =>
+          tx.select({ reason: schema.auditEvents.reason }).from(schema.auditEvents),
+        ),
+      );
+      expect(kept).not.toContain(NAME);
+      expect(kept).toContain('Fox Bystander');
+    },
+  );
 
   /*
    * A bulk undo writes every "not the same" it records under one group.

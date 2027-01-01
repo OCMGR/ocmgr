@@ -809,8 +809,17 @@ export const UndoBulkActionOutput = z.object({
   groupId: z
     .string()
     .describe(
-      'The id *this* reversal answers to. Pass it back to undo_bulk_action to reverse the reversal; there is no last click.',
+      'The audit group for this attempt. Pass it back to undo_bulk_action to reverse any changes.',
     ),
+  unchanged: z
+    .literal(true)
+    .optional()
+    .describe('Nothing was changed. The group records the attempt only.'),
+  reviewsChanged: z.int().optional().describe('Review skips reversed or reapplied.'),
+  skippedReviewItemIds: z
+    .array(z.uuid())
+    .optional()
+    .describe('Reviews left alone because their state or accounts changed.'),
   relinked: z.int().describe('Merges put back.'),
   removed: z
     .int()
