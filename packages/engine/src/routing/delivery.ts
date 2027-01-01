@@ -10,6 +10,7 @@ import {
   safeFailureReason,
 } from '../errors.js';
 import { resolveMemberId } from '../member-resolution.js';
+import { activityRefUrl } from '../query.js';
 import { locationOf, RoutingFilter } from '../routing-match.js';
 import { buildRoutingMessage, type RoutingMessageSubject } from '../routing-message.js';
 import { titleWithFactSql } from '../thread-facts.js';
@@ -204,7 +205,7 @@ export async function loadDeliverySubject(
 
   const location = locationOf(row.source_kind, row.ref, row.payload);
   const filter = RoutingFilter.parse(row.rule_filter ?? {});
-  const eventUrl = row.ref !== null && /^https?:\/\//.test(row.ref) ? row.ref : undefined;
+  const eventUrl = activityRefUrl(row.ref);
   const place = placeOf(location, row.ref);
   const title = titleOf(row.payload) ?? row.fact_title ?? undefined;
 

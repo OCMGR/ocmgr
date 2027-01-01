@@ -22,6 +22,7 @@ import {
   sendableOrganisation,
 } from '../organisation-send.js';
 import { previewTransaction } from '../preview.js';
+import { activityRefUrl } from '../query.js';
 import { locationOf } from '../routing-match.js';
 import { buildOrganisationMessage, type OrganisationCardSubject } from '../routing-message.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from '../team-state.js';
@@ -187,10 +188,7 @@ async function snapshotOrganisationCard(
     return name === undefined ? [] : [{ memberId: row.member_id, name }];
   });
 
-  const latestUrl =
-    latest?.ref !== undefined && latest.ref !== null && /^https?:\/\//.test(latest.ref)
-      ? latest.ref
-      : undefined;
+  const latestUrl = activityRefUrl(latest?.ref ?? null);
   const place =
     latest === undefined
       ? undefined

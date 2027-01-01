@@ -6,6 +6,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import { idScopeWhere, notErasedIdentitySql } from '../erasedGuard.js';
 import { legacyGithubCommitLoginSql } from '../github-commit-profile.js';
+import { activityRefUrl } from '../query.js';
 
 import type { locationOf } from '../routing-match.js';
 
@@ -42,7 +43,7 @@ export function placeOf(
       ? `#${candidate.channelName}`
       : (candidate.repoName ??
         candidate.categoryName ??
-        (ref !== null && !/^https?:\/\//.test(ref) ? ref : undefined));
+        (ref !== null && activityRefUrl(ref) === undefined ? ref : undefined));
   return place &&
     !looksLikeEmail(place) &&
     !opaque.test(place) &&

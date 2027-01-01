@@ -14,6 +14,7 @@ import { filterInstant, postgresMicrosecondBound } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import {
   activityFrom,
+  activityRefUrl,
   notErasedActivitySql,
   resolveOrganisationKey,
   underestimatedActivityRelations,
@@ -36,7 +37,7 @@ export interface ApiActivity {
   subSourceNames?: string[];
 }
 
-export interface ActivityRow {
+export type ActivityRow = {
   id: string;
   memberId: string;
   type: string;
@@ -44,6 +45,27 @@ export interface ActivityRow {
   ref: string | null;
   connectionId: string;
   connectionName?: string | null;
+  subSources: string[] | null;
+};
+
+// Activity from Common Room, pushed or migrated, can have both a deep link in
+// ref and channels in metadata. Only read those named fields, and only when the
+// client requests them.
+export function activitySubSources(params: ListParams): SQL {
+  return wants(params, 'subSourceNames')
+    ? sql`case when a.payload->>'compat' = 'commonroom'
+          and jsonb_typeof(a.payload->'subSource') = 'string'
+          then jsonb_build_array(a.payload->'subSource')
+        when a.payload->>'ownership' = 'commonroom-contact'
+          and jsonb_typeof(a.payload->'sub_sources') = 'array'
+          then a.payload->'sub_sources' end`
+    : sql`null::jsonb`;
+}
+
+function activityColumns(params: ListParams): SQL {
+  return sql`a.id, i.member_id as "memberId", a.type, a.occurred_at::text as "occurredAt",
+    a.ref, a.connection_id as "connectionId", c.name as "connectionName",
+    ${activitySubSources(params)} as "subSources"`;
 }
 
 /** One activity in their shape. Optional columns follow `cols`, as everywhere. */
@@ -61,10 +83,11 @@ export function activityBody(row: ActivityRow, params: ListParams): ApiActivity 
   if (wants(params, 'providerName')) body.providerName = row.connectionName ?? null;
   // We have no sentiment model and do not intend to buy one.
   if (wants(params, 'sentiment')) body.sentiment = null;
-  if (wants(params, 'url') && row.ref !== null && /^https?:\/\//.test(row.ref)) body.url = row.ref;
+  const url = activityRefUrl(row.ref);
+  if (wants(params, 'url') && url !== undefined) body.url = url;
   if (wants(params, 'subSourceNames')) {
-    // A channel, a repo, a category — whatever located the event on its source.
-    body.subSourceNames = row.ref !== null && !/^https?:\/\//.test(row.ref) ? [row.ref] : [];
+    body.subSourceNames =
+      row.subSources ?? (url === undefined && row.ref !== null ? [row.ref] : []);
   }
   return body;
 }
@@ -191,16 +214,8 @@ export async function activityPage(
   const dir = options.direction === 'desc' ? sql`desc` : sql`asc`;
   const order = options.sort === 'id' ? sql`a.id ${dir}` : sql`a.occurred_at ${dir}, a.id`;
   const rows = (
-    await tx.execute<{
-      id: string;
-      member_id: string;
-      type: string;
-      occurred_at: string;
-      ref: string | null;
-      connection_id: string;
-      connection_name: string | null;
-    }>(sql`
-      select a.id, i.member_id, a.type, a.occurred_at::text as occurred_at, a.ref, a.connection_id, c.name as connection_name
+    await tx.execute<ActivityRow>(sql`
+      select ${activityColumns(options)}
       ${from}
       ${connectionJoin}
       where ${where}
@@ -210,20 +225,7 @@ export async function activityPage(
   ).rows;
   const page: ActivityPage = {
     hasMore: rows.length > options.limit,
-    activities: rows.slice(0, options.limit).map((r) =>
-      activityBody(
-        {
-          id: r.id,
-          memberId: r.member_id,
-          type: r.type,
-          occurredAt: r.occurred_at,
-          ref: r.ref,
-          connectionId: r.connection_id,
-          connectionName: r.connection_name,
-        },
-        options,
-      ),
-    ),
+    activities: rows.slice(0, options.limit).map((row) => activityBody(row, options)),
   };
   if (options.wantsRecordCount) {
     const [count] = (
@@ -244,33 +246,13 @@ export async function oneActivity(
   params: ListParams,
 ): Promise<ApiActivity | undefined> {
   const [row] = (
-    await tx.execute<{
-      id: string;
-      member_id: string;
-      type: string;
-      occurred_at: string;
-      ref: string | null;
-      connection_id: string;
-      connection_name: string | null;
-    }>(sql`
-      select a.id, i.member_id, a.type, a.occurred_at::text as occurred_at, a.ref, a.connection_id, c.name as connection_name
+    await tx.execute<ActivityRow>(sql`
+      select ${activityColumns(params)}
       from ${activityEvents} a
       join ${identities} i on i.id = a.identity_id
       join ${connections} c on c.id = a.connection_id
       where a.id = ${activityId}::uuid
     `)
   ).rows;
-  if (row === undefined) return undefined;
-  return activityBody(
-    {
-      id: row.id,
-      memberId: row.member_id,
-      type: row.type,
-      occurredAt: row.occurred_at,
-      ref: row.ref,
-      connectionId: row.connection_id,
-      connectionName: row.connection_name,
-    },
-    params,
-  );
+  return row === undefined ? undefined : activityBody(row, params);
 }
