@@ -10,7 +10,7 @@
  * the engine), and an erasure the other two.
  */
 import { type SQL, sql } from 'drizzle-orm';
-import { type ErasureScope, scopeOverlaps } from './erasure-subjects.js';
+import { type ErasureScope, identityWindows, scopeOverlaps } from './erasure-subjects.js';
 import {
   auditEvents,
   type FollowUp,
@@ -63,13 +63,38 @@ export const waitingFollowUp = (from: string, account: SQL, now: Date): SQL => {
     || ${part('snooze', sql`sm.snoozed_until is not null`)}, '{}'::jsonb)`;
 };
 
+/** The members that an account has been on, and when. */
+export type AccountPaths = {
+  account: string;
+  member: string;
+  since: Date | null;
+  until: Date | null;
+}[];
+
+/** Where these accounts have been, for `followUpOfExplicit`. */
+export async function accountPaths(
+  tx: TenantTx,
+  accounts: readonly (string | null)[],
+): Promise<AccountPaths> {
+  const ids = [...new Set(accounts.filter((a) => a !== null))];
+  return (await identityWindows(tx, ids)).map((w) => ({
+    account: w.identityId,
+    member: w.memberId,
+    since: w.from,
+    until: w.to,
+  }));
+}
+
 /**
  * `follow_up` for the membership by hand `row` (an alias, or a record with the
  * same columns), also where it says nothing because the row itself is about
  * another account than the member's. For a status or a snooze that leaves it.
+ * `paths` are those of the rows' accounts: the row goes where its account goes,
+ * and somebody can have written the status on any member along the way.
  */
-export const followUpOfExplicit = (row: 'em' | 'l' | 'r', now: Date): SQL => {
+export const followUpOfExplicit = (row: 'em' | 'l' | 'r', now: Date, paths: AccountPaths): SQL => {
   const r = sql.raw(row);
+  const members = sql.param([...new Set(paths.map((p) => p.member))]);
   const part = (kind: FollowUpKind, chosen: SQL, value: SQL, field: string) => sql`
     case when ${chosen} and not coalesce(${r}.follow_up ? ${kind}::text, false) then (
       select jsonb_build_object(${kind}::text, jsonb_strip_nulls(jsonb_build_object(
@@ -81,9 +106,12 @@ export const followUpOfExplicit = (row: 'em' | 'l' | 'r', now: Date): SQL => {
         select a.subjects ->> 'memberId' as member, a.created_at as at from ${auditEvents} a
         where a.action = 'segment.member_status_changed'
           and a.subjects ->> 'segmentId' = ${r}.segment_id::text
-          and a.subjects ->> 'memberId' in (${r}.member_id::text, ${r}.origin_member_id::text)
-          -- On its own member, the row can have taken over what the filter's had before.
-          and (a.created_at >= ${r}.created_at or a.subjects ->> 'memberId' = ${r}.origin_member_id::text)
+          and a.subjects ->> 'memberId' = any(${members}::text[])
+          and exists (select 1 from jsonb_to_recordset(${JSON.stringify(paths)}::jsonb)
+              as o(account uuid, member text, since timestamptz, until timestamptz)
+            where o.account = ${r}.origin_identity_id and o.member = a.subjects ->> 'memberId'
+              and (o.since is null or a.created_at >= o.since)
+              and (o.until is null or a.created_at <= o.until))
           and a.before ->> ${field}::text is distinct from a.after ->> ${field}::text
           and ${value}
         order by a.created_at desc limit 1) w on true

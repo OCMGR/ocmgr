@@ -1,5 +1,5 @@
 import type { Actor } from '@ocmgr/core';
-import { followUpOfExplicit, lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { accountPaths, followUpOfExplicit, lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
@@ -231,9 +231,18 @@ export async function removeFromSegment(
   const requestedIds = [...new Set(resolved.values())];
   for (const slice of chunk(requestedIds)) {
     if (!slice.length) continue;
+    const others = await tx.execute<{ account: string }>(sql`
+      select distinct em.origin_identity_id as account from segment_members em
+      join members m on m.id = em.member_id
+      where em.segment_id = ${row.id}::uuid and ${inArray(sql`em.member_id`, slice)}
+        and em.origin_identity_id <> m.anchor_identity_id`);
+    const paths = await accountPaths(
+      tx,
+      others.rows.map((r) => r.account),
+    );
     await tx.execute(sql`update segment_memberships sm set status = em.status,
       set_by_type = em.set_by_type, set_by_id = em.set_by_id, snoozed_until = em.snoozed_until,
-      follow_up = ${followUpOfExplicit('em', removedAt)}
+      follow_up = ${followUpOfExplicit('em', removedAt, paths)}
       from segment_members em where em.segment_id = ${row.id}::uuid
         and sm.segment_id = em.segment_id and sm.member_id = em.member_id and sm.left_at is null
         and ${inArray(sql`em.member_id`, slice)}`);

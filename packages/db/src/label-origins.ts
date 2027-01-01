@@ -22,7 +22,7 @@
  */
 import { type SQL, sql } from 'drizzle-orm';
 import { identityWindows, SKEW_MS } from './erasure-subjects.js';
-import { followUpOfExplicit } from './follow-ups.js';
+import { accountPaths, followUpOfExplicit } from './follow-ups.js';
 import { auditEvents } from './schema/index.js';
 import type { TenantTx } from './tenant.js';
 
@@ -284,8 +284,13 @@ export async function ownMemberships(
         where segment_id = ${segmentId}::uuid and member_id = ${r.member}::uuid and rank = 1`);
   // Its own can wait already, behind the one that shows. The snooze stays: it
   // says when to look at this member again. It is still the other person's.
-  const snooze = sql`case when l.snoozed_until is not null and ${followUpOfExplicit('l', now)} ? 'snooze'
-    then jsonb_build_object('snooze', ${followUpOfExplicit('l', now)} -> 'snooze') else '{}'::jsonb end`;
+  const paths = await accountPaths(
+    tx,
+    others.rows.map((r) => r.origin),
+  );
+  const about = followUpOfExplicit('l', now, paths);
+  const snooze = sql`case when l.snoozed_until is not null and ${about} ? 'snooze'
+    then jsonb_build_object('snooze', ${about} -> 'snooze') else '{}'::jsonb end`;
   const own = await tx.execute<{ member_id: string }>(sql`
     with mine as (
       select distinct on (d.member_id) d.member_id, d.segment_id, d.label, d.origin_identity_id
@@ -300,12 +305,14 @@ export async function ownMemberships(
         and d.origin_identity_id is not distinct from mine.origin_identity_id
     )
     update segment_members l set
-      follow_up = nullif(coalesce(r.follow_up, '{}'::jsonb) - 'snooze' || ${snooze}, '{}'::jsonb), ${sql.raw(
-        SEGMENTS.content
-          .filter((c) => c !== 'snoozed_until' && c !== 'follow_up')
-          .map((c) => (c === 'origin_identity_id' ? `${c} = mine.${c}` : `${c} = r.${c}`))
-          .join(', '),
-      )}
+      -- Both chose the same day: then it is this member's own, as well.
+      follow_up = case when l.snoozed_until = r.snoozed_until then r.follow_up
+        else nullif(coalesce(r.follow_up, '{}'::jsonb) - 'snooze' || ${snooze}, '{}'::jsonb) end, ${sql.raw(
+          SEGMENTS.content
+            .filter((c) => c !== 'snoozed_until' && c !== 'follow_up')
+            .map((c) => (c === 'origin_identity_id' ? `${c} = mine.${c}` : `${c} = r.${c}`))
+            .join(', '),
+        )}
     from mine, jsonb_populate_record(null::segment_members, mine.label) r
     where l.member_id = mine.member_id and l.segment_id = mine.segment_id
     returning l.member_id`);
@@ -482,10 +489,14 @@ async function dropMadeByMerge(
       join members m on m.id = r.member_id
       where sm.segment_id = r.segment_id and sm.member_id = r.member_id and sm.left_at is null
         and (r.origin_identity_id is null or r.origin_identity_id = m.anchor_identity_id)`);
-  for (const rows of batches(dropped.filter((r) => r.origin !== null)))
+  for (const rows of batches(dropped.filter((r) => r.origin !== null))) {
+    const paths = await accountPaths(
+      tx,
+      rows.map((r) => r.origin),
+    );
     await tx.execute(sql`
       with theirs as materialized (
-        select r.*, ${followUpOfExplicit('r', now)} as about, m.anchor_identity_id as behind
+        select r.*, ${followUpOfExplicit('r', now, paths)} as about, m.anchor_identity_id as behind
         from jsonb_populate_recordset(null::segment_members, ${json(
           rows.map((r) => ({
             ...r.label,
@@ -496,16 +507,27 @@ async function dropMadeByMerge(
         )}) r
         join members m on m.id = r.member_id
         where r.origin_identity_id is distinct from m.anchor_identity_id
+      ), own as (
+        -- What the row only borrowed is on the other person's too.
+        select t.*, t.about -> 'status' ->> 'account' <> t.origin_identity_id::text as lent,
+          (select jsonb_object_agg(key, value || '{"waits": true}'::jsonb)
+          from jsonb_each(t.about)
+          where value ->> 'account' = t.origin_identity_id::text) as mine
+        from theirs t
       )
-      update segment_memberships sm set status = t.status, set_by_type = t.set_by_type,
-        set_by_id = t.set_by_id, snoozed_until = t.snoozed_until, waits_behind = t.behind,
-        follow_up = (select jsonb_object_agg(key, value || '{"waits": true}'::jsonb) from jsonb_each(t.about))
-      from theirs t
-      where t.about is not null and sm.id = (
+      update segment_memberships sm set
+        status = case when t.lent then null else t.status end,
+        set_by_type = case when t.lent then null else t.set_by_type end,
+        set_by_id = case when t.lent then null else t.set_by_id end,
+        snoozed_until = case when t.mine ? 'snooze' then t.snoozed_until end,
+        waits_behind = t.behind, follow_up = t.mine
+      from own t
+      where t.mine is not null and sm.id = (
         select c.id from segment_memberships c
         where c.segment_id = t.segment_id and c.member_id = t.origin_member_id
           and c.left_at is not null and c.left_reason ->> 'by' = 'merged'
         order by c.left_at desc limit 1)`);
+  }
   const waited = dropped.flatMap((r) => (r.id === null ? [] : [r.id]));
   for (const ids of batches(waited))
     await tx.execute(sql`delete from label_duplicates where id = any(${sql.param(ids)}::uuid[])`);

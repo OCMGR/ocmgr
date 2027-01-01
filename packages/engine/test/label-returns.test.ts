@@ -2441,4 +2441,92 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       }
     },
   );
+
+  it('keeps the same snooze that two people chose, each for their own', async () => {
+    const p = await everyoneIn(3);
+    const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+    for (const i of [b, c]) {
+      await (await p.beta(i)).add();
+      await (await p.beta(i)).write({ status: `of ${i}`, snooze_until: later });
+    }
+    const outer = await p.merge(0, b);
+    const inner = await p.merge(b, c);
+    await p.undo(outer);
+    await (await p.beta(c)).write({ status: 'mine' });
+    await p.undo(inner);
+    expect((await seen(p, b)).snoozedUntil).toBe(later);
+    expect((await seen(p, c)).snoozedUntil).toBe(later);
+  });
+
+  it('does not bring back a snooze that somebody cleared, from a row that borrowed it', async () => {
+    const p = await everyoneIn(4);
+    const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+    await (await p.beta(c)).write({ status: 'C' });
+    for (const i of [3, b]) await (await p.beta(i)).add();
+    await (await p.beta(3)).write({ status: 'D' });
+    await (await p.beta(b)).write({ status: 'B', snooze_until: later });
+    const cd = await p.merge(c, 3);
+    const ab = await p.merge(0, b);
+    const bc = await p.merge(b, c);
+    await p.undo(cd);
+    await p.undo(ab);
+    await (await p.beta(c)).write({ status: 'mine' });
+    const again = await p.merge(0, b);
+    await p.undo(bc);
+    expect(await seen(p, 0)).toMatchObject({ status: 'B', snoozedUntil: later });
+    await (await p.beta(0)).write({ snooze_until: null });
+    await (await p.beta(0)).remove();
+    await p.undo(again);
+    expect((await seen(p, b)).snoozedUntil).toBeNull();
+  });
+
+  it.each(['status', 'snooze'] as const)(
+    'an erasure takes a %s that was written on a member in between',
+    async (half) => {
+      const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+      const p = await everyoneIn(4);
+      const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+      const step = async (f: () => Promise<unknown>) => {
+        await apart();
+        await f();
+      };
+      await step(async () => (await p.beta(c)).add());
+      await step(() => mergeNow(p, b, c));
+      let outer = '';
+      await step(async () => {
+        outer = await mergeNow(p, 0, b);
+      });
+      await step(() => undoPinned(p, outer));
+      expect(await p.holder(b)).toBe(await p.holder(c));
+      await step(async () =>
+        (await p.beta(c)).write(
+          half === 'status' ? { status: 'secret' } : { snooze_until: '2177-01-01T00:00:00.000Z' },
+        ),
+      );
+      await step(() => mergeNow(p, 3, c));
+      await step(() =>
+        p.run((tx) =>
+          splitMemberIdentity(tx, p.accounts[b]?.id as string, {
+            by,
+            allowPinned: true,
+            reason: 'wrong',
+          }),
+        ),
+      );
+      await step(async () => (await p.beta(c)).remove());
+      await apart();
+      await redactMember(t.db, p.ws, {
+        memberId: await p.holder(b),
+        reason: 'asked',
+        actor: by,
+      });
+      const left = (await quotes(p)).filter(
+        (q) =>
+          /secret/.test(q.text ?? '') ||
+          (!q.place.startsWith('audit') && /2177/.test(q.text ?? '')),
+      );
+      expect(left).toEqual([]);
+    },
+    30_000,
+  );
 });

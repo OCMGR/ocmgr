@@ -14,6 +14,7 @@ export * from './erasure-labels.js';
 export * from './erasure-subjects.js';
 export { type FenceSite, fenceAcquired, fenceFailed, fenceSavepoint } from './fence-telemetry.js';
 export {
+  accountPaths,
   dropFollowUps,
   FOLLOW_UP_KINDS,
   type FollowUpKind,
