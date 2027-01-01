@@ -4,6 +4,8 @@ import { type SQL, sql } from 'drizzle-orm';
 import { accountCountSql } from './carriers.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js';
 
+export const keptByHand = { summary: 'kept by hand', cause: 'explicit' } as const;
+
 /**
  * Only name causes established by the writer. A manual write can also trigger
  * other segments' filters (or re-enter its own); the hook name alone does not
@@ -15,17 +17,14 @@ export function membershipChange(
   mutation: 'explicit' | 'filter' | 'merge',
   definition?: SegmentDefinition,
 ): SegmentChange | undefined {
+  if (mutation === 'explicit' && by === 'promoted-to-explicit' && direction === 'left')
+    return keptByHand;
   if (
     mutation === 'explicit' &&
     ['segment.added', 'segment.removed', 'explicit', 'removed', 'promoted-to-explicit'].includes(by)
   )
     return {
-      summary:
-        direction === 'entered'
-          ? 'added by hand'
-          : by === 'promoted-to-explicit'
-            ? 'kept by hand'
-            : 'removed by hand',
+      summary: direction === 'entered' ? 'added by hand' : 'removed by hand',
       cause: 'explicit',
     };
   if (by === 'segment.updated') return { summary: 'filter changed', cause: 'filter_edit' };
