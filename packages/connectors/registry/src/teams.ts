@@ -224,24 +224,31 @@ export const teamsConnector: Connector<Config, string> = {
     }
   },
   async discover(ctx) {
-    const channels = (await list(ctx, 'channels')).flatMap((raw) => {
+    const channels = new Map<string, z.infer<typeof channel>>();
+    for (const raw of await list(ctx, 'channels')) {
       const c = channel.parse(raw);
+      if (!TEAMS_CHANNEL_ID.test(c.id)) continue;
+      // Overlapping pages can disagree. Keep any archive flag, even when
+      // only the other copy has a usable name.
+      const previous = channels.get(c.id);
       const name = c.displayName?.trim();
-      return name && name !== c.id && TEAMS_CHANNEL_ID.test(c.id)
-        ? [{ id: c.id, name, isArchived: c.isArchived, isMember: true }]
-        : [];
-    });
+      channels.set(c.id, {
+        id: c.id,
+        displayName: previous?.displayName ?? (name && name !== c.id ? name : undefined),
+        isArchived: previous?.isArchived || c.isArchived,
+      });
+    }
     // Only offer named people the sender can actually start a conversation with.
     // The engine subsequently narrows these to Datum staff for this connection.
-    const users: { id: string; name: string }[] = [];
+    const users = new Map<string, string>();
     if (permissions(ctx.credentials).imWrite) {
       const get = graph(access(ctx.credentials), ctx.signal);
       const sender = z.object({ id }).parse(await get(`${root}/me?$select=id`));
       for (const raw of await list(ctx, 'members')) {
         const u = rosterMember(raw, ctx.config);
-        const name = u?.displayName?.trim();
-        if (u && name && name !== u.userId && u.userId !== sender.id)
-          users.push({ id: u.userId, name });
+        if (!u || u.userId === sender.id || users.has(u.userId)) continue;
+        const name = u.displayName?.trim();
+        if (name && name.toLowerCase() !== u.userId) users.set(u.userId, name);
       }
     }
     // Older grants still support routing. Only request the team label with consent,
@@ -262,8 +269,10 @@ export const teamsConnector: Connector<Config, string> = {
       if (info.success) teamName = info.data.displayName.trim();
     }
     return {
-      channels,
-      users,
+      channels: [...channels.values()].flatMap(({ id, displayName, isArchived }) =>
+        displayName ? [{ id, name: displayName, isArchived, isMember: true }] : [],
+      ),
+      users: Array.from(users, ([id, name]) => ({ id, name })),
       ...(teamName ? { team: { name: teamName } } : {}),
       tenantId: ctx.config.tenantId,
       teamId: ctx.config.teamId,
