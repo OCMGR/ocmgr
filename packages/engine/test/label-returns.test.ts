@@ -1616,7 +1616,8 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
             `${kind} after ${log.join(', ')}`,
           ).toEqual(expected);
       }
-      expect(returned).toBeGreaterThan(0);
+      // A longer search can have orders where nobody comes apart with a label.
+      if (process.env.LABEL_SEEDS === undefined) expect(returned).toBeGreaterThan(0);
     },
   );
 
@@ -1949,6 +1950,146 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     }
   });
 
+  /** As `people`, where the filter matches everybody. */
+  async function everyoneIn(count: number) {
+    const p = await people(count);
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta', definition: everybody });
+      await evaluateSegmentsFor(
+        tx,
+        p.accounts.map((a) => a.memberId),
+      );
+    });
+    const beta = async (i: number) => {
+      const memberId = await p.holder(i);
+      return {
+        add: () => p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [memberId] })),
+        remove: () =>
+          p.run((tx) => removeFromSegment(tx, { segment: 'Beta', memberIds: [memberId] })),
+        write: (fields: { status?: string | null; snooze_until?: string | null }) =>
+          p.run((tx) => setSegmentMemberStatus(tx, { segment: 'Beta', memberId, ...fields }, by)),
+      };
+    };
+    return { ...p, beta };
+  }
+  /** Of two people, the one that a new member with both of them stands for. */
+  const anchorFirst = (p: { accounts: { id: string }[] }, a: number, b: number) =>
+    (p.accounts[a]?.id as string) < (p.accounts[b]?.id as string) ? [a, b] : [b, a];
+
+  it.each([false, true])(
+    'gives a status back after somebody took the merged member off the segment (erased %s)',
+    async (erased) => {
+      const p = await everyoneIn(2);
+      await (await p.beta(1)).write({ status: 'person 1', snooze_until: later });
+      await (await p.beta(1)).add();
+      const theirs = { status: 'person 1', snoozedUntil: later };
+      const linkId = await mergeNow(p, 0, 1);
+      expect(await seen(p, 0)).toMatchObject(theirs);
+      await (await p.beta(0)).remove();
+      expect(await seen(p, 0)).toMatchObject({ kind: 'filter', ...theirs });
+      await undoPinned(p, linkId);
+      expect(await seen(p, 0)).toMatchObject({ member: true, status: null, snoozedUntil: null });
+      expect(await seen(p, 1)).toMatchObject({ member: true, ...theirs });
+      if (!erased) return;
+      await redactMember(t.db, p.ws, { memberId: await p.holder(1), reason: 'asked', actor: by });
+      expect((await quotes(p)).filter((q) => q.text?.includes('person 1'))).toEqual([]);
+    },
+  );
+
+  it('gives three people their own status back, also the one in the middle', async () => {
+    const p = await matched(3);
+    const before = await Promise.all([0, 1, 2].map((i) => seen(p, i)));
+    await p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [p.id(2)] }));
+    const inner = await mergeNow(p, 1, 2);
+    const outer = await mergeNow(p, 0, 1);
+    await undoPinned(p, inner);
+    await undoPinned(p, outer);
+    const after = await Promise.all([0, 1, 2].map((i) => seen(p, i)));
+    expect(after.map((s) => [s.member, s.status, s.snoozedUntil])).toEqual(
+      before.map((s) => [s.member, s.status, s.snoozedUntil]),
+    );
+  });
+
+  it('gives the one in the middle their status also when they leave first', async () => {
+    const p = await matched(3);
+    await p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [p.id(2)] }));
+    const theirs = await seen(p, 1);
+    await mergeNow(p, 1, 2);
+    await mergeNow(p, 0, 2);
+    await p.run((tx) =>
+      splitMemberIdentity(tx, p.accounts[1]?.id as string, { by, allowPinned: true, reason: 'no' }),
+    );
+    expect(await seen(p, 1)).toEqual(theirs);
+    expect((await seen(p, 0)).status).toBe('person 0');
+  });
+
+  it('a snooze goes home when its person’s membership made room for another one', async () => {
+    const p = await everyoneIn(3);
+    const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+    for (const i of [b, c]) await (await p.beta(i)).add();
+    await (await p.beta(c)).write({ status: 'of c' });
+    await (await p.beta(b)).write({ status: 'of b', snooze_until: later });
+    const outer = await p.merge(0, b);
+    const inner = await p.merge(b, c);
+    await p.undo(outer);
+    await (await p.beta(c)).write({ status: 'mine' });
+    await p.undo(inner);
+    expect(await seen(p, b)).toMatchObject({ status: 'of b', snoozedUntil: later });
+    expect(await seen(p, c)).toMatchObject({ status: 'mine', snoozedUntil: null });
+  });
+
+  it('a snooze changes whose status shows only with the status', async () => {
+    const p = await everyoneIn(3);
+    const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+    for (const i of [b, c])
+      await (await p.beta(i)).write({ status: `person ${i}`, snooze_until: later });
+    const theirs = await seen(p, c);
+    await undoPinned(p, await mergeNow(p, 0, c));
+    await (await p.beta(b)).add();
+    const inner = await mergeNow(p, b, c);
+    await undoPinned(p, await mergeNow(p, 0, b));
+    const { status } = await seen(p, c);
+    await (await p.beta(c)).write({ status, snooze_until: null });
+    await undoPinned(p, inner);
+    expect(await seen(p, c)).toEqual(theirs);
+    expect(await seen(p, b)).toMatchObject({ status: `person ${b}`, snoozedUntil: null });
+  });
+
+  it('gives a snooze back to a person whose status was written again since', async () => {
+    const p = await everyoneIn(3);
+    const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+    await (await p.beta(c)).write({ status: 'old', snooze_until: later });
+    await undoPinned(p, await mergeNow(p, 0, c));
+    const inner = await mergeNow(p, b, c);
+    const other = new Date(Date.now() + 9 * 86_400_000).toISOString();
+    await (await p.beta(b)).write({ snooze_until: other });
+    await undoPinned(p, await mergeNow(p, 0, b));
+    await (await p.beta(c)).write({ status: 'new' });
+    await undoPinned(p, inner);
+    expect(await seen(p, c)).toMatchObject({ status: 'new', snoozedUntil: later });
+  });
+
+  it.each([0, 1])(
+    'an erasure keeps a membership by hand whose status is older than it (person %i)',
+    async (stays) => {
+      const apart = () => new Promise((resolve) => setTimeout(resolve, 150));
+      const p = await everyoneIn(2);
+      await (await p.beta(stays)).write({ status: 'their own', snooze_until: later });
+      await apart();
+      await (await p.beta(stays)).add();
+      await apart();
+      const linkId = await mergeNow(p, 0, 1);
+      await apart();
+      await undoPinned(p, linkId);
+      await apart();
+      const before = await seen(p, stays);
+      expect(before).toMatchObject({ kind: 'both', status: 'their own' });
+      const memberId = await p.holder(1 - stays);
+      await redactMember(t.db, p.ws, { memberId, reason: 'asked', actor: by });
+      expect(await seen(p, stays)).toEqual(before);
+    },
+  );
+
   it.each(['as it was', 'changed', 'by hand'])(
     'gives a status back after a merge that 0.10.0 made (%s)',
     async (since) => {
@@ -2103,6 +2244,7 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
         const [a, b] = [random(count), random(count)];
         const op = step < 3 ? 0 : random(7);
         const { memberId, on } = await together(a);
+        await apart();
         if (op < 2) await write(memberId, on, step);
         else if (op < 4) {
           if (on.includes(b)) continue;
@@ -2299,4 +2441,233 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       }
     },
   );
+
+  it('keeps the same snooze that two people chose, each for their own', async () => {
+    const p = await everyoneIn(3);
+    const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+    for (const i of [b, c]) {
+      await (await p.beta(i)).add();
+      await (await p.beta(i)).write({ status: `of ${i}`, snooze_until: later });
+    }
+    const outer = await p.merge(0, b);
+    const inner = await p.merge(b, c);
+    await p.undo(outer);
+    await (await p.beta(c)).write({ status: 'mine' });
+    await p.undo(inner);
+    expect((await seen(p, b)).snoozedUntil).toBe(later);
+    expect((await seen(p, c)).snoozedUntil).toBe(later);
+  });
+
+  it('does not bring back a snooze that somebody cleared, from a row that borrowed it', async () => {
+    const p = await everyoneIn(4);
+    const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+    await (await p.beta(c)).write({ status: 'C' });
+    for (const i of [3, b]) await (await p.beta(i)).add();
+    await (await p.beta(3)).write({ status: 'D' });
+    await (await p.beta(b)).write({ status: 'B', snooze_until: later });
+    const cd = await p.merge(c, 3);
+    const ab = await p.merge(0, b);
+    const bc = await p.merge(b, c);
+    await p.undo(cd);
+    await p.undo(ab);
+    await (await p.beta(c)).write({ status: 'mine' });
+    const again = await p.merge(0, b);
+    await p.undo(bc);
+    expect(await seen(p, 0)).toMatchObject({ status: 'B', snoozedUntil: later });
+    await (await p.beta(0)).write({ snooze_until: null });
+    await (await p.beta(0)).remove();
+    await p.undo(again);
+    expect((await seen(p, b)).snoozedUntil).toBeNull();
+  });
+
+  it.each(['status', 'snooze'] as const)(
+    'an erasure takes a %s that was written on a member in between',
+    async (half) => {
+      const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+      const p = await everyoneIn(4);
+      const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+      const step = async (f: () => Promise<unknown>) => {
+        await apart();
+        await f();
+      };
+      await step(async () => (await p.beta(c)).add());
+      await step(() => mergeNow(p, b, c));
+      let outer = '';
+      await step(async () => {
+        outer = await mergeNow(p, 0, b);
+      });
+      await step(() => undoPinned(p, outer));
+      expect(await p.holder(b)).toBe(await p.holder(c));
+      await step(async () =>
+        (await p.beta(c)).write(
+          half === 'status' ? { status: 'secret' } : { snooze_until: '2177-01-01T00:00:00.000Z' },
+        ),
+      );
+      await step(() => mergeNow(p, 3, c));
+      await step(() =>
+        p.run((tx) =>
+          splitMemberIdentity(tx, p.accounts[b]?.id as string, {
+            by,
+            allowPinned: true,
+            reason: 'wrong',
+          }),
+        ),
+      );
+      await step(async () => (await p.beta(c)).remove());
+      await apart();
+      await redactMember(t.db, p.ws, {
+        memberId: await p.holder(b),
+        reason: 'asked',
+        actor: by,
+      });
+      const left = (await quotes(p)).filter(
+        (q) =>
+          /secret/.test(q.text ?? '') ||
+          (!q.place.startsWith('audit') && /2177/.test(q.text ?? '')),
+      );
+      expect(left).toEqual([]);
+    },
+    30_000,
+  );
+
+  it.each(['status', 'snooze'] as const)(
+    'an erasure leaves a %s that was the same as the erased person’s',
+    async (half) => {
+      const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+      const p = await everyoneIn(3);
+      const [c, b] = anchorFirst(p, 1, 2) as [number, number];
+      const same =
+        half === 'status' ? { status: 'called' } : { snooze_until: '2150-01-01T00:00:00.000Z' };
+      await (await p.beta(0)).add();
+      await (await p.beta(b)).add();
+      await (await p.beta(b)).write(same);
+      await apart();
+      const first = await p.merge(0, b);
+      await p.merge(b, c);
+      await apart();
+      // The membership of b waits while somebody writes the same about person 0.
+      await (await p.beta(0)).write(same);
+      await apart();
+      await undoPinned(p, first);
+      await apart();
+      await (await p.beta(c)).remove();
+      const before = await seen(p, b);
+      expect(before.status ?? before.snoozedUntil).toBe(Object.values(same)[0]);
+      await redactMember(t.db, p.ws, { memberId: await p.holder(0), reason: 'asked', actor: by });
+      expect(await seen(p, b)).toEqual(before);
+    },
+    30_000,
+  );
+
+  it.each(['status', 'snooze'] as const)('returns the only copy of a borrowed %s', async (half) => {
+    const p = await everyoneIn(4);
+    for (const i of [0, 2, 3]) await (await p.beta(i)).add();
+    if (half === 'status') await (await p.beta(2)).write({ status: 'B' });
+    await p.merge(1, 2);
+    if (half === 'snooze') await (await p.beta(1)).write({ snooze_until: later });
+    await (await p.beta(1)).remove();
+    await (await p.beta(1)).write(half === 'status' ? { snooze_until: later } : { status: 'A' });
+    await p.merge(1, 3);
+    await p.merge(0, 1);
+    await p.run((tx) =>
+      bulkUnmerge(tx, {
+        filter: { connectionId: p.connection },
+        by,
+        reason: 'wrong',
+        allowRelink: true,
+        allowPinned: true,
+      }),
+    );
+    expect(await seen(p, 2)).toMatchObject(
+      half === 'status' ? { status: 'B' } : { snoozedUntil: later },
+    );
+  });
+
+  it('does not take a borrowed snooze of the same day for its own', async () => {
+    const p = await everyoneIn(4);
+    // The account that is first stands for a merged member.
+    const order = [1, 2, 3].sort((a, b) =>
+      (p.accounts[a]?.id as string) < (p.accounts[b]?.id as string) ? -1 : 1,
+    );
+    const [c, x, b] = order as [number, number, number];
+    await (await p.beta(x)).add();
+    await (await p.beta(x)).write({ snooze_until: later });
+    const ax = await p.merge(0, x);
+    await p.merge(x, c);
+    await p.undo(ax);
+    await (await p.beta(c)).write({ status: 'first' });
+    await (await p.beta(b)).add();
+    const ab = await p.merge(0, b);
+    const bc = await p.merge(b, c);
+    await p.undo(ab);
+    await (await p.beta(c)).write({ snooze_until: later });
+    await (await p.beta(c)).write({ status: 'second' });
+    await (await p.beta(c)).remove();
+    await p.undo(bc);
+    expect((await seen(p, b)).snoozedUntil).toBe(later);
+  });
+
+  it('an erasure takes a snooze that was written again while two were one', async () => {
+    const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+    const p = await everyoneIn(3);
+    const date = '2150-01-01T00:00:00.000Z';
+    await (await p.beta(1)).add();
+    await (await p.beta(1)).write({ snooze_until: date });
+    await (await p.beta(1)).write({ snooze_until: null });
+    await apart();
+    const link = await p.merge(0, 1);
+    await apart();
+    await (await p.beta(0)).write({ snooze_until: date });
+    await apart();
+    await (await p.beta(0)).remove();
+    await apart();
+    await undoPinned(p, link);
+    await apart();
+    await redactMember(t.db, p.ws, { memberId: await p.holder(0), reason: 'asked', actor: by });
+    expect((await seen(p, 1)).snoozedUntil).toBeNull();
+  }, 30_000);
+
+  it('an erasure takes a snooze that was cleared and set again while two were one', async () => {
+    const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+    const p = await everyoneIn(3);
+    const date = '2150-01-01T00:00:00.000Z';
+    await (await p.beta(1)).add();
+    await (await p.beta(1)).write({ snooze_until: date });
+    await apart();
+    const link = await p.merge(0, 1);
+    await apart();
+    await (await p.beta(0)).write({ snooze_until: null });
+    await (await p.beta(0)).write({ snooze_until: date });
+    await apart();
+    await (await p.beta(0)).remove();
+    await apart();
+    await undoPinned(p, link);
+    await apart();
+    await redactMember(t.db, p.ws, { memberId: await p.holder(0), reason: 'asked', actor: by });
+    expect((await seen(p, 1)).snoozedUntil).toBeNull();
+  }, 30_000);
+
+  it('an erasure takes a snooze whose day somebody else got as well', async () => {
+    const apart = () => new Promise((resolve) => setTimeout(resolve, 160));
+    const p = await everyoneIn(4);
+    const date = '2150-01-01T00:00:00.000Z';
+    /** Merge person 3 into this one, do something there, and undo it. */
+    const during = async (i: number, f: () => Promise<unknown>) => {
+      const link = await p.merge(i, 3);
+      await apart();
+      await f();
+      await apart();
+      await undoPinned(p, link);
+      await apart();
+    };
+    await (await p.beta(3)).add();
+    await during(1, async () => (await p.beta(1)).write({ snooze_until: date }));
+    // The membership of person 3 waits here, behind the one of person 0.
+    await (await p.beta(0)).add();
+    await during(0, async () => (await p.beta(0)).write({ snooze_until: date }));
+    await during(2, async () => (await p.beta(2)).remove());
+    await redactMember(t.db, p.ws, { memberId: await p.holder(1), reason: 'asked', actor: by });
+    expect((await seen(p, 3)).snoozedUntil).toBeNull();
+    expect((await seen(p, 0)).snoozedUntil).toBe(date);
+  }, 30_000);
 });

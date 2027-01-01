@@ -295,12 +295,14 @@ export async function returnFollowUps(
     const best = theirs.find((t) => t.part.account === holder?.anchor) ?? (theirs[0] as Theirs);
     const { account } = best.part;
     // Also when they show one half of it already: the other half can have waited
-    // for somebody else to leave.
+    // for somebody else to leave. One that says nothing is their own.
     const free =
       open === undefined ||
       (open.filter &&
         account === holder?.anchor &&
-        FOLLOW_UP_KINDS.every((k) => open.empty[k] || open.follow_up?.[k]?.account === account));
+        FOLLOW_UP_KINDS.every(
+          (k) => open.empty[k] || (open.follow_up?.[k]?.account ?? account) === account,
+        ));
     const empty = (kind: FollowUpKind) => open === undefined || open.empty[kind];
     if (free) {
       const got: FollowUpValues = {

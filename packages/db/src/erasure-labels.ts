@@ -538,7 +538,7 @@ export async function attributedLabels(
     ? await statusHistory(tx, scope, moves)
     : { quotes: () => false };
   /** When the status of a membership was set, and whether it says something about the person. */
-  const membership = (row: Row, hasStatus: boolean, created: Date) => {
+  const membership = (row: Row, hasStatus: boolean, hasText: boolean, created: Date) => {
     const where = trail('segments', row, created);
     const { chain, base, left } = where;
     const own = (member: string, at: number) =>
@@ -562,7 +562,14 @@ export async function attributedLabels(
         )
       : [];
     const statuses = writes.map(({ at }) => new Date(at));
-    const unrecordedStatus = hasStatus && statuses.length === 0;
+    // The filter's membership had it before somebody added the member by hand:
+    // `older` says whose it is, and the row by hand is only as old as it says.
+    const earlier =
+      hasText &&
+      (statusWrites.get(`${base}|${row.key}`) ?? []).some(
+        ({ at }) => at < created.getTime() - SKEW_MS,
+      );
+    const unrecordedStatus = hasStatus && statuses.length === 0 && !earlier;
     const end = row.writtenOn === null ? undefined : (left ?? undefined);
     return {
       statuses,
@@ -591,14 +598,24 @@ export async function attributedLabels(
   for (const r of waiting)
     if (r.segment_id !== null && !whole.has(r.member_id)) {
       const row: Row = { ...rowOf(r, r.segment_id), waits: true };
-      const { copy, older } = membership(row, r.has_status, new Date(r.created_at));
+      const { copy, older } = membership(
+        row,
+        r.has_status,
+        r.status !== null,
+        new Date(r.created_at),
+      );
       if (copy()) out.duplicates.push(r.id);
       else if (r.status !== null && older()) out.duplicateStatuses.push(r.id);
     }
   for (const r of segments) {
     const created = new Date(r.created_at);
     const row = rowOf(r, r.segment_id);
-    const { statuses, where, older, copy: attributed } = membership(row, r.has_status, created);
+    const {
+      statuses,
+      where,
+      older,
+      copy: attributed,
+    } = membership(row, r.has_status, r.status !== null, created);
     const copy = retain('segments', row, writesOf(where, created, statuses), attributed);
     if (copy || whole.has(r.member_id))
       out.segments.push({ memberId: r.member_id, segmentId: r.segment_id, stamp: r.stamp });
@@ -825,7 +842,10 @@ export async function statusHistory(
         : followUpCovered(scope, from);
     // Also when both were blanked already: this edit kept what was there.
     const kept = copy && (row.after?.status ?? null) === (row.before?.status ?? null);
-    edits.set(place, [...(edits.get(place) ?? []), { at: at.getTime(), copy: own || kept }]);
+    // The history of a member that is no more goes as a whole. What its status
+    // became elsewhere does not: only what was written while the person was there.
+    const theirs = own && scopeCoversMoved(scope, row.member, at);
+    edits.set(place, [...(edits.get(place) ?? []), { at: at.getTime(), copy: theirs || kept }]);
     // One about the person goes as a whole, with the other snapshots.
     if (own || !copy || (row.before?.status ?? null) === null) continue;
     quoted.push({

@@ -22,6 +22,7 @@
  */
 import { type SQL, sql } from 'drizzle-orm';
 import { identityWindows, SKEW_MS } from './erasure-subjects.js';
+import { accountPaths, followUpOfExplicit } from './follow-ups.js';
 import { auditEvents } from './schema/index.js';
 import type { TenantTx } from './tenant.js';
 
@@ -282,10 +283,18 @@ export async function ownMemberships(
         update label_duplicates set label = ${JSON.stringify(r.label)}::jsonb
         where segment_id = ${segmentId}::uuid and member_id = ${r.member}::uuid and rank = 1`);
   // Its own can wait already, behind the one that shows. The snooze stays: it
-  // says when to look at this member again.
+  // says when to look at this member again. It is still the other person's.
+  const paths = await accountPaths(
+    tx,
+    others.rows.map((r) => r.origin),
+  );
+  const about = followUpOfExplicit('l', now, paths);
+  const snooze = sql`case when l.snoozed_until is not null and ${about} ? 'snooze'
+    then jsonb_build_object('snooze', ${about} -> 'snooze') else '{}'::jsonb end`;
   const own = await tx.execute<{ member_id: string }>(sql`
     with mine as (
-      select distinct on (d.member_id) d.member_id, d.segment_id, d.label, d.origin_identity_id
+      select distinct on (d.member_id) d.member_id, d.segment_id, d.label, d.origin_identity_id,
+        m.anchor_identity_id as anchor
       from label_duplicates d join members m on m.id = d.member_id
       where d.segment_id = ${segmentId}::uuid
         and d.member_id = any(${sql.param(others.rows.map((r) => r.member_id))}::uuid[])
@@ -296,12 +305,17 @@ export async function ownMemberships(
       where d.member_id = mine.member_id and d.segment_id = mine.segment_id
         and d.origin_identity_id is not distinct from mine.origin_identity_id
     )
-    update segment_members l set ${sql.raw(
-      SEGMENTS.content
-        .filter((c) => c !== 'snoozed_until')
-        .map((c) => (c === 'origin_identity_id' ? `${c} = mine.${c}` : `${c} = r.${c}`))
-        .join(', '),
-    )}
+    update segment_members l set
+      -- Both chose the same day: then it is this member's own, as well.
+      follow_up = case when l.snoozed_until = r.snoozed_until
+          and coalesce(r.follow_up -> 'snooze' ->> 'account', mine.anchor::text) = mine.anchor::text
+        then r.follow_up
+        else nullif(coalesce(r.follow_up, '{}'::jsonb) - 'snooze' || ${snooze}, '{}'::jsonb) end, ${sql.raw(
+          SEGMENTS.content
+            .filter((c) => c !== 'snoozed_until' && c !== 'follow_up')
+            .map((c) => (c === 'origin_identity_id' ? `${c} = mine.${c}` : `${c} = r.${c}`))
+            .join(', '),
+        )}
     from mine, jsonb_populate_record(null::segment_members, mine.label) r
     where l.member_id = mine.member_id and l.segment_id = mine.segment_id
     returning l.member_id`);
@@ -309,7 +323,8 @@ export async function ownMemberships(
   const without = others.rows.map((r) => r.member_id).filter((id) => !had.has(id));
   if (without.length === 0) return;
   await tx.execute(sql`
-    update segment_members set created_by_type = ${actor.type}::actor_type,
+    update segment_members l set follow_up = nullif(${snooze}, '{}'::jsonb),
+      created_by_type = ${actor.type}::actor_type,
       created_by_id = ${actor.id ?? null}, created_at = ${now}::timestamptz,
       origin_identity_id = null, origin_member_id = null
     where segment_id = ${segmentId}::uuid and member_id = any(${sql.param(without)}::uuid[])`);
@@ -454,9 +469,14 @@ async function arrange(
 /**
  * Take away the memberships that merges made, where the ones they stood in front
  * of have gone. The status goes back on the filter's membership, with what
- * somebody changed since.
+ * somebody changed since. One of another person waits on the membership that the
+ * merge closed for them, as if it had been the filter's alone.
  */
-async function dropMadeByMerge(tx: TenantTx, after: Map<string, LabelRow[]>): Promise<void> {
+async function dropMadeByMerge(
+  tx: TenantTx,
+  after: Map<string, LabelRow[]>,
+  now: Date,
+): Promise<void> {
   const dropped: LabelRow[] = [];
   for (const [place, rows] of after)
     if (rows.length > 0 && rows.every(madeByMerge)) {
@@ -472,6 +492,52 @@ async function dropMadeByMerge(tx: TenantTx, after: Map<string, LabelRow[]>): Pr
       join members m on m.id = r.member_id
       where sm.segment_id = r.segment_id and sm.member_id = r.member_id and sm.left_at is null
         and (r.origin_identity_id is null or r.origin_identity_id = m.anchor_identity_id)`);
+  for (const rows of batches(dropped.filter((r) => r.origin !== null))) {
+    const paths = await accountPaths(
+      tx,
+      rows.map((r) => r.origin),
+    );
+    await tx.execute(sql`
+      with theirs as materialized (
+        select r.*, ${followUpOfExplicit('r', now, paths)} as about, m.anchor_identity_id as behind
+        from jsonb_populate_recordset(null::segment_members, ${json(
+          rows.map((r) => ({
+            ...r.label,
+            member_id: r.member,
+            origin_identity_id: r.origin,
+            origin_member_id: r.label.origin_member_id ?? r.from,
+          })),
+        )}) r
+        join members m on m.id = r.member_id
+        where r.origin_identity_id is distinct from m.anchor_identity_id
+      ), own as (
+        -- What the row only borrowed is on the other person's too, if they have one.
+        select t.*, (select jsonb_object_agg(key, value || '{"waits": true}'::jsonb)
+          from jsonb_each(t.about)
+          where value ->> 'account' = t.origin_identity_id::text or not exists (
+            select 1 from (
+              select member_id, origin_identity_id from segment_members
+              where segment_id = t.segment_id
+              union all select member_id, origin_identity_id from label_duplicates
+              where segment_id = t.segment_id) s
+            join members h on h.id = s.member_id
+            where coalesce(s.origin_identity_id, h.anchor_identity_id)::text
+              = value ->> 'account')) as mine
+        from theirs t
+      )
+      update segment_memberships sm set
+        status = case when t.lent then null else t.status end,
+        set_by_type = case when t.lent then null else t.set_by_type end,
+        set_by_id = case when t.lent then null else t.set_by_id end,
+        snoozed_until = case when t.mine ? 'snooze' then t.snoozed_until end,
+        waits_behind = t.behind, follow_up = t.mine
+      from (select own.*, own.about ? 'status' and not own.mine ? 'status' as lent from own) t
+      where t.mine is not null and sm.id = (
+        select c.id from segment_memberships c
+        where c.segment_id = t.segment_id and c.member_id = t.origin_member_id
+          and c.left_at is not null and c.left_reason ->> 'by' = 'merged'
+        order by c.left_at desc limit 1)`);
+  }
   const waited = dropped.flatMap((r) => (r.id === null ? [] : [r.id]));
   for (const ids of batches(waited))
     await tx.execute(sql`delete from label_duplicates where id = any(${sql.param(ids)}::uuid[])`);
@@ -533,7 +599,7 @@ export async function returnMemberLabels(
         const place = `${to}|${row.key}`;
         after.set(place, [...(after.get(place) ?? []), row]);
       }
-    if (kind.kind === 'segments') await dropMadeByMerge(tx, after);
+    if (kind.kind === 'segments') await dropMadeByMerge(tx, after, now);
     const { gone, written } = await arrange(tx, kind, rows, after, now);
     const had = new Map(rows.filter((r) => r.id === null).map((r) => [placeOf(r), r]));
     for (const { place, row } of written) record(kind.kind, row.from, place.memberId, place.key);
