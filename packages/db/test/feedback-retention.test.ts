@@ -36,13 +36,15 @@ describe.skipIf(databaseUrl() === null)('feedback retention', () => {
   it.each([
     ['with', true],
     ['without', false],
-  ])('deletes only feedback older than one year, %s a tenant GUC', async (_, guc) => {
-    const { inserted, removed } = await rolledBack(async (query) => {
+  ])('reads and deletes only feedback older than one year, %s a tenant GUC', async (_, guc) => {
+    const { inserted, read, removed } = await rolledBack(async (query) => {
       const inserted = await query(seed);
       await query('set local role ocmgr_sweeper');
       if (!guc) await query("select set_config('app.workspace_id', '', true)");
-      return { inserted, removed: await query('delete from agent_feedback returning id') };
+      const read = await query('select id from agent_feedback');
+      return { inserted, read, removed: await query('delete from agent_feedback returning id') };
     });
+    expect(read).toEqual(removed);
     expect(removed).toEqual(inserted.filter((r) => r.eligible).map(({ id }) => ({ id })));
     expect(removed).toHaveLength(1);
   });
@@ -59,6 +61,7 @@ describe.skipIf(databaseUrl() === null)('feedback retention', () => {
   it.each([
     ['change old feedback', 'update agent_feedback set message = message'],
     ['delete old feedback', 'delete from agent_feedback'],
+    ['empty the table', 'truncate agent_feedback'],
   ])('lets nobody else %s, not even the owner', async (_, statement) => {
     await expect(
       rolledBack(async (query) => {

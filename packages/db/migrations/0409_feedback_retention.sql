@@ -15,7 +15,10 @@ GRANT SELECT (id, created_at), DELETE ON agent_feedback TO ocmgr_sweeper;
 CREATE POLICY agent_feedback_retention ON agent_feedback TO ocmgr_sweeper
   USING (created_at < now() - interval '1 year');
 --> statement-breakpoint
--- ANDed with tenant_isolation too, which alone would admit a recent row when
+-- Both are ANDed with tenant_isolation too, which alone would admit a recent row when
 -- app.workspace_id is set.
-CREATE POLICY agent_feedback_retention_bound ON agent_feedback AS RESTRICTIVE
+CREATE POLICY agent_feedback_retention_read_bound ON agent_feedback AS RESTRICTIVE
+  FOR SELECT TO ocmgr_sweeper USING (created_at < now() - interval '1 year');
+--> statement-breakpoint
+CREATE POLICY agent_feedback_retention_delete_bound ON agent_feedback AS RESTRICTIVE
   FOR DELETE TO ocmgr_sweeper USING (created_at < now() - interval '1 year');
