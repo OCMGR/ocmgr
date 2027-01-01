@@ -133,6 +133,27 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
     });
   });
 
+  it.each([
+    ['enrichment', 'enrichment:pdl'],
+    ['self', 'manual'],
+  ])('still selects members by %s facts, a kind nobody has an account of', async (kind, source) => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const { memberId } = await seedIdentity(tx, connection);
+      const { memberId: other } = await seedIdentity(tx, connection);
+      await addIdentityFragment(tx, { memberId, source, field: 'title', value: 'Contributor' });
+      const selected = async (op: 'any_of' | 'none_of', value: string[]) =>
+        (await previewSegment(tx, { filter: { field: 'contact.sources', op, value } })).sample.map(
+          (member) => member.memberId,
+        );
+      expect(await selected('any_of', [kind])).toEqual([memberId]);
+      expect(await selected('none_of', [kind])).toEqual([other]);
+      expect(await selected('any_of', [kind, 'generic'])).toEqual([memberId]);
+      expect((await renderSinkSubject(tx, memberId))?.sources).toEqual(['github']);
+    });
+  });
+
   it('distinguishes a generic account from a generic profile fragment of the same source kind', async () => {
     const ws = await seedWorkspace(t.system);
     const { memberId } = await t.db.tenant(ws, async (tx) =>

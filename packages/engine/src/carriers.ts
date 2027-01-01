@@ -62,6 +62,13 @@ export function carrierConnectionSql(alias: SQL): SQL<boolean> {
   )`;
 }
 
+/**
+ * Source kinds only carriers have: a hand correction and an enrichment result
+ * (`kindFor` in `fragments.ts`). Nobody holds an account of these kinds, so a
+ * filter that names one asks for the facts.
+ */
+export const CARRIER_ONLY_KINDS: readonly string[] = ['self', 'enrichment'];
+
 /** This workspace's carrier connection ids: a handful at most, read once per call. */
 export async function carrierConnectionIds(tx: TenantTx): Promise<string[]> {
   const rows = await tx.execute<{ id: string }>(

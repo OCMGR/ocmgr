@@ -74,7 +74,7 @@ import {
   NON_CONTRIBUTION_SQL,
   RECORDED_MILESTONE_SQL,
 } from './analytics-contribution.js';
-import { carrierIdentitySql } from './carriers.js';
+import { CARRIER_ONLY_KINDS, carrierIdentitySql } from './carriers.js';
 import { observationRetractedSql } from './crm-field-states.js';
 import { verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
@@ -713,10 +713,12 @@ async function compileCondition(
     }
     case 'contact.sources': {
       const kinds = value as string[];
+      const account = sql`not ${carrierIdentitySql(sql`si`)}`;
+      const facts = kinds.filter((kind) => CARRIER_ONLY_KINDS.includes(kind));
       const has = sql`exists (select 1 from ${identities} si
         where si.workspace_id = m.workspace_id and si.member_id = m.id
           and si.source_kind = any(${sql.param(kinds)}::source_kind[])
-          and not ${carrierIdentitySql(sql`si`)})`;
+          and ${facts.length === 0 ? account : sql`(si.source_kind = any(${sql.param(facts)}::source_kind[]) or ${account})`})`;
       return op === 'none_of' ? sql`not ${has}` : has;
     }
     // Keep both outer keys correlated: with stale tenant statistics, member_id
@@ -1083,6 +1085,7 @@ async function compileNode(ctx: CompileContext, node: SegmentFilter, path: strin
  * through either compiler, so the tests compile both and compare the rows.
  * One intentional exception is `source`. Saved segments use the linked
  * accounts in `contact.sources`, while member search includes provenance.
+ * `enrichment` and `self` are never accounts, so both select their facts.
  *
  * The empties are dropped exactly where `memberFilters` drops them — an empty
  * `company` or `query` is no clause at all, and a `tags` list that is empty
