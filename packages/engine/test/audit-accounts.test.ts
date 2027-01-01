@@ -14,6 +14,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { addIdentityFragment } from '../src/fragments.js';
 import { listAudit, splitMemberIdentity, unmergeLink } from '../src/unmerge.js';
 
 describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
@@ -32,7 +33,7 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
     );
   });
 
-  it('carry both accounts, masked, with their current member', async () => {
+  it('carries both accounts, masked, with their current member', async () => {
     const ws = await seedWorkspace(t.system);
     const { a, b } = await t.db.tenant(ws, async (tx) => {
       const conn = await seedConnection(tx, 'github');
@@ -54,6 +55,65 @@ describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
     const members = new Set((row?.accounts ?? []).map((account) => account.memberId));
     expect(members.size).toBe(1);
     expect([a.memberId, b.memberId]).toContain([...members][0]);
+  });
+
+  it('keeps distinct accounts with matching labels and omits moved corrections', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const conn = await seedConnection(tx, 'github');
+      const a = await seedIdentity(tx, conn, { externalId: 'ada@example.org', activity: 5 });
+      const b = await seedIdentity(tx, conn, { externalId: 'alix@example.org' });
+      await addIdentityFragment(tx, {
+        memberId: b.memberId,
+        source: 'manual',
+        field: 'title',
+        value: 'Organizer',
+      });
+      await link(tx, a.id, b.id, { confidence: 1, method: 'manual', createdBy: { type: 'user' } });
+      const [event] = (await listAudit(tx, { action: 'member.merged' })).events;
+      expect(event?.subjects.moved).toHaveLength(2);
+      expect(event?.accounts?.map((account) => account.label)).toEqual([
+        'github:a***@example.org',
+        'github:a***@example.org',
+      ]);
+      expect(event?.accounts?.map((account) => account.identityId).sort()).toEqual(
+        [a.id, b.id].sort(),
+      );
+    });
+  });
+
+  it('keeps correction reattachments out of History and undo totals while preserving the audit record', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const conn = await seedConnection(tx);
+      const a = await seedIdentity(tx, conn);
+      const b = await seedIdentity(tx, conn);
+      const by = { type: 'user' } as const;
+      const meta = { confidence: 1, method: 'manual', createdBy: by } as const;
+      const first = await link(tx, a.id, b.id, meta);
+      await unmergeLink(tx, first.linkId, { by, allowRelink: true });
+      const c = await seedIdentity(tx, conn);
+      const d = await seedIdentity(tx, conn);
+      for (const source of ['manual', 'api:example']) {
+        await addIdentityFragment(tx, {
+          memberId: c.memberId,
+          source,
+          field: 'title',
+          value: 'Organizer',
+        });
+      }
+      await link(tx, c.id, d.id, meta);
+      await splitMemberIdentity(tx, c.id, { by });
+
+      const undone = await listAudit(tx, { kind: 'undone', limit: 1 });
+      expect(undone.total).toBe(1);
+      expect(undone.nextCursor).toBeUndefined();
+      expect(undone.events[0]?.subjects.linkId).toBe(first.linkId);
+      const history = await listAudit(tx);
+      expect(history.events.filter((e) => e.action === 'link.removed')).toEqual(undone.events);
+      expect(history.events.some((e) => e.action === 'identity.split')).toBe(true);
+      expect((await listAudit(tx, { action: 'link.removed' })).total).toBe(3);
+    });
   });
   it('says when a merge has since been undone, and only then', async () => {
     const ws = await seedWorkspace(t.system);

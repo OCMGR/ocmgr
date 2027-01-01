@@ -158,6 +158,20 @@ describe.skipIf(databaseUrl() === null)('unmerge', () => {
       expect(preview.preview.map((row) => row.linkId)).toEqual([edge.id]);
       expect(await bulkUnmerge(tx, options)).toMatchObject({ selected: 1, removed: 1 });
       expect((await listLinks(tx)).total).toBe(2);
+
+      // 1 October reads as 10 January if a client parses SQL DMY as MDY.
+      await tx.execute(sql`set local DateStyle = 'SQL, DMY'`);
+      await tx.execute(sql`set local time zone 'Asia/Kathmandu'`);
+      const removed = { linkId: closed?.id, createdAt: before, removedAt: after };
+      expect(
+        (await listLinks(tx, { includeRemoved: true, since: before, until: before })).links,
+      ).toMatchObject([removed]);
+      expect((await explainMember(tx, a.memberId)).links).toContainEqual(
+        expect.objectContaining(removed),
+      );
+      expect((await listAudit(tx, { action: 'link.added', since: before })).events).toMatchObject([
+        { createdAt: at },
+      ]);
     });
   });
 

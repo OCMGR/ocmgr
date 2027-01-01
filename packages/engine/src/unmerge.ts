@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { AUDIT_ACTIONS } from './audit-actions.js';
-import { accountLinkSql, carrierIdentitySql, linkCarrier } from './carriers.js';
+import {
+  accountLinkSql,
+  carrierConnectionIds,
+  carrierIdentitySql,
+  linkCarrier,
+} from './carriers.js';
 import { MergeMembersInputError } from './errors.js';
 import { ActorFilterValidation } from './query-enums.js';
 import { captureAccountCounts } from './segment-transition-details.js';
@@ -56,7 +61,7 @@ import { assertGraphMembersNotErased } from './graph-erasure.js';
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
 import { gatewayRotationStatus } from './hookdeck.js';
 import { failedAt, replayedAfterFailure } from './inbound-replays.js';
-import { parseInstantBound } from './instant.js';
+import { instantKey, parseInstantBound } from './instant.js';
 import { returnLabels } from './label-returns.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { PIECE_WALK_WARNING_KEY, pieceSourceFailed } from './piece-store.js';
@@ -265,8 +270,8 @@ export async function listLinks(
   const rows = await tx
     .select({
       ...getTableColumns(links),
-      createdAt: sql<string>`${links.createdAt}::text`,
-      removedAt: sql<string | null>`${links.removedAt}::text`,
+      createdAt: instantKey(sql`${links.createdAt}`),
+      removedAt: instantKey(sql`${links.removedAt}`),
     })
     .from(links)
     .where(where)
@@ -829,6 +834,22 @@ export interface ListAuditResult {
 }
 
 /**
+ * Removed links that attached a correction or an added fact, not an account.
+ *
+ * Read once, before the trail. Looked up per audit row instead, a workspace
+ * imported since the last ANALYZE read all its links again for every removal,
+ * and History timed out.
+ */
+async function removedAttachmentIds(tx: TenantTx): Promise<string[]> {
+  if ((await carrierConnectionIds(tx)).length === 0) return [];
+  const rows = await tx
+    .select({ id: links.id })
+    .from(links)
+    .where(and(isNotNull(links.removedAt), sql`not ${accountLinkSql(sql`${links}`)}`));
+  return rows.map((row) => row.id);
+}
+
+/**
  * The workspace's audit trail, newest first.
  *
  * This is what "History" behind the review queue reads, and it is deliberately
@@ -865,6 +886,14 @@ export async function listAudit(
       )`
     : undefined;
   const conditions = [viewerCondition];
+  // Moving a correction during a split unlinks its old attachment. Keep the
+  // raw event available by exact action, but don't count it as a merge undo.
+  if (options.kind === 'undone' || (options.kind === undefined && options.action === undefined)) {
+    const internal = await removedAttachmentIds(tx);
+    if (internal.length > 0)
+      conditions.push(sql`(${auditEvents.action} <> 'link.removed'
+        or coalesce(${auditEvents.subjects}->>'linkId', '') <> all(${sql.param(internal)}::text[]))`);
+  }
   if (options.kind !== undefined)
     conditions.push(
       inArray(auditEvents.action, [...AUDIT_KIND_ACTIONS[AuditKind.parse(options.kind)]]),
@@ -904,7 +933,7 @@ export async function listAudit(
   const rows = await tx
     .select({
       ...getTableColumns(auditEvents),
-      createdAt: sql<string>`${auditEvents.createdAt}::text`,
+      createdAt: instantKey(sql`${auditEvents.createdAt}`),
     })
     .from(auditEvents)
     .where(where)
@@ -981,7 +1010,8 @@ export async function listAudit(
     events: rows.map((row, index) => {
       const movedTo =
         row.action === 'identity.split' ? resolved.get(String(row.subjects?.to)) : undefined;
-      const named = linkSubjects(decorated[index] ?? row)
+      // The moved accounts on member.merged include one of the link endpoints.
+      const named = [...new Set(linkSubjects(decorated[index] ?? row))]
         .map((id) => accounts.get(id))
         .filter((account): account is AuditAccount => account !== undefined);
       const surface =
@@ -1061,7 +1091,7 @@ async function auditAccounts(
     from ${identities} i
     left join ${schema.memberProfiles} p
       on p.workspace_id = i.workspace_id and p.member_id = i.member_id
-    where i.id = any(${sql.param(ids)}::uuid[])
+    where i.id = any(${sql.param(ids)}::uuid[]) and not ${carrierIdentitySql(sql`i`)}
   `);
   // An erased account keeps its key by design (ADR 0016) and is never named.
   const erased = await erasedIdentities(tx, ids);

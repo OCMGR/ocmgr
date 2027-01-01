@@ -15,6 +15,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { addIdentityFragment } from '../src/fragments.js';
 import { listJudgments } from '../src/judgment.js';
 import { evaluateJudgment } from '../src/judgment-eval.js';
 import { listAudit } from '../src/unmerge.js';
@@ -172,5 +173,38 @@ describe.skipIf(databaseUrl() === null)('ordered audit and judgment history', ()
         join(tmpdir(), 'ocmgr-history-order-performance.json'),
         JSON.stringify(measured.plans, null, 2),
       );
+  });
+
+  it('reads links once, not once per undone merge, before statistics catch up', async () => {
+    const fill = async (workspace: string, count: number) =>
+      t.db.tenant(workspace, async (tx) => {
+        const connection = await seedConnection(tx, 'github');
+        const member = await seedIdentity(tx, connection);
+        await addIdentityFragment(tx, {
+          memberId: member.memberId,
+          source: 'manual',
+          field: 'title',
+          value: 'Organizer',
+        });
+        await tx.execute(sql`insert into identities(connection_id,source_kind,external_id,member_id)
+          select ${connection}::uuid,'github','history-'||n,${member.memberId}::uuid
+          from generate_series(1,${count}) n`);
+        await tx.execute(sql`insert into links(a_identity_id,b_identity_id,method,confidence,
+            created_by_type,evidence,removed_at,removed_by_type)
+          select id,next_id,'manual',1,'user','{}'::jsonb,now(),'user'
+          from (select id,lead(id) over (order by id) next_id from identities
+            where external_id like 'history-%') pairs where next_id is not null`);
+        await tx.execute(sql`insert into audit_events(actor_type,action,subjects)
+          select 'user','link.removed',jsonb_build_object('linkId',id)
+          from links where removed_at is not null`);
+        // A links scan per removal takes over 10 s here; one read takes about 50 ms.
+        await tx.execute(sql`set local statement_timeout = '4s'`);
+        return (await listAudit(tx, { kind: 'undone', limit: 1 })).total;
+      });
+    expect(await fill(await seedWorkspace(t.system), 2000)).toBe(1999);
+    for (const table of ['links', 'identities', 'connections', 'audit_events'])
+      await t.superuser.query(`vacuum analyze ${table}`);
+    // Uncommitted until it has been read, so no autovacuum can analyze it first.
+    expect(await fill(await seedWorkspace(t.system), 8000)).toBe(7999);
   });
 });
