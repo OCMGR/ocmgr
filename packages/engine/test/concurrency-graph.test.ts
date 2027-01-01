@@ -17,10 +17,12 @@ import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/har
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
 import { KINDS, type Kind, LINK_KINDS, World } from './concurrency-world.js';
 
+// Match "hand pick remove" before "hand pick".
+const byLength = [...KINDS].sort((a, b) => b.length - a.length);
 const range = process.env.CONCURRENCY_SEEDS?.split('-').map(Number);
 const SEEDS =
   range === undefined
-    ? Array.from({ length: KINDS.length / 2 }, (_, n) => n + 1)
+    ? Array.from({ length: Math.floor(KINDS.length / 2) }, (_, n) => n + 1)
     : Array.from(
         { length: (range[1] ?? (range[0] as number)) - (range[0] as number) + 1 },
         (_, n) => (range[0] as number) + n,
@@ -44,6 +46,7 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
     vi.stubEnv('OCMGR_MASTER_KEYS', `orders:${randomBytes(32).toString('base64')}`);
     // Sign-ups are credited, and who made them looked at again, only while links are on.
     vi.stubEnv('OCMGR_LINKS', 'on');
+    vi.stubEnv('OCMGR_WORKFLOWS', 'on');
     await open();
   });
   afterAll(async () => {
@@ -69,7 +72,16 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
       // An import from Common Room tells nobody, so nothing here listens to it.
       const migration =
         process.env.CONCURRENCY_MIGRATION || sure === 'migrate' ? true : seed % 7 === 5;
+      const forceSets =
+        sure === 'organisation set' || process.env.CONCURRENCY_OFTEN === 'organisation set';
       const listeners = {
+        labels:
+          process.env.CONCURRENCY_LABELS || sure === 'merge' || sure === 'hand pick remove'
+            ? true
+            : seed % 5 === 3,
+        sets: seed % 4 === 0 || forceSets,
+        attention:
+          seed % 10 === 0 || sure === 'attention' || process.env.CONCURRENCY_OFTEN === 'attention',
         // Every third seed also writes a customer's warehouse.
         warehouse: process.env.CONCURRENCY_WAREHOUSE ? true : seed % 3 === 0,
         // And every third another one their product analytics.
@@ -91,7 +103,7 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
         i,
         random,
         `s${seed}`,
-        migration && !(sure && sure !== 'migrate') ? { migration } : listeners,
+        migration && !(sure && sure !== 'migrate') ? { migration, sets: forceSets } : listeners,
       );
       const bursts = 2 + Math.floor(random() * 2);
       const traces: string[][] = [];
@@ -123,7 +135,7 @@ describe.skipIf(databaseUrl() === null)('graph operations in every order', () =>
       }
       await world.settle();
       for (const line of world.log) {
-        const kind = KINDS.find((name) => line.startsWith(name));
+        const kind = byLength.find((name) => line.startsWith(name));
         const how = / (\w+)( \w*Error: .*)?$/.exec(line)?.[1];
         if (kind) ended.set(`${kind}: ${how}`, (ended.get(`${kind}: ${how}`) ?? 0) + 1);
       }

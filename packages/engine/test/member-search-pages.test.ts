@@ -11,15 +11,18 @@ import {
 } from '../../db/test/harness.js';
 import { InvalidCursorError } from '../src/errors.js';
 import { listMembers, type MemberSort } from '../src/members-list.js';
+import { getOrganisation } from '../src/organisations.js';
 import {
   decodeKeysetCursor,
   encodeCursor,
   encodeKeysetCursor,
+  getMember,
   searchMemberIds,
   searchMembers,
 } from '../src/query.js';
 import { likeEscape, profileSearchSql } from '../src/query-helpers.js';
 import { segmentPredicate } from '../src/segment-filter.js';
+import { previewSegment } from '../src/segment-surface.js';
 
 it('keeps exact timestamp text and accepts legacy offsets', () => {
   const id = '00000000-0000-4000-8000-000000000001';
@@ -256,6 +259,40 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
         });
       const page = await searchMembers(tx, {});
       expect(page.members[0]?.handle).toBe('a***@example.com');
+    });
+  });
+  it('preserves the earliest and latest microseconds across accounts in search and detail', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const first = await seedIdentity(tx, await seedConnection(tx));
+      const slack = await seedConnection(tx, 'slack');
+      await tx.insert(schema.identities).values({
+        connectionId: slack,
+        sourceKind: 'slack',
+        externalId: 'other',
+        memberId: first.memberId,
+      });
+      const early = '2026-09-01T10:00:00.100Z';
+      const late = '2026-09-01T10:00:00.100002Z';
+      await tx.execute(sql`update identities set
+        first_seen = case when id = ${first.id}::uuid then ${late}::timestamptz else ${early}::timestamptz end,
+        last_seen = case when id = ${first.id}::uuid then ${late}::timestamptz else ${early}::timestamptz end
+        where member_id = ${first.memberId}::uuid`);
+      const bounds = { firstSeen: early, lastSeen: late };
+      expect(await getMember(tx, first.memberId)).toMatchObject(bounds);
+      expect((await searchMembers(tx, {})).members).toMatchObject([bounds]);
+      // Every list that shows a member agrees with the member's own page.
+      expect((await listMembers(tx)).members).toMatchObject([bounds]);
+      expect((await previewSegment(tx, { source: 'slack' }, { team: true })).sample).toMatchObject([
+        bounds,
+      ]);
+      const [company] = (
+        await tx.execute<{ id: string }>(sql`insert into organisations(key,kind,name)
+          values ('domain:precise.example', 'email_domain', 'Precise') returning id`)
+      ).rows;
+      await tx.execute(sql`insert into organisation_members(organisation_id,member_id,first_seen,last_seen)
+        values (${company?.id}::uuid, ${first.memberId}::uuid, ${early}::timestamptz, ${late}::timestamptz)`);
+      expect((await getOrganisation(tx, company?.id as string)).people).toMatchObject([bounds]);
     });
   });
   it('pages microseconds and nulls before hydrating, and accepts an old offset', async () => {

@@ -8,6 +8,7 @@
  *   pnpm ci:local all live           # what a release needs
  *   pnpm ci:local check zapier unit  # any subset
  *   pnpm ci:local performance        # the benchmark-gated plan suites (monthly, or by hand)
+ *   pnpm ci:local search             # random orders and communities, new ones every day (nightly, by the train)
  *   pnpm ci:local evidence           # image, restore and self-host proofs (monthly, by the train)
  *   pnpm ci:local --base <ref>       # targeted, against another ref than origin/main
  *   pnpm ci:local --no-status unit   # run only; post nothing
@@ -28,6 +29,8 @@
  *   unit, engine, database   the test shards in scripts/ci-shards.json
  *   performance              scripts/ci-performance.json, serially, with
  *             DATABASE_PERFORMANCE_BENCHMARK=1; not part of `all`
+ *   search    scripts/ci-search.json: the seeded random tests with new seeds every
+ *             day and more time; not part of `all`
  *   evidence  scripts/evidence/: the image on both architectures (sharp, pg_dump,
  *             age, HEALTHCHECK, doctor), a backup restored from a bucket, and
  *             the self-host compose sequence; keeps its records in
@@ -100,8 +103,11 @@ export const TARGETS = ['check', 'zapier', ...SHARDS];
 /** Release trains require the ordinary checks plus both live suites. */
 export const RELEASE_TARGETS = [...TARGETS, 'live'];
 /** Individually selectable targets outside `all`. */
-export const EXTRA_TARGETS = ['targeted', 'performance', 'evidence', 'live'];
+export const EXTRA_TARGETS = ['targeted', 'performance', 'search', 'evidence', 'live'];
 const DEFAULT = ['targeted'];
+/** The first seed of a day's search. Days are far enough apart never to share one. */
+export const searchSeeds = (now) => Math.floor(now.getTime() / 86_400_000) * 10_000;
+const searchConfig = () => JSON.parse(readFileSync(join(ROOT, 'scripts/ci-search.json'), 'utf8'));
 /** Named in each status description; set on another machine by `--on` (scripts/ci-remote.mjs). */
 const MACHINE = process.env.OCMGR_CI_MACHINE || 'a workstation';
 const SHELLCHECK_IMAGE = 'koalaman/shellcheck:v0.10.0';
@@ -292,7 +298,12 @@ async function main() {
     }
   }
   const shards = targets.filter((t) => SHARDS.includes(t));
-  const testing = shards.length || selection || live || targets.includes('performance');
+  const testing =
+    shards.length ||
+    selection ||
+    live ||
+    targets.includes('performance') ||
+    targets.includes('search');
   if (
     !live &&
     (testing || targets.includes('evidence')) &&
@@ -656,6 +667,20 @@ async function main() {
         env: { DATABASE_PERFORMANCE_BENCHMARK: '1' },
       });
     },
+    search: async () => {
+      const { projects, filters, seconds, orders, communities } = searchConfig();
+      const seeds = searchSeeds(new Date());
+      const range = (count) => `${seeds}-${seeds + count - 1}`;
+      console.log(`ci:local: searching from seed ${seeds}`);
+      return vitest(projects, {
+        filters,
+        env: {
+          CONCURRENCY_SEEDS: range(orders),
+          CONCURRENCY_SECONDS: String(seconds),
+          NUMBERS_SEEDS: range(communities),
+        },
+      });
+    },
     check: async () =>
       (await step('pnpm', ['lint'])) &&
       (await step(shellcheck[0], [
@@ -713,6 +738,16 @@ async function main() {
     // scripts/ci-shards.mjs is the same run by hand, without the ledger.
     shard: (shard) => vitest(shardProjects[shard], { resume: shard }),
   };
+
+  // A search gates nothing, so one that hangs must not keep a release waiting,
+  // whether it hangs in its tests or in the install and build before them.
+  const minutes = targets.join() === 'search' ? searchConfig().minutes : 0;
+  const limit =
+    minutes &&
+    setTimeout(() => {
+      console.error(`ci:local: the search took more than ${minutes} minutes; stopping it`);
+      interruptStep('SIGTERM');
+    }, minutes * 60_000);
 
   let failed = 0;
   try {
@@ -782,6 +817,7 @@ async function main() {
     failed = targets.length;
     console.error(`ci:local: ${error.message}`);
   } finally {
+    clearTimeout(limit);
     // Keep the lock and signal handlers until reconciliation finishes, including
     // early returns for install failures and interruptions. Never infer a result
     // from another run or replace this run's recorded description.

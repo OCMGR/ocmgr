@@ -8,8 +8,22 @@ changed questions every 15 minutes and, with comments enabled, the full selected
 tag history at least once per daily cycle: comments alone do not reliably update
 question activity. The daily sweep reads only comments since its previous start,
 with a five-minute overlap, while source IDs deduplicate replayed posts. This
-uses more quota than answer-only polling; completing a large sweep can take
+uses more quota than answer-only polling. Completing a large sweep can take
 longer than a day when the provider defers requests.
+
+If a question loses a selected tag between pages, the connector rechecks the
+remaining answers or comments from the start of that batch. Source IDs keep
+replayed items from counting twice. Pausing comments during a sweep leaves its
+previous coverage date in place until a complete sweep finishes.
+
+With a history start date, recurring comment sweeps select questions by their
+last activity since that date. This lets the connector find later comments on
+recent answers to older questions. It can use extra API requests for those
+threads. The sweep uses older questions as parents and keeps the configured
+start date for imported posts and comments. It does not check answers posted
+before the start date for new comments. The sweep reads the least recently
+active questions first, so new activity during a long sweep cannot hide a
+question from it.
 
 When comments are first enabled, the next comment sweep starts at the
 configured history date. Sources upgraded from a checkpoint that tracked
@@ -26,7 +40,7 @@ through `ocmgr connection update <id> --config '{"comments":true,"enabled":true}
 history small enough for the lower public quota; deferrals can delay both polls
 and comment sweeps.
 
-An optional [Stack Apps application key](https://stackapps.com/apps/oauth/register) raises the daily quota. No user access token is needed. Verification reports `quota_remaining` and `keyed`. Every response backoff is honoured before the next request, including across page boundaries; exhausted quota stops the run with a retry hint. Questions are ordered by creation time, with `fromdate` persisted in the cursor. Each page contains at most `pageSize` posts and one bounded profile lookup. See the [official API documentation](https://api.stackexchange.com/docs/questions).
+An optional [Stack Apps application key](https://stackapps.com/apps/oauth/register) raises the daily quota. No user access token is needed. Verification reports `quota_remaining` and `keyed`. Every response backoff is honoured before the next request, including across page boundaries. Exhausted quota stops the run with a retry hint. The initial import orders questions by creation time, with `fromdate` persisted in the cursor. Each page contains at most `pageSize` posts and one bounded profile lookup. See the [official API documentation](https://api.stackexchange.com/docs/questions).
 
 Configuration: `{"tags":["typescript"]}`. Optional `baseUrl` overrides the vendor endpoint for integration testing, and is refused unless it is https on the vendor's own hosts or a loopback address — every request to it carries the credential; `pageSize` controls bounded output pages. Credentials are supplied by the connector context, with `STACKEXCHANGE_KEY` available as the CLI environment fallback. Run `ocmgr connection setup stackoverflow --json` for human steps and verification.
 

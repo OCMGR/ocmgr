@@ -62,6 +62,11 @@ it('omits addresses from activity locations and keeps ordinary channel names', (
   expect(placeOf({ categoryName: 'private@example.org' }, null)).toBeUndefined();
   expect(placeOf({}, 'private@example.org')).toBeUndefined();
 });
+it('never reads a link as the place, however its scheme is written', () => {
+  expect(placeOf({}, 'https://example.test/post/1')).toBeUndefined();
+  expect(placeOf({}, 'HTTPS://example.test/post/1')).toBeUndefined();
+  expect(placeOf({}, 'Announcements')).toBe('Announcements');
+});
 
 class RecordedSlack implements MessagePoster {
   readonly posts: MessagePost[] = [];

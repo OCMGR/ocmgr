@@ -208,9 +208,17 @@ async function find(z, bundle) {
   const first = (v) => (Array.isArray(v) ? v[0] : v);
   const p = data.profile ?? {};
   const custom = Object.fromEntries((data.customFields ?? []).map((f) => [f.key, f.value]));
+  const refs = Array.isArray(p.xref) ? p.xref : p.xref ? [p.xref] : [];
   const social = (kind) => {
-    const refs = Array.isArray(p.xref) ? p.xref : p.xref ? [p.xref] : [];
-    return refs.find((ref) => ref.startsWith(`${kind}:`))?.slice(kind.length + 1);
+    for (const ref of refs) {
+      if (kind === 'github') {
+        // Legacy github:<number> may identify an account. Only the
+        // dedicated login namespace proves a numeric handle.
+        if (/^github-login:\d+$/.test(ref)) return ref.slice('github-login:'.length);
+        if (/^github:\d+$/.test(ref)) continue;
+      }
+      if (ref.startsWith(`${kind}:`)) return ref.slice(kind.length + 1);
+    }
   };
   return [
     {
@@ -309,19 +317,16 @@ const noteFields = [
       'Unique ID for this note from the trigger. Reuse on retries; distinct notes need distinct IDs.',
   }),
 ];
-async function note(z, bundle, targetType, targetId) {
+// Keep the input reference stable across merges, even when the resolved
+// member changes. Strip leading @ only for social handles.
+function contactNoteReference({ memberId, lookupType, lookupValue }) {
+  if (memberId) return String(memberId).trim().toLowerCase();
+  const value = String(lookupValue).trim().toLowerCase();
+  return [lookupType, lookupType === 'email' ? value : value.replace(/^@+/, '')];
+}
+async function note(z, bundle, targetType, targetId, reference) {
   const key = createHash('sha256')
-    .update(
-      JSON.stringify([
-        'zapier',
-        targetType,
-        String(bundle.inputData.memberId ?? '').trim() ||
-          (targetType === 'segment'
-            ? bundle.inputData.segment
-            : [bundle.inputData.lookupType, bundle.inputData.lookupValue]),
-        bundle.inputData.eventId,
-      ]),
-    )
+    .update(JSON.stringify(['zapier', targetType, reference, bundle.inputData.eventId]))
     .digest('hex');
   return request(z, bundle, '/v1/notes', {
     method: 'POST',
@@ -329,19 +334,23 @@ async function note(z, bundle, targetType, targetId) {
   });
 }
 const segment = field('segment', 'Segment', { required: true, dynamic: 'segments.id.name' });
+function segmentReference(z, bundle) {
+  const value = String(bundle.inputData.segment ?? '').trim();
+  if (!value) throw new z.errors.Error('Choose a segment.', 'MissingSegment', 400);
+  return value;
+}
 /**
- * The segment a note is about, as an id.
+ * Resolve the note's destination and the spelling used on retries.
  *
  * The dropdown supplies IDs directly. Resolve mapped names to IDs for older
  * servers too. The list matches substrings and pages alphabetically, so an
  * exact match can follow hundreds of partial matches.
  */
-async function segmentTargetId(z, bundle) {
-  const value = String(bundle.inputData.segment ?? '').trim();
-  if (!value) throw new z.errors.Error('Choose a segment.', 'MissingSegment', 400);
-  if (UUID.test(value)) return value;
+async function segmentNoteTarget(z, bundle) {
+  const value = segmentReference(z, bundle);
+  if (UUID.test(value)) return { id: value, reference: value.toLowerCase() };
   const name = value.toLowerCase();
-  let id;
+  let match;
   let cursor;
   do {
     const data = await request(z, bundle, '/v1/segments', {
@@ -349,23 +358,24 @@ async function segmentTargetId(z, bundle) {
     });
     for (const row of data?.segments ?? []) {
       if (String(row.name).toLowerCase() !== name) continue;
-      if (id && id !== row.id)
+      if (match && match.id !== row.id)
         throw new z.errors.Error(
           `Several segments are called ${value}. Use the segment ID.`,
           'AmbiguousSegment',
           409,
         );
-      id = row.id;
+      match = row;
     }
     cursor = data?.nextCursor;
   } while (cursor);
-  if (!id)
+  if (!match?.id)
     throw new z.errors.Error(
       `No segment is called ${value}. Choose one from the dropdown, or use its ID.`,
       'SegmentNotFound',
       404,
     );
-  return id;
+  // Preserve existing retry keys for Zaps using the stored segment name.
+  return { id: match.id, reference: match.name };
 }
 const creates = {
   report_workflow_progress: reportAction(false),
@@ -425,7 +435,7 @@ const creates = {
     'Add Note to Contact',
     'Append an attributed note to a contact, safely retrying the same event.',
     [...lookupFields, ...noteFields],
-    async (z, b) => note(z, b, 'member', await contactId(z, b)),
+    async (z, b) => note(z, b, 'member', await contactId(z, b), contactNoteReference(b.inputData)),
   ),
   add_contact_tags: action(
     'add_contact_tags',
@@ -478,7 +488,9 @@ const creates = {
         contactId(z, b),
         request(z, b, '/v1/custom-fields', { params: { entity_type: 'contact' } }),
       ]);
-      const match = (catalogue?.fields ?? []).find((f) => f.key === wanted || f.id === wanted);
+      const fields = catalogue?.fields ?? [];
+      const fieldId = UUID.test(wanted) ? wanted.toLowerCase() : wanted;
+      const match = fields.find((f) => f.id === fieldId) ?? fields.find((f) => f.key === wanted);
       if (!match)
         throw new z.errors.Error(
           'Choose an existing contact custom field, by name, key or ID.',
@@ -502,8 +514,8 @@ const creates = {
       field('status', 'Status', { helpText: 'Omit to preserve the current status.' }),
     ],
     async (z, b) => {
-      const memberId = await contactId(z, b),
-        segmentId = b.inputData.segment;
+      const segmentId = segmentReference(z, b);
+      const memberId = await contactId(z, b);
       if (b.inputData.status !== undefined && b.inputData.status !== '') {
         const data = await request(
           z,
@@ -529,7 +541,10 @@ const creates = {
     'Add Note to Segment',
     'Append a dated, attributed note to a segment.',
     [segment, ...noteFields],
-    async (z, b) => note(z, b, 'segment', await segmentTargetId(z, b)),
+    async (z, b) => {
+      const { id, reference } = await segmentNoteTarget(z, b);
+      return note(z, b, 'segment', id, reference);
+    },
   ),
 };
 function dropdown(

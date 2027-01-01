@@ -11,8 +11,8 @@ import {
 } from '../../db/test/harness.js';
 import { scheduleSummaries } from '../src/attention-job.js';
 import { classifyError } from '../src/errors.js';
-import { savePreferences } from '../src/notifications.js';
-import type { OperationsAccess } from '../src/operations-access.js';
+import { readPreferences, savePreferences } from '../src/notifications.js';
+import { operationsAccess } from '../src/operations-access.js';
 import { activityDaily } from '../src/query.js';
 import { databaseTimeZone } from '../src/time-zones.js';
 
@@ -88,31 +88,136 @@ describe.skipIf(databaseUrl() === null)('zone names a browser reports', () => {
     });
   });
 
-  it('saves the zone of a daily summary under the name the database knows', async () => {
+  it('rejects enabled workspace summaries but lets an owner repair old settings', async () => {
     const ws = await seedWorkspace(t.system);
-    const access = { human: true, owner: true, principal: 'user:asha' } as OperationsAccess;
-    const settings = {
-      target: 'workspace' as const,
-      connection: crypto.randomUUID(),
-      destination: 'C1',
-      events: [],
-      summary: true,
-      time: '09:00',
-      timezone: 'Asia/Calcutta',
-    };
     await t.db.tenant(ws, async (tx) => {
+      const access = operationsAccess({ type: 'user', id: 'asha' }, true, true);
+      const target = 'workspace' as const;
+      const settings = {
+        target,
+        connection: await seedConnection(tx, 'slack'),
+        destination: 'CTEAM',
+        events: [],
+        summary: true,
+        enabled: true,
+        time: '09:00',
+        timezone: 'Asia/Calcutta',
+      };
+      for (const input of [settings, { ...settings, daily: [] }]) {
+        await expect(savePreferences(tx, access, input)).rejects.toThrow(/summaries are personal/);
+      }
+      expect((await readPreferences(tx, access, { target })).configured).toBe(false);
+      // Personal summaries still accept the legacy zone and reach account validation.
+      await expect(
+        savePreferences(tx, access, { ...settings, target: 'personal' }),
+      ).rejects.toThrow(/verified team account/);
+      await tx.insert(schema.attentionPreferences).values({ recipient: 'workspace', settings });
+      expect((await readPreferences(tx, access, { target })).settings).toEqual(settings);
       await savePreferences(tx, access, { ...settings, enabled: false });
-      const [row] = await tx.select().from(schema.attentionPreferences);
-      expect(row?.settings).toMatchObject({ timezone: 'Asia/Kolkata' });
+      expect((await readPreferences(tx, access, { target })).settings).toMatchObject({
+        enabled: false,
+        timezone: 'Asia/Kolkata',
+      });
+      await savePreferences(tx, access, {
+        ...settings,
+        summary: false,
+        events: ['opened'],
+        expected: { summary: true },
+      });
+      expect((await readPreferences(tx, access, { target })).settings).toMatchObject({
+        enabled: true,
+        summary: false,
+        events: ['opened'],
+      });
     });
-    // Turned on, it gets as far as the channel this workspace has not connected.
-    const refused: Error = await t.db
-      .tenant(ws, (tx) => savePreferences(tx, access, { ...settings, enabled: true }))
-      .then(
-        () => new Error('saved'),
-        (error) => error,
-      );
-    expect(refused.message).not.toMatch(/time zone|saved/);
+  });
+
+  it('keeps a single ISO key across DateStyle changes and respects earlier non-ISO keys', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const settings = { enabled: true, summary: true, time: '09:00', timezone: 'UTC', events: [] };
+      for (const recipient of ['user:asha', 'user:bo']) {
+        await tx.insert(schema.attentionPreferences).values({ recipient, settings });
+        await seedOpenItem(tx, recipient);
+      }
+      await tx.insert(schema.attentionNotifications).values({
+        recipient: 'user:bo',
+        key: 'summary:01/06/2026',
+        kind: 'summary',
+        state: 'sent',
+      });
+      // A delayed sweep must not make a February 6 key suppress June 2.
+      await tx.insert(schema.attentionNotifications).values({
+        recipient: 'user:bo',
+        key: 'summary:02/06/2026',
+        kind: 'summary',
+        state: 'sent',
+        createdAt: sql`now() - interval '15 days'`,
+      });
+      for (const style of ['German, DMY', 'SQL, MDY', 'SQL, DMY', 'Postgres, MDY', 'ISO, MDY']) {
+        await tx.execute(sql`select set_config('DateStyle',${style},true)`);
+        await scheduleSummaries(tx, new Date('2026-06-01T10:00:00Z'));
+      }
+      await scheduleSummaries(tx, new Date('2026-06-02T09:00:00Z'));
+      const n = schema.attentionNotifications;
+      expect(
+        await tx.select({ recipient: n.recipient, key: n.key }).from(n).orderBy(n.recipient, n.key),
+      ).toEqual([
+        { recipient: 'user:asha', key: 'summary:2026-06-01' },
+        { recipient: 'user:asha', key: 'summary:2026-06-02' },
+        { recipient: 'user:bo', key: 'summary:01/06/2026' },
+        { recipient: 'user:bo', key: 'summary:02/06/2026' },
+        { recipient: 'user:bo', key: 'summary:2026-06-02' },
+      ]);
+    });
+  });
+
+  it.each([
+    ['America/Havana', '2026-11-02T13:35:00Z', '2026-11-02'],
+    ['Africa/Casablanca', '2026-11-02T13:35:00Z', '2026-11-02'],
+    ['Pacific/Kiritimati', '2026-01-04T10:00:00Z', '2026-01-05'],
+  ] as const)(
+    'uses the worker clock at the weekday cutoff in %s',
+    async (timezone, instant, day) => {
+      const ws = await seedWorkspace(t.system);
+      const at = new Date(instant);
+      const time = new Intl.DateTimeFormat('en-GB', {
+        timeZone: timezone,
+        timeStyle: 'short',
+      }).format(at);
+      await t.db.tenant(ws, async (tx) => {
+        const recipient = 'user:asha';
+        await tx.insert(schema.attentionPreferences).values({
+          recipient,
+          settings: { enabled: true, summary: true, time, timezone, events: [] },
+        });
+        await seedOpenItem(tx, recipient);
+        await scheduleSummaries(tx, new Date(at.getTime() - 1000));
+        expect(await tx.select().from(schema.attentionNotifications)).toHaveLength(0);
+        await scheduleSummaries(tx, at);
+        expect(await tx.select().from(schema.attentionNotifications)).toMatchObject([
+          { key: `summary:${day}` },
+        ]);
+      });
+    },
+  );
+
+  it('keeps fixed-offset summaries on database time when Chicago observes summer time', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const recipient = 'user:asha';
+      await tx.insert(schema.attentionPreferences).values({
+        recipient,
+        settings: { enabled: true, summary: true, time: '00:00', timezone: 'CST', events: [] },
+      });
+      await seedOpenItem(tx, recipient);
+      await scheduleSummaries(tx, new Date('2026-07-06T05:30:00Z'));
+      expect(await tx.select().from(schema.attentionNotifications)).toHaveLength(0);
+      await scheduleSummaries(tx, new Date('2026-07-06T06:00:00Z'));
+      expect(await tx.select().from(schema.attentionNotifications)).toMatchObject([
+        { key: 'summary:2026-07-06' },
+      ]);
+    });
   });
 
   it('reads a summary saved under a name the database no longer knows', async () => {

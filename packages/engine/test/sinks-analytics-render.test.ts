@@ -201,6 +201,12 @@ describe('analytics renderer', () => {
   ])('retains activity and container permalink %s', (value) =>
     expect(publicActivityLocator(value)).toBe(value),
   );
+  it('reads a permalink whose scheme is in capitals', () => {
+    expect(publicActivityLocator('HTTPS://github.com/acme/widgets/issues/27')).toBe(
+      'https://github.com/acme/widgets/issues/27',
+    );
+    expect(publicActivityLocator('HTTPS://github.com/ada')).toBeUndefined();
+  });
   it.each([
     'https://github.com/ada',
     'https://dev.to/ada',

@@ -169,8 +169,8 @@ interface MemberRow {
   member_id: string;
   identity_count: number;
   sources: string[] | null;
-  first_seen: Date | string | null;
-  last_seen: Date | string | null;
+  first_seen: string | null;
+  last_seen: string | null;
   attrs: Record<string, string | string[]> | null;
 }
 
@@ -278,8 +278,8 @@ function summaryOf(row: MemberRow, linkCount: number): MemberSummary {
   const attrs = row.attrs ?? {};
   const name = first(attrs.name);
   const handle = first(attrs.handle);
-  const firstSeen = iso(row.first_seen);
-  const lastSeen = iso(row.last_seen);
+  const firstSeen = row.first_seen === null ? undefined : preciseIsoTimestamp(row.first_seen);
+  const lastSeen = row.last_seen === null ? undefined : preciseIsoTimestamp(row.last_seen);
   return {
     memberId: row.member_id,
     hasAvatar: row.has_avatar === true,
@@ -335,7 +335,7 @@ export async function searchMembers(
   ).rows;
   const total = count?.n ?? 0;
   const fetched = (
-    await tx.execute<MemberRow & { cursor_last_seen: string | null }>(sql`
+    await tx.execute<MemberRow>(sql`
       with page as materialized (
         select m.id, m.workspace_id, m.last_seen from ${members} m
         ${profiles}
@@ -346,8 +346,8 @@ export async function searchMembers(
       select m.id as member_id, ${hasAvatarSql(sql`m.id`)} as has_avatar,
              ${accountCountSql()} as identity_count,
              ${accountSourcesSql()} as sources,
-             min(i.first_seen) as first_seen,
-             m.last_seen, m.last_seen::text as cursor_last_seen,
+             min(i.first_seen)::text as first_seen,
+             m.last_seen::text as last_seen,
              p.attrs as attrs
       from page m
       -- The materialized page holds at most MAX_LIMIT + 1 members. Correlate
@@ -377,7 +377,7 @@ export async function searchMembers(
   };
   const last = rows.at(-1);
   if (fetched.length > limit && last) {
-    result.nextCursor = encodeKeysetCursor('member', last.cursor_last_seen, last.member_id);
+    result.nextCursor = encodeKeysetCursor('member', last.last_seen, last.member_id);
   }
   return result;
 }
@@ -525,6 +525,12 @@ function connectionNameSql(alias: SQL = sql`${identities}`): SQL<string | null> 
       and not coalesce(${carrierConnectionSql(sql`cn`)}, false))`;
 }
 
+// Read PostgreSQL text before the driver can round either bound to milliseconds.
+const identityTimes = {
+  firstSeen: sql<string | null>`${identities.firstSeen}::text`,
+  lastSeen: sql<string | null>`${identities.lastSeen}::text`,
+};
+
 /** One account as a member read shows it, its id masked unless asked otherwise. */
 function identityView(
   i: {
@@ -533,8 +539,8 @@ function identityView(
     externalId: string;
     connectionId: string;
     connectionName?: string | null;
-    firstSeen: Date | null;
-    lastSeen: Date | null;
+    firstSeen: string | null;
+    lastSeen: string | null;
   },
   masking: boolean,
   carrier = false,
@@ -547,8 +553,8 @@ function identityView(
     connectionId: i.connectionId,
     ...(i.connectionName && !carrier ? { connectionName: i.connectionName } : {}),
     label: accountLabel(i.source, i.externalId, masking),
-    ...(i.firstSeen !== null ? { firstSeen: i.firstSeen.toISOString() } : {}),
-    ...(i.lastSeen !== null ? { lastSeen: i.lastSeen.toISOString() } : {}),
+    ...(i.firstSeen !== null ? { firstSeen: preciseIsoTimestamp(i.firstSeen) } : {}),
+    ...(i.lastSeen !== null ? { lastSeen: preciseIsoTimestamp(i.lastSeen) } : {}),
   };
 }
 
@@ -602,8 +608,7 @@ export async function getMemberWithTaggers(
       externalId: identities.externalId,
       connectionId: identities.connectionId,
       connectionName: connectionNameSql(),
-      firstSeen: identities.firstSeen,
-      lastSeen: identities.lastSeen,
+      ...identityTimes,
       carrier: carrierIdentitySql(sql`${identities}`),
     })
     .from(identities)
@@ -631,16 +636,21 @@ export async function getMemberWithTaggers(
   ).rows;
   const counts = await linkCounts(tx, [resolved]);
 
-  const seen = identityRows
-    .flatMap((i) => [i.firstSeen, i.lastSeen])
-    .filter((d): d is Date => d !== null)
-    .map((d) => d.getTime());
+  let earliest: string | null = null;
+  let latest: string | null = null;
+  for (const identity of identityRows) {
+    for (const at of [identity.firstSeen, identity.lastSeen]) {
+      if (at === null) continue;
+      if (earliest === null || compareInstants(at, earliest) < 0) earliest = at;
+      if (latest === null || compareInstants(at, latest) > 0) latest = at;
+    }
+  }
   const row: MemberRow = {
     member_id: resolved,
     identity_count: accountRows.length,
     sources: accountRows.map((i) => i.source),
-    first_seen: seen.length > 0 ? new Date(Math.min(...seen)) : null,
-    last_seen: seen.length > 0 ? new Date(Math.max(...seen)) : null,
+    first_seen: earliest,
+    last_seen: latest,
     attrs: profile?.attrs ?? null,
   };
   const attrs = profile?.attrs ?? {};
@@ -910,9 +920,9 @@ export interface ListActivityResult {
 }
 
 /** `https://…` is a link; `#support` is not. */
-function asUrl(ref: string | null): string | undefined {
+export function activityRefUrl(ref: string | null): string | undefined {
   if (ref === null) return undefined;
-  return /^https?:\/\//.test(ref) ? ref : undefined;
+  return /^https?:\/\//i.test(ref) ? ref : undefined;
 }
 
 /** Known source references only; fixture repo names and opaque IDs are not URLs. */
@@ -922,7 +932,7 @@ function activityLink(
   thread: string | null,
   recorded: string | null,
 ): { url?: string } {
-  const explicit = asUrl(recorded) ?? asUrl(ref);
+  const explicit = activityRefUrl(recorded) ?? activityRefUrl(ref);
   if (explicit) return { url: explicit };
   const slack =
     source === 'slack' && thread ? /^slack:([A-Z0-9]+):(\d+\.\d{6})$/.exec(thread) : null;
@@ -1718,8 +1728,7 @@ export async function explainMember(tx: TenantTx, memberId: string): Promise<Exp
       externalId: identities.externalId,
       connectionId: identities.connectionId,
       connectionName: connectionNameSql(),
-      firstSeen: identities.firstSeen,
-      lastSeen: identities.lastSeen,
+      ...identityTimes,
     })
     .from(identities)
     .where(

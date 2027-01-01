@@ -322,6 +322,30 @@ describe.skipIf(databaseUrl() === null)('accounts Slack says are not people', ()
     ]);
   });
 
+  it('does not reverse a classification when an older human roster is retried', async () => {
+    const f = await fixture(['UBOT']);
+    const old = {
+      id: f.connection,
+      batchId: 'c'.repeat(64),
+      observedAt: at,
+      kind: 'users' as const,
+      usersComplete: true as const,
+      records: [{ id: 'UBOT', is_bot: false }],
+    };
+    const upload = () => f.run((tx) => importSlackExportBatch(tx, old, actor));
+    const first = await upload();
+    await f.users([{ id: 'UBOT', is_bot: true }]);
+    expect(await f.classify()).toMatchObject({ classifiedAccounts: 1 });
+    expect(await upload()).toEqual({ ...first, duplicate: true });
+    expect((await f.community()).has(await f.memberOf('UBOT'))).toBe(false);
+    expect(await f.classify()).toMatchObject({ alreadyClassifiedAccounts: 1 });
+    expect(
+      await f.run((tx) =>
+        tx.select().from(schema.auditEvents).where(sql`action = 'non_person.reversed'`),
+      ),
+    ).toHaveLength(0);
+  });
+
   it('lets a later export saying this is a person undo it without a re-run', async () => {
     const f = await fixture(['UBOT']);
     await f.users([{ id: 'UBOT', is_bot: true }]);

@@ -1,6 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { createSlackExportConnector } from '@ocmgr/connector-slack';
-import type { Connector } from '@ocmgr/core';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  createSlackExportConnector,
+  parseMessages,
+  type SlackMessage,
+} from '@ocmgr/connector-slack';
+import { activityMetadata, type Connector, WebhookResult } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -324,6 +328,148 @@ describe.skipIf(databaseUrl() === null)('Slack browser export intake', () => {
       await processInbound(t.db, workspace, receipt.inbound_event_id);
       expect(await accounts(connection)).not.toContain('UROBOT');
     });
+    it('does not reopen or close the users gate on delayed retries', async () => {
+      const id = await fresh();
+      const partial = { ...base(), id, kind: 'users' as const, records: [{ id: 'UHUMAN' }] };
+      const final = { ...partial, usersComplete: true as const };
+      const first = await importBatch(partial);
+      const last = await importBatch(final);
+      expect(last.duplicate).toBe(false);
+      expect(await importBatch(partial)).toEqual({ ...first, duplicate: true });
+      const page = messages(id);
+      const accepted = await importBatch(page);
+      await importBatch({ ...partial, batchId: base().batchId });
+      expect(await importBatch(final)).toEqual({ ...last, duplicate: true });
+      await expect(importBatch(messages(id))).rejects.toMatchObject({
+        hint: 'SLACK_EXPORT_USERS_FIRST',
+      });
+      // The new upload must wait, but an already accepted page still has a receipt.
+      expect(await importBatch(page)).toEqual({ ...accepted, duplicate: true });
+    });
+
+    it('matches the submitted message batch across roster changes and accepts corrections', async () => {
+      const id = await fresh();
+      await users(id, [{ id: 'UROBOT', is_bot: true }]);
+      const page = messages(id);
+      const first = await importBatch(page);
+      await processInbound(t.db, workspace, first.inbound_event_id);
+      await users(id, [{ id: 'UROBOT', is_bot: false }]);
+      const retry = await importBatch({
+        ...page,
+        observedAt: '2026-01-02T00:00:00.000Z',
+        records: page.records.map((r) => Object.fromEntries(Object.entries(r).reverse())),
+      });
+      expect(retry).toEqual({ ...first, duplicate: true });
+      expect(await accounts(id)).not.toContain('UROBOT');
+      const corrected = await importBatch({ ...page, records: page.records.slice(0, 1) });
+      expect(corrected.duplicate).toBe(false);
+      await processInbound(t.db, workspace, corrected.inbound_event_id);
+      expect(await accounts(id)).toContain('UROBOT');
+    });
+
+    it('keeps a known bot excluded across repeated rows and profiles with no bot flag', async () => {
+      const id = await fresh();
+      const bot = { id: 'UROBOT', is_bot: true };
+      await users(id, [bot, bot]);
+      const sparse = await users(id, [
+        { id: 'UROBOT', name: 'robot', is_app_user: true },
+        { id: 'UFIRST', name: 'first' },
+      ]);
+      await processInbound(t.db, workspace, sparse.inbound_event_id);
+      const page = await importBatch(messages(id));
+      await processInbound(t.db, workspace, page.inbound_event_id);
+      expect((await accounts(id)).sort()).toEqual(['UAPP', 'UFIRST', 'UHUMAN']);
+    });
+
+    it('returns an older receipt for the same page, and imports the archive again once it holds more', async () => {
+      const id = await fresh();
+      await users(id, [{ id: 'UHUMAN', is_bot: false }]);
+      const page = messages(id);
+      // What receipts were keyed on before `deliveryId`: the parsed page.
+      const parsed = parseMessages(
+        { connectionId: id, ingestRunId: 'upload', now: () => page.observedAt },
+        page.channel.id,
+        page.records as unknown as SlackMessage[],
+        {
+          networkPublic: true,
+          storeMessageText: false,
+          ref: '#general',
+          previousChannel: 'general',
+          excludedUsers: new Set(),
+        },
+      );
+      const raw = Buffer.from(
+        JSON.stringify(
+          WebhookResult.parse({
+            fragments: parsed.fragments,
+            activities: parsed.activities.map(({ body: _body, ...event }) => ({
+              ...event,
+              payload: activityMetadata(event.payload),
+            })),
+          }),
+        ),
+      );
+      const prior = await run((tx) =>
+        recordInbound(tx, {
+          connectionId: id,
+          providerEventId: `slack-export:${page.batchId}:${createHash('sha256').update(raw).digest('hex')}`,
+          adapter: 'slack-export',
+          verified: true,
+          raw,
+        }),
+      );
+      expect(await importBatch(page)).toEqual({ ...prior, duplicate: true });
+      // A newer uploader keeps the archive's batch ids and sends reactions to bot posts too.
+      const again = await importBatch({
+        ...page,
+        records: [
+          ...page.records,
+          {
+            type: 'message',
+            subtype: 'bot_message',
+            ts: '1700000003.000001',
+            reactions: [{ name: 'tada', users: ['UREACTED'] }],
+          },
+        ],
+      });
+      expect(again.duplicate).toBe(false);
+      await processInbound(t.db, workspace, again.inbound_event_id);
+      expect(await accounts(id)).toContain('UREACTED');
+    });
+
+    it('reads a user list again once the connection names its Slack workspace', async () => {
+      const id = await fresh();
+      const list = {
+        ...base(),
+        id,
+        kind: 'users' as const,
+        usersComplete: true as const,
+        records: [
+          { id: 'UGUEST', team_id: 'T2', is_bot: false, profile: { email: 'guest@example.test' } },
+        ],
+      };
+      const verified = async (receipt: { inbound_event_id: string }) => {
+        const [row] = await run((tx) =>
+          tx
+            .select({ payload: schema.inboundEvents.payload })
+            .from(schema.inboundEvents)
+            .where(eq(schema.inboundEvents.id, receipt.inbound_event_id)),
+        );
+        return JSON.stringify(row?.payload).includes('"verified":true');
+      };
+      // Unnamed, everybody's address counts as confirmed; named, another workspace's does not.
+      const first = await importBatch(list);
+      expect(await importBatch(list)).toEqual({ ...first, duplicate: true });
+      await run((tx) =>
+        tx
+          .update(schema.connections)
+          .set({ config: { connector: 'slack-export', browserUpload: true, teamId: 'T1' } })
+          .where(eq(schema.connections.id, id)),
+      );
+      const second = await importBatch(list);
+      expect(second.duplicate).toBe(false);
+      expect([await verified(first), await verified(second)]).toEqual([true, false]);
+    });
     it('believes a later users batch that lists a former bot as a person', async () => {
       const connection = await fresh();
       await users(connection, [{ id: 'UROBOT', is_bot: true }]);
@@ -584,7 +730,7 @@ describe.skipIf(databaseUrl() === null)('Slack browser export intake', () => {
         const receipt = await run((tx) =>
           recordInbound(tx, {
             connectionId: connection,
-            providerEventId: `slack-export:${batch}:${randomUUID()}`,
+            providerEventId: `slack-export:${batch}:${randomUUID().replaceAll('-', '').repeat(2)}`,
             raw: bad,
             verified: true,
             adapter: 'slack-export',
@@ -702,11 +848,14 @@ describe.skipIf(databaseUrl() === null)('Slack browser export intake', () => {
 
     it('leaves an upload with text it can repair recording no warning', async () => {
       const f = await fixture();
+      const batchId = 'c'.repeat(64);
+      await f.unstorable(batchId);
+      expect(await f.warnings()).toHaveLength(1);
       const importBatch = (input: Parameters<typeof importSlackExportBatch>[1]) =>
         run((tx) => importSlackExportBatch(tx, input, { type: 'user' }));
       const receipt = await importBatch({
         id: f.connection,
-        batchId: 'c'.repeat(64),
+        batchId,
         observedAt: '2026-01-01T00:00:00.000Z',
         kind: 'users',
         usersComplete: true,

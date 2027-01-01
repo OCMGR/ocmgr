@@ -21,6 +21,7 @@
 import type { ActivityEvent, IdentityFragment, ObservationField } from '@ocmgr/core';
 import {
   canonicalHost,
+  extractUrls,
   GITHUB_RESERVED,
   isRoleAddress,
   linkedinProfileSlug,
@@ -32,6 +33,7 @@ import {
   TWITTER_RESERVED,
   transientBody,
 } from '@ocmgr/core';
+import { activityRefUrl } from '@ocmgr/engine';
 import type { CompatConnection } from './connection.js';
 import type { ApiActivity, ApiUser } from './schemas.js';
 
@@ -262,8 +264,13 @@ export interface MappedActivity extends MappedUser {
   activity: ActivityEvent;
 }
 
-/** Bare URLs in a body of text: references, which ADR 0007 keeps, unlike the words. */
-const URL_RE = /https?:\/\/[^\s<>"')]+/g;
+/**
+ * The start of a link written against other text: `Docs:https://…`,
+ * `**https://…**`. The shared parser skips these, because it reads profiles and
+ * would rather miss one. The words are not stored, so a link missed here is
+ * lost. A link inside another link follows a `/`, `?` or `#`, and stays there.
+ */
+const GLUED_URL = /(?=https?:\/\/)(?<=(?:^|[\s<>"'`()[\]])[^\s<>"'`()[\]/?#]*)(?<![\s<(["'`]|^)/gi;
 
 export function mapActivity(input: ApiActivity, ctx: MapContext): MappedActivity {
   const timestamp = text(input.timestamp);
@@ -292,7 +299,10 @@ export function mapActivity(input: ApiActivity, ctx: MapContext): MappedActivity
       type: text(block.type) ?? 'text',
       length: body.length,
     };
-    for (const m of body.matchAll(URL_RE)) references.add(m[0]);
+    // The shared parser also recognises bare profile paths. Only keep explicit HTTP(S) links.
+    for (const url of extractUrls(body.replace(GLUED_URL, ' '))) {
+      if (activityRefUrl(url)) references.add(url);
+    }
   }
   if (references.size > 0) payload.references = [...references];
 

@@ -33,12 +33,16 @@ const ABBREVIATIONS = new Set(
   'ACT ART AST BST CET CST EAT EET EST HST IST JST MET MST NST PST WET'.split(' '),
 );
 
+export function isDatabaseAbbreviation(zone: string): boolean {
+  return ABBREVIATIONS.has(zone.toUpperCase());
+}
+
 /**
  * The name Postgres knows a zone by. Every other alias (`US/Pacific`) is
  * resolved by the runtime first. Throws a RangeError on an unknown zone.
  */
 export function databaseTimeZone(zone: string): string {
   const known = new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone;
-  if (ABBREVIATIONS.has(zone.toUpperCase())) return zone;
+  if (isDatabaseAbbreviation(zone)) return zone;
   return RENAMED_ZONES[known] ?? known;
 }

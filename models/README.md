@@ -338,6 +338,7 @@ What the model leaves out:
 Which person a note, a tag and a custom value belong to while people merge members, undo merges and erase somebody.
 Code: `packages/db/src/label-origins.ts`, `labels.ts`, `erasure-labels.ts` and `erasure-subjects.ts`; `packages/engine/src/label-returns.ts`, `labels.ts`, `unmerge.ts` and `redact.ts`.
 Tests: `packages/engine/test/label-returns.test.ts` runs orders that a seed decides against the real code and a real database. `LABEL_SEEDS=1-200` searches for longer. `erasure-label-returns.test.ts` and `erasure-adversarial.test.ts` in the same folder have the erasures.
+`packages/engine/test/concurrency-graph.test.ts` replays account moves and label writes to check notes, tags, custom values and hand-picked memberships after concurrent operations and crashes (LB).
 
 A member ID names one account, its anchor. What somebody writes on a member is about that account. A merge writes the account on each row that it moves, and the member that the row was written on. When both members have the same tag, segment or custom field, one row shows and the other one waits in `label_duplicates`. An undo sends each row to the member that has its account.
 

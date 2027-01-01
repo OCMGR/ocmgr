@@ -108,7 +108,7 @@ const PROFILE_FIELDS_WARNING =
   'Slack: custom profile fields are unavailable (needs users.profile:read on a paid plan); GitHub/Twitter fields on member profiles were not read.';
 
 /**
- * How many people `discover` will page through before it stops.
+ * How many distinct named people `discover` will collect before it stops.
  *
  * `discover` answers a *picker*, and a picker is a dropdown somebody scrolls,
  * not an export. A ten-thousand-person workspace would otherwise spend fifty
@@ -466,7 +466,6 @@ export function createSlackApiConnector(
       for (const row of res.data.channels) {
         const info = channelInfo(row);
         if (info === null) continue;
-        if (info.isArchived && !ctx.config.includeArchived) continue;
         yield { info, member: row.is_member };
       }
       cursor = nextCursor(res.data);
@@ -479,9 +478,29 @@ export function createSlackApiConnector(
 
   const listChannels = async (client: SlackClient, ctx: ConnectorContext<SlackApiConfig>) => {
     const out: SlackApiChannel[] = [];
-    for await (const { info } of publicChannels(client, ctx)) out.push(info);
-    out.sort((a, b) => a.name.localeCompare(b.name));
-    return out;
+    for await (const { info } of publicChannels(client, ctx)) {
+      if (info.isArchived && !ctx.config.includeArchived) continue;
+      out.push(info);
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  };
+
+  const discoverChannels = async (client: SlackClient, ctx: ConnectorContext<SlackApiConfig>) => {
+    const named = (c: SlackApiChannel) => c.name.trim() !== '' && c.name.trim() !== c.id;
+    const channels = new Map<string, SlackApiChannel>();
+    for await (const { info } of publicChannels(client, ctx)) {
+      // Pages can overlap. Keep the first usable name, but an archive flag
+      // on either page rules out offering this channel as a destination.
+      const previous = channels.get(info.id);
+      if (!previous) channels.set(info.id, info);
+      else {
+        if (!named(previous) && named(info)) previous.name = info.name;
+        previous.isArchived ||= info.isArchived;
+      }
+    }
+    return [...channels.values()]
+      .filter((c) => named(c) && (ctx.config.includeArchived || !c.isArchived))
+      .sort((a, b) => a.name.localeCompare(b.name));
   };
 
   const selectedChannels = (
@@ -503,38 +522,49 @@ export function createSlackApiConnector(
     client: SlackClient,
     ctx: ConnectorContext<SlackApiConfig>,
   ): Promise<SlackApiUser[]> => {
-    const out: SlackApiUser[] = [];
+    const users = new Map<string, SlackApiUser>();
+    const seen = new Set<string>();
     let cursor: string | null = null;
     try {
       do {
+        if (cursor !== null) {
+          if (seen.has(cursor)) {
+            ctx.log?.('slack: stopped listing people after a repeated cursor');
+            break;
+          }
+          seen.add(cursor);
+        }
         const res = await client.call<{ members: SlackUser[] }>('users.list', {
           limit: ctx.config.usersPerPage,
           ...(cursor !== null ? { cursor } : {}),
         });
         for (const user of res.data.members ?? []) {
-          if (!isPerson(user) || user.deleted === true) continue;
+          if (!isPerson(user) || user.deleted === true || users.has(user.id)) continue;
           const usable = (value: unknown) =>
             typeof value === 'string' && value.trim() && value.trim() !== user.id
               ? value.trim()
               : undefined;
           const display = usable(user.profile?.display_name);
-          const name = usable(user.name) ?? display ?? usable(user.real_name);
+          const name =
+            usable(user.name) ??
+            display ??
+            usable(user.real_name) ??
+            usable(user.profile?.real_name);
           if (!name) continue;
-          out.push({
+          users.set(user.id, {
             id: user.id,
             name,
             displayName: display ?? null,
           });
+          if (users.size === DISCOVER_USER_CAP) break;
         }
         cursor = nextCursor(res.data);
-      } while (cursor !== null && out.length < DISCOVER_USER_CAP);
+      } while (cursor !== null && users.size < DISCOVER_USER_CAP);
     } catch (err) {
       if (!(err instanceof SlackApiError)) throw err;
       ctx.log?.('slack: could not list people for the destination picker', { error: err.code });
-      return out;
     }
-    out.sort((a, b) => a.name.localeCompare(b.name));
-    return out;
+    return [...users.values()].sort((a, b) => a.name.localeCompare(b.name));
   };
 
   const discover = async (ctx: ConnectorContext<SlackApiConfig>): Promise<SlackApiDiscovery> => {
@@ -546,9 +576,7 @@ export function createSlackApiConnector(
       throw new Error(
         'Slack returned a different workspace from the one configured. Verify the connection before choosing a destination.',
       );
-    const channels = (await listChannels(client, ctx)).filter(
-      (c) => c.name.trim() && c.name.trim() !== c.id,
-    );
+    const channels = await discoverChannels(client, ctx);
     const users = await listUsers(client, ctx);
     return {
       users,
@@ -976,6 +1004,7 @@ export function createSlackApiConnector(
           try {
             const missingMembership: string[] = [];
             for await (const { info, member } of publicChannels(client, ctx)) {
+              if (info.isArchived && !ctx.config.includeArchived) continue;
               if (!channelSelected(info, ctx.config.channels)) continue;
               if (typeof member !== 'boolean')
                 throw new Error(verificationGuidance.slack.membership);

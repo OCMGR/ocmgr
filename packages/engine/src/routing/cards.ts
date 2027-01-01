@@ -19,6 +19,7 @@ import { latestMemberClaim, resolveMemberId } from '../member-resolution.js';
 import { messageReceiptKey } from '../message-receipt.js';
 import { operationsAccess } from '../operations-access.js';
 import { previewTransaction } from '../preview.js';
+import { activityRefUrl } from '../query.js';
 import { locationOf } from '../routing-match.js';
 import { buildRoutingMessage, type RoutingMessageSubject } from '../routing-message.js';
 import { titleWithFactSql } from '../thread-facts.js';
@@ -295,10 +296,7 @@ export async function loadMemberCard(
     .orderBy(identities.sourceKind)
     .limit(1);
 
-  const eventUrl =
-    event?.ref !== undefined && event.ref !== null && /^https?:\/\//.test(event.ref)
-      ? event.ref
-      : undefined;
+  const eventUrl = activityRefUrl(event?.ref ?? null);
   const place =
     event === undefined
       ? undefined

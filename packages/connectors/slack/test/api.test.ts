@@ -473,6 +473,13 @@ describe('discover', () => {
             ok: true,
             members: [
               { id: 'UNAME', profile: { display_name: 'Alex Example' } },
+              {
+                id: 'UREAL',
+                name: 'UREAL',
+                real_name: ' ',
+                profile: { real_name: ' Alex Example ' },
+              },
+              { id: 'UID', profile: { real_name: ' UID ' } },
               { id: 'UEMPTY', name: 'UEMPTY' },
             ],
           });
@@ -485,9 +492,96 @@ describe('discover', () => {
       },
     });
     const result = (await connector.discover(ctxFor())) as SlackApiDiscovery;
-    expect(result.users).toEqual([expect.objectContaining({ id: 'UNAME', name: 'Alex Example' })]);
+    expect(result.users).toMatchObject([
+      { id: 'UNAME', name: 'Alex Example' },
+      { id: 'UREAL', name: 'Alex Example' },
+    ]);
     expect(result.channels).toEqual([]);
   });
+  it('counts distinct people across overlaps and stops inside the page at 2,000', async () => {
+    const fake = fakeSlack();
+    let pages = 0;
+    const connector = createSlackApiConnector({
+      fetch: async (url, init) => {
+        if (!String(url).endsWith('/users.list')) return fake.fetch(url, init);
+        if (pages === 3) throw new Error('read past the cap');
+        const first = pages++ * 999;
+        return Response.json({
+          ok: true,
+          members: Array.from({ length: 1000 }, (_, i) => ({
+            id: `U${first + i}`,
+            name: `person-${first + i}`,
+          })),
+          response_metadata: { next_cursor: String(pages) },
+        });
+      },
+    });
+    const result = (await connector.discover(ctxFor({ usersPerPage: 1000 }))) as SlackApiDiscovery;
+    expect(pages).toBe(3);
+    expect(result.users).toHaveLength(2000);
+    expect(new Set(result.users.map((u) => u.id))).toEqual(
+      new Set(Array.from({ length: 2000 }, (_, i) => `U${i}`)),
+    );
+  });
+  it('keeps the names already found when Slack repeats the user cursor', async () => {
+    const fake = fakeSlack();
+    let pages = 0;
+    const connector = createSlackApiConnector({
+      fetch: async (url, init) => {
+        if (!String(url).endsWith('/users.list')) return fake.fetch(url, init);
+        if (++pages > 2) throw new Error('repeated page');
+        return Response.json({
+          ok: true,
+          members: [
+            { id: 'U1', name: 'Alex' },
+            { id: 'U2', name: pages === 1 ? '' : 'Jo' },
+          ],
+          response_metadata: { next_cursor: 'same' },
+        });
+      },
+    });
+    const result = (await connector.discover(ctxFor())) as SlackApiDiscovery;
+    expect(result.users).toMatchObject([
+      { id: 'U1', name: 'Alex' },
+      { id: 'U2', name: 'Jo' },
+    ]);
+    expect(pages).toBe(2);
+  });
+  it.each([true, false])(
+    'reconciles overlapping channels before applying includeArchived=%s',
+    async (includeArchived) => {
+      const fake = fakeSlack();
+      const channel = { is_channel: true, is_private: false, is_member: true };
+      let page = 0;
+      const connector = createSlackApiConnector({
+        fetch: async (url, init) => {
+          if (!String(url).endsWith('/conversations.list')) return fake.fetch(url, init);
+          page++;
+          return Response.json({
+            ok: true,
+            channels: [
+              { ...channel, id: 'CA', name: 'alpha', is_archived: page === 1 },
+              { ...channel, id: 'CB', name: page === 1 ? 'beta' : '', is_archived: page === 2 },
+              { ...channel, id: 'CC', name: page === 1 ? 'CC' : 'gamma', is_archived: false },
+            ],
+            response_metadata: { next_cursor: page === 1 ? '2' : '' },
+          });
+        },
+      });
+      const result = (await connector.discover(ctxFor({ includeArchived }))) as SlackApiDiscovery;
+      const active = { id: 'CC', name: 'gamma', isArchived: false };
+      expect(result.channels).toMatchObject(
+        includeArchived
+          ? [
+              { id: 'CA', name: 'alpha', isArchived: true },
+              { id: 'CB', name: 'beta', isArchived: true },
+              active,
+            ]
+          : [active],
+      );
+      expect(result.selected).toBe(includeArchived ? 3 : 1);
+    },
+  );
   it('lists public, unarchived channels and never a private one', async () => {
     const { connector } = harness();
     const d = (await connector.discover(ctxFor())) as SlackApiDiscovery;

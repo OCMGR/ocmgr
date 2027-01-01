@@ -23,7 +23,7 @@
  */
 import { normaliseEmail } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
-import { memberLabels, RECORDED_MILESTONE_SQL } from '@ocmgr/engine';
+import { memberLabels, notErasedActivitySql, RECORDED_MILESTONE_SQL } from '@ocmgr/engine';
 import { sql } from 'drizzle-orm';
 import { canonicalXref } from './map.js';
 import { contactProfileRefs } from './profile-refs.js';
@@ -216,6 +216,8 @@ export async function renderContacts(
 
   // Read each selected account's activity once for both aggregates. The scalar
   // aggregate retains zero-event accounts for the first/last-seen fallback.
+  // An erased person's second account can now belong to somebody else.
+  const erased = await notErasedActivitySql(tx);
   const seen = new Map<string, { first?: string; last?: string; activities: number }>();
   for (const row of (
     await tx.execute<{
@@ -235,6 +237,7 @@ export async function renderContacts(
         select max(a.occurred_at) as last_activity, count(*)::int as activities
         from ${activityEvents} a
         where a.workspace_id = i.workspace_id and a.identity_id = i.id and a.type not in ${RECORDED_MILESTONE_SQL}
+          ${erased ? sql`and ${erased}` : sql``}
       ) a
       where i.member_id in (${ids})
       group by i.member_id

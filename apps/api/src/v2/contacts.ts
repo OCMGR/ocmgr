@@ -44,8 +44,8 @@ import {
 import { fullFormats } from 'ajv-formats/dist/formats.js';
 import { sql } from 'drizzle-orm';
 import { contactProfileRefs } from '../compat/profile-refs.js';
-import type { ApiActivity } from './activities.js';
-import { activityBody, organisationFilter } from './activities.js';
+import type { ActivityRow, ApiActivity } from './activities.js';
+import { activityBody, activitySubSources, organisationFilter } from './activities.js';
 import { type ListParams, prefixed, wants } from './envelope.js';
 
 const { activityEvents, identities, memberProfiles, members, observations, workspaceSettings } =
@@ -477,15 +477,9 @@ async function render(
     // member's: the same exclusion the activity feed applies.
     const erased = await notErasedActivitySql(tx);
     for (const row of (
-      await tx.execute<{
-        member_id: string;
-        id: string;
-        type: string;
-        occurred_at: string;
-        ref: string | null;
-        connection_id: string;
-      }>(sql`
-        select p.member_id, a.id, a.type, a.occurred_at::text as occurred_at, a.ref, a.connection_id
+      await tx.execute<ActivityRow>(sql`
+        select p.member_id as "memberId", a.id, a.type, a.occurred_at::text as "occurredAt",
+          a.ref, a.connection_id as "connectionId", a.sub_sources as "subSources"
         from (values ${sql.join(
           memberIds.map((id) => sql`(${id}::uuid)`),
           sql`, `,
@@ -493,7 +487,8 @@ async function render(
         cross join lateral (
           select a.* from ${identities} i
           cross join lateral (
-            select a.id, a.type, a.occurred_at, a.ref, a.connection_id
+            select a.id, a.type, a.occurred_at, a.ref, a.connection_id,
+              ${activitySubSources(options)} as sub_sources
             from ${activityEvents} a
             where a.workspace_id = i.workspace_id and a.identity_id = i.id
               ${erased === undefined ? sql`` : sql`and ${erased}`}
@@ -505,20 +500,7 @@ async function render(
         order by p.member_id, a.occurred_at desc nulls last, a.id
       `)
     ).rows) {
-      recent.set(row.member_id, [
-        ...(recent.get(row.member_id) ?? []),
-        activityBody(
-          {
-            id: row.id,
-            memberId: row.member_id,
-            type: row.type,
-            occurredAt: row.occurred_at,
-            ref: row.ref,
-            connectionId: row.connection_id,
-          },
-          options,
-        ),
-      ]);
+      recent.set(row.memberId, [...(recent.get(row.memberId) ?? []), activityBody(row, options)]);
     }
   }
 

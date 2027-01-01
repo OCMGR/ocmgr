@@ -1,7 +1,14 @@
-import { AttendanceObservation, ListAttendanceInput, type ListAttendanceOutput } from '@ocmgr/core';
+import {
+  AttendanceObservation,
+  ListAttendanceInput,
+  type ListAttendanceOutput,
+  postgresMicrosecondBound,
+  preciseIsoTimestamp,
+} from '@ocmgr/core';
 import { requireGraphFence, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import type { PgInsertValue } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
 import { erasedGuard, erasedSourceIdentities, notErasureTombstoneSql } from './erasedGuard.js';
@@ -61,7 +68,7 @@ export async function recordAttendance(
       connectionId,
       batch.map((r) => r.externalId),
     );
-    const rows = new Map<string, typeof t.$inferInsert>();
+    const rows = new Map<string, PgInsertValue<typeof t>>();
     for (const record of batch) {
       const account = known.get(record.externalId);
       if (account) totals.identityIds.push(account.id); // Includes duplicate/erased receipts for transport erasure.
@@ -78,7 +85,7 @@ export async function recordAttendance(
           ingestRunId,
           eventId: record.eventId,
           spaceId: record.spaceId,
-          observedAt: new Date(record.observedAt),
+          observedAt: sql`${postgresMicrosecondBound(preciseIsoTimestamp(record.observedAt), 'floor')}::timestamptz`,
           occurredAt: null,
           basis: record.basis,
         });
@@ -133,7 +140,7 @@ export async function listAttendance(
       name: r.name,
       eventId: r.eventId as string,
       spaceId: r.spaceId as string,
-      observedAt: new Date(r.observedAt as Date | string).toISOString(),
+      observedAt: preciseIsoTimestamp(r.observedAt),
       occurredAt: null,
       basis: 'circle_attended_live_event_workflow',
     })),
@@ -155,7 +162,7 @@ export function attendanceReadQuery(tx: TenantTx, options: ListAttendanceInput) 
       connectionId: t.connectionId,
       eventId: t.eventId,
       spaceId: t.spaceId,
-      observedAt: t.observedAt,
+      observedAt: sql<string>`${t.observedAt}::text`,
       name: sql<string | null>`${p.attrs}->>'name'`,
     })
     .from(t)
@@ -182,7 +189,7 @@ export function memberAttendanceReadQuery(tx: TenantTx, options: ListAttendanceI
   return sql`
     select a.id, i.member_id as "memberId", i.id as "identityId",
       a.connection_id as "connectionId", a.event_id as "eventId",
-      a.space_id as "spaceId", a.observed_at as "observedAt", p.attrs->>'name' as name
+      a.space_id as "spaceId", a.observed_at::text as "observedAt", p.attrs->>'name' as name
     from identities i
     cross join lateral (
       select a.id, a.connection_id, a.event_id, a.space_id, a.observed_at
