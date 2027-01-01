@@ -8,10 +8,11 @@ import { tenantPolicy, uuidPrimaryKey, workspaceIdColumn, writeStamp } from './t
  * Feedback an agent (or a person at a terminal) sent about Datum itself: a
  * bug, a confusing tool, a missing capability, where it got stuck.
  *
- * Insert-only. It is about the product, not about the community, so nothing
- * here is matching evidence and nothing links it to a member. Email-shaped
- * strings are masked before the row is written, because an agent describing
- * what went wrong may quote a result it was holding.
+ * Insert-only; the sweeper deletes it after one year (migration 0409). It is
+ * about the product, not about the community, so nothing here is matching
+ * evidence and nothing links it to a member. Email-shaped strings are masked
+ * before the row is written, because an agent describing what went wrong may
+ * quote a result it was holding.
  */
 export const agentFeedback = pgTable(
   'agent_feedback',

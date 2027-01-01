@@ -3,6 +3,7 @@ import { defineSystemJob } from '@ocmgr/jobs';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ACT_JOURNAL_SWEEP_BATCH_SIZE, sweepActJournal } from './act-journal.js';
+import { FEEDBACK_SWEEP_BATCH_SIZE, sweepFeedback } from './agent-feedback.js';
 import { EPHEMERAL_SWEEP_BATCH_SIZE, sweepEphemeralReferences } from './gateway-ephemeral.js';
 import { sweepToolIdempotency } from './idempotency.js';
 
@@ -94,6 +95,9 @@ export function oauthSweepJob() {
       }
       for (let i = 0; i < OAUTH_SWEEP_MAX_BATCHES; i++) {
         if ((await ctx.db.sweeper(sweepHeldDeliveries)) < OAUTH_SWEEP_BATCH_SIZE) break;
+      }
+      for (let i = 0; i < OAUTH_SWEEP_MAX_BATCHES; i++) {
+        if ((await ctx.db.sweeper(sweepFeedback)) < FEEDBACK_SWEEP_BATCH_SIZE) break;
       }
       ctx.log('OAuth attempt retention sweep', { deleted, batches });
     },

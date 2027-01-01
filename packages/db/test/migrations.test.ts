@@ -107,6 +107,8 @@ const WIDE_POLICIES = new Map<string, string>([
   // ADR 0047: id/created_at only, then DELETE of journal rows older than 30 days.
   ['ephemeral_refs.ephemeral_refs_sweep_read', '{ocmgr_sweeper}'],
   ['ephemeral_refs.ephemeral_refs_sweep_delete', '{ocmgr_sweeper}'],
+  // Feedback about Datum is deleted after one year: id and created_at only.
+  ['agent_feedback.agent_feedback_retention', '{ocmgr_sweeper}'],
   ['act_journal.act_journal_sweep_read', '{ocmgr_sweeper}'],
   ['act_journal.act_journal_sweep_delete', '{ocmgr_sweeper}'],
   ['workspace_settings.events_delivery_sweep', '{ocmgr_sweeper}'],
@@ -253,6 +255,7 @@ const journal = JSON.parse(
 it('widens the tenant boundary only in the explicitly named places', () => {
   expect(WIDE_POLICIES).toEqual(
     new Map([
+      ['agent_feedback.agent_feedback_retention', '{ocmgr_sweeper}'],
       // Operations sweeps are limited to expired records and eligibility columns.
       ['workflow_steps.workflow_steps_old', '{ocmgr_sweeper}'],
       ['workflow_steps.workflow_steps_expired', '{ocmgr_sweeper}'],

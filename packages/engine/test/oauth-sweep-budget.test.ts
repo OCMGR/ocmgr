@@ -3,6 +3,7 @@ import type { TenantDb, Tx } from '@ocmgr/db';
 import type { JobContext } from '@ocmgr/jobs';
 import { describe, expect, it, vi } from 'vitest';
 import { ACT_JOURNAL_SWEEP_BATCH_SIZE, sweepActJournal } from '../src/act-journal.js';
+import { sweepFeedback } from '../src/agent-feedback.js';
 import { sweepEphemeralReferences } from '../src/gateway-ephemeral.js';
 import { sweepToolIdempotency } from '../src/idempotency.js';
 import {
@@ -53,7 +54,8 @@ describe('OAuth sweep job budget', () => {
       expect(batches(sweepActJournal)).toBe(count === 0 ? 1 : 20);
       expect(batches(sweepTrustedIssuerJtis)).toBe(count === 0 ? 1 : 20);
       expect(batches(sweepHeldDeliveries)).toBe(count === 0 ? 1 : 20);
-      expect(sweeper).toHaveBeenCalledTimes(count === 0 ? 6 : 120);
+      expect(batches(sweepFeedback)).toBe(count === 0 ? 1 : 20);
+      expect(sweeper).toHaveBeenCalledTimes(count === 0 ? 7 : 140);
       expect(ctx.log).toHaveBeenCalledWith('OAuth attempt retention sweep', {
         deleted: count === 0 ? 0 : 20_000,
         batches: count === 0 ? 1 : 20,
@@ -68,6 +70,7 @@ describe('OAuth sweep job budget', () => {
     ['ephemeral', sweepEphemeralReferences],
     ['issuer jtis', sweepTrustedIssuerJtis],
     ['held deliveries', sweepHeldDeliveries],
+    ['feedback', sweepFeedback],
   ] as const)('caps a full %s backlog independently of the other tables', async (_name, full) => {
     const { ctx, sweeper, batches } = context((sweep) => (sweep === full ? 1000 : 0));
     await oauthSweepJob().run({}, ctx);
@@ -78,10 +81,11 @@ describe('OAuth sweep job budget', () => {
       sweepActJournal,
       sweepEphemeralReferences,
       sweepTrustedIssuerJtis,
+      sweepFeedback,
     ]) {
       expect(batches(sweep)).toBe(sweep === full ? 20 : 1);
     }
-    expect(sweeper).toHaveBeenCalledTimes(25);
+    expect(sweeper).toHaveBeenCalledTimes(26);
   });
 
   it('stops the journal after a non-empty short batch', async () => {
