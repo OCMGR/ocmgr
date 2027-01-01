@@ -1511,7 +1511,12 @@ export async function listConnections(
     const direction = metadata?.direction ?? 'source';
     const emailScopeMissing =
       kind === 'slack' && verify.success && verify.data.details.emailScope === false;
-    const identityCount = summary ? summary.people : (byConnection.get(row.id) ?? 0);
+    // The Manual source's rows only hold activity added by hand; they are not accounts.
+    const identityCount = summary
+      ? summary.people
+      : row.config.manual === true
+        ? 0
+        : (byConnection.get(row.id) ?? 0);
     const verifiedEmailAccounts = verifiedByConnection.get(row.id) ?? 0;
     const siblingIds = provider ? enrichmentSiblings(provider, provenance).map((p) => p.id) : [];
     const days = starts.map((startedAt) => ({ startedAt, total: 0, failed: 0 }));

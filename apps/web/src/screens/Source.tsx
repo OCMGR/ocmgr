@@ -1985,7 +1985,8 @@ function SourceStats({ connection: c }: { connection: Connection }) {
       unwrap(await api.GET('/v1/connections/{id}/stats', { params: { path: { id: c.id } } })),
   });
   const d = stats.data;
-  const empty = d?.accounts === 0;
+  // Activity added by hand belongs to existing members, so its source has no accounts.
+  const empty = d?.accounts === 0 && !isManualSource(c);
   const cells = [
     { label: 'Accounts', value: d && !empty ? grouped(d.accounts) : '—' },
     {

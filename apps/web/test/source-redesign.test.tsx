@@ -606,6 +606,28 @@ it('handles absent source, never-checked capabilities and zero-account figures',
   expect(await screen.findByText('No runs yet.')).toBeVisible();
 });
 
+it('shows contributions added by hand although that source has no accounts', async () => {
+  const manual = { ...slack, kind: 'generic', name: 'Manual', identityCount: 0 };
+  delete manual.connector;
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [manual] })),
+    http.get('/v1/connections/:id/stats', () =>
+      HttpResponse.json({
+        ...stats,
+        accounts: 0,
+        linked: { accounts: 0, share: null },
+        review: { open: 0, created: 0, workspaceOpen: 0 },
+        contributions30d: 37,
+        historyEnabled: null,
+      }),
+    ),
+  );
+  mountAt('/sources/c1');
+  const fed = await screen.findByRole('region', { name: 'What it fed' });
+  expect(await within(fed).findByText('37')).toBeVisible();
+  expect(within(fed).queryByText('nothing read yet')).toBeNull();
+});
+
 it('keeps neighboring regions when stats/runs fail and retries them', async () => {
   server.use(
     http.get('/v1/connections/:id/stats', () =>

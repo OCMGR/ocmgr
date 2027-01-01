@@ -41,6 +41,7 @@ import { listMembers } from '../src/members-list.js';
 import { previewSegment } from '../src/segment-surface.js';
 import { captureAccountCounts } from '../src/segment-transition-details.js';
 import { renderSinkSubject } from '../src/sinks-render.js';
+import { listConnections } from '../src/unmerge.js';
 
 async function account(
   tx: TenantTx,
@@ -278,6 +279,13 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       return manual;
     });
     expect(await sourceStats(manual)).toMatchObject(noAccounts);
+    // The source list and page header agree with those figures.
+    const listed = await t.db.tenant(ws, (tx) => listConnections(tx));
+    expect(listed.find((row) => row.id === manual)).toMatchObject({
+      identityCount: 0,
+      matching: { share: null },
+    });
+    expect(listed.find((row) => row.id === slack)?.identityCount).toBe(1);
     expect((await sourceStats()).linked).toEqual({ accounts: 0, share: 0 });
     await t.db.tenant(ws, async (tx) => {
       await tx.insert(schema.identities).values({
