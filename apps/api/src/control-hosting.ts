@@ -30,6 +30,8 @@ const Body = z
     status: z.enum(HOSTING_STATUSES),
     readOnlyAt: Instant.nullable(),
     pausedAt: Instant.nullable(),
+    /** Absent from a control plane that predates it. */
+    endsAt: Instant.nullable().default(null),
     manageUrl: z
       .url({ protocol: /^https$/ })
       .max(2048)
@@ -72,7 +74,7 @@ export function controlHostingRouter(deps: {
     try {
       state = Body.parse(JSON.parse(new TextDecoder().decode(raw)));
     } catch {
-      throw badRequest('expected {status, readOnlyAt, pausedAt, manageUrl, sentAt}');
+      throw badRequest('expected {status, readOnlyAt, pausedAt, endsAt, manageUrl, sentAt}');
     }
     if (state.sentAt.getTime() > now + 5 * 60_000)
       throw badRequest('sentAt must be at most five minutes ahead of the receiver clock');

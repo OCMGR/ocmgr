@@ -1009,7 +1009,7 @@ control-to-cell message and `verifyForward` checks it.
 
 **One row, sent by the control plane.** On an instance with `OCMGR_HOSTED=1` and
 `OCMGR_POLAR_FORWARD_SECRET`, `POST /webhooks/control/hosting` takes a signed
-`{status, readOnlyAt, pausedAt, manageUrl, sentAt}` and stores it in
+`{status, readOnlyAt, pausedAt, endsAt, manageUrl, sentAt}` and stores it in
 `ops.hosting_state`. Only a strictly newer `sentAt` replaces the row. The receiver
 rejects a `sentAt` more than five minutes ahead of its clock. The control plane
 sets both cutoffs, which may be in the future. No row means fully open, so a

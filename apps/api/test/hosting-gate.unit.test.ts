@@ -9,6 +9,7 @@ const ended: HostingState = {
   status: 'canceled',
   readOnlyAt: new Date(1_000),
   pausedAt: null,
+  endsAt: null,
   manageUrl: null,
   sentAt: new Date(0),
 };

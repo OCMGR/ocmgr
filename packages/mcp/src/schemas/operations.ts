@@ -202,7 +202,7 @@ export const WorkspaceStatsOutput = z.object({
       state: z
         .enum(['open', 'grace', 'read_only'])
         .describe(
-          'open: unrestricted. grace: a payment failed or the subscription is ending; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.',
+          'open: unrestricted, also until endsAt once somebody has cancelled. grace: a payment failed or the subscription has ended; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.',
         ),
       writes: z
         .boolean()
@@ -210,6 +210,10 @@ export const WorkspaceStatsOutput = z.object({
           'Whether writes are allowed. false means PAYMENT_REQUIRED on every write surface; nothing is deleted, and paying restores writes.',
         ),
       readOnlyAt: z.string().nullable().describe('When writes stop, or stopped.'),
+      endsAt: z
+        .string()
+        .nullable()
+        .describe('When a cancelled subscription that still works will end. Null otherwise.'),
       message: z.string().nullable().describe('Why, in one sentence. Null when open.'),
       manageUrl: z.string().nullable().describe('Where a person manages payment.'),
     })

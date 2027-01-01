@@ -672,6 +672,7 @@ export const STATS = {
     state: 'open',
     writes: true,
     readOnlyAt: null as string | null,
+    endsAt: null as string | null,
     message: null as string | null,
     manageUrl: null as string | null,
   },

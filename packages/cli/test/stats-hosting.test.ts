@@ -51,6 +51,7 @@ it('reports hosted restrictions without refusing the command and only adds a lin
     status: 'canceled',
     readOnlyAt: new Date(0),
     pausedAt: new Date(0),
+    endsAt: null,
     manageUrl: 'https://example.org/manage',
     sentAt: new Date(0),
   };
@@ -61,6 +62,7 @@ it('reports hosted restrictions without refusing the command and only adds a lin
     state: 'read_only',
     writes: false,
     readOnlyAt: state.readOnlyAt.toISOString(),
+    endsAt: null,
     manageUrl: state.manageUrl,
     message: expect.stringContaining('subscription has ended'),
   });

@@ -2857,6 +2857,13 @@
       "when": 1798751261473,
       "tag": "0407_segment_follow_up",
       "breakpoints": true
+    },
+    {
+      "idx": 408,
+      "version": "7",
+      "when": 1798766927836,
+      "tag": "0408_subscription_end",
+      "breakpoints": true
     }
   ]
 }

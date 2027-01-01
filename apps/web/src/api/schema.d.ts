@@ -25592,7 +25592,7 @@ export interface operations {
                */
               status: 'active' | 'past_due' | 'canceled' | null;
               /**
-               * @description open: unrestricted. grace: a payment failed or the subscription is ending; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.
+               * @description open: unrestricted, also until endsAt once somebody has cancelled. grace: a payment failed or the subscription has ended; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue.
                * @enum {string}
                */
               state: 'open' | 'grace' | 'read_only';
@@ -25600,6 +25600,8 @@ export interface operations {
               writes: boolean;
               /** @description When writes stop, or stopped. */
               readOnlyAt: string | null;
+              /** @description When a cancelled subscription that still works will end. Null otherwise. */
+              endsAt: string | null;
               /** @description Why, in one sentence. Null when open. */
               message: string | null;
               /** @description Where a person manages payment. */

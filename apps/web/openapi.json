@@ -55043,7 +55043,7 @@
                             "grace",
                             "read_only"
                           ],
-                          "description": "open: unrestricted. grace: a payment failed or the subscription is ending; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue."
+                          "description": "open: unrestricted, also until endsAt once somebody has cancelled. grace: a payment failed or the subscription has ended; unrestricted until readOnlyAt. read_only: writes return 402; reads, search and export continue."
                         },
                         "writes": {
                           "type": "boolean",
@@ -55055,6 +55055,13 @@
                             "null"
                           ],
                           "description": "When writes stop, or stopped."
+                        },
+                        "endsAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "When a cancelled subscription that still works will end. Null otherwise."
                         },
                         "message": {
                           "type": [
@@ -55077,6 +55084,7 @@
                         "state",
                         "writes",
                         "readOnlyAt",
+                        "endsAt",
                         "message",
                         "manageUrl"
                       ],

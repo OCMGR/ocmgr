@@ -71,6 +71,23 @@ describe('on a hosted instance', () => {
     expect(screen.queryByTestId('hosting-banner')).toBeNull();
   });
 
+  it('says when a cancelled subscription ends, while it still works', async () => {
+    setHosting({ endsAt: new Date(2027, 0, 31).toISOString() });
+    mountAt('/settings?section=usage');
+    expect(await screen.findByTestId('hosting-plan')).toHaveTextContent(
+      'Subscription: ActiveEnds on 31 Jan 2027. Payment details and invoices are on the billing page.',
+    );
+    expect(screen.queryByTestId('hosting-banner')).toBeNull();
+  });
+
+  it('leaves the date out when an older API does not send one', async () => {
+    setHosting({ endsAt: undefined as unknown as null });
+    mountAt('/settings?section=usage');
+    expect(await screen.findByTestId('hosting-plan')).toHaveTextContent(
+      'Subscription: ActivePayment details and invoices are on the billing page.',
+    );
+  });
+
   it('says what has stopped and what still works once it is read-only', async () => {
     setHosting({
       status: 'canceled',

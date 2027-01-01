@@ -117,6 +117,8 @@ export const hostingState = opsSchema.table(
     readOnlyAt: timestamptz('read_only_at'),
     /** From here ingest and background jobs stop too. */
     pausedAt: timestamptz('paused_at'),
+    /** When a cancelled subscription that still works will end. It stops nothing by itself. */
+    endsAt: timestamptz('ends_at'),
     /** Where the customer manages payment. */
     manageUrl: text('manage_url'),
     /** When the control plane signed this state; an older one never replaces it. */

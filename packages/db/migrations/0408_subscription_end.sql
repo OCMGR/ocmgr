@@ -1,0 +1,1 @@
+ALTER TABLE "ops"."hosting_state" ADD COLUMN "ends_at" timestamp with time zone;
