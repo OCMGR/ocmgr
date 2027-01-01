@@ -74,7 +74,7 @@ import {
   NON_CONTRIBUTION_SQL,
   RECORDED_MILESTONE_SQL,
 } from './analytics-contribution.js';
-import { carrierConnectionSql } from './carriers.js';
+import { carrierIdentitySql } from './carriers.js';
 import { observationRetractedSql } from './crm-field-states.js';
 import { verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
@@ -714,7 +714,9 @@ async function compileCondition(
     case 'contact.sources': {
       const kinds = value as string[];
       const has = sql`exists (select 1 from ${identities} si
-        where si.member_id = m.id and si.source_kind = any(${sql.param(kinds)}::source_kind[]))`;
+        where si.workspace_id = m.workspace_id and si.member_id = m.id
+          and si.source_kind = any(${sql.param(kinds)}::source_kind[])
+          and not ${carrierIdentitySql(sql`si`)})`;
       return op === 'none_of' ? sql`not ${has}` : has;
     }
     // Keep both outer keys correlated: with stale tenant statistics, member_id
@@ -725,9 +727,7 @@ async function compileCondition(
         // Linked accounts: a correction's or manual activity's carrier row is
         // not one (`carriers.ts`).
         sql`(select count(*) from ${identities} si where si.workspace_id = m.workspace_id and si.member_id = m.id
-          and not exists (select 1 from ${schema.connections} sc
-            where sc.workspace_id = si.workspace_id and sc.id = si.connection_id
-              and ${carrierConnectionSql(sql`sc`)}))`,
+          and not ${carrierIdentitySql(sql`si`)})`,
         op,
         value,
       );
@@ -1081,6 +1081,8 @@ async function compileNode(ctx: CompileContext, node: SegmentFilter, path: strin
  * Exported and tested against `memberFilters` on the same input: a segment
  * saved by `segments create --filter-tag champion` must select the same people
  * through either compiler, so the tests compile both and compare the rows.
+ * One intentional exception is `source`. Saved segments use the linked
+ * accounts in `contact.sources`, while member search includes provenance.
  *
  * The empties are dropped exactly where `memberFilters` drops them — an empty
  * `company` or `query` is no clause at all, and a `tags` list that is empty

@@ -2,10 +2,9 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { accountLinkSql, isCarrierConnection } from './carriers.js';
+import { accountLinkSql, carrierConnectionSql, isCarrierConnection } from './carriers.js';
 import { chunk } from './chunk.js';
 import { notErasureTombstoneSql } from './erasedGuard.js';
-import { isProvenanceConnection } from './fragments.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { organisationReadySql } from './organisation-erasure.js';
 import { excludedOrganisationSql } from './organisation-exclusion-state.js';
@@ -40,10 +39,8 @@ export interface Stats {
     /** Accounts on configured sources, by source kind; provenance rows are not a source. */
     bySource: Record<string, number>;
     /**
-     * Accounts on provenance connections (`isProvenanceConnection`: manual
-     * contributions, `api:<client>` pushes, enrichment results). Counted here
-     * rather than under a source kind, so a Home line is never drawn for them
-     * and nothing is missing from `total`.
+     * All carrier rows, including manual activity actors. Together with the
+     * accounts under `bySource` these add up to `total`.
      */
     provenance: number;
     /**
@@ -135,13 +132,10 @@ export async function stats(
     );
   const bySource = new Map<string, number>();
   let provenance = 0;
-  let carried = 0;
   for (const row of byConnection) {
     const config = { connector: row.connector, manual: row.manual };
-    if (isCarrierConnection({ name: row.name, config })) carried += row.n;
-    if (isProvenanceConnection({ name: row.name, config })) provenance += row.n;
-    if (!isCarrierConnection({ name: row.name, config }))
-      bySource.set(row.source, (bySource.get(row.source) ?? 0) + row.n);
+    if (isCarrierConnection({ name: row.name, config })) provenance += row.n;
+    else bySource.set(row.source, (bySource.get(row.source) ?? 0) + row.n);
   }
   const byMethod = await tx
     .select({ method: links.method, n })
@@ -176,12 +170,16 @@ export async function stats(
   // inactive parents as one set instead. Use that shape only
   // after disproving the member estimate: the healthy hash join is cheaper,
   // and the disproved small estimate also keeps the exclusion subplan hashed.
+  // One set of carrier connection IDs for the workspace, independent of the
+  // number of identities scanned by either plan.
+  const carriers = sql`(select c.id from ${connections} c where ${carrierConnectionSql(sql`c`)})`;
   const [multi] = (await needsBoundedMemberLookup(tx))
     ? (
         await tx.execute<{ n: number }>(sql`
           select count(*)::int as n from (
             select i.member_id from ${identities} i
             where i.member_id not in (select m.id from ${members} m where m.status <> 'active')
+              and i.connection_id not in ${carriers}
               and ${notErasureTombstoneSql(sql`i.member_id`)}
             group by i.member_id having count(*) > 1
           ) multi
@@ -192,7 +190,13 @@ export async function stats(
           .select({ memberId: identities.memberId })
           .from(identities)
           .innerJoin(members, eq(members.id, identities.memberId))
-          .where(and(eq(members.status, 'active'), notErasureTombstoneSql(sql`${members.id}`)))
+          .where(
+            and(
+              eq(members.status, 'active'),
+              notErasureTombstoneSql(sql`${members.id}`),
+              sql`${identities.connectionId} not in ${carriers}`,
+            ),
+          )
           .groupBy(identities.memberId)
           .having(sql`count(*) > 1`)
           .as('multi'),
@@ -289,7 +293,7 @@ export async function stats(
       total: sum(byConnection),
       bySource: Object.fromEntries(bySource),
       provenance,
-      accounts: sum(byConnection) - carried,
+      accounts: sum(byConnection) - provenance,
     },
     observations: await count(tx.select({ n }).from(observations)),
     activityEvents: await countActivity(tx),
