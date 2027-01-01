@@ -517,6 +517,7 @@ export async function setSegmentMemberStatus(
         where segment_id = ${segment.id}::uuid and left_at is null and ${something}
           and member_id = any(${sql.param(replaced)}::uuid[])`);
     // An older one of the same person can wait for an undo. This edit is newer.
+    // A snooze goes with the membership that shows, which can be another person's.
     const edited = changes.filter(isChanged).map((r) => r.member_id);
     if (edited.length)
       await tx.execute(sql`update segment_memberships sm set
@@ -526,7 +527,14 @@ export async function setSegmentMemberStatus(
         from members m
         where m.id = any(${sql.param(edited)}::uuid[]) and sm.segment_id = ${segment.id}::uuid
           and sm.waits_behind is not null and sm.follow_up -> ${kind}::text ? 'waits'
-          and sm.follow_up -> ${kind}::text ->> 'account' = m.anchor_identity_id::text`);
+          and sm.follow_up -> ${kind}::text ->> 'account' = m.anchor_identity_id::text
+          ${
+            kind === 'snooze'
+              ? sql`and not exists (select from segment_members s
+                where s.segment_id = sm.segment_id and s.member_id = m.id
+                  and s.origin_identity_id <> m.anchor_identity_id)`
+              : sql``
+          }`);
   }
   if (changes.length)
     await tx.insert(schema.auditEvents).values(

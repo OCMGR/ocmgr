@@ -1894,13 +1894,15 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     },
   );
 
-  it('does not bring back a snooze that somebody cleared on its person', async () => {
+  it.each(['filter', 'hand'])('a snooze that somebody cleared on its person (%s)', async (row) => {
     // Which of the two the new member stands for is chance: until both were seen.
     const stood = new Set<boolean>();
     for (let i = 0; i < 30 && stood.size < 2; i++) {
       const p = await matched(3);
       await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
       await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
+      if (row === 'hand')
+        await p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [p.id(1)] }));
       const theirs = await seen(p, 2);
       const inner = await mergeNow(p, 1, 2);
       const snooze = (memberId: string, snooze_until: string | null) =>
@@ -1919,7 +1921,8 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       await snooze(both, null);
       await undoPinned(p, inner);
       expect(await seen(p, 2), `stands for them: ${stands}`).toEqual(
-        stands ? { ...theirs, snoozedUntil: null } : theirs,
+        // The snooze was the one of a membership by hand, which is somebody else's.
+        stands && row === 'filter' ? { ...theirs, snoozedUntil: null } : theirs,
       );
     }
     expect(stood.size).toBe(2);
