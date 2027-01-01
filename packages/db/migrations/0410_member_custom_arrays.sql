@@ -1,1 +1,0 @@
-ALTER TABLE "member_custom_values" ADD COLUMN "is_array" boolean DEFAULT false NOT NULL;

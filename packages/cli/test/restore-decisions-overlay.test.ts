@@ -55,6 +55,7 @@ import {
 import { writeJourneyProgress } from '../../engine/src/journey-progress.js';
 import { backupAndRecord, DECISION_TABLES } from '../src/commands/backup.js';
 import { pgRestore, resolveDump } from '../src/commands/restore.js';
+import { restoreAnalyticsOwners } from '../src/commands/restore-analytics.js';
 import {
   ERASURE_COLUMNS,
   overlayDecisions,
@@ -126,6 +127,8 @@ async function stage(): Promise<Stage> {
       cleanups.push(() => source.superuser.query(`drop database if exists "${name}" with (force)`));
       const url = urlOf(name);
       await pgRestore(url, await resolveDump(dump, {}), null);
+      // As the command does: a later migration replaces views as their owner.
+      await restoreAnalyticsOwners(url);
       const pool = new pg.Pool({ connectionString: url, max: 2 });
       // The cleanup drops this database `with (force)`, which terminates any
       // idle client the pool has not closed yet: an expected error, and
