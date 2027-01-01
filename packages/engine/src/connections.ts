@@ -50,6 +50,7 @@ import { lockWorkspace } from '@ocmgr/vault';
 import { and, eq, exists, inArray, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { agentPrivacyMode } from './agent-privacy.js';
+import { isProvenanceConnection } from './carriers.js';
 import { connectionActivated, connectionNeedsReauth } from './connection-activation.js';
 import {
   CredentialPatch,
@@ -601,12 +602,20 @@ export async function updateConnection(
     .select({
       id: connections.id,
       kind: connections.kind,
+      name: connections.name,
       config: connections.config,
     })
     .from(connections)
     .where(eq(connections.id, input.connectionId))
     .limit(1);
   if (!snapshot) throw new ConnectionNotFoundError(input.connectionId);
+  // Saving settings stores a connector, which would turn every added fact on
+  // it into an account. The snapshot is compared again under the row lock.
+  if (isProvenanceConnection(snapshot))
+    throw new RequestRefusedError(
+      'USAGE',
+      'This connection holds facts added to members. It has no settings to change.',
+    );
   const candidateConnector = connectorForUpdate(input, snapshot);
   const candidateSecrets = secretsInConfig(candidateConnector, input.config);
   if (candidateSecrets.length > 0) throw new SecretInConfigError(candidateSecrets);

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { activityWindow } from './activity-window.js';
 import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
+import { carrierConnectionSql } from './carriers.js';
 import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { ConnectionNotFoundError, InvalidCursorError } from './errors.js';
 import {
@@ -101,7 +102,9 @@ export async function getConnectionStats(
     contributions: number;
     computed_at: string;
   }>(sql`
-    with community as materialized (
+    with carriers as materialized (
+      select c.id from ${schema.connections} c where ${carrierConnectionSql(sql`c`)}
+    ), community as materialized (
       select i.id, i.member_id, i.connection_id from identities i
       join members m on m.id = i.member_id
       where m.status = 'active' and not (${isOutsideCommunitySetSql(settings)})
@@ -111,6 +114,7 @@ export async function getConnectionStats(
         count(*) filter (where exists (
           select 1 from community other
           where other.member_id = i.member_id and other.connection_id <> ${id}::uuid
+            and other.connection_id <> all(array(select id from carriers))
         ))::int linked
       from community i where i.connection_id = ${id}::uuid
     ), reviews as (

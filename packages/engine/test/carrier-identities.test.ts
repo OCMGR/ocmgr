@@ -18,6 +18,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { getConnectionStats } from '../src/connection-reads.js';
 import { addIdentityFragment } from '../src/fragments.js';
 import { processInbound, pushSourceData } from '../src/inbound.js';
 import {
@@ -32,6 +33,7 @@ import {
   refreshKeyCounts,
   searchMembers,
   stats,
+  updateConnection,
 } from '../src/index.js';
 import { listMembers } from '../src/members-list.js';
 
@@ -117,6 +119,7 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       );
     const first = await add('title', 'Engineer');
     expect(first.connectionId).not.toBe(configured);
+    expect((await add('title', 'Engineer')).observationsWritten).toBe(0);
     // The next fact finds the row that the first one made.
     expect(await add('company', 'Acme')).toMatchObject({
       connectionId: first.connectionId,
@@ -129,6 +132,64 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
         sources: ['slack'],
       });
       expect((await listMembers(tx)).members[0]).toMatchObject({
+        identityCount: 1,
+        sources: ['slack'],
+      });
+    });
+  });
+
+  it('counts an account as linked only when its member has an account elsewhere', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { slack, github, memberId } = await t.db.tenant(ws, async (tx) => {
+      const slack = await seedConnection(tx, 'slack');
+      const github = await seedConnection(tx, 'github');
+      const run = await seedIngestRun(tx, slack);
+      const { memberId } = await account(tx, slack, 'slack', 'U-ADA', run);
+      return { slack, github, memberId };
+    });
+    const linked = () =>
+      t.db.tenant(
+        ws,
+        async (tx) =>
+          (await getConnectionStats(tx, { id: slack }, () => ({ direction: 'source' }))).linked,
+      );
+    for (const source of ['manual', 'api:clay', 'enrichment:pdl'])
+      await t.db.tenant(ws, (tx) =>
+        addIdentityFragment(tx, { memberId, source, field: 'title', value: 'Engineer' }),
+      );
+    expect(await linked()).toEqual({ accounts: 0, share: 0 });
+    await t.db.tenant(ws, async (tx) => {
+      await tx.insert(schema.identities).values({
+        connectionId: github,
+        sourceKind: 'github',
+        externalId: 'ada',
+        memberId,
+      });
+    });
+    expect(await linked()).toEqual({ accounts: 1, share: 1 });
+  });
+
+  it('refuses settings on a connection that holds added facts', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const slack = await seedConnection(tx, 'slack');
+      const run = await seedIngestRun(tx, slack);
+      const { memberId } = await account(tx, slack, 'slack', 'U-ADA', run);
+      const { connectionId } = await addIdentityFragment(tx, {
+        memberId,
+        source: 'api:clay',
+        field: 'title',
+        value: 'Engineer',
+      });
+      await expect(
+        updateConnection(tx, {
+          connectionId,
+          config: {},
+          replace: true,
+          connectorFor: () => genericConnector,
+        }),
+      ).rejects.toThrow('holds facts added to members');
+      expect(await getMember(tx, memberId)).toMatchObject({
         identityCount: 1,
         sources: ['slack'],
       });
