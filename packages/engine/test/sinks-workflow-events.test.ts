@@ -351,26 +351,30 @@ describe.skipIf(databaseUrl() === null)('workflow runs and outreach', () => {
     },
   );
 
-  it('uses the precise update time for a completed run without captured transitions', async () => {
+  it('backfills a run that finished before the setting was on, even when it was updated after the cutoff', async () => {
     const f = await fixture('postgres-activities', false);
-    const completed = '2025-01-23T12:34:56.123457Z';
+    const updated = '2025-01-23T12:34:56.123457Z';
     await f.start(undefined, '2025-01-23T12:34:56.123455Z');
+    await f.finish('completed');
     await f.tenant(async (tx) => {
-      await tx.execute(
-        sql`update workflow_runs set state='completed',updated_at=${completed}::timestamptz`,
-      );
       await tx.execute(sql`update sinks set config=config||'{"workflow_events":true}'`);
+      // A later provider check keeps the state and moves only the update time.
+      await tx.execute(
+        sql`update workflow_runs set state='completed',updated_at=${updated}::timestamptz`,
+      );
       const [sink] = await tx.select().from(schema.sinks);
       if (!sink) throw new Error('missing sink');
       await tx.execute(sql`set local datestyle = 'German, DMY'`);
-      const page = (cutoff: string) =>
-        workflowPage(tx, sink, { phase: 'runs' }, 1, sql`true`, cutoff);
-      expect((await page('2025-01-23T12:34:56.123456Z')).rows).toHaveLength(1);
-      expect((await page(completed)).rows.map((r) => r.analyticsEvent)).toMatchObject([
-        { type: 'workflow.started' },
-        { type: 'workflow.completed', time: Date.parse(completed) },
-      ]);
+      for (const cutoff of ['2025-01-23T12:34:56.123456Z', updated]) {
+        const page = await workflowPage(tx, sink, { phase: 'runs' }, 1, sql`true`, cutoff);
+        expect(page.rows.map((r) => r.analyticsEvent)).toMatchObject([
+          { type: 'workflow.started' },
+          { type: 'workflow.completed', time: Date.parse(updated) },
+        ]);
+      }
     });
+    // Nothing marked the run, so live delivery will never send it.
+    expect((await f.sweep()).created).toEqual([]);
   });
 
   it.each(both)(

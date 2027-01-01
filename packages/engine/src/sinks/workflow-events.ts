@@ -107,9 +107,12 @@ function finalTimes(run?: string) {
     then jsonb_build_object(r.state, extract(epoch from r.updated_at)*1000)
     else '{}'::jsonb end || coalesce(r.sink_finals, '{}'::jsonb)`;
   if (!run) return times;
+  // Live delivery owns only the transitions it captured. An uncaptured one is
+  // sent here or never, and updated_at can move after the run has finished.
   // Compare at PostgreSQL precision before rounding to vendor milliseconds.
   return sql`(select jsonb_object_agg(key,value) from jsonb_each(${times})
-    where value::numeric <= extract(epoch from ${run}::timestamptz)*1000)`;
+    where (coalesce(r.sink_finals, '{}'::jsonb) -> key) is null
+      or value::numeric <= extract(epoch from ${run}::timestamptz)*1000)`;
 }
 
 // Page the raw rows even when every subject is absent or outside the audience.
