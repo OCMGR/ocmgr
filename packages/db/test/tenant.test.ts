@@ -48,8 +48,9 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
     const pool = new pg.Pool({ connectionString: t.url, max: 1, application_name: 'ocmgr-worker' });
     const stopMetrics = installRegistry({ record() {}, observe: () => () => {} });
     const client = await pool.connect();
-    // A self-hosted server can default to any zone; every scope must use UTC.
-    await client.query(`set timezone = 'Australia/Sydney'`);
+    // A self-hosted server can default to any zone or date style; every scope
+    // must use UTC and ISO, and keep the server's day and month order.
+    await client.query(`set timezone = 'Australia/Sydney'; set datestyle = 'SQL, DMY'`);
     const query = vi.spyOn(client, 'query');
     client.release();
     const db = createDb(pool);
@@ -67,6 +68,7 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
               workMem: string;
               searchPath: string;
               timezone: string;
+              datestyle: string;
               workspace: string;
             }>(sql`
             select current_setting('application_name') as application, current_user as role, current_setting('statement_timeout') as timeout,
@@ -75,6 +77,7 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
               current_setting('work_mem') as "workMem",
               current_setting('search_path') as "searchPath",
               current_setting('TimeZone') as timezone,
+              current_setting('DateStyle') as datestyle,
               current_setting('app.workspace_id', true) as workspace
           `)
           ).rows[0];
@@ -106,6 +109,7 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
             searchPath: 'analytics',
           });
         expect(row?.timezone).toBe('UTC');
+        expect(row?.datestyle).toBe('ISO, DMY');
         expect(row?.workspace ?? '').toBe(
           scope === 'sweeper' || scope === 'keyResolution' ? '' : workspaceId,
         );
@@ -116,12 +120,14 @@ describe.skipIf(databaseUrl() === null)('canonical tenant workspace IDs', () => 
           await pool.query(`select current_setting('application_name') as application, current_user as role,
           current_setting('transaction_read_only') as readonly,
           current_setting('TimeZone') as timezone,
+          current_setting('DateStyle') as datestyle,
           current_setting('app.workspace_id', true) as workspace`);
         expect(reset.rows[0]).toEqual({
           application: 'ocmgr-worker',
           role: 'ocmgr_migrator',
           readonly: 'off',
           timezone: 'Australia/Sydney',
+          datestyle: 'SQL, DMY',
           workspace: '',
         });
       }

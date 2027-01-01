@@ -137,7 +137,10 @@ const ROLE = Symbol('ocmgr.planRole');
  * transaction-local settings, share the same setup round trip; the role is
  * set first in the select list, before anything the caller runs next.
  * The session is always on UTC here: weeks, months and zoneless dates in SQL
- * must not follow the time zone a self-hosted server happens to be set to. */
+ * must not follow the time zone a self-hosted server happens to be set to.
+ * Timestamps read as text are ISO for the same reason. Only the output style
+ * is set: the server's day and month order stays, so a position saved in its
+ * old style still reads back as the same instant. */
 export async function setRole(
   tx: Tx,
   role: string,
@@ -155,7 +158,7 @@ export async function setRole(
   }).map(([name, value]) => sql`, set_config(${name}, ${value}, true)`);
   await tx.execute(
     withFreshPlan(
-      sql`select set_config('role', ${role}, true), set_config('TimeZone', 'UTC', true)${timeout}${sql.join(extra, sql``)}`,
+      sql`select set_config('role', ${role}, true), set_config('TimeZone', 'UTC', true), set_config('DateStyle', 'ISO', true)${timeout}${sql.join(extra, sql``)}`,
     ),
   );
   // PostgreSQL's `none` restores the login owner, the handle's initial namespace.
