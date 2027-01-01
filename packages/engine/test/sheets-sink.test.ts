@@ -10,7 +10,7 @@ import {
   createPieceConnector,
   invokeSheetAction,
   pieceMapping,
-  SHEETS_MAX_ROWS,
+  SHEETS_READ_ROWS,
   sheetHeader,
   sinkMappingById,
 } from '@ocmgr/pieces-host';
@@ -323,6 +323,54 @@ describe.skipIf(databaseUrl() === null)('google-sheets sink verification', () =>
     expect(sheet.tabs.ocmgr_members).toEqual([[], ['Notes']]);
   });
 
+  it('keeps a verified sink verified when a delivery adds a row during the check', async () => {
+    const { ws, connector, members } = await setup();
+    const rows = [
+      sheetHeader(sinkMappingById('google-sheets')),
+      ...Array.from({ length: 1_200 }, (_, i) => [`member-${i}`]),
+    ];
+    const sheet = fakeSheets({ ocmgr_members: rows });
+    const verify = (invoke: typeof sheet.runtime.invoke) =>
+      verifySink(t.db, ws, members.id, {
+        connectorFor: connector,
+        invoke,
+      } as unknown as SinkRuntime);
+    const stored = () =>
+      t.db.tenant(
+        ws,
+        async (tx) =>
+          (
+            await tx
+              .select({ at: schema.sinks.verifiedAt, error: schema.sinks.lastError })
+              .from(schema.sinks)
+              .where(eq(schema.sinks.id, members.id))
+          )[0],
+      );
+    expect((await verify(sheet.runtime.invoke)).ok).toBe(true);
+    const before = await stored();
+    const asked = sheet.asked.length;
+    const result = await verify(async (...args: Parameters<typeof sheet.runtime.invoke>) => {
+      const response = await sheet.runtime.invoke(...args);
+      if (sheet.asked.length === asked + 1) sheet.tabs.ocmgr_members?.push(['new-member']);
+      return response;
+    });
+    expect(result).toMatchObject({ ok: false, details: { retryable: true } });
+    expect(await stored()).toEqual(before);
+    expect(before?.at).not.toBeNull();
+    expect((await verify(sheet.runtime.invoke)).ok).toBe(true);
+  });
+
+  it('says how to repair a missing tab', async () => {
+    const { ws, connector, members } = await setup();
+    const sheet = fakeSheets({ other: [] });
+    const result = await verifySink(t.db, ws, members.id, {
+      connectorFor: connector,
+      invoke: sheet.runtime.invoke,
+    } as unknown as SinkRuntime);
+    expect(result.ok).toBe(false);
+    expect(result.details.hint).toContain('Add an empty tab named ocmgr_members');
+  });
+
   it('withdraws verification when the grid or ID column would prevent delivery', async () => {
     const { ws, connector, members } = await setup();
     const header = sheetHeader(sinkMappingById('google-sheets'));
@@ -354,7 +402,7 @@ describe.skipIf(databaseUrl() === null)('google-sheets sink verification', () =>
     expect(await verified()).toBeNull();
     grid.pop();
     expect((await verify()).ok).toBe(true);
-    grid.length = SHEETS_MAX_ROWS + 1;
+    grid.length = SHEETS_READ_ROWS + 1;
     expect(await verify()).toMatchObject({
       ok: false,
       message: expect.stringContaining('allocated rows'),

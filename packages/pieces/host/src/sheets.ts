@@ -11,8 +11,9 @@
  *
  * - Sheet metadata first bounds allocated rows, then a row is found by one
  *   **read of the whole allocated key column** with the header, by tab id. A
- *   tab over `SHEETS_MAX_ROWS` rows is refused, because "not found" in a
- *   truncated read would append a duplicate.
+ *   tab over `SHEETS_READ_ROWS` rows is refused, because "not found" in a
+ *   truncated read would append a duplicate. New rows stop earlier, at
+ *   `SHEETS_MAX_ROWS`.
  * - An existing row is updated cell by cell with `values:batchUpdate`, only for
  *   the columns this delivery carries, so a property the golden record has
  *   nothing to say about does not blank what is there. A new row is appended.
@@ -63,8 +64,14 @@ import {
 } from './runtime.js';
 
 export const SHEETS_PIECE = '@activepieces/piece-google-sheets';
-/** The longest key column the sink will read to find a row. */
+/** Allocated rows, including the header, at which the sink stops adding new ones. */
 export const SHEETS_MAX_ROWS = 20_000;
+/**
+ * The longest key column the sink will read to find a row. Deliveries run side
+ * by side, so several can each see room for one more row and pass the limit
+ * together. Without this margin, that locks the tab to erasures and updates too.
+ */
+export const SHEETS_READ_ROWS = SHEETS_MAX_ROWS + 100;
 /** Requests one connection may make in a rolling minute (Google allows 60 per user). */
 export const SHEETS_REQUESTS_PER_MINUTE = 50;
 /**
@@ -385,7 +392,7 @@ export async function invokeSheetAction(
         code: 400,
         issue: 'sheet_tab',
         repairable: true,
-        reason: '400: the target tab was not found',
+        reason: `400: the target tab was not found. Add an empty tab named ${tab} or restore it, then verify the sink again.`,
       };
     const rowCount = record(sheet.gridProperties).rowCount;
     if (typeof rowCount !== 'number' || !Number.isSafeInteger(rowCount) || rowCount < 1)
@@ -396,13 +403,13 @@ export async function invokeSheetAction(
         repairable: true,
         reason: '502: Google returned no usable tab row limit',
       };
-    if (rowCount > SHEETS_MAX_ROWS)
+    if (rowCount > SHEETS_READ_ROWS)
       return {
         status: 'skipped',
         code: 413,
         issue: 'sheet_limit',
         repairable: true,
-        reason: `413: the tab has more than ${SHEETS_MAX_ROWS} allocated rows including its header; remove unused rows or use a smaller tab before retrying`,
+        reason: `413: the tab has more than ${SHEETS_READ_ROWS} allocated rows including its header; remove unused rows or use a smaller tab before retrying`,
       };
     const sheetId = sheet.sheetId;
     if (typeof sheetId !== 'number' || !Number.isSafeInteger(sheetId) || sheetId < 0)
@@ -429,7 +436,7 @@ export async function invokeSheetAction(
             seconds: 30,
             reason: 'Google returned unreadable tab contents',
           };
-        if (all.length)
+        if (all.some((row) => row.length > 0))
           return {
             status: 'skipped',
             code: 409,
@@ -489,7 +496,17 @@ export async function invokeSheetAction(
       },
     );
     const layout = readLayout(snapshot, { sheetId, tab, rowCount, header, key: input.key });
-    if ('outcome' in layout) return layout.outcome;
+    if ('outcome' in layout) {
+      // A delivery added a row between the two reads. Nothing was learned about
+      // the tab, so verify must not withdraw an earlier verification.
+      if (input.op === 'check' && layout.outcome.status === 'retry')
+        return {
+          ...layout.outcome,
+          reason: 'The Google Sheets tab changed during verification.',
+          paced: true,
+        };
+      return layout.outcome;
+    }
     if (input.op === 'check')
       return { status: 'ok', response: { status: 200, body: { header: 'matches' } } };
     const { rows } = layout;
@@ -507,7 +524,7 @@ export async function invokeSheetAction(
       if (input.op !== 'upsert') return { status: 'ok', response: { status: 200, body: {} } };
       // INSERT_ROWS can grow the allocated grid, even with empty rows below
       // the table. Keep existing keys writable at the limit.
-      if (rowCount === SHEETS_MAX_ROWS)
+      if (rowCount >= SHEETS_MAX_ROWS)
         return {
           status: 'skipped',
           code: 413,

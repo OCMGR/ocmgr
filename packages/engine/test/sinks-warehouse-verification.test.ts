@@ -17,6 +17,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { fakeSheets, SPREADSHEET } from '../../pieces/host/test/sheets-fake.js';
 import { createConnection } from '../src/connections.js';
 import { warehouseActivityRow } from '../src/sinks/warehouse-activity.js';
 import { createSink, type SinkRuntime, updateSink, verifySink } from '../src/sinks.js';
@@ -233,18 +234,21 @@ describe.skipIf(databaseUrl() === null)('warehouse verification', () => {
       { database: 'COMMUNITY', account: 'test-account', warehouse: 'WH' },
       { programmaticAccessToken: 'test' },
     ],
-    ['google-sheets', { spreadsheet_id: 'a'.repeat(44) }, { access_token: 'test' }],
+    ['google-sheets', { spreadsheet_id: SPREADSHEET }, { access_token: 'test' }],
   ] as const)(
     'invalidates an old %s verification on a failed probe but preserves it on local backpressure',
     async (mapping, config, credentials) => {
       const f = await fixture(mapping, config, credentials);
       const result =
+        mapping === 'snowflake'
+          ? { status: 200, body: { targetColumns: 'present' } }
+          : [{ access_ok: true, columns_ok: true, key_ok: true }];
+      const verified = await f.verify(
         mapping === 'google-sheets'
-          ? { status: 200, body: { values: [sheetHeader(sinkMappingById(mapping))] } }
-          : mapping === 'snowflake'
-            ? { status: 200, body: { targetColumns: 'present' } }
-            : [{ access_ok: true, columns_ok: true, key_ok: true }];
-      expect((await f.verify(async () => ({ ok: true, result, store: {} }))).ok).toBe(true);
+          ? fakeSheets({ ocmgr_members: [sheetHeader(sinkMappingById(mapping))] }).runtime.invoke
+          : async () => ({ ok: true, result, store: {} }),
+      );
+      expect(verified.ok).toBe(true);
       expect(await f.verify(async () => ({ ok: false, error: 'capacity' }))).toMatchObject({
         ok: false,
         details: { retryable: true },
