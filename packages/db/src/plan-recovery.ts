@@ -138,9 +138,8 @@ const ROLE = Symbol('ocmgr.planRole');
  * set first in the select list, before anything the caller runs next.
  * The session is always on UTC here: weeks, months and zoneless dates in SQL
  * must not follow the time zone a self-hosted server happens to be set to.
- * Timestamps read as text are ISO for the same reason. Only the output style
- * is set: the server's day and month order stays, so a position saved in its
- * old style still reads back as the same instant. */
+ * Use ISO output and keep the session's date order so PostgreSQL parses
+ * previously saved positions as before. */
 export async function setRole(
   tx: Tx,
   role: string,
