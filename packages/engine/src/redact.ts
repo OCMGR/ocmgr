@@ -1727,6 +1727,15 @@ async function eraseOperatorReasons(
         where jsonb_typeof(v.x) = 'string'
           and (${accounts}::jsonb ? (v.x #>> '{}')
             or ${scopeWhere(scope, sql`v.x #>> '{}'`, sql`a.created_at`)}))`);
+  // A reversal that withdraws "not the same" decisions names the assertions
+  // rather than the accounts in them (`undoGroup`).
+  for (const slice of chunk(identityIds))
+    await tx.execute(sql`update ${auditEvents} a set reason = null
+      where a.action = 'negative_assertion.revoked' and a.reason is not null
+        and a.actor_type <> 'system' and jsonb_typeof(a.subjects -> 'assertionIds') = 'array'
+        and a.subjects -> 'assertionIds' ?| array(select n.id::text from ${assertions} n
+          where n.a_identity_id = any(${sql.param(slice)}::uuid[])
+            or n.b_identity_id = any(${sql.param(slice)}::uuid[]))`);
   // A correction or enrichment fact records the value written and the golden
   // record's value before it (`fragments.ts`): both are this person's data.
   await tx.execute(sql`update ${auditEvents} a set before = null, after = null

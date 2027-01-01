@@ -67,7 +67,7 @@ import { assertGraphMembersNotErased, erasedGraphMembers } from './graph-erasure
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
 import { NOTHING_RETURNED, returnLabels } from './label-returns.js';
 import { recomputeProfiles } from './profiles.js';
-import { nextSkipTime, resolveReviewItem } from './review-decide.js';
+import { nextSkipTime, resolveReviewItem, standingNotSameGroups } from './review-decide.js';
 import { joinFollowUps, mergeFollowUps } from './segment-statuses.js';
 import { type LinkView, type ListLinksOptions, linkFilter, listLinks, NOTHING } from './unmerge.js';
 
@@ -531,12 +531,18 @@ async function reverseSkip(
   if (!previous) return false;
   const endpoints = [item.a, item.b];
   const members = await membersOf(tx, endpoints);
+  const aMember = members.get(item.a);
+  const bMember = members.get(item.b);
+  // `standingNotSameGroups`, as a decision asks it, rather than
+  // `blockingAssertion`: that one reads every assertion in the workspace per
+  // pair, and a batch can hold 500 skips under the workspace lock.
   if (
-    members.size !== 2 ||
-    members.get(item.a) === members.get(item.b) ||
-    (await erasedGraphMembers(tx, members.values())).size ||
-    (await erasedTwinIdentities(tx, endpoints)).size ||
-    (await blockingAssertion(tx, item.a, item.b))
+    aMember === undefined ||
+    bMember === undefined ||
+    aMember === bMember ||
+    (await erasedGraphMembers(tx, members.values())).size > 0 ||
+    (await erasedTwinIdentities(tx, endpoints)).size > 0 ||
+    (await standingNotSameGroups(tx, aMember, bMember)).length > 0
   )
     return false;
 
@@ -900,7 +906,8 @@ export async function undoGroup(
   await recordMembersMerged(tx, merged, now);
 
   // A retry can find every link already restored. Keep the required group id
-  // usable without pointing it at changes made by a different request.
+  // usable without pointing it at changes made by a different request. The row
+  // names no account, so erasure could not find a typed reason on it: it has none.
   const unchanged =
     removed === 0 &&
     relinked === 0 &&
@@ -913,7 +920,6 @@ export async function undoGroup(
       actorId: meta.by.id ?? null,
       action: 'bulk.undo_skipped',
       subjects: { undoneGroupId },
-      reason,
       groupId,
       createdAt: now,
     });

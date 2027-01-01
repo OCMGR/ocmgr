@@ -133,7 +133,7 @@ async function memberOf(tx: TenantTx, identityId: string): Promise<string> {
 }
 
 /** Active "not the same" groups between any identity of one member and any of the other. */
-async function standingNotSameGroups(
+export async function standingNotSameGroups(
   tx: TenantTx,
   aMember: string,
   bMember: string,

@@ -399,6 +399,48 @@ describe.skipIf(databaseUrl() === null)('review batches and previews', () => {
     expect(result).toMatchObject({ unchanged: true, skippedReviewItemIds: [p.id] });
   });
 
+  it('leaves a skip alone once other accounts of the two members are said to differ', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const p = await pair(tx);
+      const other = await seedIdentity(tx, p.connection);
+      await link(tx, p.a.id, other.id, linkMeta());
+      const batch = await resolveReviewItems(tx, { ids: [p.id], decision: 'skip', actor });
+      const [aIdentityId, bIdentityId] = [other.id, p.b.id].sort() as [string, string];
+      await tx
+        .insert(schema.negativeAssertions)
+        .values({ aIdentityId, bIdentityId, authorType: 'user', groupId: randomUUID() });
+      expect(await undoGroup(tx, batch.groupId as string, { by: actor })).toMatchObject({
+        unchanged: true,
+        skippedReviewItemIds: [p.id],
+      });
+    });
+  });
+
+  it('reads only the pair’s own assertions when it reverses a skip', async () => {
+    const ws = await seedWorkspace(t.system);
+    const batch = await t.db.tenant(ws, async (tx) => {
+      const p = await pair(tx);
+      await tx.execute(sql`with m as (
+          insert into members(id) select gen_random_uuid() from generate_series(1,5001) returning id
+        ) insert into identities(connection_id,source_kind,external_id,member_id)
+          select ${p.connection}::uuid,'github','other-'||id,id from m`);
+      await tx.execute(sql`insert into negative_assertions(a_identity_id,b_identity_id,author_type,group_id)
+        select least(a,b),greatest(a,b),'user',gen_random_uuid() from (
+          select id a, lead(id) over (order by id) b from identities where external_id like 'other-%'
+        ) pairs where b is not null`);
+      return resolveReviewItems(tx, { ids: [p.id], decision: 'skip', actor });
+    });
+    await t.superuser.query('analyze identities; analyze negative_assertions');
+    await t.db.tenant(ws, async (tx) => {
+      expect((await undoGroup(tx, batch.groupId as string, { by: actor })).reviewsChanged).toBe(1);
+      const { rows } = await tx.execute<{ read: number }>(sql`
+        select (seq_tup_read + coalesce(idx_tup_fetch, 0))::int as read
+        from pg_stat_xact_user_tables where relname = 'negative_assertions'`);
+      expect(rows[0]?.read).toBeLessThan(100);
+    });
+  });
+
   it.each(['not_same', 'skip'] as const)(
     'rolls back %s dry runs without a merge preview',
     async (decision) => {
