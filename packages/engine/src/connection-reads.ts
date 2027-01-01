@@ -96,6 +96,7 @@ export async function getConnectionStats(
   const result = await tx.execute<{
     accounts: number;
     linked: number;
+    carrier: boolean;
     open: number;
     created: number;
     workspace_open: number;
@@ -111,6 +112,7 @@ export async function getConnectionStats(
         and ${notErasureTombstoneSql(sql`m.id`)} and ${notErasedIdentitySql(sql`i.id`)}
     ), accounts as (
       select count(*)::int total,
+        ${id}::uuid = any(array(select id from carriers)) carrier,
         count(*) filter (where exists (
           select 1 from community other
           where other.member_id = i.member_id and other.connection_id <> ${id}::uuid
@@ -124,7 +126,7 @@ export async function getConnectionStats(
       join community a on a.id = r.a_identity_id
       join community b on b.id = r.b_identity_id
     )
-    select accounts.total accounts, accounts.linked,
+    select accounts.total accounts, accounts.linked, accounts.carrier,
       (select count(*)::int from reviews where involved and status = 'open') open,
       (select count(*)::int from reviews where involved
         and created_at >= ${connection.createdAt.toISOString()}::timestamptz) created,
@@ -143,7 +145,10 @@ export async function getConnectionStats(
     since: connection.createdAt.toISOString(),
     computedAt: row.computed_at,
     accounts: row.accounts,
-    linked: { accounts: row.linked, share: row.accounts ? row.linked / row.accounts : null },
+    // Rows that hold added facts are not accounts, so none of them is linked.
+    linked: row.carrier
+      ? { accounts: 0, share: null }
+      : { accounts: row.linked, share: row.accounts ? row.linked / row.accounts : null },
     review: { open: row.open, created: row.created, workspaceOpen: row.workspace_open },
     contributions30d: hasHistory ? row.contributions : null,
     historyEnabled: kind === 'slack' ? connection.history === true : null,

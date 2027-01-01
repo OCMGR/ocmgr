@@ -28,6 +28,7 @@ import {
   getOrganisation,
   listLinks,
   matchIdentities,
+  prepareConnectionUpdate,
   rebuildKeys,
   rebuildOrganisations,
   refreshKeyCounts,
@@ -147,16 +148,33 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       const { memberId } = await account(tx, slack, 'slack', 'U-ADA', run);
       return { slack, github, memberId };
     });
-    const linked = () =>
+    const linked = (id = slack) =>
       t.db.tenant(
         ws,
         async (tx) =>
-          (await getConnectionStats(tx, { id: slack }, () => ({ direction: 'source' }))).linked,
+          (await getConnectionStats(tx, { id }, () => ({ direction: 'source' }))).linked,
       );
-    for (const source of ['manual', 'api:clay', 'enrichment:pdl'])
-      await t.db.tenant(ws, (tx) =>
+    for (const source of ['manual', 'api:clay', 'enrichment:pdl']) {
+      const { connectionId } = await t.db.tenant(ws, (tx) =>
         addIdentityFragment(tx, { memberId, source, field: 'title', value: 'Engineer' }),
       );
+      expect(await linked(connectionId)).toEqual({ accounts: 0, share: null });
+    }
+    const manual = await t.db.tenant(ws, async (tx) => {
+      const manual = await seedConnection(tx, 'generic');
+      await tx
+        .update(schema.connections)
+        .set({ config: { connector: 'generic', manual: true } })
+        .where(eq(schema.connections.id, manual));
+      await tx.insert(schema.identities).values({
+        connectionId: manual,
+        sourceKind: 'generic',
+        externalId: `manual:${memberId}`,
+        memberId,
+      });
+      return manual;
+    });
+    expect(await linked(manual)).toEqual({ accounts: 0, share: null });
     expect(await linked()).toEqual({ accounts: 0, share: 0 });
     await t.db.tenant(ws, async (tx) => {
       await tx.insert(schema.identities).values({
@@ -169,32 +187,35 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
     expect(await linked()).toEqual({ accounts: 1, share: 1 });
   });
 
-  it('refuses settings on a connection that holds added facts', async () => {
-    const ws = await seedWorkspace(t.system);
-    await t.db.tenant(ws, async (tx) => {
-      const slack = await seedConnection(tx, 'slack');
-      const run = await seedIngestRun(tx, slack);
-      const { memberId } = await account(tx, slack, 'slack', 'U-ADA', run);
-      const { connectionId } = await addIdentityFragment(tx, {
-        memberId,
-        source: 'api:clay',
-        field: 'title',
-        value: 'Engineer',
+  it.each(['manual', 'api:clay', 'enrichment:pdl'])(
+    'refuses settings on the connection that holds %s facts',
+    async (source) => {
+      const ws = await seedWorkspace(t.system);
+      const { memberId, connectionId } = await t.db.tenant(ws, async (tx) => {
+        const slack = await seedConnection(tx, 'slack');
+        const run = await seedIngestRun(tx, slack);
+        const { memberId } = await account(tx, slack, 'slack', 'U-ADA', run);
+        return addIdentityFragment(tx, { memberId, source, field: 'title', value: 'Engineer' });
       });
-      await expect(
-        updateConnection(tx, {
-          connectionId,
-          config: {},
-          replace: true,
-          connectorFor: () => genericConnector,
-        }),
-      ).rejects.toThrow('holds facts added to members');
-      expect(await getMember(tx, memberId)).toMatchObject({
-        identityCount: 1,
-        sources: ['slack'],
+      const input = {
+        connectionId,
+        config: {},
+        replace: true,
+        connectorFor: () => genericConnector,
+      };
+      // The CLI, REST and MCP prepare first.
+      await expect(prepareConnectionUpdate((fn) => t.db.tenant(ws, fn), input)).rejects.toThrow(
+        'holds facts added to members',
+      );
+      await t.db.tenant(ws, async (tx) => {
+        await expect(updateConnection(tx, input)).rejects.toThrow('holds facts added to members');
+        expect(await getMember(tx, memberId)).toMatchObject({
+          identityCount: 1,
+          sources: ['slack'],
+        });
       });
-    });
-  });
+    },
+  );
 
   it('a correction and a manual activity leave counts, sources and the anchor alone', async () => {
     const ws = await seedWorkspace(t.system);

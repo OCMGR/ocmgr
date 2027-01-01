@@ -518,8 +518,15 @@ export async function assertAgentConnectionWrite(
 // Refuse sensitive guesses before either comparison, even if both guards were supplied.
 function connectorForUpdate(
   input: UpdateConnectionInput,
-  row: { id: string; kind: string; config: Record<string, unknown> },
+  row: { id: string; kind: string; name: string; config: Record<string, unknown> },
 ) {
+  // Saving settings stores a connector, which would turn every added fact on
+  // this connection into an account.
+  if (isProvenanceConnection(row))
+    throw new RequestRefusedError(
+      'USAGE',
+      'This connection holds facts added to members. It has no settings to change.',
+    );
   const connector = input.connectorFor(row);
   if (connector && input.expected?.config !== undefined)
     assertComparableConnectionConfig(connector, input.expected.config);
@@ -537,7 +544,12 @@ export async function prepareConnectionUpdate(
 ): Promise<UpdateConnectionInput> {
   const row = await run(async (tx) => {
     const [row] = await tx
-      .select({ id: connections.id, kind: connections.kind, config: connections.config })
+      .select({
+        id: connections.id,
+        kind: connections.kind,
+        name: connections.name,
+        config: connections.config,
+      })
       .from(connections)
       .where(eq(connections.id, input.connectionId))
       .limit(1);
@@ -609,13 +621,6 @@ export async function updateConnection(
     .where(eq(connections.id, input.connectionId))
     .limit(1);
   if (!snapshot) throw new ConnectionNotFoundError(input.connectionId);
-  // Saving settings stores a connector, which would turn every added fact on
-  // it into an account. The snapshot is compared again under the row lock.
-  if (isProvenanceConnection(snapshot))
-    throw new RequestRefusedError(
-      'USAGE',
-      'This connection holds facts added to members. It has no settings to change.',
-    );
   const candidateConnector = connectorForUpdate(input, snapshot);
   const candidateSecrets = secretsInConfig(candidateConnector, input.config);
   if (candidateSecrets.length > 0) throw new SecretInConfigError(candidateSecrets);
