@@ -222,6 +222,14 @@ async function tagActivityCountSql(
     where ai.workspace_id = ae.workspace_id and ai.id = ae.identity_id offset 0
   ) ai`
     : sql`join activity_events ae on ae.id = atg.activity_event_id join identities ai on ai.id = ae.identity_id`;
+  // OFFSET 0 also stops the planner from hashing every thread in the workspace
+  // to answer for the few events that reach this probe.
+  const peers = bounded
+    ? sql`activity_events peer cross join lateral (
+      select pi.member_id from identities pi
+      where pi.workspace_id = peer.workspace_id and pi.id = peer.identity_id offset 0
+    ) pi`
+    : sql`activity_events peer join identities pi on pi.id = peer.identity_id`;
   return {
     bounded,
     sql: sql`(select count(*)::int from (
@@ -231,11 +239,12 @@ async function tagActivityCountSql(
         ${bounded ? sql`and atg.workspace_id = t.workspace_id` : sql``}
         and (not ${isOutsideCommunitySetSql(settings, sql`ai.member_id`)}
           or (ae.thread_ref is not null and exists (
-            select 1 from activity_events peer join identities pi on pi.id = peer.identity_id
+            select 1 from ${peers}
             where peer.workspace_id = ae.workspace_id and peer.connection_id = ae.connection_id
               and peer.thread_ref = ae.thread_ref
               and not ${isOutsideCommunitySetSql(settings, sql`pi.member_id`)}
               and ${notErasedActivitySetSql(sql`pi.member_id`, sql`peer.identity_id`)}
+            ${bounded ? sql`offset 0` : sql``}
           )))
     ) conversations)`,
   };
@@ -769,7 +778,7 @@ export async function deleteTag(
   }
   await organisationSetTagAvailabilityChanged(tx, row.id);
   if (affected.size) await evaluateSegmentsFor(tx, [...affected], { now, by: 'tag.deleted' });
-  else await recoverBrokenSegments(tx, { recheck: affectedSegments.map((s) => s.id) });
+  else await recoverBrokenSegments(tx, { recheckAll: affectedSegments.length > 0 });
   const actor: Actor = input.actor ?? { type: 'user' };
   await tx.insert(auditEvents).values({
     actorType: actor.type,

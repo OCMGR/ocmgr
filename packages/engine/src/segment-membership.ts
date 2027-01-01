@@ -459,11 +459,12 @@ export function isBrokenFilterAt(value: Date | string | null | undefined): boole
  * save that changed the broken segment's own definition.
  * Include every marked segment so a referrer two hops up recovers with the
  * one it names. An archive can also invalidate filters without moving any
- * carriers. Check those references in the same pass.
+ * carriers: `recheckAll` compiles every live segment in the same pass, since a
+ * filter that reads a newly broken segment breaks with it.
  */
 export async function recoverBrokenSegments(
   tx: TenantTx,
-  { recheck = [], ...options }: EvaluateSegmentsOptions & { recheck?: readonly string[] } = {},
+  { recheckAll = false, ...options }: EvaluateSegmentsOptions & { recheckAll?: boolean } = {},
 ): Promise<string[]> {
   const marked = (
     await tx
@@ -471,10 +472,10 @@ export async function recoverBrokenSegments(
       .from(segments)
       .where(and(isNull(segments.deletedAt), eq(segments.evaluatedAt, BROKEN_FILTER_AT)))
   ).map((r) => r.id);
-  if (marked.length === 0 && recheck.length === 0) return [];
+  if (marked.length === 0 && !recheckAll) return [];
   const stillBroken: string[] = [];
   const newlyBroken: string[] = [];
-  await liveSegments(tx, [...marked, ...recheck], stillBroken, 'exclusive', newlyBroken);
+  await liveSegments(tx, recheckAll ? undefined : marked, stillBroken, 'exclusive', newlyBroken);
   await markBroken(tx, newlyBroken);
   const recovered = marked.filter((id) => !stillBroken.includes(id));
   /*

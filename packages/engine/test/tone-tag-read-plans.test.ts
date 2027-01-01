@@ -178,6 +178,12 @@ describe.skipIf(databaseUrl() === null)('populated tone and tag reads', () => {
     expect(queries).toHaveLength(7);
     for (const q of queries.filter((q) => /with activity_page as|with matched as/.test(q.text)))
       expect(/\bt\.workspace_id = a\.workspace_id/.test(q.text)).toBe(bounded);
+    // The staff thread probe must stay correlated, or stale estimates pair
+    // every event in the workspace with every account.
+    for (const q of queries.filter((q) => q.text.includes('as activity_count')))
+      expect(/activity_events peer cross join lateral/.test(q.text)).toBe(
+        bounded && label !== 'tone-only',
+      );
     if (!benchmark) return;
     for (const q of queries)
       await t.db.tenant(f.ws, async (tx) => {
