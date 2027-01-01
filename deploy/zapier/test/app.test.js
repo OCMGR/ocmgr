@@ -30,6 +30,25 @@ const bundle = {
   inputData: {},
 };
 const MEMBER = '00000000-0000-4000-8000-000000000001';
+test('Get Contact distinguishes numeric GitHub logins from legacy account IDs', async () => {
+  for (const [xref, expected] of [
+    [['github:123', 'github-login:0042'], '0042'],
+    ['github-login:42', '42'],
+    ['github:123', undefined],
+    [['github:123', 'github:ada'], 'ada'],
+  ]) {
+    const z = client(({ url }) =>
+      url.endsWith('/v1/activity')
+        ? { status: 200, data: { events: [] } }
+        : { status: 200, data: { memberId: MEMBER, profile: { xref } } },
+    );
+    const [found] = await searches.get_contact.operation.perform(z, {
+      ...bundle,
+      inputData: { memberId: MEMBER },
+    });
+    assert.equal(found.github, expected);
+  }
+});
 class HaltedError extends Error {
   name = 'HaltedError';
 }
@@ -357,6 +376,42 @@ test('contact-note request key survives canonical member changes', async () => {
   await creates.add_contact_note.operation.perform(z, b);
   assert.equal(keys[0], keys[1]);
 });
+test('note retries accept equivalent contact and segment spellings', async () => {
+  const id = '00000000-0000-4000-8000-00000000beef';
+  const z = client(({ url, body }) => {
+    if (url.endsWith('/v1/notes')) return { status: 201, data: { id: body.requestId } };
+    if (url.endsWith('/v1/segments'))
+      return { status: 200, data: { segments: [{ id, name: 'Champions' }] } };
+    if (url.endsWith('/members/ids')) return { status: 200, data: [{ member_id: id }] };
+    return { status: 200, data: { memberId: id } };
+  });
+  const write = async (target, eventId = 'event') => {
+    const action = target.segment ? creates.add_segment_note : creates.add_contact_note;
+    const note = await action.operation.perform(z, {
+      ...bundle,
+      inputData: { ...target, eventId, body: 'Note' },
+    });
+    return note.id;
+  };
+  for (const [one, two] of [
+    [{ memberId: id }, { memberId: id.toUpperCase() }],
+    [{ segment: id }, { segment: id.toUpperCase() }],
+    [{ segment: 'Champions' }, { segment: ' champions ' }],
+    [
+      { lookupType: 'email', lookupValue: 'ada@example.test' },
+      { lookupType: 'email', lookupValue: ' ADA@Example.test ' },
+    ],
+    [
+      { lookupType: 'github', lookupValue: 'ada' },
+      { lookupType: 'github', lookupValue: '@Ada' },
+    ],
+  ]) {
+    assert.equal(await write(one), await write(two));
+    assert.notEqual(await write(one), await write(two, 'another'));
+  }
+  assert.notEqual(await write({ memberId: id }), await write({ memberId: MEMBER }));
+  assert.notEqual(await write({ memberId: id }), await write({ segment: id }));
+});
 test('a Contact ID that cannot be an id is not found, rather than a Zod uuid error', async () => {
   // `notFound: true` only rescues a 404, and a Common Room numeric
   // id pasted from a migrated Zap is a 400 on GET /v1/members/{id}.
@@ -435,6 +490,44 @@ test('segment notes find exact names on later pages and reject ambiguous names a
   await assert.rejects(creates.add_segment_note.operation.perform(z, b), {
     code: 'AmbiguousSegment',
   });
+});
+test('segment membership trims both names and IDs with or without status', async () => {
+  const urls = [];
+  const z = client(({ url }) => {
+    if (url.includes('/segments/')) urls.push(new URL(url).pathname);
+    return { status: 200, data: { memberId: MEMBER } };
+  });
+  for (const segment of ['Core Team', MEMBER]) {
+    for (const status of [undefined, 'Active']) {
+      await creates.add_contact_to_segment.operation.perform(z, {
+        ...bundle,
+        inputData: { memberId: MEMBER, segment: ` ${segment}\n`, status },
+      });
+      assert.equal(
+        urls.pop(),
+        `/v1/segments/${encodeURIComponent(segment)}/members${status ? `/${MEMBER}/status` : ''}`,
+      );
+    }
+  }
+});
+test('custom fields prefer UUID matches over lookalike keys and preserve key case', async () => {
+  const id = '00000000-0000-4000-8000-00000000beef';
+  const fields = [
+    { id: MEMBER, key: id.toUpperCase() },
+    { id, key: 'Nps' },
+  ];
+  const z = client(({ url, body }) => {
+    if (url.endsWith('/v1/custom-fields')) return { status: 200, data: { fields } };
+    if (body) return { status: 200, data: { field: body.field } };
+    return { status: 200, data: { memberId: MEMBER } };
+  });
+  const update = (field) =>
+    creates.update_contact_field.operation.perform(z, {
+      ...bundle,
+      inputData: { memberId: MEMBER, field, value: '9' },
+    });
+  assert.equal((await update(id.toUpperCase())).field, 'Nps');
+  await assert.rejects(update('nps'), { code: 'UnknownField' });
 });
 test('a custom field may be named by key or by ID, and costs one round trip', async () => {
   // The contact read and the field list are independent.
