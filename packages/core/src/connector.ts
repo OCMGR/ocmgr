@@ -674,6 +674,8 @@ export const BackfillPage = z.object({
    * say nothing.
    */
   labels: z.array(LabelAssertion).optional(),
+  /** CSV label recipients with profile evidence on another page of this same file. */
+  csvLabelOwners: z.array(z.string().min(1)).optional(),
   nextCursor: z.unknown().nullable(),
   /** Free-form counters for the run log (requests made, items skipped, ...). */
   stats: z.record(z.string(), z.number()).default({}),

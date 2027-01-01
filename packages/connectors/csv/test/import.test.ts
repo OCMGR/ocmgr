@@ -317,7 +317,7 @@ describe.skipIf(databaseUrl() === null)('Common Room export → the graph', () =
 
   it('imports the tags, segments and custom columns instead of reporting them', async () => {
     const text = importWarnings.join('\n');
-    expect(text).toContain('tags, segments or custom values imported');
+    expect(text).toContain('tags, segments or custom values mapped');
     // Unmapped files remain visible in the report.
     expect(text).toContain('organizations.csv');
 

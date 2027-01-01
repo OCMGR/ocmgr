@@ -233,7 +233,7 @@ describe.skipIf(databaseUrl() === null)("Common Room's upload template → the g
 
   it('imports the declared and undeclared extra columns as custom fields', () => {
     const text = imported.warnings.join('\n');
-    expect(text).toContain('tags, segments or custom values imported');
+    expect(text).toContain('tags, segments or custom values mapped');
     // Their own `Company Domain`, which has no observation field, and the
     // template's `<Custom Field>` placeholder, which is whatever the customer
     // renamed it to. Both are stored as custom fields.

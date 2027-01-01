@@ -54436,6 +54436,10 @@
                               "optionalSkips": {
                                 "type": "integer",
                                 "minimum": 0
+                              },
+                              "skippedLabels": {
+                                "type": "integer",
+                                "minimum": 0
                               }
                             },
                             "additionalProperties": false

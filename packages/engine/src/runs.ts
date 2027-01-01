@@ -172,6 +172,9 @@ export const piecePollFailedSql = (k: SQL) => sql<boolean>`exists(
     and p.last_error not in (${PIECE_BUSY_MESSAGE}, ${PIECE_RATE_LIMIT_MESSAGE})
     and to_jsonb(p.last_error) is distinct from w.value)`;
 
+export const CSV_SKIPPED_LABELS_WARNING =
+  'Skipped CSV tags, segments or custom values without a matching profile in the file.';
+
 /**
  * The connector counters a run keeps. `warnings` on a report reach only whoever
  * holds that report, and a queued page or a webhook has nobody holding it, so
@@ -183,6 +186,7 @@ export function durableRunCounts(stats: Record<string, number> | undefined) {
     ...(stats?.historySkipped ? PARTIAL_READ : {}),
     ...(stats?.unclassifiedActors ? { unclassifiedActors: stats.unclassifiedActors } : {}),
     ...(stats?.optionalPhaseSkipped ? { optionalSkips: stats.optionalPhaseSkipped } : {}),
+    ...(stats?.skippedLabels ? { skippedLabels: stats.skippedLabels } : {}),
     ...(stats?.reservedTeamTags ? { reservedTeamTags: stats.reservedTeamTags } : {}),
   };
 }

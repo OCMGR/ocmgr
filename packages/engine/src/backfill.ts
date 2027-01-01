@@ -69,6 +69,7 @@ import {
 import { PieceStateConflictError, readPieceStore, writePieceStore } from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
 import {
+  CSV_SKIPPED_LABELS_WARNING,
   cursorLeftByPoll,
   durableRunCounts,
   finishIngestRun,
@@ -663,6 +664,11 @@ export async function runBackfill(
     connectorStats: {},
     warnings: [],
   };
+  const warn = (warning: string) => {
+    if (report.warnings.includes(warning)) return;
+    report.warnings.push(warning);
+    options.log?.('connector warning', { connector: connector.name, warning });
+  };
   const counts = (): Record<string, number> => ({
     pages: report.pages,
     fragments: report.fragments,
@@ -730,12 +736,13 @@ export async function runBackfill(
           'Reserved team tag skipped; staff classification requires workspace administration.',
         ];
       }
-      for (const w of page.warnings ?? []) {
-        if (!report.warnings.includes(w)) {
-          report.warnings.push(w);
-          options.log?.('connector warning', { connector: connector.name, warning: w });
-        }
-      }
+      for (const w of page.warnings ?? []) warn(w);
+      // Compute this from the successful attempt. A retried transaction may
+      // resolve a different set of identities.
+      const pageStats = (total: IngestResult): Record<string, number> =>
+        connector.name === 'csv' && total.labels.unknownIdentities
+          ? { ...page.stats, skippedLabels: total.labels.unknownIdentities }
+          : page.stats;
       const summary: PageSummary = {
         page: report.pages + 1,
         fragments: page.fragments.length,
@@ -766,12 +773,15 @@ export async function runBackfill(
             ...tightknitMilestones(workspaceId, connectionId, page),
           ];
         // A profile without a name can still finish things, so it still needs an account.
-        const achievers = final
+        const identified = final
           ? [...(page.journeyProgress ?? []), ...(page.outcomes ?? [])].flatMap((row) =>
               'externalId' in row ? [row.externalId] : [],
             )
           : [];
-        const accounts = achievers.length ? { identityExternalIds: achievers } : {};
+        // CSV pages may carry a label whose profile is elsewhere in the same file.
+        if (final && connector.name === 'csv' && page.csvLabelOwners)
+          identified.push(...page.csvLabelOwners);
+        const accounts = identified.length ? { identityExternalIds: identified } : {};
         const committed = await runPage(db, workspaceId, dryRun, async (tx, mode, attempt) => {
           let toneEvents: ToneEvent[] = [];
           let ownsCursor = true;
@@ -1035,7 +1045,7 @@ export async function runBackfill(
                   tags: total.labels.tags,
                   segments: total.labels.segments,
                   customValues: total.labels.customValues,
-                  ...durableRunCounts(page.stats),
+                  ...durableRunCounts(pageStats(total)),
                 },
                 status: 'succeeded',
                 finishedAt: committedAt,
@@ -1094,9 +1104,11 @@ export async function runBackfill(
         if (final) {
           // The cursor already committed. Keep the page count even if dispatch fails.
           report.pages += 1;
-          for (const [key, value] of Object.entries(page.stats))
+          const stats = pageStats(committed.total);
+          for (const [key, value] of Object.entries(stats))
             report.connectorStats[key] = (report.connectorStats[key] ?? 0) + value;
           const total = committed.total;
+          if (stats.skippedLabels) warn(CSV_SKIPPED_LABELS_WARNING);
           summary.identitiesCreated = total.identitiesCreated;
           summary.observations = total.observations;
           summary.activityEvents = total.activityEvents;

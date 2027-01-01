@@ -148,6 +148,24 @@ it('says when a run left out optional collection', async () => {
   expect(await within(recent).findByText('1 page · 2 optional reads left out')).toBeVisible();
 });
 
+it('reports CSV labels skipped for lack of a matching profile in run history', async () => {
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({ connections: [{ ...slack, kind: 'csv', connector: 'csv' }] }),
+    ),
+    http.get('/v1/connections/:id/runs', () =>
+      HttpResponse.json({
+        runs: [{ ...runs.runs[0], kind: 'backfill', pages: 2, counts: { skippedLabels: 3 } }],
+      }),
+    ),
+  );
+  mountAt('/sources/c1');
+  const recent = await screen.findByRole('region', { name: 'Recent runs' });
+  expect(
+    await within(recent).findByText('2 pages · 3 labels skipped (no matching profile)'),
+  ).toBeVisible();
+});
+
 it('labels the Circle presence fallback when run history is unavailable', async () => {
   server.use(
     http.get('/v1/connections', () =>

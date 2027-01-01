@@ -61,6 +61,10 @@ export const CsvConfig = z
      * pages, and the default has to be set against the largest file the docs
      * accept — Common Room's upload limit is 200,000 rows.
      *
+     * Identity imports may also scan earlier rows for first values and look
+     * ahead for the profile behind a label. Only keys for this page are kept.
+     * The timings below predate that additional scan.
+     *
      * Measured on a generated 200,000-row, 33 MB contacts export producing 1.4M
      * fragments (node 22, one file, no database):
      *

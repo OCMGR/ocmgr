@@ -73,6 +73,58 @@ describe('CSV resume input binding', () => {
     );
   });
 
+  it('recovers the first nonempty fields per person on a fresh worker with a different page size', async () => {
+    const path = join(await directory(), 'users.csv');
+    await writeFile(
+      path,
+      [
+        'id,username,trust_level,name,title,secondary_emails,group_names,Colour',
+        '1,ada,2,"First, Person",,one@example.test,red,Blue',
+        '2,grace,1,Grace,Engineer,,,',
+        '1,ada,3,Later Person,Analyst,two@example.test,green,Yellow',
+        '1,ada,4,Last Person,Other,,,',
+      ].join('\n'),
+    );
+    const config = CsvConfig.parse({ path, mapping: 'discourse-users-export', rowsPerPage: 1 });
+    const first = await connector.backfill(context(config), null);
+    const cursor = CsvCursor.parse(JSON.parse(JSON.stringify(first.nextCursor)));
+    const resumed = await createCsvConnector().backfill(
+      context({ ...config, rowsPerPage: 3 }),
+      cursor,
+    );
+    const whole = await connector.backfill(context({ ...config, rowsPerPage: 10 }), null);
+    expect(resumed.nextCursor).toBeNull();
+    expect([...first.fragments, ...resumed.fragments]).toEqual(whole.fragments);
+    expect([...(first.labels ?? []), ...(resumed.labels ?? [])]).toEqual(whole.labels);
+    expect(
+      resumed.fragments
+        .filter((f) => f.externalId === 'id:1')
+        .map((f) => f.value)
+        .sort(),
+    ).toEqual(['Analyst', 'two@example.test']);
+    expect(resumed.labels).toContainEqual({ externalId: 'id:1', kind: 'tag', key: 'green' });
+  });
+
+  it('limits first values and label ownership to one file', async () => {
+    const path = await directory();
+    const header = 'id,username,trust_level,name,group_names\n';
+    await writeFile(join(path, 'a.csv'), `${header}1,ada,2,Ada,\n2,bea,2,Bea,`);
+    await writeFile(join(path, 'b.csv'), `${header}1,ada,3,Adele,\n2,,,,readers`);
+    const ctx = context(
+      CsvConfig.parse({ path, mapping: 'discourse-users-export', rowsPerPage: 1 }),
+    );
+    const a = await connector.backfill(ctx, null);
+    const b = await connector.backfill(ctx, a.nextCursor);
+    const c = await connector.backfill(ctx, b.nextCursor);
+    const d = await connector.backfill(ctx, c.nextCursor);
+    expect(c.fragments).toContainEqual(expect.objectContaining({ field: 'name', value: 'Adele' }));
+    expect(c.labels).toContainEqual(
+      expect.objectContaining({ key: 'discourse_trust_level', value: '3' }),
+    );
+    expect(d.csvLabelOwners).toBeUndefined();
+    expect(d.nextCursor).toBeNull();
+  });
+
   it('refuses replacement rows at the same path', async () => {
     const path = join(await directory(), 'contacts.csv');
     await writeFile(path, csv('old'));

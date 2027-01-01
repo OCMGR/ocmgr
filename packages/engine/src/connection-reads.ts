@@ -16,7 +16,7 @@ import {
   SAFE_IMPORT_ERROR,
   SAFE_IMPORT_ERRORS,
 } from './run-error.js';
-import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
+import { CSV_SKIPPED_LABELS_WARNING, NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team.js';
 
 const count = z.int().nonnegative();
@@ -55,6 +55,7 @@ export const ConnectionRun = z.strictObject({
     unclassifiedActors: count.optional(),
     /** Optional reads the run had to leave out, summed per page; the run still succeeded. */
     optionalSkips: count.optional(),
+    skippedLabels: count.optional(),
   }),
   warnings: z.array(z.string()).optional(),
 });
@@ -212,6 +213,7 @@ export async function listConnectionRuns(
               'activities', case when count(counts->>'activities') = count(*)
                 then sum((counts->>'activities')::bigint) end,
               'unclassifiedActors', sum((counts->>'unclassifiedActors')::bigint),
+              'skippedLabels', sum((counts->>'skippedLabels')::bigint),
               'optionalSkips', sum((counts->>'optionalSkips')::bigint)
             )) counts
           from ingest_runs r where r.workspace_id = ${tx.workspaceId}::uuid
@@ -234,6 +236,7 @@ export async function listConnectionRuns(
     const runs = result.rows.slice(0, limit).map(({ run }) => {
       const warnings = [
         ...(run.counts.unclassifiedActors ? [UNCLASSIFIED_ACTORS_WARNING] : []),
+        ...(run.counts.skippedLabels ? [CSV_SKIPPED_LABELS_WARNING] : []),
         ...(run.counts.optionalSkips ? [OPTIONAL_SKIPS_WARNING] : []),
       ];
       return warnings.length ? { ...run, warnings } : run;

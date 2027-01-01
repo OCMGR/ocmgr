@@ -293,6 +293,37 @@ function externalIdFor(
   };
 }
 
+/**
+ * Cheap rejection for CSV history scans. Only a possible match goes through
+ * the full mapper (which still decides the ID, fallback and role policy).
+ * A row hash needs every mapped cell. Split or timestamp keys can also need
+ * more than a simple cell transform, so leave those to the mapper.
+ */
+export function csvIdentityCandidate(
+  stream: StreamMapping,
+  plan: HeaderPlan,
+  ids: ReadonlySet<string>,
+) {
+  const namespaces = new Set([...ids].map((id) => id.slice(0, id.indexOf(':'))));
+  if (namespaces.has('row') || stream.external_id.from.some((key) => key.includes(':')))
+    return () => true;
+  const cells = stream.external_id.from.flatMap((key) => {
+    const column = stream.columns[key];
+    if (!column || !namespaces.has(key)) return [];
+    const index = plan.byColumnId.get(key) ?? (column.reads && plan.byColumnId.get(column.reads));
+    return typeof index === 'number' ? [{ key, column, index }] : [];
+  });
+  return (row: readonly string[]) =>
+    cells.some(({ key, column, index }) => {
+      const raw = row[index];
+      if (!raw) return false;
+      if (column.transform === 'datetime' || (column.split && raw.includes(column.split)))
+        return true;
+      const value = transformed(raw, column);
+      return value !== null && ids.has(`${key}:${value}`);
+    });
+}
+
 export interface ApplyOptions {
   /** Page-wide budget; recordBudget is supplied when JSON preprocessing already spent it. */
   budget?: MappingBudget;

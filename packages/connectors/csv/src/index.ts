@@ -19,15 +19,18 @@
 
 import { basename } from 'node:path';
 import {
+  type ApplyContext,
   applyRecord,
   type Catalogue,
   type ColumnProposal,
   type CustomValue,
+  csvIdentityCandidate,
   detectExactMapping,
   detectStream,
   type HeaderPlan,
   keepsUnknownColumn,
   loadCatalogue,
+  type MappedRecord,
   type Mapping,
   MappingBudget,
   mappingById,
@@ -61,7 +64,14 @@ import {
 } from './columns.js';
 import { CsvConfig, CsvCursor, serverPath } from './config.js';
 import { inputBinding } from './cursor.js';
-import { boundedHeaders, filesUnder, MAX_REPORTED_HEADERS, readHeader, readRows } from './read.js';
+import {
+  boundedHeaders,
+  filesUnder,
+  MAX_REPORTED_HEADERS,
+  readHeader,
+  readRows,
+  scanRows,
+} from './read.js';
 import { type CsvQuality, inspectRows, qualityHints } from './report.js';
 
 const EMPTY_QUALITY: CsvQuality = {
@@ -551,6 +561,7 @@ export function createCsvConnector(
 
       const fragments: IdentityFragment[] = [];
       const mappingBudget = new MappingBudget();
+      const csvLabelOwners: string[] = [];
       const activities: ActivityEvent[] = [];
       const labels: LabelAssertion[] = [];
       const warnings: string[] = [];
@@ -641,7 +652,30 @@ export function createCsvConnector(
           ingestRunId: ctx.ingestRunId,
           observedAt: ctx.now(),
         };
-        applyRows(resolved, rows, applyCtx, mappingBudget, { fragments, activities, labels }, bump);
+        const records = [...mapRecords(resolved, rows, applyCtx, mappingBudget)];
+        const { single, owners } = await fileContext(
+          file,
+          ctx.config,
+          resolved,
+          records,
+          row,
+          more,
+          applyCtx,
+        );
+        applyRows(
+          resolved.stream,
+          records,
+          mappingBudget,
+          { fragments, activities, labels },
+          bump,
+          single,
+        );
+        // A profile on this page already identifies its own labels.
+        for (const fragment of fragments) owners.delete(fragment.externalId);
+        for (const activity of activities) owners.delete(activity.identityExternalId);
+        for (const label of labels) {
+          if (owners.delete(label.externalId)) csvLabelOwners.push(label.externalId);
+        }
 
         if (more) {
           nextCursor = { fileIndex, row: row + rows.length, files: files.length, input };
@@ -667,7 +701,7 @@ export function createCsvConnector(
           })
           .filter((line): line is string => line !== null);
         warnings.push(
-          `${labels.length} tags, segments or custom values imported (${summary.join('; ')}). ` +
+          `${labels.length} tags, segments or custom values mapped (${summary.join('; ')}). ` +
             'Tags and segments are created by name; unrecognised columns become custom fields ' +
             'keyed by their header — see https://ocmgr.com/docs/getting-started/from-common-room.',
         );
@@ -683,34 +717,127 @@ export function createCsvConnector(
           'CSV files changed during the page. Restart the import (`--cursor null`).',
         );
       }
-      return { fragments, activities, labels, nextCursor, stats, warnings };
+      return {
+        fragments,
+        activities,
+        labels,
+        ...(csvLabelOwners.length ? { csvLabelOwners } : {}),
+        nextCursor,
+        stats,
+        warnings,
+      };
     },
   };
 }
 
-/**
- * One window of rows through a resolved file's plan: the per-row rules every
- * CSV import shares, whether a backfill read the rows from disk or a browser
- * read them from a file it uploads (`mapCsvRows`).
- */
-function applyRows(
-  resolved: ResolvedFile,
+function* mapRecords(
+  { mapping, streamName, plan }: ResolvedFile,
   rows: readonly string[][],
-  applyCtx: { connectionId: string; ingestRunId: string; observedAt: string },
+  ctx: ApplyContext,
+  budget: MappingBudget,
+) {
+  for (const row of rows) yield applyRecord(mapping, streamName, row, ctx, { plan, budget });
+}
+
+function repeatGroup(record: MappedRecord): string | undefined {
+  if (record.repeatKey === null || record.externalId === null) return undefined;
+  return `${record.repeatKey}:${record.externalId}`;
+}
+
+function singleFields(record: MappedRecord): string[] {
+  const fields: string[] = [];
+  for (const f of record.fragments) if (!MULTI_VALUED_FIELDS.has(f.field)) fields.push(f.field);
+  for (const c of record.custom) if (c.kind === 'custom') fields.push(`custom:${c.key}`);
+  return fields;
+}
+
+/**
+ * Reconstruct only the evidence this page needs from the bound file. A cursor
+ * can move between workers and must not contain member data. Never retain a
+ * file-sized index or charge discarded rows against the current page.
+ */
+async function fileContext(
+  file: string,
+  config: CsvConfig,
+  resolved: ResolvedFile,
+  records: readonly MappedRecord[],
+  offset: number,
+  more: boolean,
+  ctx: ApplyContext,
+) {
+  const single = new Map<string, Set<string>>();
+  const owners = new Set<string>();
+  if (resolved.stream.kind !== 'identity' || (!offset && !more)) return { single, owners };
+
+  const wanted = new Map<string, Set<string>>();
+  const labels = new Set<string>();
+  const profiles = new Set<string>();
+  for (const record of records) {
+    if (record.externalId === null) continue;
+    if (record.custom.length) labels.add(record.externalId);
+    if (record.fragments.length || record.activities.length) profiles.add(record.externalId);
+    const key = repeatGroup(record);
+    if (!offset || key === undefined) continue;
+    const fields = wanted.get(key) ?? new Set<string>();
+    for (const field of singleFields(record)) fields.add(field);
+    if (fields.size) wanted.set(key, fields);
+  }
+  // Only a label without a profile on this page can need a later row.
+  const missing = new Set([...labels].filter((id) => !profiles.has(id)));
+  if (!wanted.size && !missing.size) return { single, owners };
+
+  const candidate = csvIdentityCandidate(
+    resolved.stream,
+    resolved.plan,
+    new Set([...labels, ...profiles]),
+  );
+  let index = 0;
+  for await (const values of scanRows(file, config)) {
+    const current = index++;
+    if (current >= offset) {
+      if (!missing.size || !more) break;
+      if (current < offset + records.length) continue;
+    }
+    if (!candidate(values)) continue;
+    const other = applyRecord(resolved.mapping, resolved.streamName, values, ctx, {
+      plan: resolved.plan,
+    });
+    const id = other.externalId;
+    if (id === null) continue;
+    if ((other.fragments.length || other.activities.length) && labels.has(id)) {
+      owners.add(id);
+      missing.delete(id);
+    }
+    if (current >= offset) {
+      if (!missing.size) break;
+      continue;
+    }
+    const key = repeatGroup(other);
+    if (key === undefined) continue;
+    const fields = wanted.get(key);
+    if (!fields) continue;
+    const told = single.get(key) ?? new Set<string>();
+    for (const field of singleFields(other)) if (fields.delete(field)) told.add(field);
+    if (told.size) single.set(key, told);
+    if (!fields.size) wanted.delete(key);
+    if (!wanted.size && !missing.size) break;
+  }
+  return { single, owners };
+}
+
+/** Apply the page and any preceding first values in source order. */
+function applyRows(
+  stream: StreamMapping,
+  records: Iterable<MappedRecord>,
   mappingBudget: MappingBudget,
   out: { fragments: IdentityFragment[]; activities: ActivityEvent[]; labels: LabelAssertion[] },
   bump: (key: string, by?: number) => void,
+  single = new Map<string, Set<string>>(),
 ): void {
-  const { mapping, streamName, stream, plan } = resolved;
   const seen = new Set<string>();
   const externalIds = new Set<string>();
-  const single = new Map<string, Set<string>>();
-  for (const values of rows) {
+  for (const record of records) {
     bump('rows');
-    const record = applyRecord(mapping, streamName, values, applyCtx, {
-      plan,
-      budget: mappingBudget,
-    });
     bump('roleAddresses', record.roleAddresses);
     if (record.noUsableKey) bump('rowsWithNoUsableKey');
     if (record.externalId !== null) {
@@ -738,14 +865,13 @@ function applyRows(
     // Where a person's rows disagree on a field that holds one value, the first
     // row counts. Two values would each look new to every later import.
     let { fragments, custom } = record;
-    if (record.repeatKey !== null) {
-      const row = `${record.repeatKey}:${record.externalId}`;
+    const row = repeatGroup(record);
+    if (row !== undefined) {
       const told = single.get(row) ?? new Set();
       const isTold = (c: CustomValue) => c.kind === 'custom' && told.has(`custom:${c.key}`);
       fragments = fragments.filter((f) => !told.has(f.field));
       custom = custom.filter((c) => !isTold(c));
-      for (const f of fragments) if (!MULTI_VALUED_FIELDS.has(f.field)) told.add(f.field);
-      for (const c of custom) if (c.kind === 'custom') told.add(`custom:${c.key}`);
+      for (const field of singleFields(record)) told.add(field);
       single.set(row, told);
     }
     out.fragments.push(...fragments);
@@ -829,7 +955,9 @@ export function mapCsvRows(
   const bump = (key: string, by = 1): void => {
     out.stats[key] = (out.stats[key] ?? 0) + by;
   };
-  applyRows(resolved, input.rows, applyCtx, new MappingBudget(), out, bump);
+  const budget = new MappingBudget();
+  const records = mapRecords(resolved, input.rows, applyCtx, budget);
+  applyRows(resolved.stream, records, budget, out, bump);
   return out;
 }
 
