@@ -55,6 +55,10 @@ function method(link: LinkExplanation | undefined, member: Member) {
           label: 'verified email',
           tip: 'Linked automatically: both accounts share an address the source verified.',
         },
+    'deterministic:same_account': {
+      label: 'same account',
+      tip: 'Two connections to one Slack workspace read the same account.',
+    },
     'deterministic:commit_email': {
       label: 'commit email',
       tip: 'The commit-author address matches a verified profile address; the commit address itself need not be verified.',

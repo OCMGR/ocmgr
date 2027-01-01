@@ -138,6 +138,10 @@ export function SlackExportUpload({
         Imports people and public-channel activity. Message text is sent for parsing, then discarded
         and never stored. Private conversations are not sent.
       </p>
+      <p className="text-base text-muted">
+        If the Slack app is already connected, end the export on the day its messages start.
+        Messages that both read count twice, and you can’t remove them later.
+      </p>
       {archive && (
         <div className="rounded-control bg-wash p-3 text-base">
           <p>

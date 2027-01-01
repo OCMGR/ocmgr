@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claimKeyValue, keyId } from '../src/blocking.js';
+import { candidatePairs, claimKeyValue, keyId, slackAccountKeys } from '../src/blocking.js';
 import { handleStem, nameKey } from '../src/normalise/index.js';
 import {
   DEFAULT_SCORING,
@@ -954,9 +954,8 @@ describe('probabilistic signals', () => {
    * `slack-export` ZIP holds one identity row per connection for every account
    * — the unique index is on `(connection_id, external_id)`. When both are
    * pinned to one `teamId`, a person's own two rows are not two accounts.
-   * The pair's −1.0 same-source penalty is waived on the account id alone:
-   * the archive is a snapshot, so its display name and avatar may differ,
-   * and it carries no address at all.
+   * They link on the account id alone: the archive is a snapshot, so its
+   * display name and avatar may differ, and it carries no address at all.
    */
   describe('one account read by two connections', () => {
     const drifted = (id: string, connectionId: string, name: string, avatar: string) => ({
@@ -968,26 +967,75 @@ describe('probabilistic signals', () => {
           ['name', name],
           ['avatar_hash', avatar],
         ],
-        { connectionId, externalId: 'U1' },
+        { connectionId, externalId: 'U0123ABCD' },
       ),
-      populationKey: 'slack:T0123',
+      populationKey: 'slack:T0123ABCD',
     });
     /** The realistic pair: same `U…`, an older display name, another photo. */
     const api = drifted('api', 'conn-api', 'Jane Doe-Smith', 'ffffffffffffffff');
     const zip = drifted('zip', 'conn-zip', 'Jane Doe', '0f0f0f0f0f0f0f0f');
 
-    it('charges no same-source penalty', () => {
-      const r = scorePair(api, zip);
+    it('links automatically, in either order', () => {
+      for (const r of [scorePair(api, zip), scorePair(zip, api)]) {
+        expect(r).toMatchObject({
+          tier: 'deterministic',
+          rule: 'same_account',
+          decision: 'auto',
+          pinned: false,
+        });
+        expect(r.evidence[0]).toContain('U0123ABCD');
+      }
+    });
+
+    it('meets as a candidate when nothing else about it agrees', () => {
+      const keys = slackAccountKeys([api, { ...zip, observations: [] }]);
+      expect(candidatePairs([api, zip], keys).pairs).toHaveLength(1);
+    });
+
+    it.each([
+      ['a placeholder account ID', { externalId: 'unknown' }],
+      ['a username as the account ID', { externalId: 'alex.smith' }],
+      ['a made-up account ID', { externalId: 'USER00001' }],
+      ['a made-up word as the account ID', { externalId: 'UNASSIGNED' }],
+      ['a blank workspace ID', { populationKey: 'slack:   ' }],
+      ['a workspace ID that is not one', { populationKey: 'slack:acme' }],
+    ])('does not take %s for one account', (_name, wrong) => {
+      const [a, b] = [
+        { ...api, ...wrong },
+        { ...zip, ...wrong },
+      ];
+      expect(slackAccountKeys([a, b])).toEqual([]);
+      const r = scorePair(a, b);
+      expect(r.tier).toBe('probabilistic');
+      expect(sig(r, 'same_source')).toMatchObject({ outcome: 'disagree', weight: -1.0 });
+    });
+
+    it('does not compare one ID in two workspaces, or in one that nobody named', () => {
+      const other = { ...zip, populationKey: 'slack:T0999ABCD' };
+      expect(candidatePairs([api, other], slackAccountKeys([api, other])).pairs).toEqual([]);
+      const { populationKey: _drop, ...unnamed } = zip;
+      expect(slackAccountKeys([unnamed])).toEqual([]);
+    });
+
+    /** Another source with a pinned team keeps its own rules, without the penalty. */
+    it('charges no same-source penalty on another source', () => {
+      const generic = (i: ReturnType<typeof drifted>) => ({
+        ...i,
+        sourceKind: 'generic' as const,
+        populationKey: 'teams:T0123',
+      });
+      const r = scorePair(generic(api), generic(zip));
+      expect(r.tier).toBe('probabilistic');
       expect(sig(r, 'same_source')).toMatchObject({ outcome: 'missing', weight: 0 });
       expect(sig(r, 'same_source').evidence[0]).toContain('read by two connections');
-      expect(sig(r, 'same_source').evidence[0]).toContain('U1');
+      expect(sig(r, 'same_source').evidence[0]).toContain('U0123ABCD');
     });
 
     /** Two *different* accounts in the same pinned workspace still pay it. */
     it('still penalises two accounts in the same pinned workspace', () => {
       const other = {
         ...drifted('zip2', 'conn-zip', 'Jane Doe', '0f0f0f0f0f0f0f0f'),
-        externalId: 'U2',
+        externalId: 'U0999ABCD',
       };
       expect(sig(scorePair(api, other), 'same_source')).toMatchObject({
         outcome: 'disagree',
@@ -1008,6 +1056,7 @@ describe('probabilistic signals', () => {
         return rest;
       };
       const r = scorePair(unpinned(api), unpinned(zip));
+      expect(r.tier).toBe('probabilistic');
       expect(sig(r, 'same_source').evidence[0]).toContain('different populations');
     });
 

@@ -566,6 +566,37 @@ export interface CandidatePairOptions {
   negatives?: readonly NegativeAssertion[];
 }
 
+/**
+ * The workspace and account ID that Slack gave this account, or null when either
+ * is missing or does not look like one of Slack's: a cleaned-up export can hold
+ * `unknown`, `USER00001` or a username instead, which says nothing about who
+ * somebody is. Two connections that give the same value read one account.
+ */
+export function slackAccountRef(
+  identity: Pick<Identity, 'sourceKind' | 'externalId' | 'populationKey'>,
+): string | null {
+  return identity.sourceKind === 'slack' &&
+    /^(?!USER|UNKNOWN|UNASSIGNED)[UW][0-9A-Z]{7,}$/.test(identity.externalId) &&
+    /^slack:[TE][0-9A-Z]{7,}$/.test(identity.populationKey ?? '')
+    ? `${identity.populationKey}:${identity.externalId}`
+    : null;
+}
+
+/**
+ * Keys that bring two readings of one Slack account together even when the name,
+ * picture and address have all changed, or were never read. Worked out for each
+ * match and never stored, because the workspace comes from the connection's
+ * settings, which can change.
+ */
+export function slackAccountKeys(
+  identities: readonly Pick<Identity, 'id' | 'sourceKind' | 'externalId' | 'populationKey'>[],
+): IdentityKey[] {
+  return identities.flatMap((identity) => {
+    const ref = slackAccountRef(identity);
+    return ref === null ? [] : [{ identityId: identity.id, kind: 'url', value: `account:${ref}` }];
+  });
+}
+
 function pairKey(a: string, b: string): string {
   return a < b ? `${a}${SEP}${b}` : `${b}${SEP}${a}`;
 }

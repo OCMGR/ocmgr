@@ -41,8 +41,8 @@ export function populationKeyForConnection(row: {
   config: Record<string, unknown> | null;
 }): string | null {
   const teamId = row.config?.teamId;
-  if (typeof teamId !== 'string' || teamId.length === 0) return null;
-  return `${row.kind}:${teamId}`;
+  if (typeof teamId !== 'string' || teamId.trim() === '') return null;
+  return `${row.kind}:${teamId.trim()}`;
 }
 
 /** `connection id → populationKey`, for the connections that name one. */

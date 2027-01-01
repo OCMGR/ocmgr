@@ -577,7 +577,29 @@ Without verified email addresses, you may need to review more duplicate accounts
 
 Run both together where you can: the export brings years of activity, the API
 brings the addresses that tie it to GitHub. They are separate connections with
-separate identities, and the matcher joins them.
+separate identities. When both have the same `teamId`, the matcher joins each
+person's two Slack accounts, even if their name or picture has changed. After you set
+or correct a `teamId`, run `ocmgr match --all` to compare the accounts already stored.
+
+**Do not let their dates overlap.** Datum stores what each connection reads. A message
+that both read counts twice in activity, rankings and segments, and activity cannot be
+removed later. To avoid this:
+
+1. Connect the API, set up its webhook, and leave `history` off.
+2. Check that new messages arrive.
+3. In Slack, under **Export date range**, choose a range that ends on the day they
+   started to arrive. Only messages from that day can then count twice.
+4. Import the export.
+
+If you already imported history through the API, end the export on the day that
+history starts instead. If Slack does not offer a range that ends there, messages after
+that day count twice in the channels that both connections read.
+
+The export also has channels that the app was never in. Messages there count once,
+but an earlier end date leaves the newer ones out. Invite the app to those channels first
+if you need them.
+
+Two export connections for one workspace also count twice where their dates overlap.
 
 **Export messages use the channel ID** in `msg:<channel id>:<ts>`.
 Datum reads the ID from `channels.json`, `groups.json` or `mpims.json`. Activity shows `#<name>`.
@@ -614,7 +636,8 @@ it unpinned. An existing `details.configuredTeamId` is retained and explicitly
 acknowledged as unverifiable from that archive. `ok:true` does not confirm it.
 
 With the same correct ID on both connections, the matcher treats them as one
-Slack workspace read twice. Same-name pairs still pay the same-source penalty, and one address on an account in each counts once
+Slack workspace read twice. It links a person's account on one to the same account on the
+other by Slack's account ID, even when the name or picture has changed. Same-name pairs still pay the same-source penalty, and one address on an account in each counts once
 against the "shared mailbox" cap. Without a pin, backfill cannot
 make those cross-connection distinctions; native Slack data webhooks refuse
 the delivery until `teamId` is set.
@@ -1022,8 +1045,9 @@ record is still limited to 1 MiB. A Slack export entry (`users.json` included)
 may decompress to at most 64 MiB, and the archive may hold at most 100,000
 entries; `OCMGR_SLACK_EXPORT_MAX_ENTRY_BYTES` and
 `OCMGR_SLACK_EXPORT_MAX_ENTRIES` raise them. Do not split an export across two
-`slack-export` connections, which counts everyone in both halves twice; a
-workspace too large for one export belongs on the Slack Web API connector.
+`slack-export` connections: messages in both halves count twice, and people
+can too, unless both connections have the same `teamId`. A workspace too large
+for one export belongs on the Slack Web API connector.
 The "Import and provider response budgets" section of
 [Deployment and recovery](https://ocmgr.com/docs/self-hosting/operations) lists every limit.
 

@@ -872,8 +872,9 @@ without a human.
 An ordinary Slack export carries no email addresses: 0 of 3,518 identities across two real
 communities, and 0 of 750 in a third (a compliance export does, read under the
 Web API's verification rule). Since ADR 0006's deterministic tier is
-mostly verified email, an **export-only install has no deterministic tier** —
-every duplicate account goes to the review queue, and the auto-link rate that
+mostly verified email, an **export-only install has almost no deterministic tier**
+(only two exports pinned to the same `teamId` link an account to itself) —
+every other duplicate account goes to the review queue, and the auto-link rate that
 the fixture harness shows (80.4% of links from the deterministic tier, and
 verified email alone 50.3% of *every* link — 62.5% of the deterministic ones)
 does not materialise. Say so when someone
@@ -901,8 +902,9 @@ They are separate connections with separate identities, and the API's member
 list is what the matcher then joins to everything else. **Pin both to the same
 `teamId`** — `verify` reads it off `auth.test` on one and off `users.json` on
 the other, and prints the `connection update` that stores it. It is what tells
-the matcher the two are one workspace read twice: two people who share a name
-across them then pay the same-source penalty as the homonyms they probably are,
+the matcher the two are one workspace read twice: the account ID alone then links
+an account to itself (`same_account`), two people who share a name
+across them pay the same-source penalty as the homonyms they probably are,
 and one address on an account in each counts once against the shared-mailbox cap
 (ADR 0006 amendment 2026-09-09). Unpinned, both fail open.
 
