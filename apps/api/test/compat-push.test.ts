@@ -631,6 +631,17 @@ describe.skipIf(databaseUrl() === null)('pushing an activity', () => {
     expect(other.activityId).not.toBe(first.activityId);
   });
 
+  it('answers a repeated activity id that names another person by id alone', async () => {
+    const push = (user: string) =>
+      h.request(ACTIVITY, post({ id: 'reused-id', activityType: 'replied', user: { id: user } }));
+    const first = (await (await push('reused-first')).json()) as Accepted;
+    const response = await push('reused-second');
+    expect(response.status).toBe(202);
+    const second = (await response.json()) as Accepted;
+    expect(second).toMatchObject({ activityId: first.activityId, activityCreated: false });
+    expect(second.memberId).not.toBe(first.memberId);
+  });
+
   it('accepts an activityType nobody has seen before, and then lists it', async () => {
     await h.request(
       ACTIVITY,

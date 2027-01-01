@@ -105,30 +105,35 @@ describe.skipIf(databaseUrl() === null)('shared graph ingest', () => {
     );
   }
 
-  it('standalone ingest accepts the concurrent ON CONFLICT winner without a retry wrapper', async () => {
-    const p = await setup();
+  function raceIdentityInserts() {
     const bothInserting = gate();
     let arrivals = 0;
+    return (tx: TenantTx) =>
+      new Proxy(tx, {
+        get(target, property, receiver) {
+          if (property === 'execute')
+            return async (query: Parameters<TenantTx['execute']>[0]) => {
+              const text = new PgDialect().sqlToQuery(
+                typeof query === 'string' ? sql.raw(query) : query.getSQL(),
+              ).sql;
+              if (/with inserted as/.test(text)) {
+                if (++arrivals === 2) bothInserting.release();
+                await bothInserting.promise;
+              }
+              return target.execute(query);
+            };
+          return Reflect.get(target, property, receiver);
+        },
+      });
+  }
+
+  it('standalone ingest accepts the concurrent ON CONFLICT winner without a retry wrapper', async () => {
+    const p = await setup();
+    const observe = raceIdentityInserts();
     const deliver = () =>
       h.db.tenant(p.ws, async (tx) => {
         await shared(tx);
-        const observed = new Proxy(tx, {
-          get(target, property, receiver) {
-            if (property === 'execute')
-              return async (query: Parameters<TenantTx['execute']>[0]) => {
-                const text = new PgDialect().sqlToQuery(
-                  typeof query === 'string' ? sql.raw(query) : query.getSQL(),
-                ).sql;
-                if (/with inserted as/.test(text)) {
-                  if (++arrivals === 2) bothInserting.release();
-                  await bothInserting.promise;
-                }
-                return target.execute(query);
-              };
-            return Reflect.get(target, property, receiver);
-          },
-        });
-        return ingest(observed, page(p, 'name', 'Ada Example'));
+        return ingest(observe(tx), page(p, 'name', 'Ada Example'));
       });
     const results = await Promise.all([deliver(), deliver()]);
     expect(results.map((r) => r.identitiesCreated).sort()).toEqual([0, 1]);
@@ -136,6 +141,38 @@ describe.skipIf(databaseUrl() === null)('shared graph ingest', () => {
       expect(await tx.select().from(schema.identities)).toHaveLength(1);
       expect(await tx.select().from(schema.members)).toHaveLength(1);
       expect(await tx.select().from(schema.observations)).toHaveLength(1);
+    });
+  });
+
+  it('retries a concurrent claim for the same event without leaving an extra member', async () => {
+    const p = await setup();
+    const observe = raceIdentityInserts();
+    const deliver = (actor: string) =>
+      ingestTransaction(h.db, p.ws, async (tx, mode) => {
+        await lockWorkspace(tx, mode);
+        return ingest(observe(tx), {
+          connectionId: p.connectionId,
+          ingestRunId: p.runId,
+          fragments: [],
+          activities: [
+            {
+              source: 'github',
+              connectionId: p.connectionId,
+              externalId: 'one',
+              identityExternalId: actor,
+              type: 'comment',
+              occurredAt: '2025-03-01T12:00:00Z',
+              payload: {},
+            },
+          ],
+        });
+      });
+    const results = await Promise.all([deliver('first'), deliver('second')]);
+    expect(results.map((r) => r.activityEventsSkipped).sort()).toEqual([0, 1]);
+    await h.db.tenant(p.ws, async (tx) => {
+      expect(await tx.select().from(schema.members)).toHaveLength(1);
+      expect(await tx.select().from(schema.identities)).toHaveLength(1);
+      expect(await tx.select().from(schema.activityEvents)).toHaveLength(1);
     });
   });
 

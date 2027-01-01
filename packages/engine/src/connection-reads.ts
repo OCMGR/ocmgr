@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { activityWindow } from './activity-window.js';
 import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
+import { carrierConnectionSql } from './carriers.js';
 import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { ConnectionNotFoundError, InvalidCursorError } from './errors.js';
 import {
@@ -95,22 +96,27 @@ export async function getConnectionStats(
   const result = await tx.execute<{
     accounts: number;
     linked: number;
+    carrier: boolean;
     open: number;
     created: number;
     workspace_open: number;
     contributions: number;
     computed_at: string;
   }>(sql`
-    with community as materialized (
+    with carriers as materialized (
+      select c.id from ${schema.connections} c where ${carrierConnectionSql(sql`c`)}
+    ), community as materialized (
       select i.id, i.member_id, i.connection_id from identities i
       join members m on m.id = i.member_id
       where m.status = 'active' and not (${isOutsideCommunitySetSql(settings)})
         and ${notErasureTombstoneSql(sql`m.id`)} and ${notErasedIdentitySql(sql`i.id`)}
     ), accounts as (
       select count(*)::int total,
+        ${id}::uuid = any(array(select id from carriers)) carrier,
         count(*) filter (where exists (
           select 1 from community other
           where other.member_id = i.member_id and other.connection_id <> ${id}::uuid
+            and other.connection_id <> all(array(select id from carriers))
         ))::int linked
       from community i where i.connection_id = ${id}::uuid
     ), reviews as (
@@ -120,7 +126,7 @@ export async function getConnectionStats(
       join community a on a.id = r.a_identity_id
       join community b on b.id = r.b_identity_id
     )
-    select accounts.total accounts, accounts.linked,
+    select accounts.total accounts, accounts.linked, accounts.carrier,
       (select count(*)::int from reviews where involved and status = 'open') open,
       (select count(*)::int from reviews where involved
         and created_at >= ${connection.createdAt.toISOString()}::timestamptz) created,
@@ -139,7 +145,10 @@ export async function getConnectionStats(
     since: connection.createdAt.toISOString(),
     computedAt: row.computed_at,
     accounts: row.accounts,
-    linked: { accounts: row.linked, share: row.accounts ? row.linked / row.accounts : null },
+    // Rows that hold added facts are not accounts, so none of them is linked.
+    linked: row.carrier
+      ? { accounts: 0, share: null }
+      : { accounts: row.linked, share: row.accounts ? row.linked / row.accounts : null },
     review: { open: row.open, created: row.created, workspaceOpen: row.workspace_open },
     contributions30d: hasHistory ? row.contributions : null,
     historyEnabled: kind === 'slack' ? connection.history === true : null,

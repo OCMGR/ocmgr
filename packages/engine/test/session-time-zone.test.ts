@@ -56,7 +56,7 @@ describe.skipIf(databaseUrl() === null).each(['UTC', 'America/New_York', 'Austra
         const { id, memberId } = await seedIdentity(tx, connection);
         await tx.execute(sql`insert into activity_events(connection_id, external_id, identity_id, type, occurred_at)
           select ${connection}::uuid, h::text, ${id}::uuid, 'message',
-            date_trunc('week', now(), 'UTC') + h * interval '1 hour'
+            least(date_trunc('week', now(), 'UTC') + h * interval '1 hour', now())
           from unnest(array[-2, 2]) h`);
         const page = await listMembers(tx, { limit: 5, include: ['activity'] });
         expect(page.members.find((m) => m.memberId === memberId)?.activity12w).toEqual([

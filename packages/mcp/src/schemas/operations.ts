@@ -178,7 +178,7 @@ export const WorkspaceStatsOutput = z.object({
     bySource: z
       .record(z.string(), z.int())
       .describe(
-        'Community members with an account on each source kind, including provenance. Counts the same set as search_members(source, team:false), without its 10,000 total cap; identities.bySource counts accounts and excludes provenance.',
+        'Community members with an account on each source kind, leaving out provenance. Counts the same set as search_members(source, team:false), without its 10,000 total cap; identities.bySource counts accounts.',
       ),
   }),
   links: z.object({

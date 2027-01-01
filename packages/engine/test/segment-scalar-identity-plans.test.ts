@@ -21,6 +21,8 @@ const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 
 const filters = [
   { field: 'contact.identity_count', op: 'gte', value: 2 },
+  { field: 'contact.sources', op: 'any_of', value: ['github'] },
+  { field: 'contact.sources', op: 'any_of', value: ['github', 'enrichment'] },
   { field: 'contact.first_seen', op: 'before', value: '2026-02-01T00:00:00Z' },
   { field: 'contact.last_seen', op: 'after', value: '2026-08-01T00:00:00Z' },
 ] as const satisfies readonly SegmentFilter[];
@@ -151,7 +153,7 @@ describe.skipIf(databaseUrl() === null)('scalar identity filter composite lookup
             (
               await tx
                 .insert(schema.segments)
-                .values({ name: filter.field, definition })
+                .values({ name: JSON.stringify(filter), definition })
                 .returning({ id: schema.segments.id })
             )[0],
           );

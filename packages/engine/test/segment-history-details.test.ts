@@ -10,6 +10,7 @@ import {
   type TestDatabase,
   userActor,
 } from '../../db/test/harness.js';
+import { addIdentityFragment } from '../src/fragments.js';
 import {
   addToSegment,
   createSegment,
@@ -232,6 +233,41 @@ describe.skipIf(databaseUrl() === null)('segment history details', () => {
       expect(history.transitions).toHaveLength(1);
       expect(history.transitions[0]).toMatchObject({ direction: 'entered', kind: 'filter' });
       expect(history.totals).toEqual({ entered: 1, left: 0 });
+    });
+  });
+
+  it('excludes profile corrections from both ends of an account-count change', async () => {
+    const own = await seedWorkspace(t.system);
+    await t.db.tenant(own, async (tx) => {
+      const connection = await seedConnection(tx);
+      const a = await seedIdentity(tx, connection);
+      const b = await seedIdentity(tx, connection);
+      for (const { memberId } of [a, b])
+        await addIdentityFragment(tx, {
+          memberId,
+          source: 'manual',
+          field: 'title',
+          value: 'Contributor',
+        });
+      const segment = await createSegment(tx, {
+        name: 'Linked accounts',
+        definition: { filter: { field: 'contact.identity_count', op: 'gte', value: 2 } },
+      });
+      await mergeMembers(tx, {
+        memberId: a.memberId,
+        otherMemberId: b.memberId,
+        reason: 'same person',
+        actor: userActor,
+      });
+      const entered = await segmentHistoryFor(tx, segment.id, { direction: 'entered' });
+      expect(entered.transitions[0]?.change).toMatchObject({ from: 1, to: 2, cause: 'link' });
+      await splitMemberIdentity(tx, b.id, {
+        by: userActor,
+        allowPinned: true,
+        reason: 'different people',
+      });
+      const left = await segmentHistoryFor(tx, segment.id, { direction: 'left' });
+      expect(left.transitions[0]?.change).toMatchObject({ from: 2, to: 1, cause: 'split' });
     });
   });
 

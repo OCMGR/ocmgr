@@ -12,6 +12,8 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { addIdentityFragment } from '../src/fragments.js';
+import { needsBoundedMemberLookup } from '../src/member-plan-estimate.js';
 import { stats } from '../src/stats.js';
 import { measurePool } from './measure-pool.js';
 
@@ -161,5 +163,19 @@ describe.skipIf(databaseUrl() === null)('stats multi-identity count plan recover
       );
     });
     await check(unseen, true, 0, true);
+  });
+  it('ignores profile corrections in the recovery query', async () => {
+    await t.db.tenant(unseen, async (tx) => {
+      const { memberId } = await seedIdentity(tx, await seedConnection(tx));
+      const before = (await stats(tx)).members.multiIdentity;
+      await addIdentityFragment(tx, {
+        memberId,
+        source: 'manual',
+        field: 'title',
+        value: 'Speaker',
+      });
+      expect(await needsBoundedMemberLookup(tx)).toBe(true);
+      expect((await stats(tx)).members.multiIdentity).toBe(before);
+    });
   });
 });

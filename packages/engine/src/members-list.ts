@@ -40,6 +40,7 @@ import {
 } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { contributedSinceSql } from './activity-types.js';
+import { activityWindow } from './activity-window.js';
 import { assertPersonalSelectionAllowed } from './agent-privacy.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
@@ -49,6 +50,7 @@ import {
   accountSourcesSql,
   carrierConnectionSql,
   carrierIdentitySql,
+  memberSourceSql,
 } from './carriers.js';
 import { hasAvatarSql } from './entity-images.js';
 import {
@@ -58,7 +60,7 @@ import {
 } from './erasedGuard.js';
 import { SegmentStatusError } from './errors.js';
 import { impactWeight, impactWindow } from './impact.js';
-import { parseInstantBound } from './instant.js';
+import { memberTimestamp, parseInstantBound } from './instant.js';
 import { workspaceMemberEstimate, workspaceMemberWitness } from './member-plan-estimate.js';
 import {
   type MemberFilterRecovery,
@@ -272,8 +274,12 @@ interface Row {
   custom_values: Record<string, string> | null;
 }
 
-/** The Monday twelve weeks back: bucket 0 of the histogram. */
-const WINDOW_START = sql`(date_trunc('week', now()) - interval '${sql.raw(String(HISTOGRAM_WEEKS - 1))} weeks')`;
+// Count calendar days from the first Monday, including the current partial
+// week. A week spanning a clock change need not be exactly 604800 seconds.
+const FIRST_MONDAY = sql`(date_trunc('week', now())::date - ${sql.raw(String(7 * (HISTOGRAM_WEEKS - 1)))})`;
+const inActivityWindow = activityWindow({ since: sql`${FIRST_MONDAY}::timestamptz` }).includes(
+  sql`a.occurred_at`,
+);
 
 /**
  * The WHERE for the member set, shared by the count and the page.
@@ -311,9 +317,7 @@ function memberListFilterParts(
     );
   }
   if (options.source !== undefined) {
-    parts.push(
-      sql`exists (select 1 from ${identities} si where si.member_id = m.id and si.source_kind = ${options.source})`,
-    );
+    parts.push(memberSourceSql([options.source]));
   }
   if (options.connection !== undefined) {
     parts.push(
@@ -483,14 +487,12 @@ function activityCte(
       cross join lateral (
         select a.occurred_at, a.type from ${activityEvents} a
         where a.workspace_id = i.workspace_id and a.identity_id = i.id
-          and a.occurred_at >= ${WINDOW_START}
-          and a.occurred_at < ${WINDOW_START} + interval '${sql.raw(String(HISTOGRAM_WEEKS))} weeks'
+          and ${inActivityWindow}
         offset 0
       ) a`
         : sql`from ${activityEvents} a join ${identities} i on i.id = a.identity_id`
     }
-    where a.type not in ${RECORDED_MILESTONE_SQL} and a.occurred_at >= ${WINDOW_START}
-      and a.occurred_at < ${WINDOW_START} + interval '${sql.raw(String(HISTOGRAM_WEEKS))} weeks'
+    where a.type not in ${RECORDED_MILESTONE_SQL} and ${inActivityWindow}
       ${scope === null ? sql`` : bounded ? sql`and am.id in ${scope}` : sql`and i.member_id in ${scope}`}
       ${erasure && !(bounded && scope !== null) ? sql`and ${erasure}` : sql``}
   `;
@@ -500,12 +502,12 @@ function activityCte(
   // Count each member/week first. An inlined bucket expression inside twelve
   // FILTERs repeats timestamp arithmetic twelve times for every event. The
   // second aggregate sees at most twelve rows per member, regardless of
-  // their activity volume. Keep the same half-open window and empty cells.
+  // their activity volume. Keep empty cells for weeks without events.
   return sql`
     select e.member_id, ${weekBuckets()} as weeks, sum(e.n)::int as n
     from (
       select i.member_id,
-        floor(extract(epoch from (a.occurred_at - ${WINDOW_START})) / 604800)::int as bucket,
+        (a.occurred_at::date - ${FIRST_MONDAY}) / 7 as bucket,
         count(*)::int as n
       ${window}
       group by i.member_id, bucket
@@ -834,12 +836,12 @@ async function listMembersPage(
   /** The sort key's value on each picked row, for the next page's cursor. */
   const sortKey =
     sort === 'first_seen'
-      ? sql`fsk.first_seen::text as sort_time, null::text as sort_name, null::int as sort_count`
+      ? sql`fsk.first_seen as sort_time, null::text as sort_name, null::int as sort_count`
       : sort === 'name'
-        ? sql`null::text as sort_time, ${nameKey} as sort_name, null::int as sort_count`
+        ? sql`null::timestamptz as sort_time, ${nameKey} as sort_name, null::int as sort_count`
         : sort === 'most_active'
-          ? sql`null::text as sort_time, null::text as sort_name, ${activityCount}::int as sort_count`
-          : sql`null::text as sort_time, null::text as sort_name, null::int as sort_count`;
+          ? sql`null::timestamptz as sort_time, null::text as sort_name, ${activityCount}::int as sort_count`
+          : sql`null::timestamptz as sort_time, null::text as sort_name, null::int as sort_count`;
 
   // Materialize one aggregate for the filtered candidates and cursor anchor.
   // The anchor may no longer match the filters; its private ordering still
@@ -884,7 +886,7 @@ async function listMembersPage(
 
   const rollupPicked = sql`
     ranked_page as materialized (
-      select m.id, m.workspace_id, m.last_seen, r.last_seen::text as sort_time,
+      select m.id, m.workspace_id, m.last_seen, r.last_seen as sort_time,
              null::text as sort_name, r.n as sort_count
       from member_activity_ranks r
       cross join lateral (
@@ -895,7 +897,7 @@ async function listMembersPage(
       order by r.n desc nulls last, r.last_seen desc nulls last, r.member_id
       limit ${offset + limit + 1}
     ), unranked_page as (
-      select m.id, m.workspace_id, m.last_seen, m.last_seen::text as sort_time,
+      select m.id, m.workspace_id, m.last_seen, m.last_seen as sort_time,
              null::text as sort_name, -1::int as sort_count
       from members m
       where (select count(*) from ranked_page) < ${offset + limit + 1}
@@ -906,10 +908,10 @@ async function listMembersPage(
       limit greatest(0, ${offset + limit + 1} - (select count(*) from ranked_page))
     ), picked as materialized (
       select chosen.*, row_number() over (
-        order by sort_count desc, sort_time::timestamptz desc nulls last, id
+        order by sort_count desc, sort_time desc nulls last, id
       ) as ord from (
         select * from (select * from ranked_page union all select * from unranked_page) candidates
-        order by sort_count desc, sort_time::timestamptz desc nulls last, id
+        order by sort_count desc, sort_time desc nulls last, id
         limit ${limit + 1} offset ${offset}
       ) chosen
     ),`;
@@ -966,13 +968,13 @@ async function listMembersPage(
         select m.id as member_id, ${hasAvatarSql(sql`m.id`)} as has_avatar,
                ${accountCountSql()} as identity_count,
                ${accountSourcesSql()} as sources,
-               min(i.first_seen)::text as first_seen,
-               m.last_seen::text as last_seen,
+               ${memberTimestamp(sql`min(i.first_seen)`)} as first_seen,
+               ${memberTimestamp(sql`m.last_seen`)} as last_seen,
                p.attrs->>'name' as name,
                p.attrs->>'handle' as handle,
                ${want.has('title') ? sql`p.attrs->>'title'` : sql`null::text`} as title,
                ${await teamFlagSql(tx, settings)} as is_team,
-               m.ord, m.sort_time, m.sort_name, m.sort_count
+               m.ord, ${memberTimestamp(sql`m.sort_time`)} as sort_time, m.sort_name, m.sort_count
         from picked m
         left join ${identities} i on i.member_id = m.id
         left join ${memberProfiles} p on p.member_id = m.id
