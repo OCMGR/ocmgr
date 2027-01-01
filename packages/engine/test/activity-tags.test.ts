@@ -20,6 +20,7 @@ import {
   deleteTag,
   deliver,
   evaluateActivity,
+  getTag,
   ingest,
   listActivity,
   listTags,
@@ -87,6 +88,42 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
     });
     return { ws, ...data };
   }
+
+  it('includes uses of existing tags when filtering their declared kinds', async () => {
+    const f = await fixture();
+    await t.db.tenant(f.ws, async (tx) => {
+      const tag = await createTag(tx, { name: 'Shared', entityTypes: ['object'] });
+      await tagMember(tx, { memberId: f.actor.memberId, tag: tag.id });
+      await tagActivity(tx, { eventId: f.reply, tag: tag.id });
+      const detail = await getTag(tx, tag.id);
+      expect(detail.entityTypes.sort()).toEqual(['activity', 'contact', 'object']);
+      for (const entityType of ['object', 'member', 'contact', 'activity']) {
+        const page = await listTags(tx, { entityType, limit: 1 });
+        expect(page.total).toBe(1);
+        expect(page.tags[0]?.id).toBe(tag.id);
+      }
+      await tagActivity(tx, { eventId: f.root, tag: tag.id, remove: true });
+      expect((await listTags(tx, { entityType: 'activity' })).total).toBe(0);
+      expect((await getTag(tx, tag.id)).entityTypes.sort()).toEqual(['contact', 'object']);
+    });
+  });
+
+  it('counts tagged conversations with a community reply even when the root is staff', async () => {
+    const f = await fixture();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tagMember(tx, { memberId: f.actor.memberId, tag: 'team' });
+      const tag = await tagActivity(tx, { eventId: f.reply, tag: 'feedback' });
+      await tagActivity(tx, { eventId: f.question, tag: tag.tagId });
+      const feed = await listActivity(tx, { tags: [tag.name], team: false });
+      expect(feed.events.map((e) => e.id)).toEqual([f.reply]);
+      expect((await getTag(tx, tag.tagId)).activity_count).toBe(1);
+      // Two assignments left on the same thread by an old import still count once.
+      await tx.insert(schema.activityTags).values({ activityEventId: f.reply, tagId: tag.tagId });
+      expect((await getTag(tx, tag.tagId)).activity_count).toBe(1);
+      await tagMember(tx, { memberId: f.other.memberId, tag: 'team' });
+      expect((await getTag(tx, tag.tagId)).activity_count).toBe(0);
+    });
+  });
 
   it('tags a reply at its root without opening content; reuses the vocabulary and untagging retains the row', async () => {
     const f = await fixture();
@@ -256,11 +293,12 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
   it('keeps an orphan tag on the conversation when its root arrives, then removes it by the root', async () => {
     const f = await fixture();
     await t.db.tenant(f.ws, async (tx) => {
+      await tagMember(tx, { memberId: f.other.memberId, tag: 'team' });
       const [orphan] = await tx
         .insert(schema.activityEvents)
         .values({
           connectionId: f.connection,
-          identityId: f.actor.id,
+          identityId: f.other.id,
           externalId: 'late-reply',
           type: 'comment',
           occurredAt: new Date(),
@@ -269,6 +307,7 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
         .returning();
       if (!orphan) throw new Error('missing reply');
       await tagActivity(tx, { eventId: orphan.id, tag: 'late/root' });
+      expect((await getTag(tx, 'late/root')).activity_count).toBe(0);
       const [root] = await tx
         .insert(schema.activityEvents)
         .values({
@@ -281,6 +320,7 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
         })
         .returning();
       if (!root) throw new Error('missing root');
+      expect((await getTag(tx, 'late/root')).activity_count).toBe(1);
       const page = await listActivity(tx, { tags: ['late/root'] });
       expect(page.events.map((e) => e.id).sort()).toEqual([orphan.id, root.id].sort());
       expect(page.events.every((e) => e.tags?.includes('late/root'))).toBe(true);

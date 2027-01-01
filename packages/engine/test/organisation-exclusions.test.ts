@@ -14,12 +14,15 @@ import { runQuery } from '../src/analytics.js';
 import {
   aliasOrganisation,
   createOrganisationSet,
+  deleteTag,
   excludeOrganisation,
   getOrganisation,
   getOrganisationSet,
+  getTag,
   listMembers,
   listOrganisationExclusions,
   listOrganisations,
+  listTags,
   rebuildOrganisations,
   restoreOrganisation,
   stats,
@@ -151,6 +154,30 @@ describe.skipIf(databaseUrl() === null)('reversible organisation exclusions', ()
       ).toHaveLength(1);
     });
   });
+  it('counts only listed companies but previews all retained tag assignments', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await seed(tx);
+      const tag = 'Customer';
+      const canonical = 'domain:acme.io',
+        alias = 'domain:other.io';
+      await tagOrganisation(tx, { organisation: alias, tag });
+      const check = async (visible: number) => {
+        expect((await getTag(tx, tag)).organisationCount).toBe(visible);
+        expect((await listTags(tx, { query: tag })).tags[0]?.organisationCount).toBe(visible);
+        expect((await deleteTag(tx, { tag, dryRun: true })).organisations).toBe(1);
+      };
+      await excludeOrganisation(tx, { id: alias });
+      await check(0);
+      await restoreOrganisation(tx, { id: alias });
+      await check(1);
+      await aliasOrganisation(tx, { canonical, alias });
+      await check(0);
+      await aliasOrganisation(tx, { canonical, alias, remove: true });
+      await check(1);
+    });
+  });
+
   it('excludes only the named alias evidence and keeps the excluded alias readable', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

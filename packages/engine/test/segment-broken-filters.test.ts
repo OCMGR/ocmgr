@@ -388,6 +388,51 @@ describe.skipIf(databaseUrl() === null)('a segment filter that no longer compile
     });
   });
 
+  it('pauses a dependent segment on archive even if nobody carries the tag', async () => {
+    await t.db.tenant(ws, async (tx) => {
+      const tag = await createTag(tx, { name: 'unused exclusion' });
+      const segment = await createSegment(tx, {
+        name: 'Without exclusion',
+        definition: { filter: { field: 'contact.tags', op: 'none_of', value: [tag.id] } },
+      });
+      const before = await openMembers(tx, segment.id);
+      expect(before.length).toBeGreaterThan(0);
+      await deleteTag(tx, { tag: tag.id, dryRun: true });
+      expect((await segmentStatus(tx, segment.id)).broken).toBeUndefined();
+      await deleteTag(tx, { tag: tag.id });
+      expect((await segmentStatus(tx, segment.id)).broken).toBe(true);
+      expect(await openMembers(tx, segment.id)).toEqual(before);
+      await createTag(tx, { name: tag.name });
+      expect((await segmentStatus(tx, segment.id)).broken).toBeUndefined();
+    });
+  });
+
+  it.each([false, true])(
+    'pauses a segment that reads a broken one on archive (tag carried: %s)',
+    async (carried) => {
+      await t.db.tenant(ws, async (tx) => {
+        const tag = await createTag(tx, { name: `chained ${carried}` });
+        if (carried) await tagMember(tx, { memberId: memberOf.get('ada') as string, tag: tag.id });
+        const direct = await createSegment(tx, {
+          name: `Direct ${carried}`,
+          definition: { filter: { field: 'contact.tags', op: 'none_of', value: [tag.id] } },
+        });
+        const outer = await createSegment(tx, {
+          name: `Outer ${carried}`,
+          definition: { filter: named([direct.id]) },
+        });
+        const before = await openMembers(tx, outer.id);
+        await deleteTag(tx, { tag: tag.id });
+        expect((await segmentStatus(tx, direct.id)).broken).toBe(true);
+        expect((await segmentStatus(tx, outer.id)).broken).toBe(true);
+        expect(await openMembers(tx, outer.id)).toEqual(before);
+        await createTag(tx, { name: tag.name });
+        expect((await segmentStatus(tx, direct.id)).broken).toBeUndefined();
+        expect((await segmentStatus(tx, outer.id)).broken).toBeUndefined();
+      });
+    },
+  );
+
   it('stops a queued walk whose filter broke while it waited', async () => {
     const waiting = await t.db.tenant(ws, async (tx) => {
       await createTag(tx, { name: 'queued-walk', actor: userActor });
