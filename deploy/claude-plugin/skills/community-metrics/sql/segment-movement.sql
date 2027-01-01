@@ -1,10 +1,12 @@
 -- segment_name is null for a segment deleted since; its movement still counts.
-with moves as (
+with memberships as (
+ select member_id, segment_id, entered_at, left_at from analytics.segment_memberships where not is_team
+), moves as (
  select s.member_id, s.segment_id, 'entered' as kind, s.entered_at as at
- from analytics.segment_memberships s join analytics.members m on m.member_id = s.member_id where not m.is_team
+ from memberships s
  union all
  select s.member_id, s.segment_id, 'left' as kind, s.left_at as at
- from analytics.segment_memberships s join analytics.members m on m.member_id = s.member_id where not m.is_team and s.left_at is not null
+ from memberships s where s.left_at is not null
 )
 select mv.segment_id, sg.name as segment_name, mv.kind, date_trunc('week', mv.at)::date as week,
  count(distinct mv.member_id)::int as members
