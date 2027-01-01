@@ -196,7 +196,8 @@ function expectedIds(c: Case) {
             : [row],
         );
         for (const removed of changes) {
-          const index = all.findIndex((row) => JSON.stringify(row) === JSON.stringify(removed));
+          // Of two equal rows, the later one is the repeat.
+          const index = all.map((row) => JSON.stringify(row)).lastIndexOf(JSON.stringify(removed));
           if (index < 0) throw Error(`Absent frozen row for ${key}: ${JSON.stringify(removed)}`);
           all.splice(index, 1);
         }

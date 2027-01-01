@@ -292,7 +292,7 @@ describe('the contacts stream', () => {
     expect(stats.customValues).toBeGreaterThan(0);
     // A label is never an observation: nothing on this page claims to be one.
     expect((labels ?? []).every((l) => l.externalId !== '')).toBe(true);
-    expect(warnings?.join('\n')).toContain('tags, segments or custom values imported');
+    expect(warnings?.join('\n')).toContain('tags, segments or custom values mapped');
   });
 });
 

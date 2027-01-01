@@ -293,6 +293,44 @@ function externalIdFor(
   };
 }
 
+/**
+ * Cheap rejection for CSV history scans. Only a possible match goes through
+ * the full mapper (which still decides the ID, fallback and role policy).
+ * A row hash needs every mapped cell, but only a row without a usable key gets
+ * one. Without that test, one such row on a page would send the whole file
+ * through the mapper. Split or timestamp keys can also need more than a simple
+ * cell transform, so leave those to the mapper.
+ */
+export function csvIdentityCandidate(
+  stream: StreamMapping,
+  plan: HeaderPlan,
+  ids: ReadonlySet<string>,
+) {
+  if (stream.external_id.from.some((key) => key.includes(':'))) return () => true;
+  const namespaces = new Set([...ids].map((id) => id.slice(0, id.indexOf(':'))));
+  const rowHash = namespaces.has('row');
+  const cells = stream.external_id.from.flatMap((key) => {
+    const column = stream.columns[key];
+    if (!column || !(rowHash || namespaces.has(key))) return [];
+    const index = plan.byColumnId.get(key) ?? (column.reads && plan.byColumnId.get(column.reads));
+    return typeof index === 'number' ? [{ key, column, index }] : [];
+  });
+  return (row: readonly string[]) => {
+    let keyless = rowHash;
+    for (const { key, column, index } of cells) {
+      const raw = row[index];
+      if (!raw) continue;
+      if (column.transform === 'datetime' || (column.split && raw.includes(column.split)))
+        return true;
+      const value = transformed(raw, column);
+      if (value === null) continue;
+      if (ids.has(`${key}:${value}`)) return true;
+      if (keyless && !(value.includes('@') && isRoleAddress(value))) keyless = false;
+    }
+    return keyless;
+  };
+}
+
 export interface ApplyOptions {
   /** Page-wide budget; recordBudget is supplied when JSON preprocessing already spent it. */
   budget?: MappingBudget;

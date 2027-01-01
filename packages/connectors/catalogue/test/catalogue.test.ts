@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyRecord,
   builtinCatalogueDir,
+  csvIdentityCandidate,
   detectMapping,
   loadCatalogue,
   type Mapping,
@@ -111,6 +112,45 @@ describe('catalogue', () => {
   );
   it('loads the shipped mappings', () => {
     expect([...catalogue.byId.keys()]).toContain('commonroom-export');
+  });
+
+  it('keeps every mapped CSV identity in the candidate scan, including fallback keys', () => {
+    const ctx = { connectionId: 'csv', ingestRunId: 'import', observedAt: '2026-11-01T00:00:00Z' };
+    for (const mapping of catalogue.byId.values()) {
+      if (mapping.format !== 'csv') continue;
+      for (const sample of mapping.samples) {
+        const stream = streamOf(mapping, sample.stream);
+        if (stream.kind !== 'identity') continue;
+        const headers = Object.keys(sample.row);
+        const values = headers.map((h) => sample.row[h] ?? '');
+        const plan = planFor(stream, headers);
+        const { externalId } = applyRecord(mapping, sample.stream, values, ctx, { plan });
+        if (externalId)
+          expect(
+            csvIdentityCandidate(stream, plan, new Set([externalId]))(values),
+            sample.name,
+          ).toBe(true);
+      }
+    }
+    const users = streamOf(mappingById('discourse-users-export', catalogue), 'users');
+    const candidate = csvIdentityCandidate(users, planFor(users, ['User ID']), new Set(['id:7']));
+    expect(candidate([' 7 '])).toBe(true);
+    expect(candidate(['17'])).toBe(false);
+  });
+
+  it('sends only rows without a usable key to the mapper when it looks for a row hash', () => {
+    const contacts = streamOf(mappingById('commonroom-export', catalogue), 'contacts');
+    const plan = planFor(contacts, ['contact_token', 'primary_email', 'full_name']);
+    const candidate = csvIdentityCandidate(
+      contacts,
+      plan,
+      new Set(['row:abc', 'contact_token:t1']),
+    );
+    expect(candidate(['', '', 'Ada'])).toBe(true);
+    expect(candidate(['', 'support@example.test', 'Ada'])).toBe(true);
+    expect(candidate(['t1', '', 'Ada'])).toBe(true);
+    expect(candidate(['t2', '', 'Ada'])).toBe(false);
+    expect(candidate(['', 'ada@example.test', 'Ada'])).toBe(false);
   });
 
   it.each([...catalogue.byId.keys()])('%s: samples pass', (id) => {

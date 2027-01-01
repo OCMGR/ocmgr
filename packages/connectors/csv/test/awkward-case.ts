@@ -5,6 +5,16 @@ import { type Case, collect, context } from '../../registry/test/awkward.js';
 import { CsvConfig, createCsvConnector } from '../src/index.js';
 export default {
   kind: 'csv',
+  changes: [
+    { input: 'pages', account: 'contact_token:701' },
+    { input: 'overlap', account: 'contact_token:702' },
+  ].map(({ input, account }) => ({
+    input,
+    source: 'walk',
+    action: 'remove',
+    fragments: [account, [account, 'joined_at', '2026-02-20T09:10:11.123Z']],
+    reason: 'A profile repeated on a later page of one file no longer repeats its single values.',
+  })),
   jobTitlePlaceholder:
     'NA is a job-title placeholder. Restoring it would add a profile observation.',
 

@@ -17,6 +17,7 @@ import {
 } from '../../db/test/harness.js';
 import { runBackfill } from '../src/backfill.js';
 import { backfillPageJob } from '../src/backfill-jobs.js';
+import { listConnectionRuns } from '../src/connection-reads.js';
 import { createConnection, prepareConnectionCreate } from '../src/connections.js';
 import { ingest } from '../src/ingest.js';
 import { createTag } from '../src/labels.js';
@@ -522,6 +523,55 @@ describe.skipIf(databaseUrl() === null)('backfill sub-batch commits', () => {
     expect(onActivityEvents).toHaveBeenCalledTimes(5);
     expect(onActivityEvents.mock.lastCall?.[2]).toHaveLength(4);
     expect(onIdentities.mock.lastCall?.[2]).toHaveLength(4);
+  });
+
+  it('applies CSV labels on either side of a profile page and reports only unmatched assignments as skipped', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'backfill-labels-'));
+    try {
+      const path = join(dir, 'users.csv');
+      await writeFile(
+        path,
+        [
+          'id,username,trust_level,name,group_names,Colour',
+          '1,,2,,early,Blue',
+          '1,ada,,Ada,,',
+          '2,bea,,Bea,,',
+          '2,,3,,late,Green',
+          '3,,4,,missing,Pink',
+        ].join('\n'),
+      );
+      const f = await fixture(createCsvConnector() as unknown as Connector, {
+        path,
+        mapping: 'discourse-users-export',
+        rowsPerPage: 1,
+      });
+      for (let page = 0; page < 5; page++) {
+        const report = await run(f, { queuedPageId: randomUUID() });
+        expect(report.done).toBe(page === 4);
+        if (page === 4) {
+          expect(report.tags).toBe(0);
+          expect(report.customValues).toBe(0);
+          expect(report.connectorStats.skippedLabels).toBe(3);
+          expect(report.warnings.join(' ')).toContain('without a matching profile');
+          expect(report.warnings.join(' ')).not.toContain('custom values imported');
+        }
+      }
+      const graph = await snapshot(f.ws);
+      expect(graph.members).toBe(2);
+      expect(graph.tags).toEqual(['id:1', 'id:2']);
+      await t.db.tenant(f.ws, async (tx) => {
+        const values = await tx
+          .select({ value: schema.memberCustomValues.value })
+          .from(schema.memberCustomValues);
+        expect(values.map((v) => v.value).sort()).toEqual(['2', '3', 'Blue', 'Green']);
+        const runs = await listConnectionRuns(tx, { id: f.id });
+        const skipped = runs.runs.find((r) => r.counts.skippedLabels);
+        expect(skipped?.counts.skippedLabels).toBe(3);
+        expect(skipped?.warnings?.join(' ')).toContain('without a matching profile');
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it.each([200, 5_000])('imports a real CSV page with rowsPerPage=%i', async (rowsPerPage) => {

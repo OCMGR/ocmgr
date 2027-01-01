@@ -25343,6 +25343,7 @@ export interface operations {
                 people?: number;
                 unclassifiedActors?: number;
                 optionalSkips?: number;
+                skippedLabels?: number;
               };
               warnings?: string[];
             }[];

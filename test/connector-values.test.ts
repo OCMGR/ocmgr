@@ -47,7 +47,8 @@ const allowed = {
   'connectors/bettermode/parse.ts': ['new Date(row.publishedAt).toISOString()'],
   // UTC day for the read window.
   'connectors/bevy/index.ts': ['ctx.now().slice(0, 10)'],
-  // Decimal digits for old timestamps and fixed-width hex digests.
+  // Decimal digits for old timestamps, fixed-width hex digests, and an external
+  // ID's column name, cut at the ASCII colon.
   'connectors/catalogue/apply.ts': [
     "fraction.replace(/^0+/, '').slice(0, 9)",
     'parsed.slice(0, -4)',
@@ -55,6 +56,7 @@ const allowed = {
     "h.digest('hex').slice(0, 32)",
     "h.digest('hex').slice(0, 32)",
     "h.digest('hex').slice(0, 32)",
+    "id.slice(0, id.indexOf(':'))",
   ],
   // Numeric Unix seconds. Fractional digits are restored separately.
   'connectors/catalogue/transforms.ts': [

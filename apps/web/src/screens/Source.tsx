@@ -2247,6 +2247,9 @@ function RunRow({ run, connectorKind }: { run: Run | ConnectionRun; connectorKin
           run.counts.unclassifiedActors !== undefined
             ? `${grouped(run.counts.unclassifiedActors)} unreadable ${run.counts.unclassifiedActors === 1 ? 'account' : 'accounts'}, activity left out`
             : undefined,
+          run.counts.skippedLabels !== undefined
+            ? `${counted(run.counts.skippedLabels, 'label')} skipped (no matching profile)`
+            : undefined,
           run.counts.optionalSkips !== undefined
             ? `${grouped(run.counts.optionalSkips)} optional ${run.counts.optionalSkips === 1 ? 'read' : 'reads'} left out`
             : undefined,
@@ -2450,6 +2453,11 @@ function LatestImport({
               </span>
               {counts?.identitiesRead !== undefined && (
                 <span className="text-muted">{counted(counts.identitiesRead, 'account')} read</span>
+              )}
+              {counts?.skippedLabels !== undefined && (
+                <span className="text-muted">
+                  {counted(counts.skippedLabels, 'label')} skipped (no matching profile)
+                </span>
               )}
               {counts?.activities !== undefined && (
                 <span className="text-muted">
