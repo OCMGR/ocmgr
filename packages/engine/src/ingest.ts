@@ -56,7 +56,7 @@ import { erasedGuard, erasedSourceIdentities } from './erasedGuard.js';
 import { recordEventRosters } from './event-rosters.js';
 import { recordGamification } from './gamification.js';
 import { gradualReplays } from './gradual-replays.js';
-import { lockIdentityMembers } from './ingest-member-locks.js';
+import { IdentityMembershipChanged, lockIdentityMembers } from './ingest-member-locks.js';
 import { type IncomingObservation, observationDedupeState } from './ingest-observations.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
 import { type ApplyLabelsResult, applyLabelAssertions, type LabelAssertion } from './labels.js';
@@ -174,6 +174,7 @@ export interface IngestResult {
   /** Facts dropped because their source identity is a permanent tombstone. */
   erasedDropped: number;
   activityEvents: number;
+  /** Count each skipped row, including repeats within a single page. */
   activityEventsSkipped: number;
   /**
    * The ids of the activity rows this call actually inserted — not the ones it
@@ -430,6 +431,118 @@ async function discordJoinReplays(
   return replayed;
 }
 
+/** Decide which activities can establish an account before inserting members. */
+async function selectPageActivities(
+  tx: TenantTx,
+  connectionId: string,
+  incoming: readonly ActivityEvent[],
+  activityOnlyActors: ReadonlySet<string>,
+  known: ReadonlyMap<string, Known>,
+) {
+  // The first occurrence owns the immutable event. Count later occurrences
+  // as skips even when the first one was itself a replay.
+  const seen = new Set<string>();
+  const activities = incoming.filter((a) => {
+    if (seen.has(a.externalId)) return false;
+    seen.add(a.externalId);
+    return true;
+  });
+  /*
+   * A connector that changes how it keys an activity says what the old key
+   * was, and a row already stored under it is this activity: skipped, not
+   * stored twice. Slack exports can carry both channel-name and channel-id
+   * keys. One indexed read per page, for the pages that carry any.
+   */
+  // Persist the channel evidence separately from immutable activity history.
+  // The per-connection store survives cursor resets and later channel renames.
+  const aliasKey = (channel: string) => `slack-channel-aliases:${channel}`;
+  const channels = [
+    ...new Set(
+      activities
+        .filter((a) => a.source === 'slack' && a.previousExternalIds?.length)
+        .map((a) => a.externalId.split(':')[1] as string),
+    ),
+  ];
+  const aliases = new Map<string, Set<string>>();
+  if (channels.length) {
+    const stored = await tx
+      .select()
+      .from(schema.pieceStore)
+      .where(
+        and(
+          eq(schema.pieceStore.connectionId, connectionId),
+          inArray(schema.pieceStore.key, channels.map(aliasKey)),
+        ),
+      );
+    for (const row of stored) {
+      if (Array.isArray(row.value))
+        aliases.set(row.key, new Set(row.value.filter((v): v is string => typeof v === 'string')));
+    }
+  }
+  const previousFor = (a: ActivityEvent): string[] => {
+    const ids = [...(a.previousExternalIds ?? [])];
+    if (a.source === 'slack' && a.previousExternalIds?.length) {
+      const parts = a.externalId.split(':');
+      for (const name of aliases.get(aliasKey(parts[1] as string)) ?? []) {
+        const previous = [...parts];
+        previous[1] = name;
+        ids.push(previous.join(':'));
+      }
+    }
+    return ids;
+  };
+  // Existing accounts can still repair derived fields on replay. Only probe
+  // current keys when an activity alone would create a new account.
+  const provisionalEventKeys = new Set<string>();
+  const keys = new Set<string>();
+  for (const a of activities) {
+    for (const previous of previousFor(a)) keys.add(previous);
+    if (activityOnlyActors.has(a.identityExternalId) && !known.has(a.identityExternalId)) {
+      provisionalEventKeys.add(a.externalId);
+      keys.add(a.externalId);
+    }
+  }
+  const storedKeys = new Set<string>();
+  for (const slice of chunk([...keys])) {
+    const rows = await tx
+      .select({ externalId: activityEvents.externalId })
+      .from(activityEvents)
+      .where(
+        and(
+          eq(activityEvents.connectionId, connectionId),
+          inSet(activityEvents.externalId, slice, 'text'),
+        ),
+      );
+    for (const row of rows) storedKeys.add(row.externalId);
+  }
+  const changedAliases = new Map<string, Set<string>>();
+  const supportedActors = new Set<string>();
+  const selected = activities.filter((a) => {
+    if (previousFor(a).some((id) => storedKeys.has(id))) {
+      if (a.source === 'slack') {
+        const key = aliasKey(a.externalId.split(':')[1] as string);
+        const names = aliases.get(key) ?? new Set<string>();
+        for (const previous of a.previousExternalIds ?? []) {
+          if (!storedKeys.has(previous)) continue;
+          const name = previous.split(':')[1] as string;
+          if (!names.has(name)) {
+            names.add(name);
+            changedAliases.set(key, names);
+          }
+        }
+        aliases.set(key, names);
+      }
+      return false;
+    }
+    if (provisionalEventKeys.has(a.externalId)) {
+      if (storedKeys.has(a.externalId)) return false;
+      supportedActors.add(a.identityExternalId);
+    }
+    return true;
+  });
+  return { activities: selected, supportedActors, changedAliases, provisionalEventKeys };
+}
+
 export async function ingest(
   tx: TenantTx,
   rawInput: IngestInput,
@@ -584,14 +697,17 @@ export async function ingest(
   // -- identities -----------------------------------------------------------
   const sourceOf = new Map<string, IdentityFragment['source']>();
   for (const f of fragments) if (!sourceOf.has(f.externalId)) sourceOf.set(f.externalId, f.source);
-  for (const a of activities) {
-    if (!sourceOf.has(a.identityExternalId)) sourceOf.set(a.identityExternalId, a.source);
-  }
   for (const externalId of input.identityExternalIds ?? [])
     sourceOf.set(externalId, connection.kind);
   for (const assertion of input.crmAssertions ?? [])
     if (assertion.objectType === 'contact' && !assertion.archived)
       sourceOf.set(`id:${assertion.externalId}`, connection.kind);
+  const activityOnlyActors = new Set<string>();
+  for (const a of activities) {
+    if (sourceOf.has(a.identityExternalId)) continue;
+    activityOnlyActors.add(a.identityExternalId);
+    sourceOf.set(a.identityExternalId, a.source);
+  }
   const externalIds = [...sourceOf.keys()];
   /** Outbound events this call will record, collected and written in one insert. */
   const createdEvents: RecordEventInput[] = [];
@@ -667,7 +783,26 @@ export async function ingest(
     }
   for (const externalId of known.keys())
     if (suppressed.has(externalId) || !sourceOf.has(externalId)) known.delete(externalId);
-  const missing = externalIds.filter((e) => !known.has(e) && !suppressed.has(e)).sort();
+
+  // Keep possible text edits until we can match them to the stored activity.
+  const toneInputs = activities;
+  const selection = await selectPageActivities(
+    tx,
+    connection.id,
+    activities,
+    activityOnlyActors,
+    known,
+  );
+  result.activityEventsSkipped += activities.length - selection.activities.length;
+  activities = selection.activities;
+  const missing = externalIds
+    .filter(
+      (e) =>
+        !known.has(e) &&
+        !suppressed.has(e) &&
+        (!activityOnlyActors.has(e) || selection.supportedActors.has(e)),
+    )
+    .sort();
   /*
    * `identity.created` names the account by its source id, which can *be* an
    * address (a CSV or Common Room mapping keyed on `primary_email:…`, a
@@ -978,72 +1113,12 @@ export async function ingest(
     ref: string | null;
     occurredAt: string;
   }[] = [];
-  const seenActivity = new Set<string>();
-  /*
-   * A connector that changes how it keys an activity says what the old key
-   * was, and a row already stored under it is this activity: skipped, not
-   * stored twice. Slack exports can carry both channel-name and channel-id
-   * keys. One indexed read per page, for the pages that carry any.
-   */
-  // Persist the channel evidence separately from immutable activity history.
-  // The per-connection store survives cursor resets and later channel renames.
-  const aliasKey = (channel: string) => `slack-channel-aliases:${channel}`;
-  const channels = [
-    ...new Set(
-      activities
-        .filter((a) => a.source === 'slack' && a.previousExternalIds?.length)
-        .map((a) => a.externalId.split(':')[1] as string),
-    ),
-  ];
-  const aliases = new Map<string, Set<string>>();
-  if (channels.length) {
-    const stored = await tx
-      .select()
-      .from(schema.pieceStore)
-      .where(
-        and(
-          eq(schema.pieceStore.connectionId, input.connectionId),
-          inArray(schema.pieceStore.key, channels.map(aliasKey)),
-        ),
-      );
-    for (const row of stored) {
-      if (Array.isArray(row.value))
-        aliases.set(row.key, new Set(row.value.filter((v): v is string => typeof v === 'string')));
-    }
-  }
-  const previousFor = (a: ActivityEvent): string[] => {
-    const ids = [...(a.previousExternalIds ?? [])];
-    if (a.source === 'slack' && a.previousExternalIds?.length) {
-      const parts = a.externalId.split(':');
-      for (const name of aliases.get(aliasKey(parts[1] as string)) ?? []) {
-        const previous = [...parts];
-        previous[1] = name;
-        ids.push(previous.join(':'));
-      }
-    }
-    return ids;
-  };
-  const previousIds = [...new Set(activities.flatMap(previousFor))];
-  const storedUnderPrevious = new Set<string>();
-  for (const slice of chunk(previousIds)) {
-    const rows = await tx
-      .select({ externalId: activityEvents.externalId })
-      .from(activityEvents)
-      .where(
-        and(
-          eq(activityEvents.connectionId, input.connectionId),
-          inSet(activityEvents.externalId, slice, 'text'),
-        ),
-      );
-    for (const row of rows) storedUnderPrevious.add(row.externalId);
-  }
   const replays =
     connection.kind === 'gradual'
       ? await gradualReplays(tx, input.connectionId, activities, idOf)
       : connection.kind === 'discord'
         ? await discordJoinReplays(tx, input.connectionId, activities, idOf)
         : undefined;
-  const changedAliases = new Set<string>();
   const activityRows: (Omit<typeof activityEvents.$inferInsert, 'occurredAt'> & {
     occurredAt: string;
   })[] = [];
@@ -1054,22 +1129,7 @@ export async function ingest(
   const keepAttribution = linkSettingsFrom(process.env).enabled;
   const canonicalStackoverflowAnswers = new Set<string>();
   for (const a of activities) {
-    if (seenActivity.has(a.externalId)) continue;
-    seenActivity.add(a.externalId);
-    if (replays?.has(a.externalId) || previousFor(a).some((id) => storedUnderPrevious.has(id))) {
-      if (a.source === 'slack') {
-        const key = aliasKey(a.externalId.split(':')[1] as string);
-        const names = aliases.get(key) ?? new Set<string>();
-        for (const previous of a.previousExternalIds ?? []) {
-          if (!storedUnderPrevious.has(previous)) continue;
-          const name = previous.split(':')[1] as string;
-          if (!names.has(name)) {
-            names.add(name);
-            changedAliases.add(key);
-          }
-        }
-        aliases.set(key, names);
-      }
+    if (replays?.has(a.externalId)) {
       result.activityEventsSkipped += 1;
       continue;
     }
@@ -1091,7 +1151,6 @@ export async function ingest(
       a.occurredAt,
       parseDate(a.occurredAt, 'activity occurredAt').toISOString(),
     );
-    if (!milestoneTypes.has(a.type)) touch(identityId, at);
     activityRows.push({
       connectionId: input.connectionId,
       externalId: a.externalId,
@@ -1118,8 +1177,8 @@ export async function ingest(
       ingestRunId: activityRun(a.externalId),
     });
   }
-  for (const key of changedAliases) {
-    const value = [...(aliases.get(key) ?? [])];
+  for (const [key, names] of selection.changedAliases) {
+    const value = [...names];
     await tx
       .insert(schema.pieceStore)
       .values({ connectionId: input.connectionId, key, value })
@@ -1184,9 +1243,21 @@ export async function ingest(
       on conflict (connection_id, external_id) do nothing
       returning id, external_id as "externalId", identity_id as "identityId", type, ref,
         occurred_at::text as "occurredAt"`);
+    const newIds = new Set(inserted.map((row) => row.externalId));
+    // Another transaction may have won the event key after the read above.
+    // Roll back the provisional member and retry with the now-visible owner.
+    if (
+      newIds.size !== slice.length &&
+      slice.some(
+        (row) =>
+          !newIds.has(row.externalId) &&
+          createdIdentityIds.has(row.identityId) &&
+          selection.provisionalEventKeys.has(row.externalId),
+      )
+    )
+      throw new IdentityMembershipChanged();
     // Repair known missing derived values on replay without returning rows as
     // new activity (no routing or duplicate activity events).
-    const newIds = new Set(inserted.map((row) => row.externalId));
     const answerRefs = slice.filter(
       (row) => canonicalStackoverflowAnswers.has(row.externalId) && !newIds.has(row.externalId),
     );
@@ -1282,12 +1353,6 @@ export async function ingest(
       );
     result.activityEvents += inserted.length;
     result.activityEventsSkipped += slice.length - inserted.length;
-    const live = historical.size
-      ? inserted.filter((row) => !historical.has(row.externalId))
-      : inserted;
-    for (const row of live) result.activityEventIds.push(row.id);
-    if (input.receiptRuns)
-      for (const row of live) receipt(activityRun(row.externalId)).activityIds.push(row.id);
     /*
      * `activity.created` for the rows the insert *returned*, which is the same
      * set routing is enqueued for and for the same reason: a re-ingest of a
@@ -1296,27 +1361,40 @@ export async function ingest(
      * certain. Titles and locations only — ocmgr does not store what
      * anybody said (ADR 0007), so no event can carry it.
      */
-    for (const row of live) {
+    for (const row of inserted) {
+      // Only a persisted occurrence can move an account's first/last seen.
+      const occurredAt = preciseIsoTimestamp(row.occurredAt);
+      if (!milestoneTypes.has(row.type)) touch(row.identityId, occurredAt);
+      if (historical.has(row.externalId)) continue;
+      result.activityEventIds.push(row.id);
+      if (input.receiptRuns) receipt(activityRun(row.externalId)).activityIds.push(row.id);
       activityEventInputs.push({
         activityId: row.id,
         identityId: row.identityId,
         type: row.type,
         ref: row.ref,
-        occurredAt: preciseIsoTimestamp(row.occurredAt),
+        occurredAt,
       });
     }
   }
 
   if (!input.historical && input.onToneEvents) {
-    const bodies = new Map(
-      activities.filter((a) => a.body !== undefined).map((a) => [a.externalId, a]),
-    );
+    const bodies = new Map<string, ActivityEvent[]>();
+    // Newest first so a later conflicting copy cannot hide a valid edit.
+    for (const a of [...toneInputs].reverse()) {
+      if (a.body === undefined) continue;
+      const candidates = bodies.get(a.externalId) ?? [];
+      candidates.push(a);
+      bodies.set(a.externalId, candidates);
+    }
     const toneEvents: ToneEvent[] = [];
     for (const slice of chunk([...bodies.keys()])) {
       const rows = await tx
         .select({
           id: activityEvents.id,
           externalId: activityEvents.externalId,
+          identityId: activityEvents.identityId,
+          type: activityEvents.type,
           threadRef: activityEvents.threadRef,
         })
         .from(activityEvents)
@@ -1327,7 +1405,15 @@ export async function ingest(
           ),
         );
       for (const row of rows) {
-        const a = bodies.get(row.externalId);
+        // Accept edits only for the author, type and conversation we retained.
+        const a = bodies
+          .get(row.externalId)
+          ?.find(
+            (candidate) =>
+              known.get(candidate.identityExternalId)?.id === row.identityId &&
+              candidate.type === row.type &&
+              threadRefOf(candidate) === row.threadRef,
+          );
         if (!a?.body) continue;
         const p = a.payload;
         const isRoot = toneIsRoot(a.source, a.type, p);
