@@ -42,6 +42,7 @@ import {
   scopeOverlapsWhere,
   scopeWhere,
 } from './erasure-subjects.js';
+import { clearFollowUps, followUpWritten, waitingFollowUp } from './follow-ups.js';
 import { inSet } from './in-set.js';
 import {
   type Kind,
@@ -224,12 +225,29 @@ export async function adoptMemberLabels(
         ? originOf(column, { from, origin: account })
         : sql`(select anchor_identity_id from members where id = ${to}::uuid)`;
     recorded.push(move);
+    // A status that waits behind the account of `from`, where `from` was not in
+    // the segment, waits behind nobody there: the filter has not looked yet. It
+    // has to come apart from `to`.
+    const further =
+      only === undefined
+        ? sql`with further as (
+          update ${segmentMemberships} sm
+          set waits_behind = (select anchor_identity_id from members where id = ${to}::uuid)
+          where sm.member_id in (select id from members where merged_into = ${from}::uuid)
+            and sm.follow_up is not null
+            and sm.waits_behind = (select anchor_identity_id from members where id = ${from}::uuid)
+            and not exists (select 1 from ${segmentMemberships} own
+              where own.member_id = ${from}::uuid and own.segment_id = sm.segment_id
+                and own.entered_at <= sm.left_at and (own.left_at is null or own.left_at >= sm.left_at))
+        )`
+        : sql``;
     // Both endpoints matter: the survivor may need its explicit membership
     // mirror repaired even when the loser has no labels. Keep this under the
     // existing locks and reread per move: an earlier move can populate either
     // endpoint, and ownership must never be cached across savepoint rollbacks.
     const [presence] = (
       await tx.execute<{ present: boolean }>(sql`
+        ${further}
         select exists(select 1 from ${notes} where member_id in (${from}::uuid, ${to}::uuid))
           or exists(select 1 from ${memberTags} where member_id in (${from}::uuid, ${to}::uuid))
           or exists(select 1 from ${segmentMembers} where member_id in (${from}::uuid, ${to}::uuid))
@@ -310,18 +328,19 @@ export async function adoptMemberLabels(
         where f.member_id = ${to}::uuid and f.left_at is null and f.kind = 'filter' and ${hasFollowUp}
           and f.segment_id in (select segment_id from ${segmentMembers} where member_id = ${from}::uuid)
       ), made as (
-        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until)
+        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until, follow_up)
         select f.workspace_id, f.segment_id, f.member_id, 'system', ${MADE_BY_MERGE}, ${now}::timestamptz,
-          f.status, f.set_by_type, f.set_by_id, f.snoozed_until
+          f.status, f.set_by_type, f.set_by_id, f.snoozed_until, f.follow_up
         from followed f where ${only === undefined}::boolean
         on conflict do nothing
       ), moved as (
-        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until, origin_identity_id, origin_member_id)
+        insert into ${segmentMembers} (workspace_id, segment_id, member_id, created_by_type, created_by_id, created_at, status, set_by_type, set_by_id, snoozed_until, follow_up, origin_identity_id, origin_member_id)
         select s.workspace_id, s.segment_id, ${to}::uuid, s.created_by_type, s.created_by_id, s.created_at,
           case when f.id is null then s.status else f.status end,
           case when f.id is null then s.set_by_type else f.set_by_type end,
           case when f.id is null then s.set_by_id else f.set_by_id end,
           case when f.id is null then s.snoozed_until else f.snoozed_until end,
+          case when f.id is null then s.follow_up else f.follow_up end,
           ${origin('s.origin_identity_id')}, ${writtenOn('s.origin_member_id', from)}
         from ${segmentMembers} s
         left join followed f on f.segment_id = s.segment_id
@@ -343,12 +362,21 @@ export async function adoptMemberLabels(
      * statement about somebody else. So the loser's open rows are closed and
      * the survivor gains an open row for each segment it did not already hold,
      * which is what the union means here and leaves the merge legible in the
-     * segment's history.
+     * segment's history. A status that somebody chose for the loser stays on
+     * the closed row, for an undone merge.
      */
+    const waits = only === undefined ? waitingFollowUp(from, origin('null::uuid'), now) : null;
     const left = await tx.execute<MembershipRow & { follow_up: boolean }>(sql`
       update ${segmentMemberships} sm
       set left_at = ${now}::timestamptz,
           left_reason = jsonb_build_object('by', 'merged', 'into', ${to}::text)
+          ${
+            waits === null
+              ? sql``
+              : sql`, follow_up = case when sm.kind = 'filter' then ${waits} else sm.follow_up end,
+          waits_behind = case when sm.kind = 'filter' and coalesce(sm.status, sm.snoozed_until::text) is not null
+            then (select anchor_identity_id from members where id = ${to}::uuid) end`
+          }
       where sm.member_id = ${from}::uuid and sm.left_at is null
         and ${among(sql`sm.segment_id`, 'segments')}
       returning sm.id, sm.segment_id, sm.member_id, sm.kind,
@@ -707,13 +735,15 @@ export async function clearMemberLabels(
   if (labels.statuses.length > 0)
     await tx.execute(sql`
       update segment_members set status = null, set_by_type = null, set_by_id = null
-      where (member_id, segment_id, ${WRITE_STAMP('created_at')})
+      -- One that says itself where it was written is judged by that, below.
+      where not coalesce(follow_up ? 'status', false) and (member_id, segment_id, ${WRITE_STAMP('created_at')})
         in (${decidedKeys(stamped(labels.statuses, (r) => r.segmentId))})`);
   if (labels.duplicateStatuses.length > 0)
     await tx.execute(sql`
       update label_duplicates
       set label = label || '{"status": null, "set_by_type": null, "set_by_id": null}'::jsonb
-      where id = any(${sql.param(labels.duplicateStatuses)}::uuid[])`);
+      where id = any(${sql.param(labels.duplicateStatuses)}::uuid[])
+        and not coalesce(label -> 'follow_up' ? 'status', false)`);
   const { rows: otherTags, shown: tagsShown } = await uncovered(
     'tags',
     'member_tags',
@@ -807,29 +837,37 @@ export async function clearMemberLabels(
    * inside the membership's open life says; a status with no such row (one
    * written before those rows were) may have been written at any moment the
    * membership was open, so the whole of that life is compared. It can also be
-   * older than the membership, when the status came with a merge or an undo, or
-   * from the membership before it (`statusHistory`).
+   * older than the membership, when it came with a merge or an undo
+   * (`clearFollowUps`), or from the membership before it (`statusHistory`).
    */
   if (scope.memberIds.length > 0) {
+    // One that a merge or an undo touched says itself whose it is, and is left
+    // out of what the history decides below.
+    await clearFollowUps(tx, scope);
     if (quoted.length > 0)
       await tx.execute(sql`
-        update segment_memberships set status = null, set_by_type = null, set_by_id = null, snoozed_until = null
-        where id = any(${sql.param(quoted)}::uuid[])`);
-    const written = sql`(select max(a.created_at) from ${auditEvents} a
-      where a.action = 'segment.member_status_changed'
-        and a.subjects ->> 'segmentId' = sm.segment_id::text
-        and a.subjects ->> 'memberId' = sm.member_id::text
-        and a.created_at >= sm.entered_at
-        and (sm.left_at is null or a.created_at <= sm.left_at))`;
+        update ${segmentMemberships} sm set
+          status = case when sm.follow_up ? 'status' then sm.status end,
+          set_by_type = case when sm.follow_up ? 'status' then sm.set_by_type end,
+          set_by_id = case when sm.follow_up ? 'status' then sm.set_by_id end,
+          -- A snooze that was set here is judged by that edit, below.
+          snoozed_until = case when sm.follow_up ? 'snooze' or ${followUpWritten('snooze', true)} is not null
+            then sm.snoozed_until end
+        where sm.id = any(${sql.param(quoted)}::uuid[])`);
+    const about = (kind: 'status' | 'snooze') => {
+      const written = followUpWritten(kind);
+      return sql`(not coalesce(sm.follow_up ? ${kind}::text, false) and case when ${written} is not null
+        then ${scopeWhere(scope, sql`sm.member_id`, written)}
+        else ${scopeOverlapsWhere(scope, sql`sm.member_id`, sql`sm.entered_at`, sql`coalesce(sm.left_at, clock_timestamp())`)}
+      end)`;
+    };
+    const on = sql`sm.member_id = any(${sql`array(select jsonb_array_elements_text(${JSON.stringify(scope.memberIds)}::jsonb))::uuid[]`})`;
     await tx.execute(sql`
-      update ${segmentMemberships} sm set status = null, set_by_type = null, set_by_id = null, snoozed_until = null
-      where (sm.status is not null or sm.snoozed_until is not null or sm.set_by_type is not null)
-        and sm.member_id = any(${sql`array(select jsonb_array_elements_text(${JSON.stringify(scope.memberIds)}::jsonb))::uuid[]`})
-        and case when ${written} is not null
-          then ${scopeWhere(scope, sql`sm.member_id`, written)}
-          else ${scopeOverlapsWhere(scope, sql`sm.member_id`, sql`sm.entered_at`, sql`coalesce(sm.left_at, clock_timestamp())`)}
-        end
-    `);
+      update ${segmentMemberships} sm set status = null, set_by_type = null, set_by_id = null
+      where (sm.status is not null or sm.set_by_type is not null) and ${on} and ${about('status')}`);
+    await tx.execute(sql`
+      update ${segmentMemberships} sm set snoozed_until = null
+      where sm.snoozed_until is not null and ${on} and ${about('snooze')}`);
   }
   // Transition field values belong to the person at the instant of the move.
   // Keep anonymous sizes, but erase explanations at either attributed endpoint.

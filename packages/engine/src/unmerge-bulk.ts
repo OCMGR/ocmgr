@@ -806,7 +806,7 @@ export async function undoGroup(
   if (relinked > 0 || removed > 0)
     await recomputeProfiles(tx, [...touched], {
       membershipChanged: true,
-      mergeFollowUps: joinFollowUps(mergeFollowUps(segmentChanges, merged), returned.followUps),
+      mergeFollowUps: joinFollowUps(returned.followUps, mergeFollowUps(segmentChanges, merged)),
     });
   await returned.announce();
   await recordMembersMerged(tx, merged, now);

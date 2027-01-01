@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { type Actor, CalendarDay, checkExpected, expectedFields, instantMillis } from '@ocmgr/core';
-import { lockWorkspace, ownMemberships, schema, type TenantTx } from '@ocmgr/db';
+import { type FollowUpPart, lockWorkspace, ownMemberships, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -424,11 +424,14 @@ export async function setSegmentMemberStatus(
     set_by_type: string | null;
     set_by_id: string | null;
     snoozed_until: Date | string | null;
+    /** Where a status that came with a merge or an undo was written. */
+    status_from?: FollowUpPart | null;
   };
   const readExplicit = async (members: string[]) =>
     (
       await tx.execute<StatusRow>(sql`
-      select member_id,status,set_by_type,set_by_id,snoozed_until from segment_members
+      select member_id,status,set_by_type,set_by_id,snoozed_until,
+        follow_up->'status' as status_from from segment_members
       where segment_id = ${segment.id}::uuid and member_id = any(${sql.param(members)}::uuid[])
     `)
     ).rows;
@@ -436,7 +439,8 @@ export async function setSegmentMemberStatus(
   const filtered = new Map(
     (
       await tx.execute<StatusRow>(
-        sql`select member_id,status,set_by_type,set_by_id,snoozed_until from segment_memberships
+        sql`select member_id,status,set_by_type,set_by_id,snoozed_until,
+            follow_up->'status' as status_from from segment_memberships
           where segment_id = ${segment.id}::uuid and left_at is null
             and member_id = any(${sql.param(memberIds)}::uuid[])`,
       )
@@ -456,13 +460,15 @@ export async function setSegmentMemberStatus(
     input.snooze_until == null
       ? input.snooze_until
       : new Date(instantMillis(input.snooze_until)).toISOString();
-  const changed = (r: StatusRow) =>
-    (input.status !== undefined &&
-      (r.status !== input.status ||
-        r.set_by_type !== actor.type ||
-        r.set_by_id !== (actor.id ?? null))) ||
-    (snooze !== undefined &&
-      (r.snoozed_until ? new Date(r.snoozed_until).toISOString() : null) !== snooze);
+  const statusChanged = (r: StatusRow) =>
+    input.status !== undefined &&
+    (r.status !== input.status ||
+      r.set_by_type !== actor.type ||
+      r.set_by_id !== (actor.id ?? null));
+  const snoozeChanged = (r: StatusRow) =>
+    snooze !== undefined &&
+    (r.snoozed_until ? new Date(r.snoozed_until).toISOString() : null) !== snooze;
+  const changed = (r: StatusRow) => statusChanged(r) || snoozeChanged(r);
   const changes: StatusRow[] = [];
   // A snooze says when to look again. It is no word about the member, so it goes
   // on the membership that shows, and with that one after an undone merge. A
@@ -493,6 +499,43 @@ export async function setSegmentMemberStatus(
       ${table === schema.segmentMemberships ? sql`and left_at is null` : sql``}`);
     changes.push(...selected);
   }
+  // Each half by itself: a request can name one that stays as it is.
+  for (const [kind, isChanged, nothing, something] of [
+    [
+      'status',
+      statusChanged,
+      sql`status = null, set_by_type = null, set_by_id = null`,
+      sql`coalesce(status, set_by_type::text) is not null`,
+    ],
+    ['snooze', snoozeChanged, sql`snoozed_until = null`, sql`snoozed_until is not null`],
+  ] as const) {
+    // The filter's membership can still have what the one that somebody added by
+    // hand took over. Nobody reads it there, and it is older than this edit.
+    const replaced = [...explicit.values()].filter(isChanged).map((r) => r.member_id);
+    if (replaced.length)
+      await tx.execute(sql`update segment_memberships set ${nothing}
+        where segment_id = ${segment.id}::uuid and left_at is null and ${something}
+          and member_id = any(${sql.param(replaced)}::uuid[])`);
+    // An older one of the same person can wait for an undo. This edit is newer.
+    // A snooze goes with the membership that shows, which can be another person's.
+    const edited = changes.filter(isChanged).map((r) => r.member_id);
+    if (edited.length)
+      await tx.execute(sql`update segment_memberships sm set
+          follow_up = sm.follow_up #- ${sql.param([kind, 'waits'])}::text[],
+          waits_behind = case when sm.follow_up -> ${kind === 'status' ? 'snooze' : 'status'}::text ? 'waits'
+            then sm.waits_behind end
+        from members m
+        where m.id = any(${sql.param(edited)}::uuid[]) and sm.segment_id = ${segment.id}::uuid
+          and sm.waits_behind is not null and sm.follow_up -> ${kind}::text ? 'waits'
+          and sm.follow_up -> ${kind}::text ->> 'account' = m.anchor_identity_id::text
+          ${
+            kind === 'snooze'
+              ? sql`and not exists (select from segment_members s
+                where s.segment_id = sm.segment_id and s.member_id = m.id
+                  and s.origin_identity_id <> m.anchor_identity_id)`
+              : sql``
+          }`);
+  }
   if (changes.length)
     await tx.insert(schema.auditEvents).values(
       changes.map((r) => ({
@@ -504,6 +547,16 @@ export async function setSegmentMemberStatus(
         before: {
           status: r.status,
           snoozedUntil: r.snoozed_until ? new Date(r.snoozed_until).toISOString() : null,
+          // This edit names the text once more, and an erasure has to know whose it is.
+          ...(r.status !== null && r.status_from
+            ? {
+                statusFrom: {
+                  member: r.status_from.member,
+                  at: r.status_from.at,
+                  until: r.status_from.until,
+                },
+              }
+            : {}),
         },
         after: {
           status: input.status === undefined ? r.status : input.status,

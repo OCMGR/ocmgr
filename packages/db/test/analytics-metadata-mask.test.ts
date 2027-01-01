@@ -152,10 +152,9 @@ describe.skipIf(databaseUrl() === null).each(['pre-mask', 'pre-registration', 'f
           .values({ key: 'github:masked-test', kind: 'github_org', name: mailbox })
           .returning();
         if (!segment || !org) throw new Error('labels missing');
-        await tx
-          .insert(schema.segmentMemberships)
-          .values({ memberId: identity.memberId, segmentId: segment.id });
         // Seed the columns shared by every migration point exercised here.
+        await tx.execute(sql`insert into segment_memberships (member_id, segment_id)
+          values (${identity.memberId}::uuid, ${segment.id}::uuid)`);
         await tx.execute(sql`insert into organisation_members (member_id, organisation_id)
           values (${identity.memberId}::uuid, ${org.id}::uuid)`);
         await tx.execute(sql`select analytics_private.refresh()`);

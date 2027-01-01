@@ -51,7 +51,13 @@ import {
   scopeCoversMoved,
   scopeOverlaps,
 } from './erasure-subjects.js';
-import { auditEvents, identities, members as memberRows } from './schema/index.js';
+import { followUpCovered } from './follow-ups.js';
+import {
+  auditEvents,
+  type FollowUpPart,
+  identities,
+  members as memberRows,
+} from './schema/index.js';
 import type { TenantTx } from './tenant.js';
 
 export type LabelKind = 'tags' | 'segments' | 'customFields' | 'notes';
@@ -747,7 +753,9 @@ export async function statusHistory(
       a.before, a.after, a.reason, a.created_at
     from audit_events a
     where a.action = 'segment.member_status_changed'
-      and a.subjects ->> 'memberId' = any(${sql.param(members)}::text[])
+      and (a.subjects ->> 'memberId' = any(${sql.param(members)}::text[])
+        -- One on another member can name a status that was written on these.
+        or a.before -> 'statusFrom' ->> 'member' = any(${sql.param(members)}::text[]))
     order by a.created_at, a.id`);
   const quoted: QuotedStatus[] = [];
   /** Edits so far, oldest first, and whether the status that each left is about the person. */
@@ -809,7 +817,12 @@ export async function statusHistory(
     const at = new Date(row.created_at);
     const place = `${row.member}|${row.segment}`;
     const own = scopeCovers(scope, row.member, at);
-    const copy = quotes(row.member, row.segment, at.getTime());
+    // A status that came with a merge or an undo says where it was written.
+    const from = row.before?.statusFrom as Omit<FollowUpPart, 'account'> | undefined;
+    const copy =
+      from === undefined
+        ? quotes(row.member, row.segment, at.getTime())
+        : followUpCovered(scope, from);
     // Also when both were blanked already: this edit kept what was there.
     const kept = copy && (row.after?.status ?? null) === (row.before?.status ?? null);
     edits.set(place, [...(edits.get(place) ?? []), { at: at.getTime(), copy: own || kept }]);
