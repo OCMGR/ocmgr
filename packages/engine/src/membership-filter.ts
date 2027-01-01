@@ -1,5 +1,6 @@
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { UUID } from './label-helpers.js';
 
 /** Membership and its parent can be analyzed independently. Probe whole
  * relations only; a selective filter is not evidence of stale statistics. */
@@ -25,13 +26,18 @@ export async function underestimatedMembership(
   );
 }
 
-/** Shared by legacy search and native member list/export. Names and IDs are
- * alternatives, blank-only input fails closed, and deleted tags never match. */
+/** Shared by legacy search and native member list/export. A real ID takes
+ * precedence over a legacy UUID-shaped name, even when that ID is archived. */
 export function memberTagFilter(namesIn: readonly string[], bounded = false): SQL {
   const names = namesIn.map((name) => name.trim()).filter(Boolean);
   if (names.length === 0) return sql`false`;
   const list = (each: (name: string) => SQL): SQL => sql.join(names.map(each), sql`, `);
-  const wantedNames = list((name) => sql`lower(${name}::text)`);
+  const wantedNames = list((name) =>
+    UUID.test(name)
+      ? sql`case when not exists (select 1 from ${schema.tags} by_id where by_id.id = ${name}::uuid)
+          then lower(${name}::text) end`
+      : sql`lower(${name}::text)`,
+  );
   const wantedIds = list((name) => sql`${name.toLowerCase()}`);
   // Resolve the live vocabulary once in the same statement. Repeating even
   // small tag-table lookups for every member would amplify stale statistics.
