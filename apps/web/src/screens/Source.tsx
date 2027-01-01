@@ -1985,7 +1985,8 @@ function SourceStats({ connection: c }: { connection: Connection }) {
       unwrap(await api.GET('/v1/connections/{id}/stats', { params: { path: { id: c.id } } })),
   });
   const d = stats.data;
-  const empty = d?.accounts === 0;
+  // Activity added by hand belongs to existing members, so its source has no accounts.
+  const empty = d?.accounts === 0 && !isManualSource(c);
   const cells = [
     { label: 'Accounts', value: d && !empty ? grouped(d.accounts) : '—' },
     {
@@ -2282,6 +2283,12 @@ function RunRow({ run, connectorKind }: { run: Run | ConnectionRun; connectorKin
             {localHourMinute(new Date(run.startedAt))}
           </time>
         </div>
+        {'counts' in run && !!run.counts.reservedTeamTags && (
+          <span className="mt-0.5 block pl-3 text-fine text-muted">
+            {counted(run.counts.reservedTeamTags, 'reserved team tag')} skipped. A workspace admin
+            can assign the team tag.
+          </span>
+        )}
         {'counts' in run && error && (
           <span className="mt-0.5 block pl-3 text-fine text-muted">{safeStatus(error)}</span>
         )}

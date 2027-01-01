@@ -166,6 +166,23 @@ it('reports CSV labels skipped for lack of a matching profile in run history', a
   ).toBeVisible();
 });
 
+it('explains skipped team tags in run history', async () => {
+  server.use(
+    http.get('/v1/connections/:id/runs', () =>
+      HttpResponse.json({
+        runs: [{ ...runs.runs[0], counts: { reservedTeamTags: 2 } }],
+      }),
+    ),
+  );
+  mountAt('/sources/c1');
+  const recent = await screen.findByRole('region', { name: 'Recent runs' });
+  expect(
+    await within(recent).findByText(
+      '2 reserved team tags skipped. A workspace admin can assign the team tag.',
+    ),
+  ).toBeVisible();
+});
+
 it('labels the Circle presence fallback when run history is unavailable', async () => {
   server.use(
     http.get('/v1/connections', () =>
@@ -587,6 +604,28 @@ it('handles absent source, never-checked capabilities and zero-account figures',
     within(screen.getByRole('region', { name: 'What it fed' })).getAllByText('—'),
   ).toHaveLength(4);
   expect(await screen.findByText('No runs yet.')).toBeVisible();
+});
+
+it('shows contributions added by hand although that source has no accounts', async () => {
+  const manual = { ...slack, kind: 'generic', name: 'Manual', identityCount: 0 };
+  delete manual.connector;
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [manual] })),
+    http.get('/v1/connections/:id/stats', () =>
+      HttpResponse.json({
+        ...stats,
+        accounts: 0,
+        linked: { accounts: 0, share: null },
+        review: { open: 0, created: 0, workspaceOpen: 0 },
+        contributions30d: 37,
+        historyEnabled: null,
+      }),
+    ),
+  );
+  mountAt('/sources/c1');
+  const fed = await screen.findByRole('region', { name: 'What it fed' });
+  expect(await within(fed).findByText('37')).toBeVisible();
+  expect(within(fed).queryByText('nothing read yet')).toBeNull();
 });
 
 it('keeps neighboring regions when stats/runs fail and retries them', async () => {

@@ -25344,6 +25344,7 @@ export interface operations {
                 unclassifiedActors?: number;
                 optionalSkips?: number;
                 skippedLabels?: number;
+                reservedTeamTags?: number;
               };
               warnings?: string[];
             }[];
