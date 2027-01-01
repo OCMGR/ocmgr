@@ -44,6 +44,7 @@ import { recordEvents } from '@ocmgr/events';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { agentPrivacyMode } from './agent-privacy.js';
 import { chunk } from './chunk.js';
+import { commonRoomFieldKeys } from './commonroom-fields.js';
 import { BULK_MEMBER_LIMIT, TEAM_TAG } from './constants.js';
 import { auditDecision } from './decision-audit.js';
 import { erasedGuard } from './erasedGuard.js';
@@ -1318,12 +1319,12 @@ async function writeCustomValue(
       'field.subject: organisation field cannot be set on a member',
     );
   const [previous] = await tx
-    .select({ value: memberCustomValues.value })
+    .select({ value: memberCustomValues.value, isArray: memberCustomValues.isArray })
     .from(memberCustomValues)
     .where(and(eq(memberCustomValues.memberId, memberId), eq(memberCustomValues.fieldId, field.id)))
     .limit(1);
   const now = notAhead(observedAt ?? new Date());
-  const same = previous !== undefined && previous.value === value;
+  const same = previous !== undefined && previous.value === value && !previous.isArray;
   if (value === null) {
     await tx
       .delete(memberCustomValues)
@@ -1347,7 +1348,7 @@ async function writeCustomValue(
         // The same value again is no new write: it stays whose it was.
         set: same
           ? { observedAt: now }
-          : { value, observedAt: now, updatedAt: sql`clock_timestamp()` },
+          : { value, isArray: false, observedAt: now, updatedAt: sql`clock_timestamp()` },
       });
     if (previous !== undefined && !same)
       await replaceCustomValues(tx, [{ memberId, fieldId: field.id }]);
@@ -1356,7 +1357,7 @@ async function writeCustomValue(
   // Only a real change. Writing the same value again is a no-op the caller is
   // free to make (an import re-running is exactly that), and it must not turn
   // into an event — nor is clearing a value the member never had.
-  if ((previous?.value ?? null) !== value) {
+  if (!same && (previous?.value != null || value !== null)) {
     await recordMembersUpdated(tx, [memberId], ['custom_fields'], now, {
       custom_fields: [field.key],
     });
@@ -1371,7 +1372,7 @@ async function writeCustomValue(
     key: field.key,
     name: field.name,
     value,
-    replaced: had && previous.value !== value,
+    replaced: had && !same,
     ...(had ? { previousValue: previous.value } : {}),
   };
 }
@@ -1394,6 +1395,7 @@ export interface MemberLabels {
     key: string;
     name: string;
     valueType: string;
+    isArray?: boolean;
     value: string | null;
   }[];
 }
@@ -1495,6 +1497,7 @@ export async function memberLabels(
           key: customFields.key,
           name: customFields.name,
           valueType: customFields.valueType,
+          isArray: memberCustomValues.isArray,
           value: memberCustomValues.value,
         })
         .from(memberCustomValues)
@@ -1508,6 +1511,7 @@ export async function memberLabels(
         key: r.key,
         name: r.name,
         valueType: r.valueType,
+        ...(r.isArray ? { isArray: true } : {}),
         value: r.value,
       });
     }
@@ -1533,6 +1537,12 @@ interface CustomValueAssertion {
   identityId: string;
   fieldId: string;
   value: string | null;
+  isArray: boolean;
+}
+
+type StoredValue = Pick<CustomValueAssertion, 'isArray' | 'value'>;
+function equalValue(a: StoredValue, b: StoredValue) {
+  return a.value === b.value && a.isArray === b.isArray;
 }
 
 /** Distinct keys can share reads and writes; repeated keys retain assertion order. */
@@ -1570,6 +1580,7 @@ async function writeCustomAssertions(
             memberId: memberCustomValues.memberId,
             fieldId: memberCustomValues.fieldId,
             value: memberCustomValues.value,
+            isArray: memberCustomValues.isArray,
             observedAt: memberCustomValues.observedAt,
             updatedAt: memberCustomValues.updatedAt,
           })
@@ -1585,6 +1596,7 @@ async function writeCustomAssertions(
           memberId: labelDuplicates.memberId,
           fieldId: labelDuplicates.fieldId,
           value: sql<string | null>`${labelDuplicates.label} ->> 'value'`,
+          isArray: sql<boolean>`coalesce((${labelDuplicates.label} ->> 'is_array')::boolean,false)`,
           identityId: labelDuplicates.originIdentityId,
           writtenOn: sql<string>`coalesce(${labelDuplicates.label} ->> 'origin_member_id', ${labelDuplicates.fromMemberId}::text)`,
           writtenAt: sql<string>`${labelDuplicates.label} ->> 'updated_at'`,
@@ -1613,7 +1625,7 @@ async function writeCustomAssertions(
           if (
             w.identityId !== null &&
             w.identityId !== r.identityId &&
-            (newer(w.observedAt) || w.value === r.value)
+            (newer(w.observedAt) || equalValue(w, r))
           )
             others.add(r.identityId).add(w.identityId);
       const spans = await identityWindows(tx, [...others]);
@@ -1638,8 +1650,8 @@ async function writeCustomAssertions(
           // After two merges, two rows with the same value can have travelled
           // together. Prefer the sender's own account to a shared history.
           const own =
-            rows.find((w) => w.identityId === r.identityId && w.value === r.value) ??
-            rows.find((w) => w.value === r.value && same(r, w));
+            rows.find((w) => w.identityId === r.identityId && equalValue(w, r)) ??
+            rows.find((w) => equalValue(w, r) && same(r, w));
           if (own) {
             // A replay changes nothing. A later sync advances only the sender's
             // clock, even if the visible value happens to be the same.
@@ -1647,8 +1659,7 @@ async function writeCustomAssertions(
             refreshed.push(own.id);
             // Another value written since the merge can be the sender's too, and
             // this one then changes it back. The usual write order decides.
-            if (!stored || stored.value === r.value || stored.updatedAt <= own.mergedAt)
-              return false;
+            if (!stored || equalValue(stored, r) || stored.updatedAt <= own.mergedAt) return false;
           }
         }
         return !(
@@ -1671,8 +1682,9 @@ async function writeCustomAssertions(
       await tx
         .insert(memberCustomValues)
         .values(
-          written.map(({ memberId, fieldId, value }) => ({
+          written.map(({ memberId, fieldId, value, isArray }) => ({
             memberId,
+            isArray,
             fieldId,
             value,
             observedAt: now,
@@ -1689,8 +1701,9 @@ async function writeCustomAssertions(
           // The same value again is no new write: it stays whose it was.
           set: {
             value: sql`excluded.value`,
+            isArray: sql`excluded.is_array`,
             observedAt: now,
-            updatedAt: sql`case when ${memberCustomValues.value} is distinct from excluded.value
+            updatedAt: sql`case when (${memberCustomValues.value}, ${memberCustomValues.isArray}) is distinct from (excluded.value,excluded.is_array)
               then clock_timestamp() else ${memberCustomValues.updatedAt} end`,
           },
         });
@@ -1698,13 +1711,14 @@ async function writeCustomAssertions(
       tx,
       written.filter((r) => {
         const stored = previous.get(`${r.memberId}:${r.fieldId}`);
-        return stored !== undefined && stored.value !== r.value;
+        return stored !== undefined && !equalValue(stored, r);
       }),
     );
     for (const r of batch) {
       // Clearing a value the member never had changes nothing, as in
       // `writeCustomValue`: no event, no evaluation.
-      if ((previous.get(`${r.memberId}:${r.fieldId}`)?.value ?? null) !== r.value) {
+      const stored = previous.get(`${r.memberId}:${r.fieldId}`);
+      if (stored ? !equalValue(stored, r) : r.value !== null) {
         noteChanged(changed, r.memberId, 'custom_fields');
         addMemberDeltas(deltas, r.memberId, { custom_fields: [r.key] });
       }
@@ -1742,7 +1756,7 @@ export interface ApplyLabelsResult {
  */
 export async function applyLabelAssertions(
   tx: TenantTx,
-  assertions: readonly LabelAssertion[],
+  assertions: readonly (LabelAssertion & { commonRoomValue?: 'scalar' | 'array' })[],
   identityIdByExternalId: ReadonlyMap<string, string>,
   options: {
     actor?: Actor;
@@ -1810,6 +1824,10 @@ export async function applyLabelAssertions(
   const tagNames = new Map<string, string>();
   const segmentByName = new Map<string, SegmentView>();
   const fieldByKey = new Map<string, CustomFieldView>();
+  // Resolve only Common Room's custom-field IDs, once under the graph fence.
+  const compatKeys = assertions.some((a) => a.commonRoomValue)
+    ? await commonRoomFieldKeys(tx)
+    : undefined;
   const nameOf = await lowerNames(
     tx,
     assertions.filter((a) => a.kind !== 'custom').map((a) => a.key.trim()),
@@ -1940,15 +1958,22 @@ export async function applyLabelAssertions(
       segmentWrites.push({ segmentId: segment.id, memberId, ...actorColumns(options.actor) });
       continue;
     }
-    const seenField = fieldByKey.get(key);
+    const resolved = a.commonRoomValue
+      ? compatKeys?.get(UUID.test(key) ? key.toLowerCase() : key)
+      : undefined;
+    const fieldKey = resolved ?? key;
+    const seenField = fieldByKey.get(fieldKey);
+    // A clear has no type. Defining a missing field here would pin every later
+    // contact to the default string type, even after a typed value arrived.
+    if (a.commonRoomValue && a.value === undefined && !seenField && !resolved) continue;
     const field =
       seenField ??
       (await defineCustomField(tx, {
-        key,
+        key: fieldKey,
         ...(a.valueType !== undefined ? { valueType: a.valueType } : {}),
         ...(a.providedBy !== undefined ? { providedBy: a.providedBy } : {}),
       }));
-    fieldByKey.set(key, field);
+    fieldByKey.set(fieldKey, field);
     if (field.subject === 'organisation')
       throw new CustomFieldSubjectError(
         'field.subject: organisation field cannot be set on a member',
@@ -1959,6 +1984,7 @@ export async function applyLabelAssertions(
       fieldId: field.id,
       key: field.key,
       value: a.value ?? null,
+      isArray: a.commonRoomValue === 'array',
     });
     result.customValues += 1;
   }

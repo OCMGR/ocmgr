@@ -65,18 +65,26 @@ async function writeAttributes(
   if (held.length === 0) return 0;
   const result = await applyLabelAssertions(
     tx,
-    held.map((h) => ({
-      kind: h.namespace === 'tag' ? ('tag' as const) : ('custom' as const),
-      externalId,
-      key: h.key,
-      ...(h.value !== null ? { value: h.value } : {}),
-      ...(h.valueType !== undefined ? { valueType: h.valueType } : {}),
-      ...(h.namespace === 'profile' ? { providedBy: PROFILE_PROVIDER } : {}),
-    })),
+    compatLabels(externalId, held),
     new Map([[externalId, identityId]]),
     { actor: { type: 'api' }, now },
   );
   return result.tags + result.segments + result.customValues;
+}
+
+/** The live request and a replay must resolve the same field IDs and value shapes. */
+export function compatLabels(externalId: string, held: readonly HeldAttribute[]) {
+  return held.map((h) => ({
+    kind: h.namespace === 'tag' ? ('tag' as const) : ('custom' as const),
+    externalId,
+    ...(h.namespace === 'custom'
+      ? { commonRoomValue: h.isArray ? ('array' as const) : ('scalar' as const) }
+      : {}),
+    key: h.key,
+    ...(h.value !== null ? { value: h.value } : {}),
+    ...(h.valueType !== undefined ? { valueType: h.valueType } : {}),
+    ...(h.namespace === 'profile' ? { providedBy: PROFILE_PROVIDER } : {}),
+  }));
 }
 
 /** What `provided_by` says for a field this compat layer invented. */

@@ -23,7 +23,12 @@
  */
 import { normaliseEmail } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
-import { memberLabels, notErasedActivitySql, RECORDED_MILESTONE_SQL } from '@ocmgr/engine';
+import {
+  memberLabels,
+  notErasedActivitySql,
+  commonRoomNumericId as numericId,
+  RECORDED_MILESTONE_SQL,
+} from '@ocmgr/engine';
 import { sql } from 'drizzle-orm';
 import { canonicalXref } from './map.js';
 import { contactProfileRefs } from './profile-refs.js';
@@ -73,20 +78,18 @@ export interface Contact {
   member_id: string;
 }
 
-/**
- * Their `/user/{email}` returns `[{id: <integer>}]`, and a client may well be
- * reading `.id`. Our ids are uuids, so this derives a stable non-negative
- * integer from one — FNV-1a folded into 48 bits, comfortably inside a double,
- * and deterministic, so the same member is the same number every time. It is a
- * display id: nothing accepts it back, and `member_id` beside it is the id that
- * works.
- */
-export function numericId(uuid: string): number {
-  let hash = 0xcbf29ce4n;
-  for (const byte of Buffer.from(uuid.replaceAll('-', ''), 'hex')) {
-    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+export { numericId };
+
+function contactFieldValue(field: { value: string | null; isArray?: boolean }): unknown {
+  if (!field.isArray || field.value === null) return field.value;
+  // During a rolling upgrade, an older writer can replace just the text.
+  try {
+    const items: unknown = JSON.parse(field.value);
+    if (Array.isArray(items)) return items;
+  } catch {
+    // Keep ordinary scalar text readable.
   }
-  return Number(hash % 0x1000000000000n);
+  return field.value;
 }
 
 /** How each lookup key is stored, so a query can find it. */
@@ -282,7 +285,7 @@ export async function renderContacts(
       custom_fields: (mine?.customFields ?? []).map((f) => ({
         name: f.name,
         type: f.valueType,
-        value: f.value,
+        value: contactFieldValue(f),
       })),
       member_id: memberId,
     };

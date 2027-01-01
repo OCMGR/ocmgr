@@ -437,8 +437,8 @@ export async function adoptMemberLabels(
 
     const movedValues = await tx.execute<{ field_id: string }>(sql`
       with moved as (
-        insert into ${memberCustomValues} (workspace_id, member_id, field_id, value, observed_at, created_at, updated_at, origin_identity_id, origin_member_id)
-        select v.workspace_id, ${to}::uuid, v.field_id, v.value, v.observed_at, v.created_at, v.updated_at,
+        insert into ${memberCustomValues} (workspace_id, member_id, field_id, value, is_array, observed_at, created_at, updated_at, origin_identity_id, origin_member_id)
+        select v.workspace_id, ${to}::uuid, v.field_id, v.value, v.is_array, v.observed_at, v.created_at, v.updated_at,
           ${origin('v.origin_identity_id')}, ${writtenOn('v.origin_member_id', from)}
         from ${memberCustomValues} v
         where v.member_id = ${from}::uuid and ${among(sql`v.field_id`, 'customFields')}

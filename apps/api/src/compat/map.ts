@@ -42,6 +42,7 @@ export interface HeldAttribute {
   key: string;
   value: string | null;
   valueType?: string;
+  isArray?: boolean;
 }
 
 export interface MappedUser {
@@ -160,8 +161,15 @@ export function mapUser(user: ApiUser, ctx: MapContext): MappedUser {
     key: string,
     value: string | null,
     valueType?: string,
+    isArray = false,
   ) => {
-    held.push({ namespace, key, value, ...(valueType !== undefined ? { valueType } : {}) });
+    held.push({
+      namespace,
+      key,
+      value,
+      ...(isArray ? { isArray } : {}),
+      ...(valueType !== undefined ? { valueType } : {}),
+    });
   };
 
   // `fullName` wins; the spec says first/last are "used if no full name given".
@@ -248,12 +256,9 @@ export function mapUser(user: ApiUser, ctx: MapContext): MappedUser {
     hold(
       'custom',
       key,
-      v === undefined || v === null
-        ? null
-        : Array.isArray(v)
-          ? v.map(String).join(', ')
-          : String(v),
+      v === undefined || v === null ? null : Array.isArray(v) ? JSON.stringify(v) : String(v),
       text(field.value.type),
+      Array.isArray(v),
     );
   }
 

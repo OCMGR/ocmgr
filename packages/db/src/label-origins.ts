@@ -66,6 +66,7 @@ const KINDS = [
     primary: ['workspace_id', 'member_id', 'field_id'],
     content: [
       'value',
+      'is_array',
       'observed_at',
       'created_at',
       'updated_at',
@@ -443,6 +444,8 @@ async function arrange(
       select ${list([...primary, ...content])}
       from jsonb_populate_recordset(null::${sql.raw(table)}, ${json(
         rows.map(({ place, row }) => ({
+          // Waiting rows saved before array support contain scalar text.
+          ...(table === 'member_custom_values' ? { is_array: false } : {}),
           ...row.label,
           member_id: place.memberId,
           origin_identity_id: row.origin,
@@ -608,10 +611,13 @@ export async function returnMemberLabels(
       out.customFields = [
         ...gone,
         ...written
-          .filter(
-            ({ place, row }) =>
-              had.get(`${place.memberId}|${place.key}`)?.label.value !== row.label.value,
-          )
+          .filter(({ place, row }) => {
+            const previous = had.get(`${place.memberId}|${place.key}`)?.label;
+            return (
+              previous?.value !== row.label.value ||
+              (previous?.is_array ?? false) !== (row.label.is_array ?? false)
+            );
+          })
           .map(({ place }) => place),
       ];
     else
