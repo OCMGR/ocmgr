@@ -1858,6 +1858,73 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     expect((await seen(p, 0)).status).toBe('their own');
   });
 
+  it.each(['status', 'snooze'])(
+    'an erasure leaves the half that an edit of a membership by hand did not change (%s changed)',
+    async (half) => {
+      const p = await people(2);
+      await p.run(async (tx) => {
+        await createSegment(tx, { name: 'Beta', definition: everybody });
+        await evaluateSegmentsFor(tx, [0, 1].map(p.id));
+      });
+      const write = (status: string, snooze_until: string) =>
+        p.run((tx) =>
+          setSegmentMemberStatus(
+            tx,
+            { segment: 'Beta', memberId: p.id(0), status, snooze_until },
+            by,
+          ),
+        );
+      const apart = () => new Promise((resolve) => setTimeout(resolve, 150));
+      await write('their own', later);
+      await apart();
+      const linkId = await mergeNow(p, 0, 1);
+      await p.run((tx) => addToSegment(tx, { segment: 'Beta', memberIds: [p.id(0)] }));
+      await undoPinned(p, linkId);
+      await apart();
+      if (half === 'status') await write('changed', later);
+      else await write('their own', new Date(Date.now() + 9 * 86_400_000).toISOString());
+      await redactMember(t.db, p.ws, {
+        memberId: await p.holder(1),
+        reason: 'asked',
+        actor: { type: 'user', id: 'owner' },
+      });
+      expect(await seen(p, 0)).toMatchObject(
+        half === 'status' ? { snoozedUntil: later } : { status: 'their own', setById: by.id },
+      );
+    },
+  );
+
+  it('does not bring back a snooze that somebody cleared on its person', async () => {
+    // Which of the two the new member stands for is chance: until both were seen.
+    const stood = new Set<boolean>();
+    for (let i = 0; i < 30 && stood.size < 2; i++) {
+      const p = await matched(3);
+      await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
+      await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
+      const theirs = await seen(p, 2);
+      const inner = await mergeNow(p, 1, 2);
+      const snooze = (memberId: string, snooze_until: string | null) =>
+        p.run((tx) => setSegmentMemberStatus(tx, { segment: 'Beta', memberId, snooze_until }, by));
+      await snooze(p.id(1), new Date(Date.now() + 9 * 86_400_000).toISOString());
+      const outer = await mergeNow(p, 0, 1);
+      await undoPinned(p, outer);
+      const both = await p.holder(2);
+      const { rows } = await p.run((tx) =>
+        tx.execute<{ theirs: boolean }>(sql`
+          select i.id = m.anchor_identity_id as theirs from members m
+          join identities i on i.id = ${p.accounts[2]?.id}::uuid where m.id = ${both}::uuid`),
+      );
+      const stands = rows[0]?.theirs as boolean;
+      stood.add(stands);
+      await snooze(both, null);
+      await undoPinned(p, inner);
+      expect(await seen(p, 2), `stands for them: ${stands}`).toEqual(
+        stands ? { ...theirs, snoozedUntil: null } : theirs,
+      );
+    }
+    expect(stood.size).toBe(2);
+  });
+
   it('gives back the status and the snooze when only the snooze was changed between two merges', async () => {
     // Which of the two the new member stands for is chance: several times.
     for (const first of [0, 0, 0, 0, 0, 0, 1, 1]) {

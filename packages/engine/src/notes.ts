@@ -460,13 +460,15 @@ export async function setSegmentMemberStatus(
     input.snooze_until == null
       ? input.snooze_until
       : new Date(instantMillis(input.snooze_until)).toISOString();
-  const changed = (r: StatusRow) =>
-    (input.status !== undefined &&
-      (r.status !== input.status ||
-        r.set_by_type !== actor.type ||
-        r.set_by_id !== (actor.id ?? null))) ||
-    (snooze !== undefined &&
-      (r.snoozed_until ? new Date(r.snoozed_until).toISOString() : null) !== snooze);
+  const statusChanged = (r: StatusRow) =>
+    input.status !== undefined &&
+    (r.status !== input.status ||
+      r.set_by_type !== actor.type ||
+      r.set_by_id !== (actor.id ?? null));
+  const snoozeChanged = (r: StatusRow) =>
+    snooze !== undefined &&
+    (r.snoozed_until ? new Date(r.snoozed_until).toISOString() : null) !== snooze;
+  const changed = (r: StatusRow) => statusChanged(r) || snoozeChanged(r);
   const changes: StatusRow[] = [];
   // A snooze says when to look again. It is no word about the member, so it goes
   // on the membership that shows, and with that one after an undone merge. A
@@ -497,23 +499,35 @@ export async function setSegmentMemberStatus(
       ${table === schema.segmentMemberships ? sql`and left_at is null` : sql``}`);
     changes.push(...selected);
   }
-  // The filter's membership can still have what the one that somebody added by
-  // hand took over. Nobody reads it there, and it is older than this edit.
-  const replaced = [...explicit.values()].filter(changed).map((r) => r.member_id);
-  if (replaced.length)
-    await tx.execute(sql`update segment_memberships set
-      ${sql.join(
-        [
-          ...(input.status === undefined
-            ? []
-            : [sql`status = null, set_by_type = null, set_by_id = null`]),
-          ...(snooze === undefined ? [] : [sql`snoozed_until = null`]),
-        ],
-        sql`, `,
-      )}
-      where segment_id = ${segment.id}::uuid and left_at is null
-        and member_id = any(${sql.param(replaced)}::uuid[])
-        and coalesce(status, set_by_type::text, snoozed_until::text) is not null`);
+  // Each half by itself: a request can name one that stays as it is.
+  for (const [kind, isChanged, nothing, something] of [
+    [
+      'status',
+      statusChanged,
+      sql`status = null, set_by_type = null, set_by_id = null`,
+      sql`coalesce(status, set_by_type::text) is not null`,
+    ],
+    ['snooze', snoozeChanged, sql`snoozed_until = null`, sql`snoozed_until is not null`],
+  ] as const) {
+    // The filter's membership can still have what the one that somebody added by
+    // hand took over. Nobody reads it there, and it is older than this edit.
+    const replaced = [...explicit.values()].filter(isChanged).map((r) => r.member_id);
+    if (replaced.length)
+      await tx.execute(sql`update segment_memberships set ${nothing}
+        where segment_id = ${segment.id}::uuid and left_at is null and ${something}
+          and member_id = any(${sql.param(replaced)}::uuid[])`);
+    // An older one of the same person can wait for an undo. This edit is newer.
+    const edited = changes.filter(isChanged).map((r) => r.member_id);
+    if (edited.length)
+      await tx.execute(sql`update segment_memberships sm set
+          follow_up = sm.follow_up #- ${sql.param([kind, 'waits'])}::text[],
+          waits_behind = case when sm.follow_up -> ${kind === 'status' ? 'snooze' : 'status'}::text ? 'waits'
+            then sm.waits_behind end
+        from members m
+        where m.id = any(${sql.param(edited)}::uuid[]) and sm.segment_id = ${segment.id}::uuid
+          and sm.waits_behind is not null and sm.follow_up -> ${kind}::text ? 'waits'
+          and sm.follow_up -> ${kind}::text ->> 'account' = m.anchor_identity_id::text`);
+  }
   if (changes.length)
     await tx.insert(schema.auditEvents).values(
       changes.map((r) => ({
