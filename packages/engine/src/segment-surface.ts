@@ -33,6 +33,7 @@ import { NON_CONTRIBUTION_TYPES } from './analytics-contribution.js';
 import { accountCountSql, accountLinkSql, accountSourcesSql } from './carriers.js';
 import { chunk } from './chunk.js';
 import { notErasedActivitySql, notErasureTombstoneSql } from './erasedGuard.js';
+import { memberTimestamp } from './instant.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { maskEmailsIn } from './review-export.js';
 import { type SegmentDefinition, segmentFields, segmentPredicate } from './segment-filter.js';
@@ -200,8 +201,8 @@ export async function previewSegment(
       select m.id as member_id,
              ${accountCountSql()} as identity_count,
              ${accountSourcesSql()} as sources,
-             min(i.first_seen)::text as first_seen,
-             max(i.last_seen)::text as last_seen,
+             ${memberTimestamp(sql`min(i.first_seen)`)} as first_seen,
+             ${memberTimestamp(sql`max(i.last_seen)`)} as last_seen,
              p.attrs as attrs,
              (${linkCount}) as link_count
       from ${members} m

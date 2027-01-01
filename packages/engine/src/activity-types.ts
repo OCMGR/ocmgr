@@ -1,5 +1,6 @@
 import { IMPACT_SOURCE_WEIGHTS, IMPACT_WEIGHTS } from '@ocmgr/core';
 import { type SQL, sql } from 'drizzle-orm';
+import { activityWindow } from './activity-window.js';
 import { NON_CONTRIBUTION_TYPES } from './analytics-contribution.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { parseInstantBound } from './instant.js';
@@ -178,9 +179,10 @@ export function initiatedByMemberSql(type: SQL = sql`a.type`): SQL {
 
 /** A correlated EXISTS never multiplies the member rows. */
 export function contributedSinceSql(since: string): SQL {
+  const window = activityWindow({ since: sql`${parseInstantBound('since', since)}::timestamptz` });
   return sql`exists (
     select 1 from activity_events ca
-    where ca.occurred_at >= ${parseInstantBound('since', since)}::timestamptz
+    where ${window.includes(sql`ca.occurred_at`)}
       and ${initiatedByMemberSql(sql`ca.type`)}
       and ${notErasedIdentitySql(sql`ca.identity_id`)}
       and exists (select 1 from identities ci

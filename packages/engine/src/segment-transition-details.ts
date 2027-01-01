@@ -1,6 +1,7 @@
 import { type SegmentChange, type SegmentDefinition, segmentFilterConditions } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { accountCountSql } from './carriers.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js';
 
 export const keptByHand = { summary: 'kept by hand', cause: 'explicit' } as const;
@@ -177,7 +178,7 @@ export async function captureAccountCounts(
   if (!ids.length) return new Map();
   const rows = (
     await tx.execute<{ member_id: string; n: number }>(sql`
-    select member_id, count(*)::int as n from ${schema.identities}
+    select member_id, ${accountCountSql()} as n from ${schema.identities} i
     where member_id in (${sql.join(
       [...new Set(ids)].map((id) => sql`${id}::uuid`),
       sql`, `,

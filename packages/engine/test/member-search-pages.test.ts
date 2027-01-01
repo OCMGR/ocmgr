@@ -10,7 +10,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { InvalidCursorError } from '../src/errors.js';
-import { listMembers, type MemberSort } from '../src/members-list.js';
+import { listMembers, type MemberSort, refreshMemberActivityRanks } from '../src/members-list.js';
 import { getOrganisation } from '../src/organisations.js';
 import {
   decodeKeysetCursor,
@@ -261,6 +261,90 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
       expect(page.members[0]?.handle).toBe('a***@example.com');
     });
   });
+  it('uses the same inclusive cutoff for live and refreshed activity and contributed-since filters', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx);
+      const present = await seedIdentity(tx, c);
+      const future = await seedIdentity(tx, c);
+      await tx.execute(sql`insert into activity_events(connection_id, identity_id, external_id, type, occurred_at)
+        values (${c}, ${present.id}, 'now', 'reply', now()),
+          (${c}, ${future.id}, 'later', 'reply', now() + interval '1 microsecond'),
+          (${c}, ${future.id}, 'again', 'reply', now() + interval '2 microseconds')`);
+      const filter = { contributedSince: '2020-01-01T00:00:00Z' };
+      expect(await searchMemberIds(tx, filter)).toEqual([present.memberId]);
+      expect((await listMembers(tx, filter)).members.map((m) => m.memberId)).toEqual([
+        present.memberId,
+      ]);
+      for (const phase of ['cold', 'refreshed', 'filtered'] as const) {
+        if (phase === 'refreshed') await refreshMemberActivityRanks(tx);
+        const page = await listMembers(tx, {
+          sort: 'most_active',
+          include: ['activity'],
+          ...(phase === 'filtered' ? { source: 'github' as const } : {}),
+        });
+        expect(page.members, phase).toMatchObject([
+          { memberId: present.memberId, activityCount: 1 },
+          { memberId: future.memberId, activityCount: 0, activity12w: Array(12).fill(0) },
+        ]);
+        expect(page.members[0]?.activity12w?.at(-1)).toBe(1);
+      }
+    });
+  });
+
+  it('keeps late Sunday activity in its calendar week across a clock change', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      // Force a fall-back on the first Sunday of last month in any season.
+      await tx.execute(sql`select set_config('TimeZone',
+        'STD0DST,M' || extract(month from now()-interval '7 months') || '.1.0,M' ||
+        extract(month from now()-interval '1 month') || '.1.0',true)`);
+      const c = await seedConnection(tx);
+      const actor = await seedIdentity(tx, c);
+      await tx.execute(sql`insert into activity_events(connection_id,identity_id,external_id,type,occurred_at)
+        values (${c},${actor.id},'sunday','reply',date_trunc('week',now())-interval '15 minutes'),
+               (${c},${actor.id},'monday','reply',date_trunc('week',now()))`);
+      const page = await listMembers(tx, { include: ['activity'] });
+      expect(page.members[0]?.activity12w).toEqual([...Array(10).fill(0), 1, 1]);
+    });
+  });
+
+  it('continues search and activity cursors across database date formats', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx);
+      const expected = [];
+      for (const us of [4, 3, 2, 1]) {
+        const actor = await seedIdentity(tx, c);
+        expected.push(actor.memberId);
+        const at = `2025-02-19T12:34:56.12345${us}Z`;
+        await tx.execute(sql`update identities set first_seen=${at}::timestamptz,last_seen=${at}::timestamptz
+          where id=${actor.id}::uuid`);
+        if (us > 2)
+          await tx.execute(sql`insert into activity_events(connection_id,identity_id,external_id,type,occurred_at)
+          values (${c},${actor.id},${String(us)},'reply',now())`);
+      }
+      await refreshMemberActivityRanks(tx);
+      for (const sort of ['search', 'first_seen', 'last_seen', 'most_active'] as const) {
+        let cursor: string | undefined;
+        const seen: string[] = [];
+        for (const style of ['SQL, DMY', 'German, DMY', 'Postgres, MDY', 'ISO, MDY']) {
+          await tx.execute(sql`select set_config('DateStyle',${style},true)`);
+          const options = { limit: 1, ...(cursor ? { cursor } : {}) };
+          const page =
+            sort === 'search'
+              ? await searchMembers(tx, options)
+              : await listMembers(tx, { ...options, sort });
+          seen.push(...page.members.map((m) => m.memberId));
+          cursor = page.nextCursor;
+          if (!cursor) break;
+        }
+        expect(seen, sort).toEqual(expected);
+        expect(cursor).toBeUndefined();
+      }
+    });
+  });
+
   it('preserves the earliest and latest microseconds across accounts in search and detail', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
@@ -278,8 +362,16 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
         first_seen = case when id = ${first.id}::uuid then ${late}::timestamptz else ${early}::timestamptz end,
         last_seen = case when id = ${first.id}::uuid then ${late}::timestamptz else ${early}::timestamptz end
         where member_id = ${first.memberId}::uuid`);
+      await tx.execute(sql`set local datestyle = 'SQL, DMY'`);
       const bounds = { firstSeen: early, lastSeen: late };
-      expect(await getMember(tx, first.memberId)).toMatchObject(bounds);
+      const detail = await getMember(tx, first.memberId);
+      expect(detail).toMatchObject(bounds);
+      expect(detail.identities).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ firstSeen: early, lastSeen: early }),
+          expect.objectContaining({ firstSeen: late, lastSeen: late }),
+        ]),
+      );
       expect((await searchMembers(tx, {})).members).toMatchObject([bounds]);
       // Every list that shows a member agrees with the member's own page.
       expect((await listMembers(tx)).members).toMatchObject([bounds]);
@@ -372,10 +464,10 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
     await t.db.tenant(ws, async (tx) => {
       const github = await seedConnection(tx);
       const slack = await seedConnection(tx, 'slack');
-      const first = await seedIdentity(tx, github, { activity: 2 });
-      const second = await seedIdentity(tx, github, { activity: 4 });
+      const first = await seedIdentity(tx, github);
+      const second = await seedIdentity(tx, github);
       const quiet = await seedIdentity(tx, github);
-      const outside = await seedIdentity(tx, github, { activity: 20 });
+      const outside = await seedIdentity(tx, github);
       const [account] = await tx
         .insert(schema.identities)
         .values({
@@ -386,15 +478,17 @@ describe.skipIf(databaseUrl() === null)('member search keysets', () => {
         })
         .returning();
       if (!account) throw new Error('missing account');
-      await tx.insert(schema.activityEvents).values(
-        Array.from({ length: 3 }, (_, n) => ({
-          connectionId: slack,
-          identityId: account.id,
-          externalId: `other-${n}`,
-          type: 'message',
-          occurredAt: new Date(),
-        })),
-      );
+      // Use the same snapshot as the read. The JS clock is already past now().
+      for (const [identity, count] of [
+        [first, 2],
+        [second, 4],
+        [outside, 20],
+        [account, 3],
+      ] as const) {
+        await tx.execute(sql`insert into activity_events(connection_id,identity_id,external_id,type,occurred_at)
+          select ${identity.connectionId}, ${identity.id}, ${identity.id}::text || '-' || n, 'message', now()
+          from generate_series(1,${count}) n`);
+      }
       for (const member of [first, second, quiet, outside]) {
         await tx.insert(schema.memberProfiles).values({
           memberId: member.memberId,

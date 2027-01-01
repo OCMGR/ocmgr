@@ -312,11 +312,14 @@ rules, and the shared values (colours, tile, rail, column and control sizes)
 live once in `packages/brand/tokens.css`, which both read. Everything in this
 section applies only to those screens.
 
-- **Wordmarks are tiles.** OCMGR is five black tiles in one row (35px,
-  2px gap, 3px radius) and sits in the left menu. DATUM is five `#FF2D8A`
-  tiles (72px, 3px gap, 6px radius; 52px on phones) and opens the form. Letters
-  are white Parkinsans 800 at 0.914 × the tile. Parkinsans appears nowhere
-  else. The painted Datum is for posters and print, not screens.
+- **Wordmarks are tiles.** DATUM is five filled `#FF2D8A` tiles (72px, 3px
+  gap, 6px radius; 52px on phones) and opens the form. Its letters are white,
+  at 0.914 × the tile. OCMGR is five outlined tiles in one row (35px, 2px gap,
+  3px radius) and sits in the left menu, lighter than DATUM so that DATUM gets
+  the focus. Its tiles have no fill and a 1.5px black outline, drawn as an inset
+  shadow because a 1.5px border can round down to 1px. Its letters are black, at
+  0.77 × the tile. Both use Parkinsans 800, which appears nowhere else. The
+  painted Datum is for posters and print, not screens.
 - **Palette.** White `#FFFFFF` for the main column, grey `#E4E4E4` for fields
   and code boxes, menu grey `#D8D8D8` for the left menu (a step darker than any
   plane), black `#000000` for type, muted `#555555` for secondary text, and the

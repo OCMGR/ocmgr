@@ -35,7 +35,7 @@ import {
 } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { recordEvent } from '@ocmgr/events';
-import { and, eq, like, sql } from 'drizzle-orm';
+import { and, eq, isNull, like, sql } from 'drizzle-orm';
 import { linkCarrier } from './carriers.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { InvalidFragmentSourceError, RequestRefusedError } from './errors.js';
@@ -112,7 +112,14 @@ async function connectionFor(
   const [existing] = await tx
     .select({ id: connections.id })
     .from(connections)
-    .where(and(eq(connections.kind, kind), eq(connections.name, name)))
+    .where(
+      and(
+        eq(connections.kind, kind),
+        eq(connections.name, name),
+        // A configured source may have this name; its identities are accounts.
+        isNull(sql`${connections.config}->>'connector'`),
+      ),
+    )
     .limit(1);
   if (existing !== undefined) return existing.id;
   const [created] = await tx

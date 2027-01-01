@@ -28,6 +28,7 @@ import { eventProfile, eventsIncludePersonalData } from '@ocmgr/events';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
+import { accountSourcesSql } from './carriers.js';
 import { chunk } from './chunk.js';
 import { readEmailTrust, verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
@@ -213,10 +214,11 @@ export async function renderSinkSubjects(
     for (const row of inSegments) out.get(row.memberId)?.segments.push(row.name);
 
     const sourceRows = await tx
-      .selectDistinct({ memberId: identities.memberId, source: identities.sourceKind })
+      .select({ memberId: identities.memberId, sources: accountSourcesSql(sql`${identities}`) })
       .from(identities)
-      .where(inArray(identities.memberId, slice));
-    for (const row of sourceRows) out.get(row.memberId)?.sources.push(row.source);
+      .where(inArray(identities.memberId, slice))
+      .groupBy(identities.memberId);
+    for (const row of sourceRows) out.get(row.memberId)?.sources.push(...row.sources);
 
     const activity = await memberActivityFields(tx, slice, activityErasure);
     for (const [id, values] of activity) {

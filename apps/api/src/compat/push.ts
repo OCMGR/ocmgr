@@ -186,6 +186,8 @@ export async function pushActivity(
     ingestRunId,
     fragments: mapped.fragments.map((f) => ({ ...f, ingestRunId })),
     activities: [{ ...mapped.activity, ingestRunId }],
+    // The body names the account even when its activity ID is already stored.
+    identityExternalIds: [mapped.externalId],
     ...(onToneEvents ? { onToneEvents } : {}),
   });
   const identityId = result.touchedIdentityIds[0];

@@ -13,7 +13,7 @@
   --brand-top: 56px;
   --brand-control-height: 56px;
   --brand-ocmgr-tile: 35px;
-  --brand-ocmgr-letter: 32px;
+  --brand-ocmgr-letter: calc(var(--brand-ocmgr-tile) * 0.77);
   --brand-ocmgr-gap: 2px;
   --brand-ocmgr-radius: 3px;
   --brand-datum-tile: 72px;
@@ -24,7 +24,6 @@
 @media (max-width: 760px) {
   [data-brand="datum"] {
     --brand-ocmgr-tile: 28px;
-    --brand-ocmgr-letter: 26px;
     --brand-datum-tile: 52px;
     --brand-datum-letter: 48px;
     --brand-datum-gap: 2px;

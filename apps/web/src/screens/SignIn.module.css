@@ -52,14 +52,16 @@
   width: max-content;
   border-radius: var(--brand-ocmgr-radius);
 }
+/* OCMGR is outlined so the filled Datum wordmark leads the page.
+   A 1.5px border would round down to 1px on standard screens. */
 .wordmark span[aria-hidden="true"] {
   display: grid;
   place-items: center;
   width: var(--brand-ocmgr-tile);
   height: var(--brand-ocmgr-tile);
   border-radius: var(--brand-ocmgr-radius);
-  background: var(--brand-ink);
-  color: var(--brand-ground);
+  box-shadow: inset 0 0 0 1.5px var(--brand-ink);
+  color: var(--brand-ink);
   font:
     800 var(--brand-ocmgr-letter) / var(--brand-ocmgr-tile) "Parkinsans Variable",
     sans-serif;

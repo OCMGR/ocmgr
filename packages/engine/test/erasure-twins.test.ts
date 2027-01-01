@@ -298,7 +298,7 @@ describe.skipIf(databaseUrl() === null)('erasure of an erased person’s twin ac
           identityId: f.own.id,
           externalId: `surviving-${n}`,
           type: 'reply',
-          occurredAt: new Date(),
+          occurredAt: sql`now()`,
         })),
       );
       expect(

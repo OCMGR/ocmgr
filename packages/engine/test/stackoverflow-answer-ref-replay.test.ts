@@ -102,7 +102,7 @@ describe.skipIf(databaseUrl() === null)('Stack Overflow answer URL repair', () =
           ],
         });
         expect(result.activityEvents).toBe(0);
-        expect(result.activityEventsSkipped).toBe(1);
+        expect(result.activityEventsSkipped).toBe(scenario.duplicateCanonical ? 2 : 1);
         expect(result.activityEventIds).toEqual([]);
       }
       const rows = await tx.select().from(schema.activityEvents);
