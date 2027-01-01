@@ -56,7 +56,7 @@ import { assertGraphMembersNotErased } from './graph-erasure.js';
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
 import { gatewayRotationStatus } from './hookdeck.js';
 import { failedAt, replayedAfterFailure } from './inbound-replays.js';
-import { parseInstantBound } from './instant.js';
+import { instantKey, parseInstantBound } from './instant.js';
 import { returnLabels } from './label-returns.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { PIECE_WALK_WARNING_KEY, pieceSourceFailed } from './piece-store.js';
@@ -265,8 +265,8 @@ export async function listLinks(
   const rows = await tx
     .select({
       ...getTableColumns(links),
-      createdAt: sql<string>`${links.createdAt}::text`,
-      removedAt: sql<string | null>`${links.removedAt}::text`,
+      createdAt: instantKey(sql`${links.createdAt}`),
+      removedAt: instantKey(sql`${links.removedAt}`),
     })
     .from(links)
     .where(where)
@@ -865,6 +865,17 @@ export async function listAudit(
       )`
     : undefined;
   const conditions = [viewerCondition];
+  // Moving a correction during a split unlinks its old attachment. Keep the
+  // raw event available by exact action, but don't count it as a merge undo.
+  if (options.kind === 'undone' || (options.kind === undefined && options.action === undefined)) {
+    const linkId = sql`${auditEvents.subjects}->>'linkId'`;
+    // A missing link on a legacy event is no evidence of an internal attachment.
+    conditions.push(sql`(${auditEvents.action} <> 'link.removed' or coalesce((
+      select ${accountLinkSql(sql`l`)} from ${links} l
+      where l.workspace_id = ${auditEvents.workspaceId}
+        and l.id = case when pg_input_is_valid(${linkId}, 'uuid') then (${linkId})::uuid end
+    ), true))`);
+  }
   if (options.kind !== undefined)
     conditions.push(
       inArray(auditEvents.action, [...AUDIT_KIND_ACTIONS[AuditKind.parse(options.kind)]]),
@@ -904,7 +915,7 @@ export async function listAudit(
   const rows = await tx
     .select({
       ...getTableColumns(auditEvents),
-      createdAt: sql<string>`${auditEvents.createdAt}::text`,
+      createdAt: instantKey(sql`${auditEvents.createdAt}`),
     })
     .from(auditEvents)
     .where(where)
@@ -981,7 +992,8 @@ export async function listAudit(
     events: rows.map((row, index) => {
       const movedTo =
         row.action === 'identity.split' ? resolved.get(String(row.subjects?.to)) : undefined;
-      const named = linkSubjects(decorated[index] ?? row)
+      // The moved accounts on member.merged include one of the link endpoints.
+      const named = [...new Set(linkSubjects(decorated[index] ?? row))]
         .map((id) => accounts.get(id))
         .filter((account): account is AuditAccount => account !== undefined);
       const surface =
@@ -1061,7 +1073,7 @@ async function auditAccounts(
     from ${identities} i
     left join ${schema.memberProfiles} p
       on p.workspace_id = i.workspace_id and p.member_id = i.member_id
-    where i.id = any(${sql.param(ids)}::uuid[])
+    where i.id = any(${sql.param(ids)}::uuid[]) and not ${carrierIdentitySql(sql`i`)}
   `);
   // An erased account keeps its key by design (ADR 0016) and is never named.
   const erased = await erasedIdentities(tx, ids);
