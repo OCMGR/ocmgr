@@ -28,6 +28,15 @@ describe.skipIf(databaseUrl() === null)('production OAuth retention worker', () 
             inputHash: 'input',
             expiresAt: sql`now() - interval '1 day'`,
           });
+          await tx.insert(schema.agentFeedback).values(
+            [366, 364].map((days) => ({
+              type: 'bug',
+              impact: 'none',
+              message: `${days} days old`,
+              surface: 'cli',
+              createdAt: sql`now() - make_interval(days => ${days}::int)`,
+            })),
+          );
           const connectionId = await seedConnection(tx);
           const [row] = await tx
             .insert(schema.oauthStates)
@@ -83,6 +92,10 @@ describe.skipIf(databaseUrl() === null)('production OAuth retention worker', () 
             .rows,
         ).toEqual([]);
         expect((await t.superuser.query('select key_hash from tool_idempotency')).rows).toEqual([]);
+        expect((await t.superuser.query('select message from agent_feedback')).rows).toEqual([
+          { message: '364 days old' },
+          { message: '364 days old' },
+        ]);
       }
     },
   );

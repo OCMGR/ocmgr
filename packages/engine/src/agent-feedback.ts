@@ -14,7 +14,7 @@
  */
 import type { Actor } from '@ocmgr/core';
 import { maskEmail, maskEmailsIn, replaceEmailsIn } from '@ocmgr/core';
-import { schema, type TenantTx } from '@ocmgr/db';
+import { schema, type TenantTx, type Tx } from '@ocmgr/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DEFAULT_LIMIT, decodeCursor, encodeCursor, MAX_LIMIT } from './query-helpers.js';
@@ -130,6 +130,18 @@ export async function submitFeedback(
     .returning();
   if (!row) throw new Error('agent_feedback insert returned no row');
   return view(row);
+}
+
+export const FEEDBACK_SWEEP_BATCH_SIZE = 1000;
+
+/** One year, as the hosted privacy notice says. Called only through db.sweeper(); RLS repeats the cutoff. */
+export async function sweepFeedback(tx: Tx): Promise<number> {
+  const removed = await tx.execute(sql`
+    delete from agent_feedback where id in (
+      select id from agent_feedback where created_at < now() - interval '1 year'
+      order by created_at, id limit ${FEEDBACK_SWEEP_BATCH_SIZE}
+    ) returning id`);
+  return removed.rows.length;
 }
 
 export async function listFeedback(
