@@ -23,7 +23,11 @@ import {
 } from '../src/connection-reads.js';
 import { PathOutsideImportRootError } from '../src/errors.js';
 import { redactMember } from '../src/redact.js';
-import { IMPORT_PATH_OUTSIDE_IMPORT_DIR } from '../src/run-error.js';
+import {
+  IMPORT_PATH_OUTSIDE_IMPORT_DIR,
+  IMPORT_RESTART_REQUIRED,
+  MISSING_IMPORT_FILE,
+} from '../src/run-error.js';
 
 const descriptor = (kind: string) => ({
   direction: kind === 'piece:s3' ? ('sink' as const) : ('source' as const),
@@ -332,6 +336,37 @@ describe.skipIf(databaseUrl() === null)('connection source-page reads', () => {
     });
   });
 
+  it('uses the exact connection creation instant for review counts under local date formats', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const id = await seedConnection(tx);
+      const since = '2026-04-05T12:34:56.123456Z';
+      await tx
+        .update(schema.connections)
+        .set({ createdAt: sql`${since}::timestamptz` })
+        .where(eq(schema.connections.id, id));
+      const a = await seedIdentity(tx, id);
+      for (const delta of [-1, 0]) {
+        const b = await seedIdentity(tx, id);
+        await tx.insert(schema.reviewItems).values({
+          aIdentityId: a.id < b.id ? a.id : b.id,
+          bIdentityId: a.id < b.id ? b.id : a.id,
+          score: 0.8,
+          logit: 1,
+          breakdown: {},
+          status: 'open',
+          createdAt: sql`${since}::timestamptz + ${delta} * interval '1 microsecond'`,
+        });
+      }
+      await tx.execute(sql`set local DateStyle = 'SQL, DMY'`);
+      await tx.execute(sql`set local time zone 'Asia/Kathmandu'`);
+      expect(await getConnectionStats(tx, { id }, descriptor)).toMatchObject({
+        since,
+        review: { created: 1, open: 2 },
+      });
+    });
+  });
+
   it('returns honest empty values, nullable history for non-history kinds and tenant-scoped not-found', async () => {
     const ws = await seedWorkspace(t.system);
     const source = await t.db.tenant(ws, async (tx) => {
@@ -484,14 +519,19 @@ describe.skipIf(databaseUrl() === null)('connection source-page reads', () => {
     });
   });
 
-  describe('a walk with a failed page', () => {
+  describe('pages in a single walk', () => {
     const walk = async (
       tx: TenantTx,
-      rows: { status: 'succeeded' | 'failed'; minute: number; pages?: number }[],
+      rows: {
+        status: 'succeeded' | 'failed' | 'deferred';
+        minute: number;
+        pages?: number;
+        error?: string;
+      }[],
     ) => {
       const id = await seedConnection(tx);
       const walkId = randomUUID();
-      for (const { status, minute, pages } of rows) {
+      for (const { status, minute, pages, error } of rows) {
         const at = new Date(Date.UTC(2000, 9, 1, 0, minute));
         await tx.insert(schema.ingestRuns).values({
           connectionId: id,
@@ -502,12 +542,37 @@ describe.skipIf(databaseUrl() === null)('connection source-page reads', () => {
           queuedPageId: randomUUID(),
           walkId,
           pageCheckpoint: { nextCursor: { page: minute }, activityIds: [], identityIds: [] },
-          error: status === 'failed' ? 'Stored failure' : null,
+          error: status === 'failed' ? (error ?? 'Stored failure') : null,
           counts: pages === undefined ? {} : { pages },
         });
       }
       return (await listConnectionRuns(tx, { id })).runs;
     };
+
+    it('shows the current failure after a retry recovered a missing file', async () => {
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        const runs = await walk(tx, [
+          { status: 'failed', minute: 1, error: MISSING_IMPORT_FILE },
+          { status: 'succeeded', minute: 2 },
+          { status: 'failed', minute: 3, error: 'Restart with --cursor null' },
+        ]);
+        expect(runs).toMatchObject([{ status: 'failed', error: IMPORT_RESTART_REQUIRED }]);
+      });
+    });
+
+    it('adds the pages read across resumptions and skips deferred and empty closes', async () => {
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        const runs = await walk(tx, [
+          { status: 'succeeded', minute: 1, pages: 3 },
+          { status: 'deferred', minute: 2, pages: 0 },
+          { status: 'succeeded', minute: 3, pages: 2 },
+          { status: 'succeeded', minute: 4, pages: 0 },
+        ]);
+        expect(runs).toMatchObject([{ status: 'succeeded', pages: 5 }]);
+      });
+    });
 
     it('is not failed once a retry under the same job has succeeded', async () => {
       const ws = await seedWorkspace(t.system);
@@ -555,6 +620,7 @@ describe.skipIf(databaseUrl() === null)('connection source-page reads', () => {
           connectionId: id,
           kind: 'webhook',
           status: 'failed',
+          error: MISSING_IMPORT_FILE,
           startedAt: at(1),
           finishedAt: at(1),
           counts: {},
@@ -568,7 +634,9 @@ describe.skipIf(databaseUrl() === null)('connection source-page reads', () => {
           counts: {},
         },
       ]);
-      expect((await listConnectionRuns(tx, { id })).runs).toMatchObject([{ status: 'failed' }]);
+      expect((await listConnectionRuns(tx, { id })).runs).toMatchObject([
+        { status: 'failed', error: MISSING_IMPORT_FILE, pages: 2 },
+      ]);
     });
   });
 

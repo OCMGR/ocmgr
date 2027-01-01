@@ -8,6 +8,7 @@ import { boundPage } from './bound-cursor.js';
 import { carrierConnectionSql } from './carriers.js';
 import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { ConnectionNotFoundError, InvalidCursorError } from './errors.js';
+import { displayInstant } from './instant.js';
 import {
   IMPORT_PATH_OUTSIDE_IMPORT_DIR,
   IMPORT_PATH_OUTSIDE_STORED_PATTERN,
@@ -17,7 +18,11 @@ import {
   SAFE_IMPORT_ERROR,
   SAFE_IMPORT_ERRORS,
 } from './run-error.js';
-import { CSV_SKIPPED_LABELS_WARNING, NOT_ZERO_PAGE_CLOSE } from './runs.js';
+import {
+  CSV_SKIPPED_LABELS_WARNING,
+  NOT_ZERO_PAGE_CLOSE,
+  RESERVED_TEAM_TAG_WARNING,
+} from './runs.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team.js';
 
 const count = z.int().nonnegative();
@@ -57,6 +62,7 @@ export const ConnectionRun = z.strictObject({
     /** Optional reads the run had to leave out, summed per page; the run still succeeded. */
     optionalSkips: count.optional(),
     skippedLabels: count.optional(),
+    reservedTeamTags: count.optional(),
   }),
   warnings: z.array(z.string()).optional(),
 });
@@ -70,7 +76,7 @@ async function readConnection(tx: TenantTx, id: string) {
     .select({
       id: schema.connections.id,
       kind: schema.connections.kind,
-      createdAt: schema.connections.createdAt,
+      createdAt: displayInstant(sql`${schema.connections.createdAt}`),
       // Project only these two settings, never a whole config or credentials.
       connector: sql<string | null>`${schema.connections.config}->>'connector'`,
       history: sql<unknown>`${schema.connections.config}->'history'`,
@@ -96,7 +102,6 @@ export async function getConnectionStats(
   const result = await tx.execute<{
     accounts: number;
     linked: number;
-    carrier: boolean;
     open: number;
     created: number;
     workspace_open: number;
@@ -112,13 +117,13 @@ export async function getConnectionStats(
         and ${notErasureTombstoneSql(sql`m.id`)} and ${notErasedIdentitySql(sql`i.id`)}
     ), accounts as (
       select count(*)::int total,
-        ${id}::uuid = any(array(select id from carriers)) carrier,
         count(*) filter (where exists (
           select 1 from community other
           where other.member_id = i.member_id and other.connection_id <> ${id}::uuid
             and other.connection_id <> all(array(select id from carriers))
         ))::int linked
       from community i where i.connection_id = ${id}::uuid
+        and i.connection_id <> all(array(select id from carriers))
     ), reviews as (
       select r.status, r.created_at,
         (a.connection_id = ${id}::uuid or b.connection_id = ${id}::uuid) involved
@@ -126,10 +131,10 @@ export async function getConnectionStats(
       join community a on a.id = r.a_identity_id
       join community b on b.id = r.b_identity_id
     )
-    select accounts.total accounts, accounts.linked, accounts.carrier,
+    select accounts.total accounts, accounts.linked,
       (select count(*)::int from reviews where involved and status = 'open') open,
       (select count(*)::int from reviews where involved
-        and created_at >= ${connection.createdAt.toISOString()}::timestamptz) created,
+        and created_at >= ${connection.createdAt}::timestamptz) created,
       (select count(*)::int from reviews where status = 'open') workspace_open,
       (select count(*)::int from activity_events a
         join community i on i.id = a.identity_id
@@ -142,13 +147,10 @@ export async function getConnectionStats(
   if (!row) throw new Error('Connection counts returned no row');
   return {
     connectionId: id,
-    since: connection.createdAt.toISOString(),
+    since: connection.createdAt,
     computedAt: row.computed_at,
     accounts: row.accounts,
-    // Rows that hold added facts are not accounts, so none of them is linked.
-    linked: row.carrier
-      ? { accounts: 0, share: null }
-      : { accounts: row.linked, share: row.accounts ? row.linked / row.accounts : null },
+    linked: { accounts: row.linked, share: row.accounts ? row.linked / row.accounts : null },
     review: { open: row.open, created: row.created, workspaceOpen: row.workspace_open },
     contributions30d: hasHistory ? row.contributions : null,
     historyEnabled: kind === 'slack' ? connection.history === true : null,
@@ -193,7 +195,13 @@ export async function listConnectionRuns(
         order by started_at desc, id desc limit ${limit + 1}
       ), entries as (
         select h.id, h.kind, h.started_at, r.status, r.finished_at,
-          case when r.status = 'succeeded' then null else r.error end error, r.pages, r.counts
+          case when r.status <> 'failed' then null
+            when r.failure like '%(ENOENT)' or r.failure like 'The server import file or folder is missing.%'
+              or r.failure like 'No file or folder at % on the Datum server%' then ${MISSING_IMPORT_FILE}
+            when r.failure = ${IMPORT_PATH_OUTSIDE_IMPORT_DIR} or r.failure like ${IMPORT_PATH_OUTSIDE_STORED_PATTERN}
+              then ${IMPORT_PATH_OUTSIDE_IMPORT_DIR}
+            when r.failure ~ ${IMPORT_RESTART_STORED_PATTERN} then ${IMPORT_RESTART_REQUIRED}
+            when r.failure is not null then ${SAFE_IMPORT_ERROR} end error, r.pages, r.counts
         from selected h cross join lateral (
           select
             case when bool_or(status = 'running') then 'running'
@@ -209,11 +217,12 @@ export async function listConnectionRuns(
                 then 'deferred'
               else 'succeeded' end status,
             case when bool_or(status = 'running') then null else max(finished_at) end finished_at,
-            case when bool_or(error like '%(ENOENT)' or error like 'The server import file or folder is missing.%' or error like 'No file or folder at % on the Datum server%') then ${MISSING_IMPORT_FILE}
-              when bool_or(error = ${IMPORT_PATH_OUTSIDE_IMPORT_DIR} or error like ${IMPORT_PATH_OUTSIDE_STORED_PATTERN}) then ${IMPORT_PATH_OUTSIDE_IMPORT_DIR}
-              when (array_agg(error order by r.started_at desc, r.id desc) filter (where status = 'failed'))[1] ~ ${IMPORT_RESTART_STORED_PATTERN} then ${IMPORT_RESTART_REQUIRED}
-              when bool_or(error is not null) then ${SAFE_IMPORT_ERROR} end error,
-            count(*) filter (where status <> 'deferred' and ${NOT_ZERO_PAGE_CLOSE})::int pages,
+            -- A recovered failure must not override the current restart instructions.
+            (array_agg(error order by finished_at desc nulls last, r.started_at desc, r.id desc)
+              filter (where status = 'failed'))[1] failure,
+            -- Synchronous runs can read several pages. Deliveries and older rows
+            -- without a page count each represent one attempt.
+            sum(case when status = 'deferred' then 0 else coalesce((counts->>'pages')::bigint, 1) end) pages,
             jsonb_strip_nulls(jsonb_build_object(
               'identitiesRead', case when count(counts->>'identitiesRead') = count(*)
                 then sum((counts->>'identitiesRead')::bigint) end,
@@ -223,6 +232,7 @@ export async function listConnectionRuns(
                 then sum((counts->>'activities')::bigint) end,
               'unclassifiedActors', sum((counts->>'unclassifiedActors')::bigint),
               'skippedLabels', sum((counts->>'skippedLabels')::bigint),
+              'reservedTeamTags', sum((counts->>'reservedTeamTags')::bigint),
               'optionalSkips', sum((counts->>'optionalSkips')::bigint)
             )) counts
           from ingest_runs r where r.workspace_id = ${tx.workspaceId}::uuid
@@ -246,6 +256,7 @@ export async function listConnectionRuns(
       const warnings = [
         ...(run.counts.unclassifiedActors ? [UNCLASSIFIED_ACTORS_WARNING] : []),
         ...(run.counts.skippedLabels ? [CSV_SKIPPED_LABELS_WARNING] : []),
+        ...(run.counts.reservedTeamTags ? [RESERVED_TEAM_TAG_WARNING] : []),
         ...(run.counts.optionalSkips ? [OPTIONAL_SKIPS_WARNING] : []),
       ];
       return warnings.length ? { ...run, warnings } : run;

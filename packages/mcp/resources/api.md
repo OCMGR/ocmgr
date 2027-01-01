@@ -2081,7 +2081,8 @@ From [Connect a source](https://ocmgr.com/docs/sources/connect).
 `ocmgr connection stats <connectionId> --json` (`get_connection_stats`,
 `GET /v1/connections/{id}/stats`) returns `since` (connection creation),
 `computedAt`, non-team `accounts`, `linked: {accounts, share}`, and
-`review: {open, created, workspaceOpen}`. A linked account shares its current
+`review: {open, created, workspaceOpen}`. `accounts` leaves out the records that
+hold profile facts or activity added by hand. A linked account shares its current
 member with an account on another connection; two accounts on this connection
 alone do not qualify. A review pair counts once when either side comes from
 this connection, excluding pairs with a team member on either side. `created`
@@ -2105,7 +2106,9 @@ current state, not a historical snapshot.
 Backfill/poll pages share a durable walk identity only when they resume the
 persisted cursor's producer. An explicit cursor reset starts a new walk even
 when the previous page is unfinished. Datum sums the counts.
-`pages` is the number of retained ingest rows folded, excluding rate-limit waits. Webhooks are grouped by
+`pages` sums the pages each run recorded. Runs without a page count, such as webhook
+deliveries, count as one, and rate-limit waits count as zero. `counts.reservedTeamTags` is
+the number of reserved `team` tags an import skipped. Webhooks are grouped by
 UTC day, even when other run kinds interleave. Indexed group heads are paged
 before their complete runs are aggregated, so old unrelated groups are not
 reprocessed on every page. Any running row makes its group running; otherwise

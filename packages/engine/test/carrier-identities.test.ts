@@ -41,6 +41,7 @@ import { listMembers } from '../src/members-list.js';
 import { previewSegment } from '../src/segment-surface.js';
 import { captureAccountCounts } from '../src/segment-transition-details.js';
 import { renderSinkSubject } from '../src/sinks-render.js';
+import { listConnections } from '../src/unmerge.js';
 
 async function account(
   tx: TenantTx,
@@ -254,17 +255,14 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       const { memberId } = await account(tx, slack, 'slack', 'U-ADA', run);
       return { slack, github, memberId };
     });
-    const linked = (id = slack) =>
-      t.db.tenant(
-        ws,
-        async (tx) =>
-          (await getConnectionStats(tx, { id }, () => ({ direction: 'source' }))).linked,
-      );
+    const sourceStats = (id = slack) =>
+      t.db.tenant(ws, (tx) => getConnectionStats(tx, { id }, () => ({ direction: 'source' })));
+    const noAccounts = { accounts: 0, linked: { accounts: 0, share: null } };
     for (const source of ['manual', 'api:clay', 'enrichment:pdl']) {
       const { connectionId } = await t.db.tenant(ws, (tx) =>
         addIdentityFragment(tx, { memberId, source, field: 'title', value: 'Engineer' }),
       );
-      expect(await linked(connectionId)).toEqual({ accounts: 0, share: null });
+      expect(await sourceStats(connectionId)).toMatchObject(noAccounts);
     }
     const manual = await t.db.tenant(ws, async (tx) => {
       const manual = await seedConnection(tx, 'generic');
@@ -280,8 +278,15 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       });
       return manual;
     });
-    expect(await linked(manual)).toEqual({ accounts: 0, share: null });
-    expect(await linked()).toEqual({ accounts: 0, share: 0 });
+    expect(await sourceStats(manual)).toMatchObject(noAccounts);
+    // The source list and page header agree with those figures.
+    const listed = await t.db.tenant(ws, (tx) => listConnections(tx));
+    expect(listed.find((row) => row.id === manual)).toMatchObject({
+      identityCount: 0,
+      matching: { share: null },
+    });
+    expect(listed.find((row) => row.id === slack)?.identityCount).toBe(1);
+    expect((await sourceStats()).linked).toEqual({ accounts: 0, share: 0 });
     await t.db.tenant(ws, async (tx) => {
       await tx.insert(schema.identities).values({
         connectionId: github,
@@ -290,7 +295,7 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
         memberId,
       });
     });
-    expect(await linked()).toEqual({ accounts: 1, share: 1 });
+    expect((await sourceStats()).linked).toEqual({ accounts: 1, share: 1 });
   });
 
   it.each(['manual', 'api:clay', 'enrichment:pdl'])(

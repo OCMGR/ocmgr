@@ -76,6 +76,7 @@ import {
   hasCompletedIngest,
   type IngestRunKind,
   lastCompletedIngestAt,
+  RESERVED_TEAM_TAG_WARNING,
   startIngestRun,
 } from './runs.js';
 import { erasedSlackActors } from './slack-actor-cache.js';
@@ -731,10 +732,7 @@ export async function runBackfill(
       ).length;
       if (reservedTeamTags) {
         page.stats = { ...page.stats, reservedTeamTags };
-        page.warnings = [
-          ...(page.warnings ?? []),
-          'Reserved team tag skipped; staff classification requires workspace administration.',
-        ];
+        page.warnings = [...(page.warnings ?? []), RESERVED_TEAM_TAG_WARNING];
       }
       for (const w of page.warnings ?? []) warn(w);
       // Compute this from the successful attempt. A retried transaction may

@@ -13,6 +13,7 @@ import {
 } from '../../db/test/harness.js';
 import { fakeRuntime } from '../../pieces/host/test/breadth-fakes.js';
 import { runBackfill } from '../src/backfill.js';
+import { listConnectionRuns } from '../src/connection-reads.js';
 import { createConnection } from '../src/connections.js';
 import { recomputeProfiles } from '../src/profiles.js';
 
@@ -65,6 +66,10 @@ describe.skipIf(databaseUrl() === null)('backfill profile refresh', () => {
       expect(await tx.select().from(schema.tags)).toEqual([]);
       const [run] = await tx.select().from(schema.ingestRuns);
       expect(run?.counts).toMatchObject({ reservedTeamTags: 1 });
+      const history = await listConnectionRuns(tx, { id: connection.id });
+      expect(history.runs).toMatchObject([
+        { counts: { reservedTeamTags: 1 }, warnings: report.warnings },
+      ]);
     });
   });
 
