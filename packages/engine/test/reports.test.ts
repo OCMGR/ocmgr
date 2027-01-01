@@ -19,6 +19,7 @@ import {
 } from '../src/analytics-reports.js';
 import { DEFAULT_REPORTS, initializeWorkspace } from '../src/default-reports.js';
 import { classifyError } from '../src/errors.js';
+import { createSegment, segmentStatus } from '../src/segments.js';
 
 const chart = {
   data: { name: 'rows' },
@@ -36,6 +37,75 @@ describe.skipIf(databaseUrl() === null)('saved reports', () => {
     other = await seedWorkspace(t.system);
   });
   afterAll(async () => t?.close());
+  it('counts a report that queries a segment using an uppercase UUID', async () => {
+    const tenant = await seedWorkspace(t.system);
+    const segment = await t.db.tenant(tenant, (tx) => createSegment(tx, { name: 'Readers' }));
+    const report = await t.db.tenant(tenant, (tx) =>
+      createReport(
+        tx,
+        {
+          name: 'Readers',
+          sql: 'select segment_id from analytics.segments where segment_id = $1::uuid',
+          params: { 1: segment.id.toUpperCase() },
+        },
+        actor,
+      ),
+    );
+    expect((await runReport(t.db, tenant, { id: report.id })).rows).toEqual([
+      { segment_id: segment.id },
+    ]);
+    await t.db.tenant(tenant, async (tx) => {
+      expect((await listReports(tx, { segment: segment.name })).reports).toEqual([report]);
+      expect((await segmentStatus(tx, segment.id)).usedBy.reports).toBe(1);
+    });
+  });
+
+  it('matches Unicode names and tags the same way as the directory and tag edits', async () => {
+    const tenant = await seedWorkspace(t.system);
+    await t.db.tenant(tenant, async (tx) => {
+      for (const [word, match, distinct] of [
+        ['ΟΣ', 'ος', 'οσ'],
+        ['İzmir', 'i\u0307zmir', 'izmir'],
+        ['Kelvin', 'kelvin', 'ke%vin'],
+      ] as const) {
+        const report = await createReport(
+          tx,
+          {
+            name: `Weekly ${word}`,
+            sql: 'select 1',
+            tags: [word, match],
+          },
+          actor,
+        );
+        expect(report.tags).toEqual([word]);
+        expect((await listReports(tx, { query: match, tag: match })).reports).toEqual([report]);
+        expect((await listReports(tx, { query: distinct })).reports).toEqual([]);
+        expect((await listReports(tx, { tag: distinct })).reports).toEqual([]);
+        const edited = await updateReport(tx, { id: report.id, remove_tags: [match] }, actor);
+        expect(edited.tags).toEqual([]);
+      }
+    });
+  });
+
+  it('labels reports from terminal operators without copying the operator ID into the label', async () => {
+    const tenant = await seedWorkspace(t.system);
+    await t.db.tenant(tenant, async (tx) => {
+      const report = await createReport(
+        tx,
+        { name: 'Activity', sql: 'select 1' },
+        {
+          type: 'operator',
+          id: 'local-user',
+        },
+      );
+      expect(report).toMatchObject({
+        created_by: 'operator:local-user',
+        created_by_label: 'Terminal operator',
+      });
+      expect((await listReports(tx)).reports).toEqual([report]);
+    });
+  });
+
   it('keeps tags shared and stars personal across reads, edits, runs and deletion', async () => {
     const tenant = await seedWorkspace(t.system);
     const otherActor = { type: 'api' as const, id: actor.id };
