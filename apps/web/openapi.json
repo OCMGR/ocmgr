@@ -52357,7 +52357,26 @@
                     },
                     "groupId": {
                       "type": "string",
-                      "description": "The id *this* reversal answers to. Pass it back to undo_bulk_action to reverse the reversal; there is no last click."
+                      "description": "The audit group for this attempt. Pass it back to undo_bulk_action to reverse any changes."
+                    },
+                    "unchanged": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ],
+                      "description": "Nothing was changed. The group records the attempt only."
+                    },
+                    "reviewsChanged": {
+                      "type": "integer",
+                      "description": "Review skips reversed or reapplied."
+                    },
+                    "skippedReviewItemIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "description": "Reviews left alone because their state or accounts changed."
                     },
                     "relinked": {
                       "type": "integer",
@@ -53028,6 +53047,11 @@
                           "reason": {
                             "type": "string",
                             "description": "The reason recorded at the time."
+                          },
+                          "groupId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "The group this event belongs to. Pass it to undo_bulk_action to reverse the group."
                           },
                           "undoOf": {
                             "type": "string",

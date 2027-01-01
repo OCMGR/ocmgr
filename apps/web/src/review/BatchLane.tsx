@@ -60,7 +60,7 @@ export function BatchLane(props: BatchLaneProps) {
   }, []);
   const [receipts, setReceipts] = useState<BatchDecision[]>([]);
   const [showRefused, setShowRefused] = useState(false);
-  const [undone, setUndone] = useState<Set<string>>(new Set());
+  const [undoLabels, setUndoLabels] = useState<Map<string, string>>(new Map());
   const batch = useDecideBatch();
   const undo = useUndoReviewBatch();
   const toast = useToast();
@@ -71,9 +71,17 @@ export function BatchLane(props: BatchLaneProps) {
   }, [selected.length, items.length]);
   const undoGroup = async (id: string) => {
     try {
-      await undo.mutateAsync(id);
-      setUndone((current) => new Set([...current, id]));
-      toast({ message: 'Batch merge undone.' });
+      const result = await undo.mutateAsync(id);
+      const { label, message } = result.unchanged
+        ? { label: 'No changes', message: 'No merges were undone.' }
+        : result.skipped.length
+          ? {
+              label: 'Partly undone',
+              message: `Undid ${counted(result.removed, 'merge')}. Skipped ${result.skipped.length}.`,
+            }
+          : { label: 'Undone', message: 'Batch merge undone.' };
+      setUndoLabels((current) => new Map(current).set(id, label));
+      toast({ message });
     } catch (error) {
       toast({
         message: 'That undo did not go through — the merges still stand.',
@@ -281,10 +289,10 @@ export function BatchLane(props: BatchLaneProps) {
                 <button
                   type="button"
                   className="text-accent-text"
-                  disabled={undo.isPending || undone.has(receipt.groupId)}
+                  disabled={undo.isPending || undoLabels.has(receipt.groupId)}
                   onClick={() => void undoGroup(receipt.groupId as string)}
                 >
-                  {undone.has(receipt.groupId) ? 'Undone' : `Undo batch ${index + 1}`}
+                  {undoLabels.get(receipt.groupId) ?? `Undo batch ${index + 1}`}
                 </button>
               )}
             </div>

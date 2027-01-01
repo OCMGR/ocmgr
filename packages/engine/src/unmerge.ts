@@ -759,6 +759,7 @@ export interface AuditView {
   actor: LinkActor & { clientId?: string; clientName?: string };
   subjects: Record<string, unknown>;
   reason?: string;
+  groupId?: string;
   /** Set when this event undid another one; the id of the event it reversed. */
   undoOf?: string;
   createdAt: string;
@@ -1007,6 +1008,7 @@ export async function listAudit(
         ...(row.action.startsWith('settings.') ? { before: row.before, after: row.after } : {}),
         ...(row.action === 'tracked_link.recipients_committed' ? { after: row.after } : {}),
         ...(row.reason === null ? {} : { reason: maskEmailsIn(row.reason) }),
+        ...(row.groupId === null ? {} : { groupId: row.groupId }),
         ...(row.undoOf === null ? {} : { undoOf: row.undoOf }),
         createdAt: preciseIsoTimestamp(row.createdAt),
         ...(surface?.success ? { surface: surface.data } : {}),

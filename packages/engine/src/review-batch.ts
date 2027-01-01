@@ -11,7 +11,7 @@ import {
 } from './review-decide.js';
 
 export interface ResolveReviewItemsInput
-  extends Omit<ResolveReviewItemInput, 'reviewItemId' | 'groupId' | 'includePreview'> {
+  extends Omit<ResolveReviewItemInput, 'reviewItemId' | 'groupId' | 'undoOf' | 'includePreview'> {
   ids: string[];
 }
 export interface ResolveReviewItemsResult {

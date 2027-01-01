@@ -75,6 +75,8 @@ export const AUDIT_ACTIONS = [
   'report.updated',
   'review.decided',
   'review.reopened',
+  'review.skip_undone',
+  'bulk.undo_skipped',
   'routing.card_sent',
   'routing.test_sent',
   'routing.organisation_card_claim',

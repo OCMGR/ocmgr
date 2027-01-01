@@ -69,6 +69,8 @@ export interface ResolveReviewItemInput {
   actor?: Actor;
   now?: Date;
   groupId?: string;
+  /** The review event reversed when reapplying a skip. */
+  undoOf?: string;
   dryRun?: boolean;
   /** Internal: include a preview while a batch keeps its simulated changes until rollback. */
   includePreview?: boolean;
@@ -229,11 +231,13 @@ async function writeAudit(
   reason: string | undefined,
   now: Date,
   groupId?: string,
+  undoOf?: string,
 ): Promise<string> {
   const [row] = await tx
     .insert(auditEvents)
     .values({
       groupId: groupId ?? null,
+      undoOf: undoOf ?? null,
       actorType: actor.type,
       actorId: actor.id ?? null,
       action,
@@ -390,19 +394,26 @@ export async function resolveReviewItem(
   return result;
 }
 
+// Skip undo compares the review update with its audit timestamp. Keep both
+// writes on the same clock tick, distinct from any earlier skip or undo.
+export function nextSkipTime(now: Date, updatedAt: Date): Date {
+  return new Date(Math.max(now.getTime(), updatedAt.getTime() + 1));
+}
+
 async function decideReviewItem(
   tx: TenantTx,
   input: ResolveReviewItemInput,
 ): Promise<ResolveReviewItemResult> {
   await lockWorkspace(tx, 'exclusive', 'review.decide');
   const actor: Actor = input.actor ?? { type: 'user' };
-  const now = input.now ?? new Date();
   const [item] = await tx
     .select()
     .from(reviewItems)
     .where(eq(reviewItems.id, input.reviewItemId))
     .limit(1);
   if (item === undefined) throw new ReviewItemNotFoundError(input.reviewItemId);
+  const at = input.now ?? new Date();
+  const now = input.decision === 'skip' ? nextSkipTime(at, item.updatedAt) : at;
 
   const aMember = await memberOf(tx, item.aIdentityId);
   const bMember = await memberOf(tx, item.bIdentityId);
@@ -655,6 +666,7 @@ async function decideReviewItem(
       input.reason,
       now,
       input.groupId,
+      input.undoOf,
     ),
   );
   /*

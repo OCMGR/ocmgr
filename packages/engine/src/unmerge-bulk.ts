@@ -67,6 +67,7 @@ import { assertGraphMembersNotErased, erasedGraphMembers } from './graph-erasure
 import { captureSplitMembership, recordFinalSplits } from './graph-split-events.js';
 import { NOTHING_RETURNED, returnLabels } from './label-returns.js';
 import { recomputeProfiles } from './profiles.js';
+import { nextSkipTime, resolveReviewItem } from './review-decide.js';
 import { joinFollowUps, mergeFollowUps } from './segment-statuses.js';
 import { type LinkView, type ListLinksOptions, linkFilter, listLinks, NOTHING } from './unmerge.js';
 
@@ -319,7 +320,6 @@ export async function bulkUnmerge(
     filter.until = at;
   }
   const all = await selectedLinkIds(tx, filter);
-  const pinned = all.filter((l) => l.pinned);
   // Pinned merges are excluded rather than refused (see the file header), and
   // the count is reported so a caller can say "and four we left alone" instead
   // of silently doing less than it was asked to.
@@ -332,6 +332,7 @@ export async function bulkUnmerge(
     erasedMembers.has(currentMembers.get(l.a) ?? '') ||
     erasedMembers.has(currentMembers.get(l.b) ?? '');
   const eligible = options.allowPinned === true ? all : all.filter((l) => !l.pinned);
+  const pinned = all.length - eligible.length;
   const erased = eligible.filter(touchesErased).length;
   const targets = eligible.filter((l) => !touchesErased(l));
   // A stale confirmation must not disclose even the new count. A fresh
@@ -381,7 +382,7 @@ export async function bulkUnmerge(
       dryRun: options.dryRun === true,
       selected: all.length,
       removed: 0,
-      pinned: pinned.length,
+      pinned,
       erased,
       separated: 0,
       members: [],
@@ -408,7 +409,7 @@ export async function bulkUnmerge(
       dryRun: true,
       selected: all.length,
       removed: 0,
-      pinned: pinned.length,
+      pinned,
       erased,
       separated: 0,
       members: [],
@@ -460,7 +461,7 @@ export async function bulkUnmerge(
     dryRun: false,
     selected: all.length,
     removed,
-    pinned: pinned.length,
+    pinned,
     erased,
     separated: separatedPairs.length,
     members,
@@ -477,6 +478,10 @@ export interface UndoGroupResult {
   undoneGroupId: string;
   /** The id *this* reversal answers to, so it can be reversed in turn. */
   groupId: string;
+  /** A receipt for an attempt with no reversible changes. */
+  unchanged?: true;
+  reviewsChanged?: number;
+  skippedReviewItemIds?: string[];
   /** Merges put back. */
   relinked: number;
   /** Merges taken away again — a group that was itself an undo. */
@@ -498,6 +503,76 @@ const subjectId = (row: GroupRow, key: string): string | undefined => {
   const v = row.subjects[key];
   return typeof v === 'string' ? v : undefined;
 };
+
+/** The workspace lock serializes decisions. Only reverse the version that this
+ * event wrote, even if the item has since been skipped a second time. */
+async function reverseSkip(
+  tx: TenantTx,
+  row: GroupRow,
+  reviewItemId: string,
+  meta: { by: Actor; reason: string; groupId: string; now: Date },
+): Promise<boolean> {
+  const { reviewItems } = schema;
+  const [item] = await tx
+    .select({
+      a: reviewItems.aIdentityId,
+      b: reviewItems.bIdentityId,
+      status: reviewItems.status,
+      score: reviewItems.score,
+      updatedAt: reviewItems.updatedAt,
+      beforeStatus: sql<string | null>`${auditEvents.before}->>'status'`,
+      afterStatus: sql<string | null>`${auditEvents.after}->>'status'`,
+    })
+    .from(reviewItems)
+    .innerJoin(auditEvents, eq(auditEvents.id, row.id))
+    .where(and(eq(reviewItems.id, reviewItemId), eq(reviewItems.updatedAt, auditEvents.createdAt)));
+  if (!item || item.status !== item.afterStatus) return false;
+  const previous = schema.REVIEW_STATUSES.find((status) => status === item.beforeStatus);
+  if (!previous) return false;
+  const endpoints = [item.a, item.b];
+  const members = await membersOf(tx, endpoints);
+  if (
+    members.size !== 2 ||
+    members.get(item.a) === members.get(item.b) ||
+    (await erasedGraphMembers(tx, members.values())).size ||
+    (await erasedTwinIdentities(tx, endpoints)).size ||
+    (await blockingAssertion(tx, item.a, item.b))
+  )
+    return false;
+
+  const { by, groupId, reason } = meta;
+  if (row.action === 'review.skip_undone') {
+    // Use the normal decision path for redo, including its history and event.
+    await resolveReviewItem(tx, {
+      reviewItemId,
+      decision: 'skip',
+      actor: by,
+      groupId,
+      now: meta.now,
+      reason,
+      undoOf: row.id,
+    });
+  } else {
+    const now = nextSkipTime(meta.now, item.updatedAt);
+    await tx
+      .update(reviewItems)
+      .set({ status: previous, skippedAtScore: null, updatedAt: now })
+      .where(eq(reviewItems.id, reviewItemId));
+    await tx.insert(auditEvents).values({
+      actorType: by.type,
+      actorId: by.id ?? null,
+      action: 'review.skip_undone',
+      subjects: { reviewItemId, aIdentityId: item.a, bIdentityId: item.b },
+      before: { status: item.status, score: item.score },
+      after: { status: previous },
+      undoOf: row.id,
+      reason,
+      groupId,
+      createdAt: now,
+    });
+  }
+  return true;
+}
 
 /**
  * Reverse everything one group id names.
@@ -589,8 +664,20 @@ export async function undoGroup(
   const splitBefore = await captureSplitMembership(tx, removalMembers);
   let relinked = 0;
   let removed = 0;
+  let reviewsChanged = 0;
+  const skippedReviewItemIds: string[] = [];
 
   for (const row of rows) {
+    if (
+      (row.action === 'review.decided' && row.subjects.decision === 'skip') ||
+      row.action === 'review.skip_undone'
+    ) {
+      const id = subjectId(row, 'reviewItemId');
+      if (id && (await reverseSkip(tx, row, id, { by: meta.by, groupId, reason, now })))
+        reviewsChanged++;
+      else if (id) skippedReviewItemIds.push(id);
+      continue;
+    }
     const linkId = subjectId(row, 'linkId');
     if (linkId === undefined) continue;
     const [original] = await tx.select().from(links).where(eq(links.id, linkId)).limit(1);
@@ -733,6 +820,7 @@ export async function undoGroup(
   // Restore explicit revocations after all link removals: a mixed reversal can
   // first need to separate these accounts. New rows preserve the old revocation
   // and give this action its own assertions, which the next undo can revoke.
+  let restoredAssertions = 0;
   for (const row of rows) {
     if (row.action !== 'negative_assertion.revoked') continue;
     const ids = row.subjects.assertionIds;
@@ -763,7 +851,7 @@ export async function undoGroup(
           'Split those accounts before reversing this assertion revocation.',
         );
       }
-      await assertPairsNotSame(tx, restorable, {
+      restoredAssertions += await assertPairsNotSame(tx, restorable, {
         by: meta.by,
         reason,
         groupId,
@@ -811,9 +899,32 @@ export async function undoGroup(
   await returned.announce();
   await recordMembersMerged(tx, merged, now);
 
+  // A retry can find every link already restored. Keep the required group id
+  // usable without pointing it at changes made by a different request.
+  const unchanged =
+    removed === 0 &&
+    relinked === 0 &&
+    reviewsChanged === 0 &&
+    revokedRows.length === 0 &&
+    restoredAssertions === 0;
+  if (unchanged) {
+    await tx.insert(auditEvents).values({
+      actorType: meta.by.type,
+      actorId: meta.by.id ?? null,
+      action: 'bulk.undo_skipped',
+      subjects: { undoneGroupId },
+      reason,
+      groupId,
+      createdAt: now,
+    });
+  }
   return {
     undoneGroupId,
     groupId,
+    ...(unchanged ? { unchanged: true } : {}),
+    ...(reviewsChanged || skippedReviewItemIds.length
+      ? { reviewsChanged, skippedReviewItemIds }
+      : {}),
     relinked,
     removed,
     revoked: revokedRows.length,

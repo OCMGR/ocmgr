@@ -1,5 +1,6 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { carrierIdentitySql } from './carriers.js';
 import { maskEmailValues } from './email-masking.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js';
 
@@ -84,7 +85,9 @@ export async function reviewMergePreview(
   const sources = await tx
     .selectDistinct({ source: identities.sourceKind })
     .from(identities)
-    .where(eq(identities.memberId, memberId))
+    .where(
+      and(eq(identities.memberId, memberId), sql`not ${carrierIdentitySql(sql`${identities}`)}`),
+    )
     .orderBy(identities.sourceKind);
   const [organisation] = await tx
     .select({ key: organisations.key, name: organisations.name })

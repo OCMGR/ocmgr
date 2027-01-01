@@ -24632,8 +24632,17 @@ export interface operations {
           'application/json': {
             /** @description The action that was reversed. */
             undoneGroupId: string;
-            /** @description The id *this* reversal answers to. Pass it back to undo_bulk_action to reverse the reversal; there is no last click. */
+            /** @description The audit group for this attempt. Pass it back to undo_bulk_action to reverse any changes. */
             groupId: string;
+            /**
+             * @description Nothing was changed. The group records the attempt only.
+             * @enum {boolean}
+             */
+            unchanged?: true;
+            /** @description Review skips reversed or reapplied. */
+            reviewsChanged?: number;
+            /** @description Reviews left alone because their state or accounts changed. */
+            skippedReviewItemIds?: string[];
             /** @description Merges put back. */
             relinked: number;
             /** @description Merges taken away again, when the group being undone was itself an undo. */
@@ -24884,6 +24893,11 @@ export interface operations {
               };
               /** @description The reason recorded at the time. */
               reason?: string;
+              /**
+               * Format: uuid
+               * @description The group this event belongs to. Pass it to undo_bulk_action to reverse the group.
+               */
+              groupId?: string;
               /** @description Set when this event reversed another one; that one’s id. */
               undoOf?: string;
               /**
