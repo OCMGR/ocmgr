@@ -114,7 +114,11 @@ export const followUpOfExplicit = (row: 'em' | 'l' | 'r', now: Date, paths: Acco
               and (o.until is null or a.created_at <= o.until))
           and a.before ->> ${field}::text is distinct from a.after ->> ${field}::text
           and ${value}
-        order by a.created_at desc limit 1) w on true
+        -- While the row waited behind another one, an edit there was about that one.
+        order by (a.subjects ->> 'memberId' = ${r}.origin_member_id::text or exists (
+            select 1 from members h where h.id::text = a.subjects ->> 'memberId'
+              and h.anchor_identity_id = ${r}.origin_identity_id)) desc,
+          a.created_at desc limit 1) w on true
     ) else '{}'::jsonb end`;
   return sql`case when ${r}.origin_identity_id is null or ${r}.origin_identity_id =
       (select anchor_identity_id from members where id = ${r}.member_id) then ${r}.follow_up

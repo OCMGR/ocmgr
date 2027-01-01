@@ -293,7 +293,8 @@ export async function ownMemberships(
     then jsonb_build_object('snooze', ${about} -> 'snooze') else '{}'::jsonb end`;
   const own = await tx.execute<{ member_id: string }>(sql`
     with mine as (
-      select distinct on (d.member_id) d.member_id, d.segment_id, d.label, d.origin_identity_id
+      select distinct on (d.member_id) d.member_id, d.segment_id, d.label, d.origin_identity_id,
+        m.anchor_identity_id as anchor
       from label_duplicates d join members m on m.id = d.member_id
       where d.segment_id = ${segmentId}::uuid
         and d.member_id = any(${sql.param(others.rows.map((r) => r.member_id))}::uuid[])
@@ -306,7 +307,9 @@ export async function ownMemberships(
     )
     update segment_members l set
       -- Both chose the same day: then it is this member's own, as well.
-      follow_up = case when l.snoozed_until = r.snoozed_until then r.follow_up
+      follow_up = case when l.snoozed_until = r.snoozed_until
+          and coalesce(r.follow_up -> 'snooze' ->> 'account', mine.anchor::text) = mine.anchor::text
+        then r.follow_up
         else nullif(coalesce(r.follow_up, '{}'::jsonb) - 'snooze' || ${snooze}, '{}'::jsonb) end, ${sql.raw(
           SEGMENTS.content
             .filter((c) => c !== 'snoozed_until' && c !== 'follow_up')
@@ -508,11 +511,18 @@ async function dropMadeByMerge(
         join members m on m.id = r.member_id
         where r.origin_identity_id is distinct from m.anchor_identity_id
       ), own as (
-        -- What the row only borrowed is on the other person's too.
-        select t.*, t.about -> 'status' ->> 'account' <> t.origin_identity_id::text as lent,
-          (select jsonb_object_agg(key, value || '{"waits": true}'::jsonb)
+        -- What the row only borrowed is on the other person's too, if they have one.
+        select t.*, (select jsonb_object_agg(key, value || '{"waits": true}'::jsonb)
           from jsonb_each(t.about)
-          where value ->> 'account' = t.origin_identity_id::text) as mine
+          where value ->> 'account' = t.origin_identity_id::text or not exists (
+            select 1 from (
+              select member_id, origin_identity_id from segment_members
+              where segment_id = t.segment_id
+              union all select member_id, origin_identity_id from label_duplicates
+              where segment_id = t.segment_id) s
+            join members h on h.id = s.member_id
+            where coalesce(s.origin_identity_id, h.anchor_identity_id)::text
+              = value ->> 'account')) as mine
         from theirs t
       )
       update segment_memberships sm set
@@ -521,7 +531,7 @@ async function dropMadeByMerge(
         set_by_id = case when t.lent then null else t.set_by_id end,
         snoozed_until = case when t.mine ? 'snooze' then t.snoozed_until end,
         waits_behind = t.behind, follow_up = t.mine
-      from own t
+      from (select own.*, own.about ? 'status' and not own.mine ? 'status' as lent from own) t
       where t.mine is not null and sm.id = (
         select c.id from segment_memberships c
         where c.segment_id = t.segment_id and c.member_id = t.origin_member_id
