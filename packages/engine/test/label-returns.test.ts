@@ -147,6 +147,39 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
   const note = (tx: TenantTx, memberId: string, body: string) =>
     addNote(tx, { targetType: 'member', targetId: memberId, body, requestId: body }, by);
 
+  it('returns arrays with their account, including a value hidden by a scalar with identical text', async () => {
+    const p = await people(2);
+    const text = 'A, B, C';
+    await p.run(async (tx) => {
+      await setCustomField(tx, { memberId: p.id(0), field: 'shared', value: text });
+      await applyLabelAssertions(
+        tx,
+        ['shared', 'solo'].map((key) => ({
+          kind: 'custom',
+          externalId: 'second',
+          key,
+          value: text,
+          items: ['A, B', 'C'],
+        })),
+        new Map([['second', p.accounts[1]?.id as string]]),
+      );
+    });
+    const arrays = async (i: number) => {
+      const id = await p.holder(i);
+      return p.run(async (tx) =>
+        (await memberLabels(tx, [id]))
+          .get(id)
+          ?.customFields.filter((f) => f.items)
+          .map((f) => f.key),
+      );
+    };
+    const linkId = await p.merge(0, 1);
+    expect(await arrays(0)).toEqual(['solo']);
+    await p.undo(linkId);
+    expect(await arrays(0)).toEqual([]);
+    expect(await arrays(1)).toEqual(['shared', 'solo']);
+  });
+
   it('gives back what the merge carried, and leaves what was written since', async () => {
     const p = await people(2);
     await p.run(async (tx) => {

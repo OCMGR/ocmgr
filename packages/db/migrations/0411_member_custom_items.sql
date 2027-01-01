@@ -1,0 +1,1 @@
+ALTER TABLE "member_custom_values" ADD COLUMN "items" text;

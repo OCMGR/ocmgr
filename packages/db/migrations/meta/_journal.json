@@ -2875,8 +2875,22 @@
     {
       "idx": 410,
       "version": "7",
-      "when": 1798820782900,
-      "tag": "0410_segment_history_analytics",
+      "when": 1798816351133,
+      "tag": "0410_analytics_member_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 411,
+      "version": "7",
+      "when": 1798820210088,
+      "tag": "0411_member_custom_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 412,
+      "version": "7",
+      "when": 1798823801541,
+      "tag": "0412_segment_history_analytics",
       "breakpoints": true
     }
   ]

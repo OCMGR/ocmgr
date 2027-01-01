@@ -4,7 +4,7 @@ import { type InboundPrepare, recordInbound } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import type { CompatConnection } from './connection.js';
 import { mapActivity, mapUser } from './map.js';
-import { PROFILE_PROVIDER, type PushResult } from './push.js';
+import { compatLabels, type PushResult } from './push.js';
 import { ApiActivitySchema, ApiUserSchema } from './schemas.js';
 
 export async function loggedCompatPush(
@@ -92,14 +92,7 @@ export const compatInboundPrepare: InboundPrepare = async ({ row, connection, ru
     page: {
       fragments: mapped.fragments,
       activities: activity ? [activity.activity] : [],
-      labels: mapped.held.map((h) => ({
-        kind: h.namespace === 'tag' ? ('tag' as const) : ('custom' as const),
-        externalId,
-        key: h.key,
-        ...(h.value !== null ? { value: h.value } : {}),
-        ...(h.valueType !== undefined ? { valueType: h.valueType } : {}),
-        ...(h.namespace === 'profile' ? { providedBy: PROFILE_PROVIDER } : {}),
-      })),
+      labels: compatLabels(externalId, mapped.held),
     },
   };
 };

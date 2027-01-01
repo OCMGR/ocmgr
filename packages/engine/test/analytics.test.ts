@@ -19,6 +19,7 @@ import {
 } from '../src/analytics-guard.js';
 import { resultCsv } from '../src/analytics-reports.js';
 import { classifyError } from '../src/errors.js';
+import { listMembers } from '../src/members-list.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { setWorkspaceSettings } from '../src/team.js';
 
@@ -117,6 +118,62 @@ describe.skipIf(databaseUrl() === null)('analytics execution', () => {
     expect(
       (await runQuery(t.db, ws, { sql: 'select count(*) as n from analytics.members' })).columns,
     ).toEqual([{ name: 'n', type: 'bigint' }]);
+  });
+  it('lists only account sources for a member, as the member page does', async () => {
+    const own = await seedWorkspace(t.system);
+    const connections = [
+      { kind: 'github', name: 'acme', config: { connector: 'github' } },
+      { kind: 'generic', name: 'Webhook', config: { connector: 'generic' } },
+      { kind: 'generic', name: 'api:clay', config: { provenance: 'api:clay' } },
+      { kind: 'generic', name: 'Manual', config: { connector: 'generic', manual: true } },
+      { kind: 'enrichment', name: 'enrichment:pdl', config: { provenance: 'enrichment:pdl' } },
+      { kind: 'self', name: 'manual', config: { provenance: 'manual' } },
+      // A configured source may carry a provenance-like name.
+      { kind: 'csv', name: 'api:list', config: { connector: 'csv' } },
+      { kind: 'github', name: 'manual', config: { connector: 'github' } },
+      { kind: 'csv', name: 'enrichment:list', config: { connector: 'csv' } },
+      { kind: 'slack', name: 'no selector', config: {} },
+      // A JSON null is the same as no value.
+      { kind: 'generic', name: 'api:null', config: { connector: null } },
+      { kind: 'slack', name: 'ordinary', config: { connector: null, manual: null } },
+    ] as const;
+    const listed = await t.db.tenant(own, async (tx) => {
+      const everything = await tx
+        .insert(schema.members)
+        .values({})
+        .returning({ id: schema.members.id });
+      for (const connection of connections) {
+        const [row] = await tx
+          .insert(schema.connections)
+          .values(connection)
+          .returning({ id: schema.connections.id });
+        const [alone] = await tx
+          .insert(schema.members)
+          .values({})
+          .returning({ id: schema.members.id });
+        for (const member of [everything[0], alone])
+          await tx.insert(schema.identities).values({
+            connectionId: row?.id as string,
+            sourceKind: connection.kind,
+            externalId: `${connection.name}:${member?.id}`,
+            memberId: member?.id as string,
+          });
+      }
+      return (await listMembers(tx, { limit: 50 })).members.map((m) => [m.memberId, m.sources]);
+    });
+    const { rows } = await runQuery(t.db, own, {
+      sql: 'select member_id, sources from analytics.members',
+    });
+    const reported = rows.map((row) => [row.member_id, row.sources]);
+    expect(reported).toHaveLength(connections.length + 1);
+    expect(new Map(reported as [string, string[]][])).toEqual(
+      new Map(listed as [string, string[]][]),
+    );
+    expect(rows.map((row) => String(row.sources)).sort()).toEqual([
+      ...['', '', '', '', ''],
+      ...['csv', 'csv', 'csv,generic,github,slack'],
+      ...['generic', 'github', 'github', 'slack', 'slack'],
+    ]);
   });
   /*
    * The guard resolves every qualified name against these lists without a

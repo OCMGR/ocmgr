@@ -44,6 +44,7 @@ import { recordEvents } from '@ocmgr/events';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { agentPrivacyMode } from './agent-privacy.js';
 import { chunk } from './chunk.js';
+import { commonRoomFieldKeys, customValueItems, itemsText } from './commonroom-fields.js';
 import { BULK_MEMBER_LIMIT, TEAM_TAG } from './constants.js';
 import { auditDecision } from './decision-audit.js';
 import { erasedGuard } from './erasedGuard.js';
@@ -1347,7 +1348,7 @@ async function writeCustomValue(
         // The same value again is no new write: it stays whose it was.
         set: same
           ? { observedAt: now }
-          : { value, observedAt: now, updatedAt: sql`clock_timestamp()` },
+          : { value, items: null, observedAt: now, updatedAt: sql`clock_timestamp()` },
       });
     if (previous !== undefined && !same)
       await replaceCustomValues(tx, [{ memberId, fieldId: field.id }]);
@@ -1395,6 +1396,8 @@ export interface MemberLabels {
     name: string;
     valueType: string;
     value: string | null;
+    /** What a Common Room client sent as an array; `value` joins it. */
+    items?: unknown[];
   }[];
 }
 
@@ -1496,6 +1499,7 @@ export async function memberLabels(
           name: customFields.name,
           valueType: customFields.valueType,
           value: memberCustomValues.value,
+          items: memberCustomValues.items,
         })
         .from(memberCustomValues)
         .innerJoin(customFields, eq(customFields.id, memberCustomValues.fieldId))
@@ -1503,12 +1507,14 @@ export async function memberLabels(
         .orderBy(customFields.key),
     );
     for (const r of valueRows) {
+      const items = customValueItems(r.value, r.items);
       get(r.memberId).customFields.push({
         id: r.id,
         key: r.key,
         name: r.name,
         valueType: r.valueType,
         value: r.value,
+        ...(items ? { items } : {}),
       });
     }
   }
@@ -1526,6 +1532,14 @@ export async function memberLabels(
  */
 export type { LabelAssertion };
 
+/** A label a Common Room client sent, as its v1 API names fields and types values. */
+export interface CommonRoomAssertion extends LabelAssertion {
+  /** `key` can be the number the v1 field catalogue gives. */
+  commonRoomField?: true;
+  /** The array that `value` joins. */
+  items?: readonly unknown[];
+}
+
 interface CustomValueAssertion {
   key: string;
   memberId: string;
@@ -1533,6 +1547,13 @@ interface CustomValueAssertion {
   identityId: string;
   fieldId: string;
   value: string | null;
+  /** The JSON text of an array, and null for a scalar. */
+  items: string | null;
+}
+
+type StoredValue = Pick<CustomValueAssertion, 'items' | 'value'>;
+function equalValue(a: StoredValue, b: StoredValue) {
+  return a.value === b.value && a.items === b.items;
 }
 
 /** Distinct keys can share reads and writes; repeated keys retain assertion order. */
@@ -1570,6 +1591,7 @@ async function writeCustomAssertions(
             memberId: memberCustomValues.memberId,
             fieldId: memberCustomValues.fieldId,
             value: memberCustomValues.value,
+            items: memberCustomValues.items,
             observedAt: memberCustomValues.observedAt,
             updatedAt: memberCustomValues.updatedAt,
           })
@@ -1585,6 +1607,7 @@ async function writeCustomAssertions(
           memberId: labelDuplicates.memberId,
           fieldId: labelDuplicates.fieldId,
           value: sql<string | null>`${labelDuplicates.label} ->> 'value'`,
+          items: sql<string | null>`${labelDuplicates.label} ->> 'items'`,
           identityId: labelDuplicates.originIdentityId,
           writtenOn: sql<string>`coalesce(${labelDuplicates.label} ->> 'origin_member_id', ${labelDuplicates.fromMemberId}::text)`,
           writtenAt: sql<string>`${labelDuplicates.label} ->> 'updated_at'`,
@@ -1613,7 +1636,7 @@ async function writeCustomAssertions(
           if (
             w.identityId !== null &&
             w.identityId !== r.identityId &&
-            (newer(w.observedAt) || w.value === r.value)
+            (newer(w.observedAt) || equalValue(w, r))
           )
             others.add(r.identityId).add(w.identityId);
       const spans = await identityWindows(tx, [...others]);
@@ -1638,8 +1661,8 @@ async function writeCustomAssertions(
           // After two merges, two rows with the same value can have travelled
           // together. Prefer the sender's own account to a shared history.
           const own =
-            rows.find((w) => w.identityId === r.identityId && w.value === r.value) ??
-            rows.find((w) => w.value === r.value && same(r, w));
+            rows.find((w) => w.identityId === r.identityId && equalValue(w, r)) ??
+            rows.find((w) => equalValue(w, r) && same(r, w));
           if (own) {
             // A replay changes nothing. A later sync advances only the sender's
             // clock, even if the visible value happens to be the same.
@@ -1647,8 +1670,7 @@ async function writeCustomAssertions(
             refreshed.push(own.id);
             // Another value written since the merge can be the sender's too, and
             // this one then changes it back. The usual write order decides.
-            if (!stored || stored.value === r.value || stored.updatedAt <= own.mergedAt)
-              return false;
+            if (!stored || equalValue(stored, r) || stored.updatedAt <= own.mergedAt) return false;
           }
         }
         return !(
@@ -1671,10 +1693,11 @@ async function writeCustomAssertions(
       await tx
         .insert(memberCustomValues)
         .values(
-          written.map(({ memberId, fieldId, value }) => ({
+          written.map(({ memberId, fieldId, value, items }) => ({
             memberId,
             fieldId,
             value,
+            items,
             observedAt: now,
           })),
         )
@@ -1689,8 +1712,9 @@ async function writeCustomAssertions(
           // The same value again is no new write: it stays whose it was.
           set: {
             value: sql`excluded.value`,
+            items: sql`excluded.items`,
             observedAt: now,
-            updatedAt: sql`case when ${memberCustomValues.value} is distinct from excluded.value
+            updatedAt: sql`case when (${memberCustomValues.value}, ${memberCustomValues.items}) is distinct from (excluded.value, excluded.items)
               then clock_timestamp() else ${memberCustomValues.updatedAt} end`,
           },
         });
@@ -1698,13 +1722,14 @@ async function writeCustomAssertions(
       tx,
       written.filter((r) => {
         const stored = previous.get(`${r.memberId}:${r.fieldId}`);
-        return stored !== undefined && stored.value !== r.value;
+        return stored !== undefined && !equalValue(stored, r);
       }),
     );
     for (const r of batch) {
       // Clearing a value the member never had changes nothing, as in
       // `writeCustomValue`: no event, no evaluation.
-      if ((previous.get(`${r.memberId}:${r.fieldId}`)?.value ?? null) !== r.value) {
+      const stored = previous.get(`${r.memberId}:${r.fieldId}`);
+      if (stored ? !equalValue(stored, r) : r.value !== null) {
         noteChanged(changed, r.memberId, 'custom_fields');
         addMemberDeltas(deltas, r.memberId, { custom_fields: [r.key] });
       }
@@ -1742,7 +1767,7 @@ export interface ApplyLabelsResult {
  */
 export async function applyLabelAssertions(
   tx: TenantTx,
-  assertions: readonly LabelAssertion[],
+  assertions: readonly CommonRoomAssertion[],
   identityIdByExternalId: ReadonlyMap<string, string>,
   options: {
     actor?: Actor;
@@ -1810,6 +1835,10 @@ export async function applyLabelAssertions(
   const tagNames = new Map<string, string>();
   const segmentByName = new Map<string, SegmentView>();
   const fieldByKey = new Map<string, CustomFieldView>();
+  // Resolve only Common Room's custom-field IDs, once under the graph fence.
+  const compatKeys = assertions.some((a) => a.commonRoomField)
+    ? await commonRoomFieldKeys(tx)
+    : undefined;
   const nameOf = await lowerNames(
     tx,
     assertions.filter((a) => a.kind !== 'custom').map((a) => a.key.trim()),
@@ -1940,15 +1969,22 @@ export async function applyLabelAssertions(
       segmentWrites.push({ segmentId: segment.id, memberId, ...actorColumns(options.actor) });
       continue;
     }
-    const seenField = fieldByKey.get(key);
+    const resolved = a.commonRoomField
+      ? compatKeys?.get(UUID.test(key) ? key.toLowerCase() : key)
+      : undefined;
+    const fieldKey = resolved ?? key;
+    const seenField = fieldByKey.get(fieldKey);
+    // A clear has no type. Defining a missing field here would pin every later
+    // contact to the default string type, even after a typed value arrived.
+    if (a.commonRoomField && a.value === undefined && !seenField && !resolved) continue;
     const field =
       seenField ??
       (await defineCustomField(tx, {
-        key,
+        key: fieldKey,
         ...(a.valueType !== undefined ? { valueType: a.valueType } : {}),
         ...(a.providedBy !== undefined ? { providedBy: a.providedBy } : {}),
       }));
-    fieldByKey.set(key, field);
+    fieldByKey.set(fieldKey, field);
     if (field.subject === 'organisation')
       throw new CustomFieldSubjectError(
         'field.subject: organisation field cannot be set on a member',
@@ -1959,6 +1995,7 @@ export async function applyLabelAssertions(
       fieldId: field.id,
       key: field.key,
       value: a.value ?? null,
+      items: a.items ? itemsText(a.items) : null,
     });
     result.customValues += 1;
   }
