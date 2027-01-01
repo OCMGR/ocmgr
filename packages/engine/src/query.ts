@@ -66,7 +66,7 @@ import {
 } from './erasedGuard.js';
 import { InvalidCursorError } from './errors.js';
 import { readGamification } from './gamification.js';
-import { parseInstantBound } from './instant.js';
+import { memberTimestamp, parseInstantBound } from './instant.js';
 import { displayedJudgments } from './judgment.js';
 import type { JudgmentEvidence } from './judgment-state.js';
 import { memberLabels, NO_LABELS } from './labels.js';
@@ -346,8 +346,8 @@ export async function searchMembers(
       select m.id as member_id, ${hasAvatarSql(sql`m.id`)} as has_avatar,
              ${accountCountSql()} as identity_count,
              ${accountSourcesSql()} as sources,
-             min(i.first_seen)::text as first_seen,
-             m.last_seen::text as last_seen,
+             ${memberTimestamp(sql`min(i.first_seen)`)} as first_seen,
+             ${memberTimestamp(sql`m.last_seen`)} as last_seen,
              p.attrs as attrs
       from page m
       -- The materialized page holds at most MAX_LIMIT + 1 members. Correlate
@@ -527,8 +527,8 @@ function connectionNameSql(alias: SQL = sql`${identities}`): SQL<string | null> 
 
 // Read PostgreSQL text before the driver can round either bound to milliseconds.
 const identityTimes = {
-  firstSeen: sql<string | null>`${identities.firstSeen}::text`,
-  lastSeen: sql<string | null>`${identities.lastSeen}::text`,
+  firstSeen: memberTimestamp(sql`${identities.firstSeen}`),
+  lastSeen: memberTimestamp(sql`${identities.lastSeen}`),
 };
 
 /** One account as a member read shows it, its id masked unless asked otherwise. */
