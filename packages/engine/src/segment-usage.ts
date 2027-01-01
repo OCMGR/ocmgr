@@ -1,18 +1,21 @@
 /** The Used by counters and their destination lists share these predicates. */
 import { schema } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { trimmedTextSql } from './trim-sql.js';
 
 type SegmentRef = { id: SQL; name: SQL };
 
 /** Exact values, never substring matches against serialized JSON or SQL text. */
 export function segmentTreeReference(filter: SQL, segment: SegmentRef): SQL {
+  // Legacy filters resolve both IDs and names after String.trim() and lowercasing.
+  const needle = trimmedTextSql(sql`ref.value #>> '{}'`);
   return sql`exists (
     select 1 from jsonb_path_query(
       coalesce(${filter}, '{}'::jsonb),
       'strict $.** ? (@.field == "contact.segments").value[*]'
     ) ref(value)
-    where ref.value #>> '{}' = ${segment.id}::text
-      or lower(btrim(ref.value #>> '{}')) = lower(${segment.name})
+    where jsonb_typeof(ref.value) = 'string'
+      and lower(${needle}) in (${segment.id}::text, lower(${segment.name}))
   )`;
 }
 
@@ -29,7 +32,8 @@ export function sinkSegmentReference(filter: SQL, segment: SegmentRef): SQL {
 export function reportSegmentReference(params: SQL, segment: SegmentRef): SQL {
   return sql`exists (
     select 1 from jsonb_path_query(coalesce(${params}, '[]'::jsonb), 'strict $.**') ref(value)
-    where ref.value = to_jsonb(${segment.id}::text)
+    where jsonb_typeof(ref.value) = 'string'
+      and lower(ref.value #>> '{}') = ${segment.id}::text
   )`;
 }
 

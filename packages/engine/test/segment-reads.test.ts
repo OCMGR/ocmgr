@@ -159,6 +159,10 @@ describe.skipIf(databaseUrl() === null)('redesign B6 segment reads', () => {
       for (const [name, connectionId, filter, deleted] of [
         ['Direct', hubspot, { segmentId: segment.id }, false],
         ['Nested', hubspot, { filter: { any: [ref, { ...ref, value: ['CHAMPIONS'] }] } }, false],
+        // Older rows predate canonicalization on save.
+        ['Legacy ID', hubspot, { filter: { ...ref, value: [segment.id.toUpperCase()] } }, false],
+        ['Legacy name', hubspot, { filter: { ...ref, value: ['\tCHAMPIONS\u00a0'] } }, false],
+        ['Other name', hubspot, { filter: { ...ref, value: ['Champions League'] } }, false],
         ['Salesforce', salesforce, { filter: { not: ref } }, false],
         ['Archived', hubspot, { segmentId: segment.id }, true],
         [
@@ -198,7 +202,7 @@ describe.skipIf(databaseUrl() === null)('redesign B6 segment reads', () => {
       expect(status.usedBy).toEqual({
         routingRules: 3,
         sinks: [
-          { kind: 'piece:hubspot', label: 'HubSpot', count: 3 },
+          { kind: 'piece:hubspot', label: 'HubSpot', count: 5 },
           { kind: 'piece:salesforce', label: 'Salesforce', count: 1 },
         ],
         reports: 1,
@@ -214,9 +218,15 @@ describe.skipIf(databaseUrl() === null)('redesign B6 segment reads', () => {
       const sinks = await listSinks(tx, { segment: 'Champions', limit: 1 });
       expect(sinks.sinks).toHaveLength(1);
       if (!sinks.nextCursor) throw new Error('missing sink cursor');
-      expect(
-        (await listSinks(tx, { segment: segment.id, cursor: sinks.nextCursor })).sinks,
-      ).toHaveLength(3);
+      const rest = await listSinks(tx, { segment: segment.id, cursor: sinks.nextCursor });
+      expect([...sinks.sinks, ...rest.sinks].map((s) => s.name).sort()).toEqual([
+        'Direct',
+        'Legacy ID',
+        'Legacy name',
+        'Nested',
+        'Salesforce',
+        'Uppercase direct',
+      ]);
       expect((await listReports(tx, { segment: segment.id })).reports.map((r) => r.name)).toEqual([
         'Exact',
       ]);

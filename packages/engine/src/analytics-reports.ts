@@ -238,9 +238,13 @@ const reportView = (row: ReportRow, creator?: string): z.infer<typeof ReportOutp
   created_by_label:
     creator?.trim() && !creator.includes('@')
       ? creator.trim()
-      : ({ system: 'Datum default', api: 'API key', user: 'Team member', import: 'Import' }[
-          row.createdBy.split(':')[0] ?? ''
-        ] ?? 'Unknown'),
+      : ({
+          system: 'Datum default',
+          api: 'API key',
+          user: 'Team member',
+          operator: 'Terminal operator',
+          import: 'Import',
+        }[row.createdBy.split(':')[0] ?? ''] ?? 'Unknown'),
   chart_type: chartType(row.chart),
   updated_at: row.updatedAt.toISOString(),
 });
@@ -263,6 +267,11 @@ export async function listReports(
 ): Promise<z.infer<typeof ListReportsOutput>> {
   const options = ListReportsInput.parse(input);
   const segment = options.segment === undefined ? undefined : await getSegment(tx, options.segment);
+  const tag = options.tag?.toLowerCase();
+  const query = options.query?.toLowerCase();
+  // Discard ASCII misses before fetching full SQL and chart definitions. Under
+  // UTF-8, multibyte values need the same JS comparison as the web and tag edits
+  // (e.g. final sigma and dotted I), even when the search text is ASCII.
   const rows = await tx
     .select({ ...getTableColumns(schema.reports), starred: callerStar(actor) })
     .from(schema.reports)
@@ -279,17 +288,25 @@ export async function listReports(
         options.untagged === undefined
           ? undefined
           : sql`(cardinality(${schema.reports.tags}) = 0) = ${options.untagged}`,
-        options.tag === undefined
+        tag === undefined
           ? undefined
-          : sql`exists (select 1 from unnest(${schema.reports.tags}) t where lower(t) = lower(${options.tag}))`,
+          : sql`exists (select 1 from unnest(${schema.reports.tags}) t
+              where octet_length(t) <> char_length(t) or lower(t collate "C") = ${tag})`,
         options.pinned === undefined ? undefined : eq(schema.reports.pinned, options.pinned),
-        options.query
-          ? sql`position(lower(${options.query}) in lower(${schema.reports.name})) > 0`
+        query
+          ? sql`(octet_length(${schema.reports.name}) <> char_length(${schema.reports.name})
+              or position(${query} in lower(${schema.reports.name} collate "C")) > 0)`
           : undefined,
       ),
     )
     .orderBy(desc(schema.reports.updatedAt), schema.reports.id);
-  return { reports: await reportViews(tx, rows) };
+  if (!query && tag === undefined) return { reports: await reportViews(tx, rows) };
+  const matches = rows.filter(
+    (row) =>
+      (!query || row.name.toLowerCase().includes(query)) &&
+      (tag === undefined || row.tags.some((value) => value.toLowerCase() === tag)),
+  );
+  return { reports: await reportViews(tx, matches) };
 }
 /** How many reports Home shows pinned. */
 export const HOME_PINS = 6;
