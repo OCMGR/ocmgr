@@ -5,6 +5,7 @@ import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { subjectHolders } from '../community-action-holders.js';
 import { erasedGuard } from '../erasedGuard.js';
+import { instantKey } from '../instant.js';
 import { resolveMemberIds } from '../member-resolution.js';
 import { audience, rearmableActivityDelivery } from './activity-backfill.js';
 import { identifyBeforeEvents } from './analytics-tests.js';
@@ -39,7 +40,6 @@ type Source = {
   name: string | null;
   service: string | null;
   state: string;
-  updated?: string;
   finals?: Record<string, number> | null;
   action_id?: string;
   kind?: string;
@@ -93,6 +93,28 @@ export async function workflowHolders(
 
 export const strippedWorkflowEvent = sql`analytics_event - '{runId,actionId,workflowName,service}'::text[]`;
 
+function outreachTime(time: string, id: string) {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(time)) return sql`${time}::timestamptz`;
+  // Older cursors used the previous session's DateStyle. Evidence timestamps
+  // are immutable, so recover the exact bound instead of guessing its format.
+  return sql`(select created_at from community_action_evidence where id=${id}::uuid)`;
+}
+
+function finalTimes(run?: string) {
+  // Older runs have only updated_at. A captured transition takes precedence
+  // even if it falls outside this backfill, so merge before filtering.
+  const times = sql`case when r.state = any(${sql.param(finals)}::text[])
+    then jsonb_build_object(r.state, extract(epoch from r.updated_at)*1000)
+    else '{}'::jsonb end || coalesce(r.sink_finals, '{}'::jsonb)`;
+  if (!run) return times;
+  // Live delivery owns only the transitions it captured. An uncaptured one is
+  // sent here or never, and updated_at can move after the run has finished.
+  // Compare at PostgreSQL precision before rounding to vendor milliseconds.
+  return sql`(select jsonb_object_agg(key,value) from jsonb_each(${times})
+    where (coalesce(r.sink_finals, '{}'::jsonb) -> key) is null
+      or value::numeric <= extract(epoch from ${run}::timestamptz)*1000)`;
+}
+
 // Page the raw rows even when every subject is absent or outside the audience.
 // A backfill can include a still-marked row. The sink lock serializes it
 // with the sweep and the delivery key fences retries in either order.
@@ -112,7 +134,7 @@ async function readPage(
       : sql``
     : pos.action && pos.time && pos.id
       ? sql`and (r.action_id,r.created_at,r.id) >
-      (${pos.action}::uuid,${pos.time}::timestamptz,${pos.id}::uuid)`
+      (${pos.action}::uuid,${outreachTime(pos.time, pos.id)},${pos.id}::uuid)`
       : sql``;
   const order = marked
     ? sql`r.created_at,r.id`
@@ -128,11 +150,11 @@ async function readPage(
     await tx.execute<Source>(
       runs
         ? sql`
-    select r.id,r.created_at::text stamp,r.state,r.updated_at::text updated,r.sink_finals finals,
+    select r.id,${instantKey(sql`r.created_at`)} stamp,r.state,${finalTimes(run)} finals,
       ${definition}
     from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id
     left join workflow_definitions f on f.id=d.definition_id ${window}`
-        : sql`select r.id,r.created_at::text stamp,r.state,r.action_id,a.kind,${definition},
+        : sql`select r.id,${instantKey(sql`r.created_at`)} stamp,r.state,r.action_id,a.kind,${definition},
       (select e.state from community_action_evidence e
         where e.workspace_id=r.workspace_id and e.action_id=r.action_id
           and (e.created_at,e.id)<(r.created_at,r.id) order by e.created_at desc,e.id desc limit 1) previous
@@ -171,11 +193,7 @@ async function readPage(
       if (r.previous !== r.state) add(`outreach.${r.kind}.${r.state}`, Date.parse(r.stamp));
     } else {
       add('workflow.started', Date.parse(r.stamp));
-      // Pre-upgrade runs have only the latest state and update time.
-      const times = { ...r.finals };
-      if (finals.includes(r.state) && r.updated) times[r.state] ??= Date.parse(r.updated);
-      // Sort at database precision before converting to vendor milliseconds.
-      for (const [state, time] of Object.entries(times).sort((a, b) => a[1] - b[1]))
+      for (const [state, time] of Object.entries(r.finals ?? {}).sort((a, b) => a[1] - b[1]))
         add(`workflow.${state}`, Math.floor(time));
     }
   }

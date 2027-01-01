@@ -24,6 +24,7 @@ import {
   warehouseActivityErasureOwed,
   warehouseActivityProperties,
 } from '../src/sinks/warehouse-activity.js';
+import { workflowPage } from '../src/sinks/workflow-events.js';
 import {
   backfillSink,
   backfillSinkPage,
@@ -133,7 +134,7 @@ describe.skipIf(databaseUrl() === null)('workflow runs and outreach', () => {
     };
     const runId = randomUUID(),
       actionId = randomUUID();
-    const evidence = (state: string, key: string) =>
+    const evidence = (state: string, key: string, at?: string) =>
       tenant((tx) =>
         tx
           .insert(schema.communityActionEvidence)
@@ -142,15 +143,17 @@ describe.skipIf(databaseUrl() === null)('workflow runs and outreach', () => {
             actionId,
             source: 'reported',
             evidenceKey: key,
+            ...(at ? { createdAt: sql`${at}::timestamptz` } : {}),
             state,
             memberId: data.person.memberId,
           })
           .onConflictDoNothing(),
       );
-    const start = async (subject = data.person.memberId) => {
+    const start = async (subject = data.person.memberId, at?: string) => {
       await tenant(async (tx) => {
         await tx.execute(
-          sql`insert into workflow_runs(id,dispatch_id,execution_key,principal) select ${runId},id,'first','user' from workflow_dispatches`,
+          sql`insert into workflow_runs(id,dispatch_id,execution_key,principal,created_at)
+            select ${runId},id,'first','user',coalesce(${at ?? null}::timestamptz,clock_timestamp()) from workflow_dispatches`,
         );
         await tx.insert(schema.communityActions).values({
           id: actionId,
@@ -169,7 +172,7 @@ describe.skipIf(databaseUrl() === null)('workflow runs and outreach', () => {
           occurredAt: new Date(),
         });
       });
-      await evidence('attempted', 'first');
+      await evidence('attempted', 'first', at);
     };
     const finish = (state: string) =>
       tenant((tx) => tx.update(schema.workflowRuns).set({ state, updatedAt: new Date() }));
@@ -282,6 +285,10 @@ describe.skipIf(databaseUrl() === null)('workflow runs and outreach', () => {
 
   async function walk(f: Fixture) {
     await f.tenant((tx) => backfillSink(tx, f.sinkId, { restart: true }));
+    return drain(f);
+  }
+
+  async function drain(f: Fixture) {
     let count = 0;
     for (let n = 0; n < 20; n++) {
       const page = await f.tenant((tx) => backfillSinkPage(tx, f.sinkId, { pageSize: 1 }));
@@ -296,6 +303,106 @@ describe.skipIf(databaseUrl() === null)('workflow runs and outreach', () => {
     }
     throw new Error('walk did not finish');
   }
+
+  it.each(both)(
+    '%s keeps event instants independent of the database date style',
+    async (mapping) => {
+      const f = await fixture(mapping);
+      const start = '2025-09-01T13:45:01.234567Z';
+      const end = '2025-09-23T13:45:01.987654Z';
+      await f.start(undefined, start);
+      await f.evidence('succeeded', 'next', end);
+      await f.tenant(async (tx) => {
+        await tx.execute(sql`set local datestyle = 'SQL, DMY'`);
+        await tx.execute(sql`set local time zone 'Asia/Kathmandu'`);
+        await sweepWorkflowEvents(tx);
+      });
+      expect(
+        (await f.rows()).flatMap((r) => (r.analyticsEvent ? [r.analyticsEvent.time] : [])),
+      ).toEqual([Date.parse(start), Date.parse(start), Date.parse(end)]);
+    },
+  );
+
+  it.each(['09', '23'])(
+    'resumes outreach across date styles from January %s, including pre-upgrade cursors',
+    async (day) => {
+      const f = await fixture('postgres-activities');
+      const stamp = `2025-01-${day}T12:34:56.123456Z`;
+      await f.start(undefined, stamp);
+      await f.evidence('succeeded', 'next', `2025-01-${day}T12:34:56.123457Z`);
+      const { sink, next } = await f.tenant(async (tx) => {
+        const [sink] = await tx.select().from(schema.sinks);
+        if (!sink) throw new Error('missing sink');
+        await tx.execute(sql`set local datestyle = 'SQL, DMY'`);
+        const { next } = await workflowPage(tx, sink, { phase: 'outreach' }, 1, sql`true`);
+        if (!next) throw new Error('missing cursor');
+        return { sink, next };
+      });
+      expect(next.time).toBe(stamp);
+      for (const cursor of [next, { ...next, time: `${day}/01/2025 12:34:56.123456 UTC` }]) {
+        const page = await f.tenant(async (tx) => {
+          await tx.execute(sql`set local datestyle = 'ISO, MDY'`);
+          return workflowPage(tx, sink, cursor, 1, sql`true`);
+        });
+        expect(page.rows.map((r) => r.analyticsEvent?.type)).toEqual([
+          'outreach.welcome.succeeded',
+        ]);
+      }
+    },
+  );
+
+  it('backfills a run that finished before the setting was on, even when it was updated after the cutoff', async () => {
+    const f = await fixture('postgres-activities', false);
+    const updated = '2025-01-23T12:34:56.123457Z';
+    await f.start(undefined, '2025-01-23T12:34:56.123455Z');
+    await f.finish('completed');
+    await f.tenant(async (tx) => {
+      await tx.execute(sql`update sinks set config=config||'{"workflow_events":true}'`);
+      // A later provider check keeps the state and moves only the update time.
+      await tx.execute(
+        sql`update workflow_runs set state='completed',updated_at=${updated}::timestamptz`,
+      );
+      const [sink] = await tx.select().from(schema.sinks);
+      if (!sink) throw new Error('missing sink');
+      await tx.execute(sql`set local datestyle = 'German, DMY'`);
+      for (const cutoff of ['2025-01-23T12:34:56.123456Z', updated]) {
+        const page = await workflowPage(tx, sink, { phase: 'runs' }, 1, sql`true`, cutoff);
+        expect(page.rows.map((r) => r.analyticsEvent)).toMatchObject([
+          { type: 'workflow.started' },
+          { type: 'workflow.completed', time: Date.parse(updated) },
+        ]);
+      }
+    });
+    // Nothing marked the run, so live delivery will never send it.
+    expect((await f.sweep()).created).toEqual([]);
+  });
+
+  it.each(both)(
+    '%s leaves corrections after the backfill cutoff for the live sweep',
+    async (mapping) => {
+      const f = await fixture(mapping);
+      await f.start();
+      await f.finish('completed');
+      await f.tenant((tx) => backfillSink(tx, f.sinkId, { restart: true }));
+      await f.finish('failed');
+      // Keep the fallback clock at the cutoff. The captured failure is one
+      // microsecond later and must take precedence over that fallback.
+      await f.tenant((tx) =>
+        tx.execute(sql`update workflow_runs set updated_at=backfill_started_at,
+          sink_finals=jsonb_build_object('completed',cutoff,'failed',cutoff + 0.001)
+          from (select backfill_started_at, extract(epoch from backfill_started_at)*1000 as cutoff from sinks) s`),
+      );
+      expect(await drain(f)).toBe(3);
+      expect(
+        (await f.sweep()).created.flatMap((r) => (r.analyticsEvent ? [r.analyticsEvent.type] : [])),
+      ).toEqual(['workflow.failed']);
+      expect(
+        (await f.rows())
+          .filter((r) => r.analyticsEvent?.type === 'workflow.failed')
+          .map((r) => r.usageBackfill),
+      ).toEqual([false]);
+    },
+  );
 
   it.each(both)(
     '%s follows the triggering account and outreach subject across a split before sweep',
