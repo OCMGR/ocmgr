@@ -418,8 +418,8 @@ describe.skipIf(databaseUrl() === null)('segment history details', () => {
       await tx.insert(schema.segmentMemberships).values({
         segmentId: id,
         memberId,
-        enteredAt: new Date('2026-01-01'),
-        leftAt: new Date('2026-01-02'),
+        enteredAt: new Date('2020-01-01'),
+        leftAt: new Date('2020-01-02'),
       });
       const stamp = (fail: boolean, by = 'segment.updated') =>
         withPlanRecovery(tx, 'joins', () =>
