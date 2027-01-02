@@ -12,7 +12,8 @@
  * module.
  */
 import { schema, type TenantTx } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { eq, getTableColumns, sql } from 'drizzle-orm';
+import { listedOrganisationSql } from './organisation-exclusion-state.js';
 import { recordOrganisationEvents } from './organisation-privacy.js';
 import { evaluateOrganisationSetsFor } from './organisation-sets.js';
 import { INLINE_MEMBER_LIMIT } from './segment-membership.js';
@@ -24,25 +25,32 @@ export async function organisationTagsChanged(
   organisationId: string,
   affected: Set<string>,
 ): Promise<void> {
-  const [row] = await tx.select().from(organisations).where(eq(organisations.id, organisationId));
+  const [row] = await tx
+    .select({
+      ...getTableColumns(organisations),
+      listed: listedOrganisationSql(sql`organisations.key`),
+    })
+    .from(organisations)
+    .where(eq(organisations.id, organisationId));
   // Dissolved by the untag that called this: `organisation.dissolved` said so.
   if (row === undefined) return;
-  await recordOrganisationEvents(tx, [
-    {
-      topic: 'organisation.updated',
-      data: {
-        organisation_id: row.id,
-        key: row.key,
-        kind: row.kind,
-        name: row.name,
-        domain: row.domain,
-        github_login: row.githubLogin,
-        members: row.memberCount,
-        employees: row.employees,
-        changed: ['tags'],
+  if (row.listed)
+    await recordOrganisationEvents(tx, [
+      {
+        topic: 'organisation.updated',
+        data: {
+          organisation_id: row.id,
+          key: row.key,
+          kind: row.kind,
+          name: row.name,
+          domain: row.domain,
+          github_login: row.githubLogin,
+          members: row.memberCount,
+          employees: row.employees,
+          changed: ['tags'],
+        },
       },
-    },
-  ]);
+    ]);
   await evaluateOrganisationSetsFor(tx, [organisationId]);
   if (affected.size > INLINE_MEMBER_LIMIT) return;
   const people = await tx

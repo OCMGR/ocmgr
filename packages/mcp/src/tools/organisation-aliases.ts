@@ -2,8 +2,7 @@ import {
   aliasOrganisation,
   listOrganisationAliases,
   OrganisationChangeEffects,
-  organisationChangeEffects,
-  reviewSavepoint,
+  previewOrganisationAlias,
   unaliasOrganisation,
 } from '@ocmgr/engine';
 import { z } from 'zod';
@@ -40,18 +39,9 @@ export const alias_organisation = defineTool({
   handler: (ctx, input) => {
     if (!ctx.adminEnabled)
       throw new ToolAccessError('FORBIDDEN', 'Organisation aliases require admin scope.');
+    const apply = input.dry_run ? previewOrganisationAlias : aliasOrganisation;
     return ctx.run((tx) =>
-      reviewSavepoint(tx, input.dry_run === true, async (nested) => {
-        const effects = input.dry_run
-          ? await organisationChangeEffects(nested, input.alias, true)
-          : undefined;
-        const result = await aliasOrganisation(nested, {
-          canonical: input.canonical,
-          alias: input.alias,
-          actor: ctx.actor,
-        });
-        return { ...result, ...(input.dry_run ? { dryRun: true, effects } : {}) };
-      }),
+      apply(tx, { canonical: input.canonical, alias: input.alias, actor: ctx.actor }),
     );
   },
 });

@@ -106,6 +106,15 @@ describe.skipIf(databaseUrl() === null)('members MCP parity', () => {
     expect(exported.organisations).toBe(1);
     expect(exported.content).toContain('first.example');
     expect(exported.content).not.toContain('second.example');
+
+    const link = { canonical: preview.canonical, alias: preview.alias };
+    await alias_organisation.handler(ctx, link);
+    const repeated = await alias_organisation.handler(ctx, { ...link, dry_run: true });
+    expect(repeated).toMatchObject({
+      changed: false,
+      dryRun: true,
+      effects: { sinks: [], eventTopics: [], summary: expect.stringContaining('No changes') },
+    });
   });
 
   it('names agreeing connections, exposes source/window link filters, and hydrates audit subjects', async () => {
