@@ -18,7 +18,7 @@
  * it (`scripts/plant.mjs`). `DATABASE_URL`, when set, is one Postgres for all
  * the runs, which is quicker than a container for each.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, globSync, readFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -147,6 +147,11 @@ let plan = files.flatMap((file) =>
 if (values.count) plan = sample(plan, Number(values.count), Number(values.seed));
 const stages = new Map([...new Set(plan.map(({ file }) => file))].map((f) => [f, testsFor(f)]));
 console.log(`${plan.length} mistakes in ${stages.size} files`);
+
+// Once and before anything is planted, rather than by every run at once.
+const BUILD = "import('./packages/db/test/cli-build.ts').then((build) => build.buildCli())";
+if (spawnSync('node', ['--import', 'tsx', '-e', BUILD], { cwd: ROOT, stdio: 'inherit' }).status)
+  throw new Error('The CLI could not be built');
 
 // A test that fails anyway would seem to notice everything, so the first time
 // one notices something it also runs with nothing planted.

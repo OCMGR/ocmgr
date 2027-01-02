@@ -90,7 +90,9 @@ export function sample(items, count, seed) {
   return out;
 }
 
-if (process.env.PLANT) {
+// Vitest's own processes only: a test run can build the CLI first, and a
+// mistake must not reach what that writes to `dist`.
+if (process.env.PLANT && /[\\/]vitest[\\/]/.test(process.argv[1] ?? '')) {
   const { file, from, to, put } = JSON.parse(process.env.PLANT);
   const changed = (path, contents) => {
     const name = path instanceof URL ? path.pathname : String(path);
