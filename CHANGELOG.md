@@ -20,13 +20,81 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.12.0] - 2027-01-03
+
+### Breaking changes
+
+- **Keep Common Room field IDs, types and array values consistent across contact updates** ([#352](https://github.com/OCMGR/ocmgr/pull/352))
+
+  - `custom_fields[].value` on a contact is now an array when a client pushed an array. Before, it was text joined with commas. Make your client accept both.
+  - `GET /community/v1/members/customFields` now gives a different `id` to a field whose key starts with extra zeros, or whose number is too large or already belongs to another field. If you store these IDs, read the list again after the upgrade. Datum can't tell which of two fields an old shared ID meant. `multivalue` in that list can now be `true`.
+
+- **Keep manual activities and profile edits from appearing as extra accounts in stats, member filters, segments and exports** ([#347](https://github.com/OCMGR/ocmgr/pull/347))
+
+  - A filter on the source `generic` no longer finds people who only have an activity added by hand or a fact added through the API. Check saved segments, automations and scripts that filter on it, and filters that exclude it. Filters on `self` (edits by hand) and `enrichment` still find the people who have such facts.
+  - People can enter or leave such a segment within about an hour after the upgrade. This can post cards, send webhooks and events, and start outcomes.
+
+- **Leave profile edits, enrichment facts and manual activities out of a member's sources in custom reports** ([#349](https://github.com/OCMGR/ocmgr/pull/349))
+
+  - In custom reports and `run_query`, `analytics.members.sources` now lists only sources where a member has an account. A condition on `self` or `enrichment` now finds nobody, and `generic` finds only people who have an account on such a source. Remove these conditions or write them in another way.
+
+- **Keep segments, outcomes and match evaluations accurate when a merge is undone** ([#377](https://github.com/OCMGR/ocmgr/pull/377))
+
+  - `list_resolutions`, `GET /v1/resolutions` and `ocmgr gateway resolutions` now return `NOT_FOUND` for a member ID that doesn't exist. Before, they returned an empty list. If a client relies on the empty list, handle the error.
+
+### Added
+
+- Check stored data every day, and read dates on any Postgres date format ([#363](https://github.com/OCMGR/ocmgr/pull/363), [#370](https://github.com/OCMGR/ocmgr/pull/370)). The worker checks each workspace once a day, and looks again two hours later at what it finds. It repairs nothing. `ocmgr jobs status`, `GET /v1/ops` and `get_ops_status` show the result as `dataCheck`, and `ocmgr db check` runs the check now. If `records_match_accounts` or `organisations_have_the_right_people` shows a count above zero after an upgrade, check again a few minutes later. If it still does, run `ocmgr profiles rebuild` and check again. A rebuild can change who is in a segment, send updates and ask for enrichment. Sign-in and the job queue now also work on a server whose `DateStyle` isn't ISO.
+- Show a workspace logo: an upload, a connected source's logo, or initials ([#368](https://github.com/OCMGR/ocmgr/pull/368), [#373](https://github.com/OCMGR/ocmgr/pull/373)). Owners upload a logo in Settings → General or with `ocmgr workspace settings set --logo <file>`. Without an upload, Datum uses the logo of the first connected source that has one. `logo` is also on `GET` and `PATCH /v1/settings`, `get_workspace_settings` and `set_workspace_settings`.
+
+### Changed
+
+- Show the OCMGR wordmark as outlined tiles on the sign-in and demo pages ([#353](https://github.com/OCMGR/ocmgr/pull/353))
+
+### Fixed
+
+- Keep CSV profiles and labels consistent across pages and report skipped assignments ([#342](https://github.com/OCMGR/ocmgr/pull/342)). When the same person is on several pages of a file, the first value wins for each field that holds one value. Fields that hold several values keep them all. Run history shows labels that have no matching person as `counts.skippedLabels`. Imports that are already complete don't change.
+- Preserve workflow and outreach timestamps across database date settings and respect backfill cutoffs ([#343](https://github.com/OCMGR/ocmgr/pull/343)). Events that Datum already exported stay as they are.
+- Keep activity export dates right when Postgres uses a day-first date style ([#345](https://github.com/OCMGR/ocmgr/pull/345)). This applies to a server whose `DateStyle` you changed from ISO, the Postgres default. Datum now always asks for ISO dates, so you don't need to change the server. If a custom report there compares a date with text, write 1 September 2025 as `2025-09-01`. Events that Datum already exported stay as they are.
+- Protect populated Google Sheets tabs, verify ID columns and prevent appends past the row limit ([#346](https://github.com/OCMGR/ocmgr/pull/346)). Datum stops adding rows to a tab at 20,000 rows, including the header and empty rows. It can still update rows there, but above 20,100 rows it stops those too: remove unused rows. IDs in the ID column must be text.
+- **Breaking:** Keep manual activities and profile edits from appearing as extra accounts in stats, member filters, segments and exports ([#347](https://github.com/OCMGR/ocmgr/pull/347)). Account counts can go down for the same reason, for example in `workspace_stats` and on the source pages.
+- Prevent duplicate activities from creating members, shifting cohorts or mixing up tone, and count every skipped row ([#348](https://github.com/OCMGR/ocmgr/pull/348)). Members, dates and tone labels that are already stored don't change. Import totals now count each skipped repeat.
+- **Breaking:** Leave profile edits, enrichment facts and manual activities out of a member's sources in custom reports ([#349](https://github.com/OCMGR/ocmgr/pull/349))
+- Exclude future member activity and keep weekly charts, dates and pagination accurate ([#350](https://github.com/OCMGR/ocmgr/pull/350)). Activity with a date in the future no longer counts, so some counts can go down. The most active order can take up to an hour after the upgrade to become right.
+- Keep facts added by API clients, enrichment or people from counting as accounts on same-named sources and in linked counts ([#351](https://github.com/OCMGR/ocmgr/pull/351)). A fact that is already stored on a source of the same name stays there and can still count. `update_connection` now refuses, with `USAGE`, to change the settings of a connection that holds added facts. Change the source itself instead.
+- **Breaking:** Keep Common Room field IDs, types and array values consistent across contact updates ([#352](https://github.com/OCMGR/ocmgr/pull/352)). Lists that were stored as text before the upgrade stay text until a client pushes the field again. Clearing a field that Datum doesn't know no longer creates a text field: its first value sets its type.
+- Keep segment history and movement accurate across imports, account merges and manual additions ([#354](https://github.com/OCMGR/ocmgr/pull/354)). Counts of people who entered and left a segment can change for past weeks. `analytics.segment_memberships` now follows the person who holds each account, so its past member IDs and number of rows can change too. A custom query over the whole history of every segment can now go over the cost limit on a large community: query one segment at a time.
+- Keep Pulse snapshots, source percentages and event times accurate, and group overlapping map markers ([#355](https://github.com/OCMGR/ocmgr/pull/355))
+- Fix segment usage counts, Unicode report search and creator labels for CLI reports ([#356](https://github.com/OCMGR/ocmgr/pull/356))
+- Keep tag counts and filters consistent and flag segments when a referenced tag is archived ([#357](https://github.com/OCMGR/ocmgr/pull/357)). Before, such a segment could keep an out-of-date membership without a warning. Now it pauses, and its members stay as they are until you repair the filter. The activity count of a tag counts conversations, so several tagged replies in one conversation count once.
+- Fix incorrect dates, duplicate accounts and false merge undos in History ([#358](https://github.com/OCMGR/ocmgr/pull/358)). An `action=link.removed` query still returns every record.
+- Fix source account and review counts, import page totals and retry warnings ([#359](https://github.com/OCMGR/ocmgr/pull/359)). Run history can now include `counts.reservedTeamTags`. It now counts the pages that an import read, also for earlier runs where Datum recorded them.
+- Restore skipped reviews on batch undo and correct audit history, pin counts and merge previews ([#360](https://github.com/OCMGR/ocmgr/pull/360)). A batch undo can now return `reviewsChanged` and `skippedReviewItemIds`, and `unchanged: true` when there was nothing to undo.
+- Keep busy conversations, large merge undos and organisation exports fast ([#361](https://github.com/OCMGR/ocmgr/pull/361))
+- Leave added facts out of account and source counts in exports, reviews, team cards and outcomes ([#362](https://github.com/OCMGR/ocmgr/pull/362)). In exports, `identities` and `identity_count` now count accounts only, so they can go down, also to 0 or an empty list. A member export no longer includes the email of an erased person's duplicate account.
+- Keep source pages, the digest, outcome previews and metrics fast after a large import ([#364](https://github.com/OCMGR/ocmgr/pull/364)). The worker now refreshes the database's statistics for tables that changed a lot. It looks for them each minute, so a page can still be slow for a short time after a large import.
+- Read every page of a Vanilla import, and resume a Meetup import after an event with no date ([#365](https://github.com/OCMGR/ocmgr/pull/365)). To read what an earlier Vanilla import missed, start a new backfill with `ocmgr ingest <connectionId> --cursor null`. Routing rules can post cards for the activity that it finds. If you run separate workers, upgrade them together with the app: an older worker can refuse an import that a newer one started.
+- Leave future-dated signups out of a period's list, and write every time out one way ([#366](https://github.com/OCMGR/ocmgr/pull/366)). `since` and `computedAt` on a source's statistics and the times on organisation sets can now have up to six decimal places.
+- Fix note retries after edits, resume pending mentions and open links to older notes ([#367](https://github.com/OCMGR/ocmgr/pull/367)). Saving the same edit again sends the mention emails that Datum hadn't tried yet, and skips people who are no longer mentioned.
+- Keep organisation updates and previews in sync when aliases or exclusions change ([#369](https://github.com/OCMGR/ocmgr/pull/369)). While a company is excluded, changes to its tags, fields and aliases no longer send `organisation.updated`. Excluding it still sends `organisation.dissolved`, and restoring it can send an update.
+- Count distinct pairs in match evaluations and report Slack and provider skips accurately in tone evaluations ([#371](https://github.com/OCMGR/ocmgr/pull/371)). Results of `evaluate_judgment` and `evaluate_tone` can differ from earlier ones on the same data.
+- Keep a person's snooze after an undone merge when the database's clock is ahead ([#372](https://github.com/OCMGR/ocmgr/pull/372)). This also keeps labels, notes and events with the right person when somebody erases a person or undoes a merge soon after the merge. A snooze that an earlier version already lost doesn't come back.
+- Fix replay recovery for long delivery IDs and preserve inbound timestamp precision ([#374](https://github.com/OCMGR/ocmgr/pull/374)). Times in the inbound log can now have up to six decimal places.
+- Fix missed MCP triggers and inaccurate event recovery previews and timestamps ([#375](https://github.com/OCMGR/ocmgr/pull/375)). A trigger that names a segment, an organisation set or a tag by its ID now matches whether the ID has capital or small letters. If delivery goes through Outpost, an existing subscription with capital letters in an ID starts to match when the client renews it.
+- Clear an erased colleague's name from the routing rules that message them ([#376](https://github.com/OCMGR/ocmgr/pull/376)). A rule title that ends in `→ DM · ` and the person's name now ends in `Saved colleague` instead. To clear a name that an earlier erasure left, erase that member again: this sends another `member.redacted` event. Audit records from before the upgrade keep the old title.
+- **Breaking:** Keep segments, outcomes and match evaluations accurate when a merge is undone ([#377](https://github.com/OCMGR/ocmgr/pull/377)). When a merge or an undo moves a segment membership from one member to another, Datum no longer posts “entered” or “left” cards for it or starts an outcome. It still sends `segment.member_entered` and `segment.member_left` events. If the merged member newly matches a filter, Datum still posts cards and starts outcomes. `list_resolutions` for a member now also finds lookups made under an ID that the member had before. Undoing a merge from before the upgrade can still post a card and start an outcome. `refresh_segment` no longer counts a moved membership in `entered` and `left`, and `enteredAt` can show the original date. Segment events sent to signal webhooks can now name the version of the segment's filter in `membership.version`. The upgrade builds four indexes on members and segment memberships, which can take some time on a large community. If you run separate workers, upgrade them together with the app.
+- Fix overstated sink previews and missed updates for activities within the same millisecond ([#378](https://github.com/OCMGR/ocmgr/pull/378)). Selected sends now skip people and companies that can't receive them before Datum queues them, so `queued` can go down and `skipped` can list more.
+- Keep attribution reports stable after compaction, find links by UTM labels and preserve timestamp precision ([#381](https://github.com/OCMGR/ocmgr/pull/381)). A campaign whose only old clicks came from bots no longer shows as an empty row. Times on tracked links can now have up to six decimal places.
+- Erase a corrected detail from the delivery log of a merged CRM contact too ([#382](https://github.com/OCMGR/ocmgr/pull/382)). Repeating an erasure from before the upgrade doesn't reliably clear such a row.
+- Preserve precise visit times, count changed presence rows once and correct Slack import warnings ([#384](https://github.com/OCMGR/ocmgr/pull/384)). `changed` in the answer to a presence push now counts each row that it adds or extends once. Times of visits can now have up to six decimal places. A Slack analytics import now warns separately about members last active before the dates you chose and after them.
+
 ## [0.11.0] - 2027-01-01
 
 ### Breaking changes
 
 - **Keep weekday reminders personal and queue them once per local day** ([#335](https://github.com/OCMGR/ocmgr/pull/335))
 
-  - If a script or agent turns on workspace alerts (`PUT /v1/attention-notifications`, `set_attention_preferences` or `ocmgr attention notify`, with `target: workspace`), leave out `summary` or send `false`. Datum now refuses `summary: true` there with `FORBIDDEN`. Before, Datum saved it but never sent a workspace summary.
+  - When you turn on workspace alerts with `PUT /v1/attention-notifications` or `ocmgr attention notify` (`target: workspace`), leave out `summary` or send `false`. Datum now refuses `summary: true` there with `FORBIDDEN`. Before, Datum saved it but never sent a workspace summary.
   - Personal weekday summaries work as before, and saved workspace alerts keep sending.
 
 ### Added
@@ -668,6 +736,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.12.0]: https://github.com/OCMGR/ocmgr/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/OCMGR/ocmgr/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/OCMGR/ocmgr/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/OCMGR/ocmgr/compare/v0.8.1...v0.9.0
