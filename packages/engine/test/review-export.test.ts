@@ -89,7 +89,9 @@ describe('describeActions', () => {
     expect(d.merge).toContain('github:alice ↔ slack:U1');
     expect(d.merge).toContain('aaaaaaaa survives (9 events vs 3)');
     expect(d.merge).toContain('member of 3');
-    expect(d.notSame).toContain('2 negative assertions');
+    expect(d.notSame).toContain(
+      'a negative assertion for every identity of aaaaaaaa × every identity of bbbbbbbb',
+    );
     expect(d.skip).toContain('skipped_at_score = 0.71');
     expect(d.skip).toContain('≥ 0.81');
   });
@@ -326,7 +328,7 @@ describe.skipIf(databaseUrl() === null)('loadReviewQueue', () => {
     expect(JSON.stringify(item)).not.toContain('carol.danvers@x.io');
     expect(JSON.stringify(item)).not.toContain('carol.d@corp.example');
     expect(item.actions.merge).toContain('member of 2');
-    expect(item.actions.notSame).toContain('1 negative assertion');
+    expect(item.actions.notSame).toContain('a negative assertion for every identity');
   });
 
   it('respects the limit and status filter, and renders through exportReviewHtml', async () => {

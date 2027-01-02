@@ -3,6 +3,7 @@ import type { Actor, SourceKind } from '@ocmgr/core';
 import { MessageDeliveryError, TEAMS_USER_ID } from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
+import { carrierIdentitySql } from '../carriers.js';
 import { checkTeamCard, confirmTeamCard } from '../community-actions.js';
 import { ROUTING_TEST_COOLDOWN_SECONDS } from '../constants.js';
 import { erasedGuard, notErasedIdentitySql } from '../erasedGuard.js';
@@ -292,10 +293,18 @@ export async function loadMemberCard(
   const [fallback] = await tx
     .select({ source: identities.sourceKind, firstSeen: identities.firstSeen })
     .from(identities)
-    .where(and(eq(identities.memberId, resolved), notErasedIdentitySql(sql`${identities.id}`)))
+    .where(
+      and(
+        eq(identities.memberId, resolved),
+        notErasedIdentitySql(sql`${identities.id}`),
+        sql`not ${carrierIdentitySql(sql`${identities}`)}`,
+      ),
+    )
     .orderBy(identities.sourceKind)
     .limit(1);
 
+  // A carrier can date a sighting without giving us an account to name as the source.
+  const joinedAt = fallback ? fallback.firstSeen?.toISOString() : person.firstSeen;
   const eventUrl = activityRefUrl(event?.ref ?? null);
   const place =
     event === undefined
@@ -313,7 +322,7 @@ export async function loadMemberCard(
         ? {
             type: 'join',
             source: fallback?.source ?? 'self',
-            occurredAt: (fallback?.firstSeen ?? new Date()).toISOString(),
+            occurredAt: joinedAt ?? new Date().toISOString(),
           }
         : {
             type: event.type,

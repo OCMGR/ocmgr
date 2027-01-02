@@ -5,7 +5,7 @@ import { lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, getTableColumns, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
-import { carrierConnectionSql } from './carriers.js';
+import { carrierConnectionSql, provenanceConnectionSql } from './carriers.js';
 import { memberNotErasedSql, notErasedIdentitySql } from './erasedGuard.js';
 import { cursorInstant } from './link-sql.js';
 import { memberAliasIds, resolveMemberIds } from './member-resolution.js';
@@ -301,7 +301,7 @@ export async function listOutcomePlans(
       sql`select distinct type id,type as name from (select type from activity_events where workspace_id=${tx.workspaceId} and type !~ '^erased:[0-9a-f]{64}$' order by occurred_at desc limit 5000) a order by name`,
     ),
     sources: await options(
-      sql`select distinct kind::text id,kind::text as name from connections where status='active' order by name`,
+      sql`select distinct kind::text id,kind::text as name from connections c where status='active' and not ${provenanceConnectionSql(sql`c`)} order by name`,
     ),
   };
 }
