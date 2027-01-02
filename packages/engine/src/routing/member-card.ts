@@ -95,24 +95,20 @@ export async function memberCardOf(
       source: identities.sourceKind,
       externalId: identities.externalId,
       firstSeen: identities.firstSeen,
+      lastSeen: identities.lastSeen,
+      carrier: carrierIdentitySql(sql`${identities}`),
     })
     .from(identities)
-    .where(
-      and(
-        eq(identities.memberId, memberId),
-        notErasedIdentitySql(sql`${identities.id}`),
-        sql`not ${carrierIdentitySql(sql`${identities}`)}`,
-      ),
-    )
+    .where(and(eq(identities.memberId, memberId), notErasedIdentitySql(sql`${identities.id}`)))
     .orderBy(identities.sourceKind, identities.externalId);
 
+  // A manual activity can be the first sighting, but its actor is not an account.
+  const accounts = identityRows.filter((i) => !i.carrier);
   // One account read by two connections (a Slack export beside the Slack API) is
   // still the account that acted, not another one to list.
-  const actor = identityRows.find((i) => i.id === actorIdentityId);
+  const actor = accounts.find((i) => i.id === actorIdentityId);
   const acting = new Set(actor && [actor.id]);
-  const copies = identityRows.filter(
-    (i) => i.externalId === actor?.externalId && i.id !== actor.id,
-  );
+  const copies = accounts.filter((i) => i.externalId === actor?.externalId && i.id !== actor.id);
   if (actor && copies.length > 0) {
     const sameAccount = await tx
       .select({ id: identities.id })
@@ -182,7 +178,7 @@ export async function memberCardOf(
    * address. ADR 0007's answer is not to print it, and the account is counted
    * into `moreIdentities` rather than silently disappearing.
    */
-  const shown = identityRows.filter((i) => !acting.has(i.id));
+  const shown = accounts.filter((i) => !acting.has(i.id));
   const chips: IdentityChip[] = [];
   for (const i of shown) {
     const handle =
@@ -197,7 +193,7 @@ export async function memberCardOf(
   const withheld = shown.length - chips.length;
 
   const firstSeenTimes = identityRows
-    .map((i) => i.firstSeen)
+    .flatMap((i) => [i.firstSeen, i.lastSeen])
     .filter((d): d is Date => d !== null)
     .map((d) => d.getTime());
   // `'Somebody'` is the honest answer when every candidate is an address.

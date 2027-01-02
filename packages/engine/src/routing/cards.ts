@@ -303,6 +303,8 @@ export async function loadMemberCard(
     .orderBy(identities.sourceKind)
     .limit(1);
 
+  // A carrier can date a sighting without giving us an account to name as the source.
+  const joinedAt = fallback ? fallback.firstSeen?.toISOString() : person.firstSeen;
   const eventUrl = activityRefUrl(event?.ref ?? null);
   const place =
     event === undefined
@@ -320,7 +322,7 @@ export async function loadMemberCard(
         ? {
             type: 'join',
             source: fallback?.source ?? 'self',
-            occurredAt: (fallback?.firstSeen ?? new Date()).toISOString(),
+            occurredAt: joinedAt ?? new Date().toISOString(),
           }
         : {
             type: event.type,

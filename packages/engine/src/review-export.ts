@@ -559,14 +559,14 @@ export async function loadReviewQueue(
     const mb = ib.memberId ?? ib.id;
     const a = cardOf(
       ia,
-      sizes.get(ma) ?? 1,
+      sizes.get(ma) ?? 0,
       totals.get(ma) ?? 0,
       activity.get(ia.id) ?? 0,
       masking || erased.has(ia.id),
     );
     const b = cardOf(
       ib,
-      sizes.get(mb) ?? 1,
+      sizes.get(mb) ?? 0,
       totals.get(mb) ?? 0,
       activity.get(ib.id) ?? 0,
       masking || erased.has(ib.id),

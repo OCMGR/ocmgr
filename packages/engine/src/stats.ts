@@ -10,7 +10,7 @@ import {
   provenanceConnectionSql,
 } from './carriers.js';
 import { chunk } from './chunk.js';
-import { notErasureTombstoneSql } from './erasedGuard.js';
+import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { organisationReadySql } from './organisation-erasure.js';
 import { excludedOrganisationSql } from './organisation-exclusion-state.js';
@@ -410,6 +410,7 @@ export async function exportMembers(
       .where(
         and(
           inArray(identities.memberId, slice),
+          notErasedIdentitySql(sql`${identities.id}`),
           sql`not ${carrierIdentitySql(sql`${identities}`)}`,
         ),
       )

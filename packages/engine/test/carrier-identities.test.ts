@@ -40,6 +40,7 @@ import {
   updateConnection,
 } from '../src/index.js';
 import { listMembers } from '../src/members-list.js';
+import { loadReviewQueue, renderReviewHtml } from '../src/review-export.js';
 import { previewSegment } from '../src/segment-surface.js';
 import { captureAccountCounts } from '../src/segment-transition-details.js';
 import { renderSinkSubject } from '../src/sinks-render.js';
@@ -106,14 +107,72 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       const counts = await captureAccountCounts(tx, [carrier.memberId]);
       expect(counts.get(carrier.memberId)).toBe(0);
       expect((await renderSinkSubject(tx, carrier.memberId))?.sources).toEqual([]);
+
+      // Without an account or a current event the join placeholder still has a date.
+      const seen = new Date('2024-01-01Z');
+      await tx
+        .update(schema.identities)
+        .set({ lastSeen: seen })
+        .where(eq(schema.identities.id, carrier.id));
+      const card = await loadMemberCard(tx, carrier.memberId);
+      expect(card.noActivity).toBe(true);
+      expect(card.member.firstSeen).toBe(seen.toISOString());
+      expect(card.event).toEqual({ type: 'join', source: 'self', occurredAt: seen.toISOString() });
+      expect(card.member.identities).toEqual([]);
+      expect(card.member.moreIdentities).toBeUndefined();
+    });
+  });
+
+  it('counts a facts-only member as zero accounts on either side of a review', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const [facts] = await tx
+        .insert(schema.connections)
+        .values({ kind: 'generic', name: 'api:clay' })
+        .returning();
+      if (!facts) throw new Error('missing provenance connection');
+      const carrier = await seedIdentity(tx, facts.id, {
+        id: '80000000-0000-4000-8000-000000000000',
+      });
+      // Review pairs are stored in identity id order.
+      for (const id of [
+        '10000000-0000-4000-8000-000000000000',
+        'f0000000-0000-4000-8000-000000000000',
+      ]) {
+        await seedIdentity(tx, connection, { id });
+        const [a, b] = [id, carrier.id].sort();
+        await tx.insert(schema.reviewItems).values({
+          aIdentityId: a as string,
+          bIdentityId: b as string,
+          score: 0.8,
+          logit: 1,
+          evidence: [],
+          breakdown: {},
+        });
+      }
+      const queue = await loadReviewQueue(tx);
+      expect(queue.items).toHaveLength(2);
+      for (const { a, b, actions } of queue.items) {
+        expect((a.identityId === carrier.id ? a : b).memberSize).toBe(0);
+        expect(actions.merge).toContain('(0 accounts)');
+        expect(actions.merge).toContain('merge into one member of 1:');
+      }
+      expect(renderReviewHtml(queue)).toContain('· 0 accounts ·');
     });
   });
 
   it('counts manual activity as provenance without adding a second account', async () => {
     const ws = await seedWorkspace(t.system);
-    const { memberId } = await t.db.tenant(ws, async (tx) =>
-      seedIdentity(tx, await seedConnection(tx)),
-    );
+    const first = '2024-01-01T00:00:00.000Z';
+    const { memberId } = await t.db.tenant(ws, async (tx) => {
+      const person = await seedIdentity(tx, await seedConnection(tx));
+      await tx
+        .update(schema.identities)
+        .set({ firstSeen: new Date('2025-06-01Z') })
+        .where(eq(schema.identities.id, person.id));
+      return person;
+    });
     const receipt = await t.db.tenant(ws, (tx) =>
       pushSourceData(tx, {
         id: 'manual',
@@ -122,12 +181,18 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
           id: 'talk',
           type: 'talk',
           title: 'Talk',
-          occurred_at: new Date().toISOString(),
+          occurred_at: first,
         },
       }),
     );
     await processInbound(t.db, ws, receipt.inbound_event_id);
     await t.db.tenant(ws, async (tx) => {
+      const card = await loadMemberCard(tx, memberId);
+      expect(card.event).toMatchObject({ type: 'talk', occurredAt: first });
+      expect(card.member.firstSeen).toBe(first);
+      expect((await getMember(tx, memberId)).firstSeen).toBe(card.member.firstSeen);
+      expect(card.member.identities.map((chip) => chip.source)).toEqual(['github']);
+      expect(card.member.moreIdentities).toBeUndefined();
       const counts = await stats(tx);
       expect(counts.members.multiIdentity).toBe(0);
       expect(counts.identities).toEqual({
