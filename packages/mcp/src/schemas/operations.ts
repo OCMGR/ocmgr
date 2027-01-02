@@ -4,6 +4,7 @@ import {
   AuditKind,
   EnrichmentCaps,
   InstanceJudgmentUsage,
+  MAX_LOGO_UPLOAD_BYTES,
   MAX_REPLY_SLA_HOURS,
   PublicationsBackfillStatus,
   PulseSummary,
@@ -565,7 +566,25 @@ export const GetOpsStatusOutput = z.object({
 
 export const GetWorkspaceSettingsInput = z.strictObject({});
 
+export const WorkspaceLogoView = z
+  .strictObject({
+    source: z
+      .enum(['upload', 'connection'])
+      .nullable()
+      .describe(
+        'The logo shown: one somebody uploaded, one found on a connected source, or null for initials.',
+      ),
+    foundFrom: z
+      .string()
+      .nullable()
+      .describe(
+        'The connector whose logo is shown, or would be shown if the upload were removed. Sources are asked in the order they were connected.',
+      ),
+  })
+  .describe('The workspace’s logo.');
+
 export const WorkspaceSettingsView = z.object({
+  logo: WorkspaceLogoView,
   requireTwoFactor: z.boolean(),
   ssoDefaultRole: z.enum(['member', 'viewer']),
   agent_privacy: AgentPrivacyMode,
@@ -615,7 +634,19 @@ export const GetWorkspaceSettingsOutput = WorkspaceSettingsView.extend({
     ),
 });
 
+/** `MAX_LOGO_UPLOAD_BYTES` once encoded. */
+export const MAX_LOGO_BASE64 = Math.ceil(MAX_LOGO_UPLOAD_BYTES / 3) * 4;
+
 const LegacyWorkspaceSettingsInput = z.strictObject({
+  logo: z
+    .string()
+    .max(MAX_LOGO_BASE64)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Send the image file as base64, without a data: prefix.')
+    .nullable()
+    .optional()
+    .describe(
+      'A PNG, JPEG, GIF or WebP image as base64, up to 8 MB, shown before any logo found on a source. Null removes it, and the one from a connected source or the initials show again. A hosted MCP request is limited to 1 MB; use REST or the CLI for a larger file.',
+    ),
   requireTwoFactor: z.boolean().optional(),
   ssoDefaultRole: z.enum(['member', 'viewer']).optional(),
   agent_privacy: AgentPrivacyMode.optional(),

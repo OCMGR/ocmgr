@@ -11,7 +11,7 @@ import {
   TEAMS_USER_ID,
   teamsPermissions,
 } from '@ocmgr/core';
-import { fetchForKind, readJsonBounded } from '@ocmgr/egress';
+import { fetchForKind, readBytesBounded, readJsonBounded } from '@ocmgr/egress';
 import { z } from 'zod';
 
 const id = z.string().regex(TEAMS_USER_ID).toLowerCase();
@@ -195,6 +195,24 @@ export const teamsConnector: Connector<Config, string> = {
       description:
         'Check Microsoft Graph access to team channels and members and the granted routing permissions.',
     },
+  },
+  async logo(ctx) {
+    const token = access(ctx.credentials);
+    if (!token) throw invalid('teams_reconnect');
+    const timeout = AbortSignal.timeout(10000);
+    const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+    const response = await fetchGraph(`${team(ctx.config)}/photo/$value`, {
+      signal,
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      // Graph answers 404 for a team without a picture.
+      if (response.status === 404) return null;
+      throw invalid(`teams_http_${response.status}`);
+    }
+    return { bytes: await readBytesBounded(response, { maxBytes: 2 * 1024 * 1024, signal }) };
   },
   async verify(ctx) {
     const details = { ...permissions(ctx.credentials), provider: 'teams' };

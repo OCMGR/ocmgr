@@ -16577,7 +16577,7 @@
   {
     "name": "set_workspace_settings",
     "title": "Change the workspace settings",
-    "description": "Set the workspace’s own email domains, and the reply window. `team_domains` **replaces** the list rather than adding to it, so send every domain you want kept — an add-only setter is one where removing a domain is impossible. Domains are bare: acme.io, never @acme.io and never an address. Somebody who does not have a work address on one of them — a contractor, a founder whose GitHub is personal — is made team with the reserved \"team\" tag instead.",
+    "description": "Set the workspace’s own email domains, the reply window and the logo. `team_domains` **replaces** the list rather than adding to it, so send every domain you want kept — an add-only setter is one where removing a domain is impossible. Domains are bare: acme.io, never @acme.io and never an address. Somebody who does not have a work address on one of them — a contractor, a founder whose GitHub is personal — is made team with the reserved \"team\" tag instead.",
     "group": "operations",
     "write": true,
     "scope": "admin",
@@ -16609,6 +16609,14 @@
       {
         "flags": "--no-require-two-factor",
         "description": "Make two-factor optional"
+      },
+      {
+        "flags": "--logo <file>",
+        "description": "Use this PNG, JPEG, GIF or WebP image as the logo, up to 8 MB"
+      },
+      {
+        "flags": "--no-logo",
+        "description": "Remove the uploaded logo; the one from a source, or initials, shows again"
       },
       {
         "flags": "--sso-default-role <role>",
@@ -16643,6 +16651,19 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "logo": {
+          "description": "A PNG, JPEG, GIF or WebP image as base64, up to 8 MB, shown before any logo found on a source. Null removes it, and the one from a connected source or the initials show again. A hosted MCP request is limited to 1 MB; use REST or the CLI for a larger file.",
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 11184812,
+              "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "requireTwoFactor": {
           "type": "boolean"
         },

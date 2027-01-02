@@ -203,6 +203,18 @@ async function populate(tx: TenantTx, rnd: () => number): Promise<{ identityIds:
     action: 'connection.app_suspended',
     subjects: { app: 'instance', kind: 'github', connectionId },
   });
+  await tx.insert(schema.workspaceLogos).values([
+    { source: 'upload', image: Buffer.from('uploaded'), contentDigest: 'a'.repeat(64) },
+    {
+      source: 'connection',
+      image: Buffer.from('found'),
+      contentDigest: 'b'.repeat(64),
+      connectionId,
+      connector: 'github',
+      sourceVersion: 'c'.repeat(64),
+      nextCheckAt: new Date(),
+    },
+  ]);
   const runId = await seedIngestRun(tx, connectionId);
   const n = 3 + Math.floor(rnd() * 5);
   const ids: string[] = [];

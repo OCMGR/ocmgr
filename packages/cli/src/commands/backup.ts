@@ -691,6 +691,9 @@ export async function prune(
  * the master key alone. API-key hashes and revocations are decisions too: a
  * recovery must not revive a key somebody revoked during the day.
  * Master keys remain separately backed up outside the database (ADR 0015).
+ *
+ * workspace_logos is here for the uploads; it holds at most two small images a
+ * workspace.
  */
 export const DECISION_TABLES = [
   'links',
@@ -724,6 +727,7 @@ export const DECISION_TABLES = [
   'vault_canary',
   'api_keys',
   'workspace_settings',
+  'workspace_logos',
 ] as const;
 
 export interface BackupOptions {

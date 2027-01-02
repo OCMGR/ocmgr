@@ -82,7 +82,7 @@ export interface AuthState {
   methods: { magicLink: boolean; github: boolean; slack: boolean };
   role: 'owner' | 'member' | 'viewer';
   activeWorkspaceId: string | null;
-  workspaces: typeof WORKSPACES;
+  workspaces: ((typeof WORKSPACES)[number] & { logo?: string | null })[];
   /** The signed-in person's photo URL and where it came from. */
   image?: string | null;
   imageSource?: 'upload' | 'github' | 'slack' | 'google' | 'gravatar' | 'initials' | null;
@@ -870,6 +870,10 @@ export const ORGANISATIONS = [
 ];
 
 export const SETTINGS = {
+  logo: { source: null, foundFrom: null } as {
+    source: 'upload' | 'connection' | null;
+    foundFrom: string | null;
+  },
   teamDomains: ['lattice.dev'],
   replySlaHours: 4,
   teamTag: 'team',

@@ -412,6 +412,13 @@ export function createLumaConnector(
     setup: lumaSetup,
     configSchema: LumaConfig,
     cursorSchema: LumaCursor,
+    async logo(ctx) {
+      const { avatar_url: url } = z
+        .object({ avatar_url: z.string().nullish() })
+        .parse(await client(ctx).get('/v1/calendars/get', {}, ctx.signal));
+      // Luma's stock pictures live under a folder that says so.
+      return url && !/\/[^/]*default[^/]*\//i.test(url) ? { url } : null;
+    },
     async verify(ctx) {
       try {
         z.object({ id: z.string().min(1) }).parse(

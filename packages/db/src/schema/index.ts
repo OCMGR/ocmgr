@@ -50,3 +50,4 @@ export * from './tone.js';
 export * from './tool-idempotency.js';
 export * from './usage.js';
 export * from './vault.js';
+export * from './workspace-logos.js';

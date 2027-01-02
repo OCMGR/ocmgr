@@ -229,6 +229,18 @@ export function createDiscordConnector(
     configSchema: DiscordConfig,
     cursorSchema: DiscordCursor,
     discover,
+    async logo(ctx) {
+      const guild = await client(ctx).request<{ id: string; icon?: string | null }>(
+        `/guilds/${ctx.config.guildId}`,
+        {},
+        ctx.signal,
+      );
+      return guild.icon && /^[a-z0-9_]+$/i.test(guild.icon)
+        ? {
+            url: `https://cdn.discordapp.com/icons/${ctx.config.guildId}/${guild.icon}.png?size=256`,
+          }
+        : null;
+    },
     async verify(ctx) {
       let checkingMembers = false;
       try {

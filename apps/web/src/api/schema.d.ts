@@ -3891,7 +3891,7 @@ export interface paths {
     head?: never;
     /**
      * Change the workspace settings
-     * @description Set the workspace’s own email domains, and the reply window. `team_domains` **replaces** the list rather than adding to it, so send every domain you want kept — an add-only setter is one where removing a domain is impossible. Domains are bare: acme.io, never @acme.io and never an address. Somebody who does not have a work address on one of them — a contractor, a founder whose GitHub is personal — is made team with the reserved "team" tag instead.
+     * @description Set the workspace’s own email domains, the reply window and the logo. `team_domains` **replaces** the list rather than adding to it, so send every domain you want kept — an add-only setter is one where removing a domain is impossible. Domains are bare: acme.io, never @acme.io and never an address. Somebody who does not have a work address on one of them — a contractor, a founder whose GitHub is personal — is made team with the reserved "team" tag instead.
      *
      *     Needs the `admin` scope. The same capability is `set_workspace_settings` over MCP and `ocmgr workspace settings set` at a terminal.
      */
@@ -6059,6 +6059,8 @@ export interface operations {
               slug: string;
               /** @enum {string} */
               role: 'owner' | 'member' | 'viewer';
+              /** @description Same-origin /auth/workspace-logo URL, or null for initials. */
+              logo: string | null;
             }[];
             activeWorkspaceId?: string | null;
             workflows?: boolean;
@@ -26039,6 +26041,16 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description The workspace’s logo. */
+            logo: {
+              /**
+               * @description The logo shown: one somebody uploaded, one found on a connected source, or null for initials.
+               * @enum {string|null}
+               */
+              source: 'upload' | 'connection' | null;
+              /** @description The connector whose logo is shown, or would be shown if the upload were removed. Sources are asked in the order they were connected. */
+              foundFrom: string | null;
+            };
             requireTwoFactor: boolean;
             /** @enum {string} */
             ssoDefaultRole: 'member' | 'viewer';
@@ -26106,6 +26118,8 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /** @description A PNG, JPEG, GIF or WebP image as base64, up to 8 MB, shown before any logo found on a source. Null removes it, and the one from a connected source or the initials show again. A hosted MCP request is limited to 1 MB; use REST or the CLI for a larger file. */
+          logo?: string | null;
           requireTwoFactor?: boolean;
           /** @enum {string} */
           ssoDefaultRole?: 'member' | 'viewer';
@@ -26194,6 +26208,16 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description The workspace’s logo. */
+            logo: {
+              /**
+               * @description The logo shown: one somebody uploaded, one found on a connected source, or null for initials.
+               * @enum {string|null}
+               */
+              source: 'upload' | 'connection' | null;
+              /** @description The connector whose logo is shown, or would be shown if the upload were removed. Sources are asked in the order they were connected. */
+              foundFrom: string | null;
+            };
             requireTwoFactor: boolean;
             /** @enum {string} */
             ssoDefaultRole: 'member' | 'viewer';

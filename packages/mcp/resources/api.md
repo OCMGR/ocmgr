@@ -2740,6 +2740,29 @@ five-per-minute client budget. `GET /auth/two-factor/status` includes `passkeys`
 only `passkeys` and `totpEnabled`. Reset removes passkeys too and audits
 `passkeysRemoved`.
 
+## Workspace logo
+
+`/auth/context` gives each workspace a `logo`: a same-origin
+`/auth/workspace-logo/{workspaceId}?v=…` URL, or null for initials. The first of
+these that exists is shown: the image an owner uploaded, then the logo set on
+the first connected source that has one, in the order the sources were
+connected. Slack, GitHub, Discord, Discourse, Microsoft Teams, DEV, Luma,
+Meetup, Flarum and Bettermode can supply one. A source's stock picture does not
+count as a logo.
+
+`GET /v1/settings` returns `logo.source` (`upload`, `connection` or null) and
+`logo.foundFrom`, the connector whose logo is shown or would be shown without
+the upload. `PATCH /v1/settings` takes `logo`: an image as base64 (PNG, JPEG,
+GIF or WebP, at most 8 MB and 16 megapixels), or null to remove the upload. It needs the admin
+scope. At a terminal, use `ocmgr workspace settings set --logo <file>` or
+`--no-logo`.
+
+The server keeps a 256px WebP copy, so browsers never ask a vendor for it. It
+asks the sources again when they change, when one is verified, and once a day. A
+source that cannot be reached keeps its last logo and is asked again after six
+hours. A paused source keeps its last logo and is not asked.
+`ocmgr workspace refresh-logo` asks now.
+
 ## Profile photos
 
 From [Team and roles](https://ocmgr.com/docs/admin/team).

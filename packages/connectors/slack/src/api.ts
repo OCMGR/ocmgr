@@ -900,6 +900,19 @@ export function createSlackApiConnector(
       }
       return bodies;
     },
+    async logo(ctx) {
+      const { data } = await clientFor(ctx).call<{
+        team?: { id?: string; icon?: Record<string, unknown> };
+      }>('team.info');
+      const icon = data.team?.icon;
+      if (ctx.config.teamId && data.team?.id !== ctx.config.teamId) return null;
+      // `image_default` is Slack's own flag for "this workspace never set an icon".
+      if (!icon || icon.image_default === true) return null;
+      const url = [icon.image_230, icon.image_132, icon.image_102, icon.image_88].find(
+        (value) => typeof value === 'string' && value !== '',
+      );
+      return typeof url === 'string' ? { url } : null;
+    },
     async verify(ctx): Promise<VerifyResult> {
       try {
         const client = clientFor(ctx);

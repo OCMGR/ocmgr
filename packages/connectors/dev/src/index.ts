@@ -158,6 +158,14 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
     configSchema: DevConfig,
     cursorSchema: DevCursor,
     discover,
+    async logo(ctx) {
+      const org = await client(ctx).request<{ profile_image?: string | null }>(
+        `/organizations/${encodeURIComponent(ctx.config.organization)}`,
+        {},
+        ctx.signal,
+      );
+      return org.profile_image ? { url: org.profile_image } : null;
+    },
     async verify(ctx) {
       try {
         await client(ctx).request('/users/me', {}, ctx.signal);
