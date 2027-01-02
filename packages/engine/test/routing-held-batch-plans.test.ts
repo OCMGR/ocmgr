@@ -99,7 +99,7 @@ describe.skipIf(databaseUrl() === null)('held routing settlement batches', () =>
           member_id: row?.member_id,
           status: 'skipped',
           channel_id: 'C1',
-          occurred_at: now.toISOString(),
+          occurred_at: event.occurredAt.toISOString(),
           workspace_id: f.ws,
         });
         expect(event.payload.event_id).toBe(event.id);
