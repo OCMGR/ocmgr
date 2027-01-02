@@ -50,6 +50,7 @@ export {
 export { ORGANISATION_ROLES, type OrganisationRole } from './schema/auth.js';
 export * as schema from './schema/index.js';
 export type { FollowUp, FollowUpPart } from './schema/tables.js';
+export { refreshStatistics, STATISTICS_REFRESH_ROWS } from './statistics.js';
 export * from './tenant.js';
 export { withAuditActorVia } from './tenant.js';
 export { unnestRows } from './unnest.js';

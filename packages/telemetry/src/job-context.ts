@@ -57,6 +57,7 @@ export const JOB_QUEUES = [
   'sync.sweep',
   'system.backup',
   'system.canary',
+  'statistics.refresh',
   'usage.rollup',
   'usage.sync',
 ] as const;
