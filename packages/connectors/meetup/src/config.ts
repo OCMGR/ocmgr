@@ -20,9 +20,10 @@ export const MeetupCursor = z.strictObject({
     .array(
       z.strictObject({
         id: z.string(),
-        title: z.string(),
-        dateTime: z.string(),
-        eventUrl: z.string(),
+        // Only the ID is read again. The rest is in checkpoints saved earlier.
+        title: z.string().nullish(),
+        dateTime: z.string().nullish(),
+        eventUrl: z.string().nullish(),
       }),
     )
     .max(50)

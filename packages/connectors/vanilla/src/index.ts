@@ -77,6 +77,8 @@ export const VanillaCursor = z
     stream: Stream,
     mode: z.enum(['created', 'updated']),
     after: z.number().int().nonnegative(),
+    /** Which page past `after` to read, when the ones before it listed nothing. */
+    page: z.number().int().positive().optional(),
     until: z.iso.datetime(),
     since: z.iso.datetime().optional(),
     reactions: z.array(RecordRef).max(100).default([]),
@@ -179,6 +181,8 @@ function parseWebhook(body: string): unknown {
 const REACTIONS_UNAVAILABLE = new Set([403, 404, 501]);
 /** `page:i?` on `GET /{discussions,comments}/{id}/reactions` has `maximum: 100`. */
 const REACTION_PAGE_LIMIT = 100;
+// Allow long stretches of hidden rows, but bound a source that always promises more.
+const EMPTY_PAGE_LIMIT = 1_000;
 
 export class VanillaApiError extends Error {
   constructor(readonly status: number) {
@@ -437,11 +441,25 @@ export function createVanillaConnector(
 ): Connector<VanillaConfig, VanillaCursor> {
   const fetcher = options.fetch ?? policyFetch;
   const clock = options.now ?? Date.now;
-  async function get(
-    ctx: Ctx,
-    path: string,
-    params: Record<string, string> = {},
-  ): Promise<unknown> {
+  const get = async (ctx: Ctx, path: string, params: Record<string, string> = {}) =>
+    (await read(ctx, path, params)).body;
+  /**
+   * One page of a list, and whether another follows. Vanilla removes the rows
+   * this token may not see after it has cut the page, so a page can be short or
+   * empty with more behind it. The `next` link says so, not the row count
+   * (https://success.vanillaforums.com/kb/articles/40). A full page with no
+   * link, as a proxy that drops the header would return, is followed too.
+   */
+  async function getPage(ctx: Ctx, path: string, params: Record<string, string>) {
+    const { body, headers } = await read(ctx, path, params);
+    const rows = z.array(z.record(z.string(), z.unknown())).parse(body);
+    const more =
+      rows.length >= Number(params.limit) ||
+      headers.has('paging-next') ||
+      /;\s*rel="?next\b/i.test(headers.get('link') ?? '');
+    return { rows, more };
+  }
+  async function read(ctx: Ctx, path: string, params: Record<string, string>) {
     if (!ctx.credentials.apiToken) throw new Error('Vanilla requires apiToken');
     const url = new URL(`${ctx.config.baseUrl}/api/v2/${path}`);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -468,7 +486,7 @@ export function createVanillaConnector(
       );
     }
     if (!response.ok) throw new VanillaApiError(response.status);
-    return readJson(response);
+    return { body: await readJson(response), headers: response.headers };
   }
   return {
     name: 'vanilla',
@@ -556,15 +574,14 @@ export function createVanillaConnector(
     async discover(ctx) {
       const categories: { id: string; name: string }[] = [];
       for (let page = 1; page <= 100; page++) {
-        const rows = z.array(z.object({ categoryID: Id, name: z.string() })).parse(
-          await get(ctx, 'categories', {
-            outputFormat: 'flat',
-            page: String(page),
-            limit: '100',
-          }),
-        );
+        const listed = await getPage(ctx, 'categories', {
+          outputFormat: 'flat',
+          page: String(page),
+          limit: '100',
+        });
+        const rows = z.array(z.object({ categoryID: Id, name: z.string() })).parse(listed.rows);
         categories.push(...rows.map((row) => ({ id: String(row.categoryID), name: row.name })));
-        if (rows.length < 100)
+        if (!listed.more)
           return { targets: categories.map((row) => ({ ...row, kind: 'category' })) };
       }
       throw new Error('Vanilla category discovery exceeded 10000 records');
@@ -622,17 +639,16 @@ export function createVanillaConnector(
         const target = cursor.reactions[0];
         if (!target) throw new Error('Missing reaction target');
         let raw: Record<string, unknown>[];
+        let more: boolean;
         try {
-          raw = z.array(z.record(z.string(), z.unknown())).parse(
-            // No `type`: it filters to one reaction's URL code, and an empty
-            // one is kept as `''` by Vanilla's schema (a string field is never
-            // coerced to null), so `ReactionModel::getRecordReactions` would
-            // match no reaction type and silently return `[]` for every record.
-            await get(ctx, `${target.stream}/${target.id}/reactions`, {
-              page: String(cursor.reactionPage),
-              limit: String(ctx.config.pageSize),
-            }),
-          );
+          // No `type`: it filters to one reaction's URL code, and an empty
+          // one is kept as `''` by Vanilla's schema (a string field is never
+          // coerced to null), so `ReactionModel::getRecordReactions` would
+          // match no reaction type and silently return `[]` for every record.
+          ({ rows: raw, more } = await getPage(ctx, `${target.stream}/${target.id}/reactions`, {
+            page: String(cursor.reactionPage),
+            limit: String(ctx.config.pageSize),
+          }));
         } catch (error) {
           // A tenant with no Reactions add-on — the case `verify()` itself warns
           // about — answers every one of these with a 404, and `config.reactions`
@@ -758,14 +774,13 @@ export function createVanillaConnector(
         // more reactions than 100 full pages cannot be read further; it is
         // said out loud and the walk moves on instead of failing the run on
         // a 4xx every retry repeats.
-        const capped =
-          raw.length === ctx.config.pageSize && cursor.reactionPage >= REACTION_PAGE_LIMIT;
+        const capped = more && cursor.reactionPage >= REACTION_PAGE_LIMIT;
         if (capped)
           page.warnings = [
             ...(page.warnings ?? []),
             `Vanilla serves at most ${REACTION_PAGE_LIMIT} pages of reactions per record; ${target.stream.slice(0, -1)} ${target.id} has more, and only the newest were read.`,
           ];
-        if (raw.length === ctx.config.pageSize && !capped) next.reactionPage++;
+        if (more && !capped) next.reactionPage++;
         else {
           next.reactions = cursor.reactions.slice(1);
           next.reactionPage = 1;
@@ -782,9 +797,8 @@ export function createVanillaConnector(
         params[dateKey] = cursor.since ? `[${cursor.since},${cursor.until}]` : `<=${cursor.until}`;
         if (cursor.stream !== 'users') params.expand = 'insertUser';
         if (cursor.stream === 'discussions') params.pinOrder = 'mixed';
-        const rows = z
-          .array(z.record(z.string(), z.unknown()))
-          .parse(await get(ctx, cursor.stream, params));
+        if (cursor.page) params.page = String(cursor.page);
+        const { rows, more } = await getPage(ctx, cursor.stream, params);
         if (rows.length > ctx.config.pageSize)
           throw new Error('Vanilla response exceeded the requested page size');
         page.stats.records = rows.length;
@@ -838,8 +852,18 @@ export function createVanillaConnector(
           skipped += mapped.skipped;
           if (ctx.config.reactions) next.reactions = mapped.records;
         }
+        // A page that listed nothing leaves `after` where it was, so the one
+        // behind it is asked for by number.
+        delete next.page;
+        if (more && !ordered) {
+          if ((cursor.page ?? 1) >= EMPTY_PAGE_LIMIT)
+            throw new Error(
+              `Vanilla returned ${EMPTY_PAGE_LIMIT} ${cursor.stream} pages without advancing ${key}.`,
+            );
+          next.page = (cursor.page ?? 1) + 1;
+        }
         next.after = last;
-        next.exhausted = rows.length < ctx.config.pageSize;
+        next.exhausted = !more;
       }
       if (skipped) {
         page.stats.skipped = skipped;

@@ -73,7 +73,7 @@ export default {
       if (u.pathname.endsWith('/token')) return { access_token: 't', expires_in: 900 };
       const n = Number(u.searchParams.get('cursor') ?? 1);
       const results = u.pathname.endsWith('/users') ? page(users, size, n) : [];
-      const hasMore = results.length > 0 && n * size < rows.length;
+      const hasMore = n * size < (u.pathname.endsWith('/users') ? users.length : 0);
       return {
         results,
         size: results.length,
