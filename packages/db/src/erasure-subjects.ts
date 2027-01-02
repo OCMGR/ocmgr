@@ -525,8 +525,8 @@ async function accountHistories(
          * out, and the erasure says so.
          */
         if (first !== undefined && first.step.action === 'cache.rebuilt') {
-          // The repair's stamp is the application's clock and the event's the
-          // database's: widened by the margin every bound here is.
+          // An older release stamped the repair by the application's clock, and
+          // the event is the database's: widened by the margin every bound here is.
           const origin = await creationMember(
             identity,
             new Date(accountCreated),

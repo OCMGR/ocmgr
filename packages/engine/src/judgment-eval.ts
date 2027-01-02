@@ -123,6 +123,15 @@ async function labelledDecisions(
       .where(
         and(
           inArray(schema.matchDecisions.decision, ['accept', 'reject']),
+          // One review item per ordered pair. Discard older labels before LIMIT
+          // so repeat decisions cannot displace another pair. Ignore skips.
+          sql`not exists (
+            select 1 from match_decisions newer
+            where newer.workspace_id = ${schema.matchDecisions.workspaceId}
+              and newer.review_item_id = ${schema.matchDecisions.reviewItemId}
+              and newer.decision in ('accept', 'reject')
+              and (newer.created_at, newer.id) > (${schema.matchDecisions.createdAt}, ${schema.matchDecisions.id})
+          )`,
           /*
            * An erased person's accounts are not labelled data (ADR 0016).
            * Their decisions outlive the erasure. Without this filter, each
@@ -135,24 +144,17 @@ async function labelledDecisions(
           notErasedIdentitySql(sql`${schema.reviewItems.bIdentityId}`),
         ),
       )
-      .orderBy(sql`${schema.matchDecisions.createdAt} desc nulls last`)
+      .orderBy(
+        sql`${schema.matchDecisions.createdAt} desc nulls last, ${schema.matchDecisions.id} desc`,
+      )
       .limit(limit),
   );
-  // One decision per pair: the newest. A pair somebody merged and later split
-  // is labelled by what they decided last, which is what they believe.
-  const seen = new Set<string>();
-  const pairs: LabelledPair[] = [];
-  for (const r of rows) {
-    const key = `${r.a}|${r.b}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    pairs.push({
-      a: r.a,
-      b: r.b,
-      same: r.decision === 'accept',
-      breakdown: r.breakdown as unknown as ScoreBreakdown,
-    });
-  }
+  const pairs: LabelledPair[] = rows.map((r) => ({
+    a: r.a,
+    b: r.b,
+    same: r.decision === 'accept',
+    breakdown: r.breakdown as unknown as ScoreBreakdown,
+  }));
   const ids = [...new Set(pairs.flatMap((p) => [p.a, p.b]))];
   const byId = new Map<string, Identity>();
   if (ids.length > 0) {

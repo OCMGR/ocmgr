@@ -1,5 +1,5 @@
 import { scopeOverlaps } from '@ocmgr/db';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -18,12 +18,16 @@ it.skipIf(databaseUrl() === null)(
     const t = await freshDatabase();
     try {
       const ws = await seedWorkspace(t.system);
-      const makeHolder = async (externalId: string) =>
+      const makeHolder = async (externalId: string, now?: Date) =>
         t.db.tenant(ws, async (tx) => {
           const connection = await seedConnection(tx, 'github');
           const twin = await seedIdentity(tx, connection, { externalId });
           const live = await seedIdentity(tx, connection);
-          await mergeMembers(tx, { memberId: live.memberId, otherMemberId: twin.memberId });
+          await mergeMembers(tx, {
+            memberId: live.memberId,
+            otherMemberId: twin.memberId,
+            ...(now ? { now } : {}),
+          });
           return { id: await memberOf(tx, live.id), twin: twin.id };
         });
       const original = await t.db.tenant(ws, async (tx) =>
@@ -42,18 +46,18 @@ it.skipIf(databaseUrl() === null)(
 
       // A newly discovered copy is erased later. Replaying the earlier erasure
       // still names its valueless twin, which remains on the first live holder.
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(afterFirst);
-      const later = await makeHolder('70101');
+      const later = await makeHolder('70101', afterFirst);
       const mixed = new Date(afterFirst.getTime() + 60_000);
-      vi.setSystemTime(new Date(mixed.getTime() + 60_000));
-      await redactMember(t.db, ws, { memberId: original.memberId, reason: 'New source copy' });
+      await redactMember(t.db, ws, {
+        memberId: original.memberId,
+        reason: 'New source copy',
+        now: new Date(mixed.getTime() + 60_000),
+      });
       const second = await read([original.id, early.twin, later.twin]);
       expect(second.accounts).toEqual(expect.arrayContaining([early.twin, later.twin]));
       expect(scopeOverlaps(second, early.id, mixed, mixed)).toBe(false);
       expect(scopeOverlaps(second, later.id, mixed, mixed)).toBe(true);
     } finally {
-      vi.useRealTimers();
       await t.close();
     }
   },

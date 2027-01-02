@@ -450,7 +450,6 @@ export async function setSegmentMemberStatus(
   const resolved = await resolveMemberIds(tx, requested);
   const memberIds = [...new Set(requested.map((id) => resolved.get(id) as string))];
   await erasedGuard(tx, memberIds);
-  const now = await clockNow(tx);
   type StatusRow = {
     member_id: string;
     status: string | null;
@@ -489,6 +488,8 @@ export async function setSegmentMemberStatus(
     for (const row of await readExplicit(outside)) explicit.set(row.member_id, row);
   } else if (outside.length && input.snooze_until != null)
     throw new SegmentStatusError('snooze_until: only current segment members can be snoozed');
+  // After the add above: this status comes after the membership that it is on.
+  const now = await clockNow(tx);
   const snooze =
     input.snooze_until == null
       ? input.snooze_until

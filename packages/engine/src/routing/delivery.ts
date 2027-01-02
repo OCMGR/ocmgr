@@ -1,7 +1,7 @@
 import type { MessagePoster, SourceKind } from '@ocmgr/core';
 import { MessageDeliveryError } from '@ocmgr/core';
 import { lockWorkspace, type TenantDb, type TenantTx } from '@ocmgr/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, type SQL, sql } from 'drizzle-orm';
 import {
   DeliveryNotFoundError,
   failureSummary,
@@ -421,7 +421,7 @@ export async function deliver(
   });
   let scopeRefreshed = false;
   const record = async (
-    patch: Partial<typeof deliveries.$inferInsert>,
+    patch: Omit<Partial<typeof deliveries.$inferInsert>, 'postedAt'> & { postedAt?: SQL },
     lostScope?: 'chatWrite' | 'imWrite',
   ): Promise<boolean> => {
     return db.tenant(workspaceId, async (tx) => {
@@ -639,7 +639,8 @@ export async function deliver(
         channelId: result.channelId,
         slackTs: result.ts,
         error: null,
-        postedAt: now(),
+        // An Outcome compares it with memberships, which use the database's clock.
+        postedAt: sql`clock_timestamp()`,
       }))
     )
       return superseded();

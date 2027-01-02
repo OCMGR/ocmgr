@@ -589,6 +589,33 @@ describe.skipIf(databaseUrl() === null)('evaluate_judgment', () => {
       return out;
     });
 
+  it('limits distinct pairs after selecting the newest accept or reject for each', async () => {
+    const workspace = await seedWorkspace(t.system);
+    await twoDecidedPairs(workspace);
+    await t.db.tenant(workspace, async (tx) => {
+      const [item] = await tx.select().from(schema.reviewItems);
+      if (!item) throw new Error('Expected a review pair');
+      const base = {
+        reviewItemId: item.id,
+        score: item.score,
+        breakdown: item.breakdown,
+        actorType: 'user' as const,
+      };
+      // Both initial accepts share a transaction timestamp. Tie two later
+      // labels as well, with the larger ID on the rejection.
+      const createdAt = new Date(item.createdAt.getTime() + 1000);
+      await tx.insert(schema.matchDecisions).values([
+        { ...base, id: '00000000-0000-4000-8000-000000000001', decision: 'accept', createdAt },
+        { ...base, id: '00000000-0000-4000-8000-000000000002', decision: 'reject', createdAt },
+        { ...base, decision: 'skip', createdAt: new Date(createdAt.getTime() + 1000) },
+      ]);
+    });
+    const evaluate = (limit: number) =>
+      evaluateJudgment(t.db, workspace, { provider: 'fake', limit }, { env: FAKE });
+    expect((await evaluate(1)).labels).toEqual({ same: 0, different: 1 });
+    expect((await evaluate(2)).labels).toEqual({ same: 1, different: 1 });
+  });
+
   /**
    * Under an alias, the table must describe the version that answers.
    * A stored answer only says what the alias meant when it was asked. A quiet

@@ -2112,7 +2112,7 @@ export const segmentMoveSql = {
   // play, the lookup is one hashed set per evaluation instead of a probe per
   // arrival: on stale statistics that probe plans as a rescan of the window's
   // departures for every arrival.
-  entered: (alias: string, enteredSince?: Date | string, predecessors?: SQL): SQL => {
+  entered: (alias: string, enteredSince?: Date | string | SQL, predecessors?: SQL): SQL => {
     const a = sql.raw(alias);
     const moved = sql`not ${carriedSql.entered(alias)}`;
     if (predecessors !== undefined && enteredSince !== undefined)
@@ -2132,15 +2132,19 @@ export const segmentMoveSql = {
       and not ${carriedSql.left(alias)}`,
 };
 
+/** Seven days before `now`, or before the database's clock, which dates the moves. */
+export const weekBefore = (now?: Date): SQL =>
+  sql`(${now ? sql`${now}::timestamptz` : sql`now()`} - interval '168 hours')`;
+
 /** The numbers `segmentStatus` puts beside a segment, from the materialised table. */
 export async function segmentMembershipCounts(
   tx: TenantTx,
   segmentId: string,
-  now = new Date(),
+  now?: Date,
 ): Promise<SegmentMembershipCounts> {
   const settings = await getWorkspaceSettings(tx);
   const community = sql`not ${isOutsideCommunitySetSql(settings, sql`sm.member_id`)}`;
-  const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const since = weekBefore(now);
   const [row] = (
     await tx.execute<{
       member_count: number;

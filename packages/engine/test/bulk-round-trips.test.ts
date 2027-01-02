@@ -148,7 +148,9 @@ describe.skipIf(databaseUrl() === null)('bulk label paths are not per-member', (
       // A new field definition reads once whether its name overlaps another's.
       // A revived tag also takes the fence and reads the organisation sets, once.
       // Whether a merge or its undoing moved any of them is one read.
-      expect(counter.count()).toBeLessThan(state === 'deleted' ? 34 : 32);
+      // The page also reads the database's clock: when it writes, and when it
+      // evaluates the segments, which comes after any segment it made.
+      expect(counter.count()).toBeLessThan(state === 'deleted' ? 35 : 33);
       const tag = await t.db.tenant(ws, (tx) => getTag(tx, tagName));
       expect(tag.memberCount).toBe(N);
       expect(tag.deletedAt).toBeUndefined();

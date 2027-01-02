@@ -251,6 +251,8 @@ export function createSlackExportConnector(
         // folders, so either form can locate its source message.
         const folders = new Map([...(await channelIds(archive))].map(([name, id]) => [id, name]));
         for (const event of events) {
+          // Join notices also end in a message timestamp, but have no authored body.
+          if (!event.externalId.startsWith('msg:')) continue;
           const channel =
             typeof event.payload.channel === 'string'
               ? (folders.get(event.payload.channel) ?? event.payload.channel)

@@ -1844,7 +1844,9 @@ export async function applyLabelAssertions(
    * opens are dated by the erasure (ADR 0016), so they take this clock.
    */
   const writtenAt = await clockNow(tx);
-  const now = options.now ?? writtenAt;
+  // A source's time, compared with the times of other sources: a push's receipt,
+  // which is the application's clock too.
+  const now = options.now ?? new Date();
 
   // Resolve each identity to its member once, however many labels it carries.
   const identityIds = new Set<string>();
