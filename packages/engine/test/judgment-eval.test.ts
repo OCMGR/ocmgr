@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import type { IdentityFragment, ObservationField } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import { FAKE_ENV, MAX_STATE_CHARS, pairStateHash } from '@ocmgr/judgment';
-import { eq } from 'drizzle-orm';
+import { eq, isNull } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
@@ -28,6 +28,7 @@ import {
   refreshKeyCounts,
   resolveReviewItem,
   setWorkspaceSettings,
+  unmergeLink,
 } from '../src/index.js';
 import { activitySummaries } from '../src/judgment.js';
 
@@ -609,11 +610,44 @@ describe.skipIf(databaseUrl() === null)('evaluate_judgment', () => {
         { ...base, id: '00000000-0000-4000-8000-000000000002', decision: 'reject', createdAt },
         { ...base, decision: 'skip', createdAt: new Date(createdAt.getTime() + 1000) },
       ]);
+      await tx
+        .update(schema.reviewItems)
+        .set({ status: 'rejected' })
+        .where(eq(schema.reviewItems.id, item.id));
     });
     const evaluate = (limit: number) =>
       evaluateJudgment(t.db, workspace, { provider: 'fake', limit }, { env: FAKE });
     expect((await evaluate(1)).labels).toEqual({ same: 0, different: 1 });
     expect((await evaluate(2)).labels).toEqual({ same: 1, different: 1 });
+  });
+
+  it('labels a pair by the answer that stands after a merge is undone', async () => {
+    const workspace = await seedWorkspace(t.system);
+    await twoDecidedPairs(workspace);
+    const evaluate = async () =>
+      (await evaluateJudgment(t.db, workspace, { provider: 'fake', limit: 10 }, { env: FAKE }))
+        .labels;
+    const undo = (allowRelink: boolean) =>
+      t.db.tenant(workspace, async (tx) => {
+        const [link] = await tx
+          .select({ id: schema.links.id })
+          .from(schema.links)
+          .where(isNull(schema.links.removedAt))
+          .limit(1);
+        if (!link) throw new Error('Expected a link');
+        await unmergeLink(tx, link.id, {
+          by: { type: 'user', id: 'tester' },
+          reason: 'two people',
+          allowPinned: true,
+          allowRelink,
+        });
+      });
+    expect(await evaluate()).toEqual({ same: 2, different: 0 });
+    await undo(false);
+    expect(await evaluate()).toEqual({ same: 1, different: 1 });
+    // Undone with leave to match again, the pair is undecided.
+    await undo(true);
+    expect(await evaluate()).toEqual({ same: 0, different: 1 });
   });
 
   /**

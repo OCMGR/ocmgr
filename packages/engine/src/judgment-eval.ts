@@ -37,7 +37,7 @@ import {
   pairQuestion,
   pairStateHash,
 } from '@ocmgr/judgment';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
@@ -114,6 +114,7 @@ async function labelledDecisions(
     tx
       .select({
         decision: schema.matchDecisions.decision,
+        status: schema.reviewItems.status,
         breakdown: schema.matchDecisions.breakdown,
         a: schema.reviewItems.aIdentityId,
         b: schema.reviewItems.bIdentityId,
@@ -140,6 +141,8 @@ async function labelledDecisions(
            * forgotten. Filter before the limit so a run evaluates as many
            * pairs as requested.
            */
+          // Undone with leave to match again: nobody's answer stands.
+          ne(schema.reviewItems.status, 'open'),
           notErasedIdentitySql(sql`${schema.reviewItems.aIdentityId}`),
           notErasedIdentitySql(sql`${schema.reviewItems.bIdentityId}`),
         ),
@@ -152,7 +155,12 @@ async function labelledDecisions(
   const pairs: LabelledPair[] = rows.map((r) => ({
     a: r.a,
     b: r.b,
-    same: r.decision === 'accept',
+    // The item holds the answer that stands now. Undoing or making a merge by
+    // hand moves it without a decision of its own, since nobody weighed the pair.
+    same:
+      r.status === 'rejected'
+        ? false
+        : r.status === 'accepted' || r.status === 'linked' || r.decision === 'accept',
     breakdown: r.breakdown as unknown as ScoreBreakdown,
   }));
   const ids = [...new Set(pairs.flatMap((p) => [p.a, p.b]))];
