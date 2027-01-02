@@ -263,7 +263,9 @@ export async function claimSinkAttempt(
     .set({
       attempts: expectedAttempts + 1,
       leasedUntil: new Date(now.getTime() + leaseSeconds * 1000),
-      updatedAt: now,
+      // An erasure reads this as the time of a send that did not say how it ended,
+      // and compares it with merges. So each write to a delivery has this clock.
+      updatedAt: sql`clock_timestamp()`,
       ...(requestProtocol !== undefined ? { requestProtocol } : {}),
     })
     .where(
@@ -283,7 +285,6 @@ export async function skipSinkDelivery(
   tx: TenantTx,
   deliveryId: string,
   reason: string,
-  now: Date = new Date(),
   claimed?: DeliveryRow,
   /** Undone merges it looked into, so that nobody does again. */
   dealt: Record<string, unknown> = {},
@@ -294,7 +295,7 @@ export async function skipSinkDelivery(
       status: 'skipped',
       lastError: reason.slice(0, 2000),
       leasedUntil: null,
-      updatedAt: now,
+      updatedAt: sql`clock_timestamp()`,
       ...(Object.keys(dealt).length > 0 ? { sentFields: dealt } : {}),
     })
     .where(
@@ -642,7 +643,7 @@ export async function deliverSink(
             status: 'skipped',
             lastError: skipped,
             leasedUntil: null,
-            updatedAt: now(),
+            updatedAt: sql`clock_timestamp()`,
             analyticsEvent: strippedWorkflowEvent,
           })
           .where(eq(sinkDeliveries.id, row.id));
@@ -672,7 +673,7 @@ export async function deliverSink(
       }
       if (workflow && owner !== row.memberId) {
         const skipped = 'Workflow subject changed before delivery';
-        await skipSinkDelivery(tx, deliveryId, skipped, now());
+        await skipSinkDelivery(tx, deliveryId, skipped);
         return { skipped };
       }
     }
@@ -690,7 +691,7 @@ export async function deliverSink(
           leasedUntil: null,
           lastError: hold.reason,
           nextAttemptAt: new Date(at.getTime() + hold.seconds * 1000),
-          updatedAt: at,
+          updatedAt: sql`clock_timestamp()`,
         })
         .where(and(eq(sinkDeliveries.id, row.id), eq(sinkDeliveries.status, 'pending')));
       return { wait: hold.seconds, sweepWakes: true as const };
@@ -722,7 +723,7 @@ export async function deliverSink(
             broken ??= sink.name;
           }
           if (selected) {
-            await skipSinkDelivery(tx, deliveryId, SINK_COMPANY_RETURNED, now());
+            await skipSinkDelivery(tx, deliveryId, SINK_COMPANY_RETURNED);
             return { skipped: SINK_COMPANY_RETURNED };
           }
         }
@@ -771,7 +772,7 @@ export async function deliverSink(
       return holdLocal('No activity key is available. Review the destination manually.');
     if (warehouseActivity && row.action === 'redact') {
       if (!(await warehouseActivityErasureOwed(tx, row, warehouseActivity))) {
-        await skipSinkDelivery(tx, deliveryId, UNRELATED_WAREHOUSE_ACTIVITY, now());
+        await skipSinkDelivery(tx, deliveryId, UNRELATED_WAREHOUSE_ACTIVITY);
         return { skipped: UNRELATED_WAREHOUSE_ACTIVITY };
       }
       // A queued legacy tombstone may need correction. sync.retry picks up
@@ -797,7 +798,7 @@ export async function deliverSink(
           lastError: `superseded by ${row.action} delivery ${row.id}`,
           leasedUntil: null,
           nextAttemptAt: null,
-          updatedAt: at,
+          updatedAt: sql`clock_timestamp()`,
         })
         .where(
           and(
@@ -908,7 +909,7 @@ export async function deliverSink(
             lastError: ahead.lastError,
             nextAttemptAt: HELD_UNTIL_ACTIVE,
             leasedUntil: null,
-            updatedAt: now(),
+            updatedAt: sql`clock_timestamp()`,
           })
           .where(and(eq(sinkDeliveries.id, row.id), eq(sinkDeliveries.status, 'pending')));
         return { done: 'held behind an earlier delivery for the same subject' as const };
@@ -990,7 +991,6 @@ export async function deliverSink(
           tx,
           deliveryId,
           'the organisation stopped being derived before delivery',
-          now(),
         );
         return { done: 'organisation no longer derived' as const };
       }
@@ -1005,7 +1005,6 @@ export async function deliverSink(
           tx,
           deliveryId,
           'the organisation no longer matches the sink filter',
-          now(),
         );
         return { done: 'organisation no longer selected' as const };
       }
@@ -1020,12 +1019,7 @@ export async function deliverSink(
           .from(members)
           .where(eq(members.id, row.memberId));
         if (member?.status !== 'active' || (await memberWasErased(tx, row.memberId))) {
-          await skipSinkDelivery(
-            tx,
-            deliveryId,
-            'the member was merged or erased before delivery',
-            now(),
-          );
+          await skipSinkDelivery(tx, deliveryId, 'the member was merged or erased before delivery');
           return { done: 'member no longer eligible' as const };
         }
       }
@@ -1050,7 +1044,7 @@ export async function deliverSink(
           !row.activityRefresh &&
           (await undoneMergeOwed(tx, loaded.sink, [row.memberId], loaded.mapping)).size > 0;
         if (!departedAudience && !leaving) {
-          await skipSinkDelivery(tx, deliveryId, OUTSIDE_AUDIENCE, now());
+          await skipSinkDelivery(tx, deliveryId, OUTSIDE_AUDIENCE);
           return { done: 'member no longer selected' as const };
         }
       }
@@ -1078,7 +1072,7 @@ export async function deliverSink(
         .for('share');
       if (fresh?.enabled && fresh.deletedAt === null)
         return { done: 'switched on since; delivered next sweep' as const };
-      await skipSinkDelivery(tx, deliveryId, SINK_SWITCHED_OFF_ERROR, now());
+      await skipSinkDelivery(tx, deliveryId, SINK_SWITCHED_OFF_ERROR);
       return { done: 'the sink is no longer live' as const };
     }
     // Render erasure before any credential check or privacy-budget reservation.
@@ -1113,7 +1107,7 @@ export async function deliverSink(
           },
           nextAttemptAt: HELD_UNTIL_ACTIVE,
           leasedUntil: null,
-          updatedAt: now(),
+          updatedAt: sql`clock_timestamp()`,
         })
         .where(eq(sinkDeliveries.id, row.id));
       return { done: 'awaiting admin confirmation' as const };
@@ -1134,7 +1128,7 @@ export async function deliverSink(
         .set({
           lastError: SINK_RECONNECT_ERROR,
           nextAttemptAt: HELD_UNTIL_ACTIVE,
-          updatedAt: now(),
+          updatedAt: sql`clock_timestamp()`,
         })
         .where(eq(sinkDeliveries.id, row.id));
       return { done: 'waiting for the connection to be reconnected' as const };
@@ -1155,10 +1149,13 @@ export async function deliverSink(
         .for('share');
       if (fresh?.verifiedAt != null)
         return { done: 'verified since; delivered next sweep' as const };
-      const at = now();
       await tx
         .update(sinkDeliveries)
-        .set({ lastError: SINK_UNVERIFIED_ERROR, nextAttemptAt: HELD_UNTIL_ACTIVE, updatedAt: at })
+        .set({
+          lastError: SINK_UNVERIFIED_ERROR,
+          nextAttemptAt: HELD_UNTIL_ACTIVE,
+          updatedAt: sql`clock_timestamp()`,
+        })
         .where(eq(sinkDeliveries.id, row.id));
       return { done: 'waiting for sink verify' as const };
     }
@@ -1171,20 +1168,20 @@ export async function deliverSink(
       if (owed && owner === undefined) {
         const reason =
           'Cannot check erasure for this retired ID after a split. Review the existing warehouse copy.';
-        await skipSinkDelivery(tx, deliveryId, reason, now());
+        await skipSinkDelivery(tx, deliveryId, reason);
         return { skipped: reason };
       }
       if (owner === undefined || (await memberWasErased(tx, owner))) {
         const reason = enabled
           ? 'no unmarked retired warehouse copy remains'
           : 'warehouse merge markers are off; enable mark_merges, verify and backfill to mark retired keys';
-        await skipSinkDelivery(tx, deliveryId, reason, now());
+        await skipSinkDelivery(tx, deliveryId, reason);
         return { skipped: reason };
       }
     } else if (row.action === 'merge') {
       const link = await survivorOf(tx, row);
       if ('skipped' in link) {
-        await skipSinkDelivery(tx, deliveryId, link.skipped, now());
+        await skipSinkDelivery(tx, deliveryId, link.skipped);
         return link;
       }
     }
@@ -1195,7 +1192,6 @@ export async function deliverSink(
         tx,
         deliveryId,
         `the \`${loaded.mapping.id}\` mapping has no \`${row.action}\` action`,
-        now(),
       );
       return { done: 'the mapping has no such action' as const };
     }
@@ -1206,7 +1202,7 @@ export async function deliverSink(
           status: 'failed',
           lastError: `gave up after ${row.attempts} attempts`,
           leasedUntil: null,
-          updatedAt: now(),
+          updatedAt: sql`clock_timestamp()`,
         })
         .where(eq(sinkDeliveries.id, deliveryId));
       return { done: 'out of attempts' as const };
@@ -1244,7 +1240,7 @@ export async function deliverSink(
             lastError: SINK_SHARED_TABLE_ERROR,
             leasedUntil: null,
             nextAttemptAt: HELD_UNTIL_ACTIVE,
-            updatedAt: now(),
+            updatedAt: sql`clock_timestamp()`,
           })
           .where(and(eq(sinkDeliveries.id, deliveryId), eq(sinkDeliveries.status, 'pending')));
         return { done: 'waiting for organisations_table on the connection' as const };
@@ -1257,12 +1253,12 @@ export async function deliverSink(
             lastError: error.message.slice(0, 500),
             leasedUntil: null,
             nextAttemptAt: new Date(retryAt.getTime() + 3_600_000),
-            updatedAt: retryAt,
+            updatedAt: sql`clock_timestamp()`,
           })
           .where(eq(sinkDeliveries.id, deliveryId));
         return { wait: 3600 };
       }
-      await skipSinkDelivery(tx, deliveryId, error.message, now());
+      await skipSinkDelivery(tx, deliveryId, error.message);
       return { done: 'the sink connection cannot be used as configured' as const };
     }
     if (loaded.sink.kind === 'analytics' && row.action === 'redact') {
@@ -1296,7 +1292,10 @@ export async function deliverSink(
       if (wait > 0) {
         await tx
           .update(sinkDeliveries)
-          .set({ nextAttemptAt: new Date(now().getTime() + wait * 1000), updatedAt: now() })
+          .set({
+            nextAttemptAt: new Date(now().getTime() + wait * 1000),
+            updatedAt: sql`clock_timestamp()`,
+          })
           .where(eq(sinkDeliveries.id, row.id));
         return {
           wait,
@@ -1338,7 +1337,7 @@ export async function deliverSink(
       );
       if (row.attempts === 0 && !changed.length) {
         const reason = 'the mapped activity fields no longer need a refresh';
-        await skipSinkDelivery(tx, deliveryId, reason, now());
+        await skipSinkDelivery(tx, deliveryId, reason);
         return { skipped: reason };
       }
       // CRM updates patch a record. Never overwrite another team's edits to
@@ -1430,7 +1429,7 @@ export async function deliverSink(
             organisationHeadcount: row.organisationHeadcount,
             leasedUntil: null,
             nextAttemptAt: new Date(now().getTime() + wait * 1000),
-            updatedAt: now(),
+            updatedAt: sql`clock_timestamp()`,
             lastError: 'Analytics rate limit: waiting',
           })
           .where(eq(sinkDeliveries.id, row.id));
@@ -1461,7 +1460,7 @@ export async function deliverSink(
               false,
             ),
       );
-      await skipSinkDelivery(tx, deliveryId, reason, now());
+      await skipSinkDelivery(tx, deliveryId, reason);
       return { skipped: reason };
     }
     return {
@@ -1568,7 +1567,7 @@ export async function deliverSink(
         : {};
     if ('skipped' in link) {
       const changed = await db.tenant(workspaceId, (tx) =>
-        skipSinkDelivery(tx, deliveryId, link.skipped, now(), row),
+        skipSinkDelivery(tx, deliveryId, link.skipped, row),
       );
       return changed ? { status: 'skipped', reason: link.skipped } : superseded();
     }
@@ -1737,7 +1736,7 @@ export async function deliverSink(
             leasedUntil: null,
             nextAttemptAt: new Date(at.getTime() + SINK_UNVERIFIED_FIRST_WAIT_SECONDS * 1000),
             lastError: SINK_UNVERIFIED_ERROR,
-            updatedAt: at,
+            updatedAt: sql`clock_timestamp()`,
           })
           .where(ownsSinkAttempt(row))
           .returning({ id: sinkDeliveries.id }),
@@ -1796,6 +1795,7 @@ export async function deliverSink(
               : appCredentials
                 ? SINK_APP_CREDENTIALS_ERROR
                 : error.message.slice(0, 500),
+            // Nothing was sent, and the next wait is worked out from these two.
             updatedAt: at,
           })
           .where(ownsSinkAttempt(row))
@@ -2042,13 +2042,23 @@ export async function deliverSink(
             erased || row.analyticsEvent?.workflow
               ? {}
               : {
-                  ...publicSinkFields(loaded.mapping, { ...previous, ...properties }),
+                  ...publicSinkFields(loaded.mapping, {
+                    ...previous,
+                    // A contact merged away is only told who has replaced it.
+                    // What else the old member says now was not sent. A record
+                    // of it here is dated after the merge, where an erasure of
+                    // somebody whose details passed through does not look.
+                    ...(row.action === 'merge' && !supportsWarehouseMergeMarker(loaded.mapping)
+                      ? {}
+                      : properties),
+                  }),
                   ...remembered,
                 },
           lastError: null,
           leasedUntil: null,
-          sentAt: now(),
-          updatedAt: now(),
+          // An erasure compares it with merges, which use the database's clock.
+          sentAt: sql`clock_timestamp()`,
+          updatedAt: sql`clock_timestamp()`,
         })
         .where(ownsSinkAttempt(row));
       if (contactOf !== null && loaded.sink.kind === 'crm')
@@ -2141,7 +2151,7 @@ export async function deliverSink(
               leasedUntil: null,
               lastError: repaired ? null : SEGMENT_NO_DELETION_TOKEN,
               nextAttemptAt: repaired ? null : new Date(at.getTime() + seconds * 1000),
-              updatedAt: at,
+              updatedAt: sql`clock_timestamp()`,
             })
             .where(ownsSinkAttempt(row))
             .returning({ id: sinkDeliveries.id });
@@ -2193,7 +2203,6 @@ export async function deliverSink(
         tx,
         deliveryId,
         reason,
-        now(),
         row,
         // Nothing left to put right. Whatever the CRM refused gets another look.
         claim.leaving && outcome.code === 404 ? dealtWithFields(dealt) : {},
@@ -2345,7 +2354,7 @@ async function releasePacedSinkDelivery(
           : {}),
         leasedUntil: retainLease ? row.leasedUntil : null,
         nextAttemptAt: new Date(now.getTime() + seconds * 1000),
-        updatedAt: now,
+        updatedAt: sql`clock_timestamp()`,
       })
       .where(ownsSinkAttempt(row))
       .returning({ id: sinkDeliveries.id });
@@ -2420,7 +2429,7 @@ export async function deferSinkDelivery(
         lastError: reason,
         leasedUntil: retainLease ? row.leasedUntil : null,
         nextAttemptAt: final ? null : new Date(now.getTime() + seconds * 1000),
-        updatedAt: now,
+        updatedAt: sql`clock_timestamp()`,
       })
       .where(ownsSinkAttempt(row))
       .returning({ id: sinkDeliveries.id }),

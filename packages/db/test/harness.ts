@@ -246,7 +246,8 @@ export async function seedIdentity(
         externalId: next('act'),
         identityId: i.id,
         type: 'message',
-        occurredAt: new Date(),
+        // Reads leave out the future, by the database's clock, which can be behind.
+        occurredAt: new Date(Date.now() - 60_000),
       })),
     );
   }

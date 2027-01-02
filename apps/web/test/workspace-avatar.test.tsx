@@ -1,8 +1,8 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { workspaceInitials } from '../src/ui/WorkspaceAvatar.js';
+import { WorkspaceAvatar, workspaceInitials } from '../src/ui/WorkspaceAvatar.js';
 import { mountAt } from './render.js';
 import { bodyOf, recorded, SETTINGS, server, setAuth, WORKSPACES } from './server.js';
 
@@ -34,6 +34,11 @@ describe('workspace initials', () => {
     ['Hookdeck', 2, 'H'],
     ['  the "Big" (one) ', 2, 'TB'],
     ['🦊 fox club', 2, '🦊F'],
+    ['(ﬁeld) Community', 1, 'F'],
+    ['ßeta Community', 2, 'SC'],
+    ['“#️⃣rank” Club', 2, '#️⃣C'],
+    ['*️⃣star Community', 1, '*️⃣'],
+    ['... (e\u0301cole) Paris', 2, 'E\u0301P'],
     ['', 2, ''],
   ])('%s at %i is %s', (name, limit, expected) => {
     expect(workspaceInitials(name, limit)).toBe(expected);
@@ -52,6 +57,23 @@ describe('the workspace avatar', () => {
     expect(two?.querySelector('img')).toBeNull();
     expect(two).toHaveTextContent('SC');
   });
+
+  it.each([null, '/auth/workspace-logo/ws-2?v=a1'])(
+    'retries a failed image after visiting %s, but not on an ordinary rerender',
+    (other) => {
+      const avatar = (logo: string | null) => (
+        <WorkspaceAvatar workspace={{ name: 'Lumen Community', logo }} size={22} />
+      );
+      const { container, rerender } = render(avatar(FROM_SLACK));
+      const image = () => container.querySelector('img');
+      fireEvent.error(image() as HTMLImageElement);
+      rerender(avatar(FROM_SLACK));
+      expect(image()).toBeNull();
+      rerender(avatar(other));
+      rerender(avatar(FROM_SLACK));
+      expect(image()).toHaveAttribute('src', FROM_SLACK);
+    },
+  );
 
   it('falls back to initials when the image does not load', async () => {
     logoState('connection', 'slack');

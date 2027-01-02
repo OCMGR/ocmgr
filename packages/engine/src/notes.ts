@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { type Actor, CalendarDay, checkExpected, expectedFields, instantMillis } from '@ocmgr/core';
-import { type FollowUpPart, lockWorkspace, ownMemberships, schema, type TenantTx } from '@ocmgr/db';
+import {
+  clockNow,
+  type FollowUpPart,
+  lockWorkspace,
+  ownMemberships,
+  schema,
+  type TenantTx,
+} from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -480,6 +487,8 @@ export async function setSegmentMemberStatus(
     for (const row of await readExplicit(outside)) explicit.set(row.member_id, row);
   } else if (outside.length && input.snooze_until != null)
     throw new SegmentStatusError('snooze_until: only current segment members can be snoozed');
+  // After the add above: this status comes after the membership that it is on.
+  const now = await clockNow(tx);
   const snooze =
     input.snooze_until == null
       ? input.snooze_until
@@ -503,7 +512,7 @@ export async function setSegmentMemberStatus(
       segment.id,
       [...explicit.values()].filter(statusChanged).map((r) => r.member_id),
       actor,
-      new Date(),
+      now,
     );
   for (const [table, rows] of [
     [schema.segmentMembers, explicit],
@@ -522,7 +531,7 @@ export async function setSegmentMemberStatus(
             sql`, follow_up = case when snoozed_until is distinct from ${snooze}::timestamptz
                 and origin_identity_id <> (select m.anchor_identity_id from members m where m.id = member_id)
               then coalesce(follow_up, '{}'::jsonb) || jsonb_build_object('snooze', jsonb_build_object(
-                'account', origin_identity_id, 'member', member_id, 'at', ${new Date()}::timestamptz))
+                'account', origin_identity_id, 'member', member_id, 'at', ${now}::timestamptz))
               else follow_up end`
           : sql``
       }
@@ -573,7 +582,9 @@ export async function setSegmentMemberStatus(
   if (changes.length)
     await tx.insert(schema.auditEvents).values(
       changes.map((r) => ({
-        createdAt: new Date(),
+        // Not `now`, which is cut to the millisecond: a rule's own entry, written
+        // just before this one, would come after it.
+        createdAt: sql`clock_timestamp()`,
         action: 'segment.member_status_changed',
         actorType: actor.type,
         actorId: actor.id ?? null,
@@ -771,7 +782,7 @@ export async function updateNote(
     .values({ noteId: before.id, body: before.body, mentionUserIds: before.mentionUserIds });
   const [row] = await tx
     .update(schema.notes)
-    .set({ body: input.body, mentionUserIds: ids, editedAt: new Date() })
+    .set({ body: input.body, mentionUserIds: ids, editedAt: sql`clock_timestamp()` })
     .where(eq(schema.notes.id, before.id))
     .returning();
   if (!row) throw new Error('Note update returned no row');
@@ -800,7 +811,7 @@ export async function deleteNote(tx: TenantTx, raw: z.input<typeof DeleteNoteInp
   if (!note.deletedAt) {
     await tx
       .update(schema.notes)
-      .set({ deletedAt: new Date() })
+      .set({ deletedAt: sql`clock_timestamp()` })
       .where(eq(schema.notes.id, note.id));
     await tx.insert(schema.auditEvents).values({
       action: 'note.deleted',

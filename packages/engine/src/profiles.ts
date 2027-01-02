@@ -132,6 +132,9 @@ export async function recomputeProfiles(
     accountChange?: AccountCountChange;
     mergeFollowUps?: MergeFollowUps;
     groupId?: string;
+    /** When the merge or the undo that asks for this happened: the members that
+     * it changes enter and leave segments at that time. */
+    now?: Date;
     /** Accounts moved between members in this transaction, so attribution may have moved too. */
     membershipChanged?: boolean;
     /** Members with a kind of source they did not have, even when nothing else changed. */
@@ -198,6 +201,7 @@ export async function recomputeProfiles(
     // A follow-up job refreshes organisations within seconds after shared ingest.
     // The durable dirty set closes enqueue/dedupe gaps; this is not a nightly
     // rebuild. Exclusive admin and cluster writers retain inline refresh.
+    // Dated when it is written: after the merge or undo that changed the record.
     if (!options.historical)
       await recordMembersUpdated(tx, changed, ['profile'], undefined, deltas);
     if (scope !== 'all' && !options.historical && !deferred)
@@ -244,6 +248,7 @@ export async function recomputeProfiles(
     if (memberIds.length)
       await evaluateSegmentsFor(tx, memberIds, {
         by: 'profile.recompute',
+        ...(options.now ? { now: options.now } : {}),
         ...(options.mergeFollowUps ? { mergeFollowUps: options.mergeFollowUps } : {}),
         ...(options.accountChange ? { accountChange: options.accountChange } : {}),
         ...(options.groupId === undefined ? {} : { groupId: options.groupId }),
@@ -255,6 +260,7 @@ export async function recomputeProfiles(
       }
       await evaluateCoworkers(tx, coworkers, renamedCoworkers, {
         by: 'profile.recompute',
+        ...(options.now ? { now: options.now } : {}),
         ...(options.groupId === undefined ? {} : { groupId: options.groupId }),
       });
       await requestEligibleEnrichment(tx, memberIds);

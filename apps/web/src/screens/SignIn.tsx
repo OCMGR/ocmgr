@@ -161,7 +161,7 @@ export function SignIn({ note, next = '/' }: { note?: string; next?: string } = 
             ← ocmgr.com
           </a>
           <a className={styles.docsLink} href="https://ocmgr.com/docs">
-            Docs ↗
+            Docs
           </a>
         </nav>
       </aside>
@@ -418,7 +418,7 @@ export function SignIn({ note, next = '/' }: { note?: string; next?: string } = 
         <footer className={styles.footer}>
           <span className={styles.mark}>OCMGR</span>
           <nav aria-label="Footer">
-            <a href="https://ocmgr.com/docs">Docs ↗&#xFE0E;</a>
+            <a href="https://ocmgr.com/docs">Docs</a>
             <a href="https://ocmgr.com/privacy">Privacy</a>
             <a href="https://ocmgr.com/terms">Terms</a>
             <span>Apache-2.0</span>

@@ -8,6 +8,7 @@ import {
   EventStatus,
   ensureInstanceEventsDeliverySince,
   eventsIncludePersonalData,
+  instanceEventsDeliverySince,
   isHostedDelivery,
   listRoutineDestinations,
   OutpostNotConfiguredError,
@@ -336,6 +337,7 @@ export function registerEvents(program: Command): void {
                 // as automatic publication is.
                 isHosted(),
                 () => ensureInstanceEventsDeliverySince(h.db),
+                () => instanceEventsDeliverySince(h.db),
               ),
             );
           } finally {

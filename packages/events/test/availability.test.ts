@@ -13,6 +13,7 @@ import {
   assertEventRetryable,
   ErasedEventRetryError,
   eventsDeliverySince,
+  eventsDeliverySinceIso,
   markBeforeDeliveryUnpublished,
   prepareEventsDelivery,
   recordEventsDeliverySince,
@@ -318,7 +319,11 @@ describe.skipIf(databaseUrl() === null)('publishing starts when delivery becomes
     try {
       const ws = await oldWorkspace(t);
       const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
-      const [row] = await run((tx) => recordEvents(tx, [{ ...member(), occurredAt: before }]));
+      const row = await run((tx) => recordEvent(tx, { ...member(), occurredAt: before }));
+      const preview = (event_id?: string) =>
+        publishRecordedEvents(run, ws, null, { event_id, dry_run: true });
+      expect(await preview(row.id)).toMatchObject({ matched: 0, matchedTotal: 0 });
+      expect(await preview()).toMatchObject({ matched: 0, matchedTotal: 0 });
       const boundary = new Date(T - 7 * DAY).toISOString().replace('Z', '');
       await t.superuser.query(
         `update outbound_events set created_at = ($2 || '400+00')::timestamptz where id = $1`,
@@ -334,7 +339,45 @@ describe.skipIf(databaseUrl() === null)('publishing starts when delivery becomes
          on conflict (workspace_id) do update set events_delivery_since = excluded.events_delivery_since`,
         [ws, boundary],
       );
+      expect(await run(eventsDeliverySinceIso)).toBe(`${boundary}900Z`);
+      expect((await run((tx) => listEvents(tx))).eventsDeliverySince).toBe(`${boundary}900Z`);
+      expect(await preview(row.id)).toMatchObject({ matched: 0, matchedTotal: 0 });
+      expect(await preview()).toMatchObject({ matched: 0, matchedTotal: 0 });
       expect(await run((tx) => markBeforeDeliveryUnpublished(tx))).toBe(1);
+      expect(await preview(row.id)).toMatchObject({ matched: 0, matchedTotal: 0 });
+    } finally {
+      await t.close();
+    }
+  });
+
+  it('keeps the oldest waiting instant and the suggested history cutoff distinct', async () => {
+    const t = await freshDatabase();
+    try {
+      const ws = await oldWorkspace(t);
+      const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+      const oldest = '2026-09-08T12:34:56.102815Z';
+      const target = '2026-09-08T12:34:56.102865Z';
+      const rows = await run((tx) =>
+        recordEvents(
+          tx,
+          [oldest, target, '2026-09-08T12:34:56.102950Z'].map((occurredAt) => ({
+            ...member(),
+            occurredAt,
+          })),
+        ),
+      );
+      await run((tx) => recordEventsDeliverySince(tx));
+      expect(await run((tx) => markBeforeDeliveryUnpublished(tx))).toBe(3);
+      expect((await run(eventCounts)).oldestWaitingOccurredAt).toBe(oldest);
+      const error = await run((tx) => assertEventRetryable(tx, rows[1]?.id ?? '')).catch(
+        (e: unknown) => e,
+      );
+      if (!(error instanceof UnpublishedEventRetryError)) throw new Error('Missing retry guidance');
+      const cutoff = error.hint.match(/--since (\S+)/)?.[1];
+      expect(cutoff).toBe(target);
+      expect(
+        await publishRecordedEvents(run, ws, null, { since: cutoff, dry_run: true }),
+      ).toMatchObject({ matched: 2, matchedTotal: 2, unpublished: 2 });
     } finally {
       await t.close();
     }

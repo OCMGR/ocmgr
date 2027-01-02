@@ -234,7 +234,7 @@ export function createBettermodeConnector(
       return result;
     },
     async logo(ctx) {
-      const image = z.object({ url: z.string().optional() }).nullish();
+      const image = z.object({ url: z.string().trim().nullish() }).nullish();
       const network = z
         .object({ id: z.string(), favicon: image, logo: image })
         .parse(
@@ -246,7 +246,7 @@ export function createBettermodeConnector(
         );
       assertNetwork(ctx, network.id);
       // The favicon is the square one; the logo is usually a wide wordmark.
-      const url = network.favicon?.url ?? network.logo?.url;
+      const url = network.favicon?.url || network.logo?.url;
       return url ? { url } : null;
     },
     async verify(ctx) {

@@ -20,6 +20,7 @@ import {
   segmentDefinitionTree,
 } from '@ocmgr/core';
 import {
+  displayInstant,
   inSet,
   instantKey,
   schema,
@@ -45,7 +46,7 @@ import {
 } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordingActor } from './actor.js';
-import { automaticDeliveryEligible, eventsDeliverySince } from './availability.js';
+import { automaticDeliveryEligible, eventsDeliverySinceIso } from './availability.js';
 import { ORGANISATION_IDENTITY_TOPICS, parsePayload, SPEC_VERSION, TOPICS } from './catalogue.js';
 import { eventCutoff } from './event-cutoff.js';
 import { nextEventId } from './event-id.js';
@@ -117,10 +118,6 @@ export interface RecordedEvent {
   occurredAt: string;
 }
 
-function eventInstant(value: RecordEventInput['occurredAt']): string {
-  return typeof value === 'string' ? value : (value ?? new Date()).toISOString();
-}
-
 /**
  * Write one event. Returns the id, which is also Outpost's idempotency key.
  *
@@ -131,29 +128,8 @@ function eventInstant(value: RecordEventInput['occurredAt']): string {
  * on a customer's integration.
  */
 export async function recordEvent(tx: TenantTx, input: RecordEventInput): Promise<RecordedEvent> {
-  assertOrganisationPrivacy(input);
-  [input] = (await withEventFilters(tx, [input])) as [RecordEventInput];
-  const occurredAt = eventInstant(input.occurredAt);
-  const id = nextEventId();
-  const payload = parsePayload(input.topic, {
-    ...input.data,
-    specversion: SPEC_VERSION,
-    event_id: id,
-    workspace_id: tx.workspaceId,
-    occurred_at: occurredAt,
-  });
-  const actor = recordingActor(input.topic);
-  await tx.insert(outboundEvents).values({
-    id,
-    topic: input.topic,
-    payload,
-    occurredAt: sql`${occurredAt}::timestamptz`,
-    organisationSubjectMemberId: input.organisationSubjectMemberId,
-    actorType: actor.type,
-    actorId: actor.id,
-    actorClient: actor.clientId,
-  });
-  return { id, topic: input.topic, occurredAt };
+  const [recorded] = await recordEvents(tx, [input]);
+  return recorded as RecordedEvent;
 }
 
 /**
@@ -187,14 +163,19 @@ export async function recordEvents(
   for (const input of inputs) assertOrganisationPrivacy(input);
   inputs = await withEventFilters(tx, inputs);
   const rows = inputs.map((input) => {
-    const occurredAt = eventInstant(input.occurredAt);
+    // Without a time of its own, an event happens when it is written: the insert
+    // below dates it, by the clock that dates the changes and that an erasure
+    // compares it with. Until then the payload has this one, for the parser.
+    const at = input.occurredAt;
+    const occurredAt =
+      at === undefined ? undefined : typeof at === 'string' ? at : at.toISOString();
     const id = nextEventId();
     const payload = parsePayload(input.topic, {
       ...input.data,
       specversion: SPEC_VERSION,
       event_id: id,
       workspace_id: tx.workspaceId,
-      occurred_at: occurredAt,
+      occurred_at: occurredAt ?? new Date().toISOString(),
     });
     const actor = recordingActor(input.topic);
     return {
@@ -208,17 +189,26 @@ export async function recordEvents(
       actorClient: actor.clientId,
     };
   });
+  const written = new Map<string, string>();
   for (let i = 0; i < rows.length; i += EVENT_INSERT_ROWS) {
-    await tx.execute(sql`insert into outbound_events
+    const result = await tx.execute<{
+      id: string;
+      occurred_at: string;
+    }>(sql`insert into outbound_events
       (id, topic, payload, occurred_at, organisation_subject_member_id,
         actor_type, actor_id, actor_client)
-      select id, topic, payload::jsonb, occurred_at, organisation_subject_member_id,
+      with clock as materialized (select date_trunc('milliseconds', clock_timestamp()) as at)
+      select id, topic,
+        case when occurred_at is null
+          then payload::jsonb || jsonb_build_object('occurred_at', ${displayInstant(sql`clock.at`)})
+          else payload::jsonb end,
+        coalesce(occurred_at, clock.at), organisation_subject_member_id,
         actor_type, actor_id, actor_client
       from ${unnestRows(rows.slice(i, i + EVENT_INSERT_ROWS), [
         ['id', 'uuid', (row) => row.id],
         ['topic', 'text', (row) => row.topic],
         ['payload', 'text', (row) => JSON.stringify(row.payload)],
-        ['occurred_at', 'timestamptz', (row) => row.occurredAt],
+        ['occurred_at', 'timestamptz', (row) => row.occurredAt ?? null],
         [
           'organisation_subject_member_id',
           'uuid',
@@ -227,12 +217,14 @@ export async function recordEvents(
         ['actor_type', 'text', (row) => row.actorType],
         ['actor_id', 'text', (row) => row.actorId ?? null],
         ['actor_client', 'text', (row) => row.actorClient ?? null],
-      ])}`);
+      ])} cross join clock
+      returning id, payload->>'occurred_at' as occurred_at`);
+    for (const row of result.rows) written.set(row.id, row.occurred_at);
   }
   return rows.map((r) => ({
     id: r.id,
     topic: r.topic,
-    occurredAt: r.occurredAt,
+    occurredAt: written.get(r.id) as string,
   }));
 }
 
@@ -566,7 +558,7 @@ export async function listEvents(
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {
-    eventsDeliverySince: (await eventsDeliverySince(tx))?.toISOString() ?? null,
+    eventsDeliverySince: await eventsDeliverySinceIso(tx),
     events: page.map((row) => ({
       id: row.id,
       topic: row.topic,
@@ -614,11 +606,19 @@ function toEventRow(r: Record<string, unknown>): EventRow {
   } as EventRow;
 }
 
+interface EventReadOptions {
+  lockForDelivery?: boolean;
+  throughSeq?: string;
+  /** Named recovery without an explicit history cutoff. */
+  defaultRecovery?: boolean;
+  previewSince?: string | undefined;
+}
+
 /** One event, or `undefined`. The publish job's read. */
 export async function getEvent(
   tx: TenantTx,
   id: string,
-  options: { lockForDelivery?: boolean; throughSeq?: string } = {},
+  options: EventReadOptions = {},
 ): Promise<
   | {
       id: string;
@@ -642,15 +642,14 @@ export async function getEvent(
   // it is Postgres's `22P02`, which reads as `DATABASE` ("Postgres is
   // unreachable") for `events publish --id <typo>` on every surface.
   if (!z.guid().safeParse(id).success) return undefined;
-  return (await getEventRows(tx, [id], options.lockForDelivery, options.throughSeq))[0];
+  return (await getEventRows(tx, [id], options))[0];
 }
 
 /** Read a bounded set of ledger rows with a single ordered lock acquisition. */
 export async function getEventRows(
   tx: TenantTx,
   ids: string[],
-  lockForDelivery = false,
-  throughSeq?: string,
+  { lockForDelivery, throughSeq, defaultRecovery, previewSince }: EventReadOptions = {},
 ) {
   if (!ids.length) return [];
   // Lock first, then read in a fresh READ COMMITTED statement: the joined
@@ -666,6 +665,13 @@ export async function getEventRows(
     .where(
       and(
         inArray(outboundEvents.id, ids),
+        // A named request also reports events that were already published.
+        defaultRecovery
+          ? or(
+              isNotNull(outboundPublications.publishedAt),
+              automaticDeliveryEligible(tx, 'range', previewSince),
+            )
+          : undefined,
         throughSeq === undefined
           ? undefined
           : sql`coalesce((select seq from event_commits c where c.id = ${outboundEvents.commitId}), 0) <= ${throughSeq}::bigint`,
@@ -711,11 +717,16 @@ export async function pendingEventIds(
   tx: TenantTx,
   limit = 500,
   since?: string,
-  options: { erasuresFirst?: boolean; throughSeq?: string } = {},
+  options: { erasuresFirst?: boolean; throughSeq?: string; previewSince?: string | undefined } = {},
 ): Promise<string[]> {
   const select = async (n: number, topic?: SQL) =>
     (
-      await tx.execute<{ id: string }>(pendingReplayQuery(tx, since, options.throughSeq, n, topic))
+      await tx.execute<{ id: string }>(
+        pendingReplayQuery(tx, since, options.throughSeq, n, {
+          topic,
+          previewSince: options.previewSince,
+        }),
+      )
     ).rows.map((row) => row.id);
   if (!options.erasuresFirst) return select(limit);
   const erasures = await select(limit, eq(outboundPublications.topic, 'member.redacted'));
@@ -736,8 +747,11 @@ export async function countPendingEvents(
   tx: TenantTx,
   since?: string,
   throughSeq?: string,
+  previewSince?: string,
 ): Promise<number> {
-  const { rows } = await tx.execute<{ n: number }>(pendingReplayQuery(tx, since, throughSeq));
+  const { rows } = await tx.execute<{ n: number }>(
+    pendingReplayQuery(tx, since, throughSeq, undefined, { previewSince }),
+  );
   return rows[0]?.n ?? 0;
 }
 
@@ -748,12 +762,12 @@ export function pendingReplayQuery(
   since?: string,
   throughSeq?: string,
   limit?: number,
-  topic?: SQL,
+  { topic, previewSince }: { topic?: SQL | undefined; previewSince?: string | undefined } = {},
 ) {
   const pending = and(
     isNull(outboundPublications.publishedAt),
     since === undefined
-      ? automaticDeliveryEligible(tx)
+      ? automaticDeliveryEligible(tx, 'range', previewSince)
       : sql`${outboundPublications.occurredAt} >= ${eventCutoff(since, 'ceil')}::timestamptz`,
     // With since, either pending or deliberately unpublished rows qualify.
     // Spell out both partial-index predicates for a bitmap OR over a sparse tail.
@@ -1566,9 +1580,9 @@ export async function eventCounts(tx: TenantTx): Promise<EventCounts> {
     .select({
       total: sql<number>`count(*)::int`,
       unpublished: sql<number>`count(*) filter (where published_at is null and unpublished_at is not null)::int`,
-      oldestWaitingOccurredAt: sql<
-        string | null
-      >`min(occurred_at) filter (where published_at is null)`,
+      oldestWaitingOccurredAt: displayInstant(
+        sql`min(occurred_at) filter (where published_at is null)`,
+      ),
       oldestWaiting: sql<
         number | null
       >`extract(epoch from (now() - min(created_at) filter (where published_at is null)))::int`,
@@ -1583,9 +1597,7 @@ export async function eventCounts(tx: TenantTx): Promise<EventCounts> {
     total: row?.total ?? 0,
     unpublished: row?.unpublished ?? 0,
     oldestWaitingSeconds: row?.oldestWaiting ?? null,
-    oldestWaitingOccurredAt: row?.oldestWaitingOccurredAt
-      ? new Date(row.oldestWaitingOccurredAt).toISOString()
-      : null,
+    oldestWaitingOccurredAt: row?.oldestWaitingOccurredAt ?? null,
     pending: row?.pending ?? 0,
     failed: row?.failed ?? 0,
     oldestPendingSeconds: row?.oldest ?? null,

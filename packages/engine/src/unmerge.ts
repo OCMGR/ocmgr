@@ -33,7 +33,15 @@ import { captureAccountCounts } from './segment-transition-details.js';
 import { randomUUID } from 'node:crypto';
 import { usesOAuthInstanceApp } from '@ocmgr/connector-oauth';
 import { type Actor, type ConnectionHealth, preciseIsoTimestamp, VerifyResult } from '@ocmgr/core';
-import { inSet, lockWorkspace, schema, splitIdentity, type TenantTx, unlink } from '@ocmgr/db';
+import {
+  clockNow,
+  inSet,
+  lockWorkspace,
+  schema,
+  splitIdentity,
+  type TenantTx,
+  unlink,
+} from '@ocmgr/db';
 import { ProviderId } from '@ocmgr/enrichment-core';
 import { enrichmentMapping } from '@ocmgr/enrichment-mcp';
 import {
@@ -372,7 +380,7 @@ async function assertNotSame(
   tx: TenantTx,
   aIdentityId: string,
   bIdentityId: string,
-  meta: { by: Actor; reason?: string; now?: Date },
+  meta: { by: Actor; reason?: string; now: Date },
 ): Promise<string | undefined> {
   const [x, y] =
     aIdentityId < bIdentityId ? [aIdentityId, bIdentityId] : [bIdentityId, aIdentityId];
@@ -396,7 +404,7 @@ async function assertNotSame(
     authorId: meta.by.id ?? null,
     reason: meta.reason ?? null,
     groupId,
-    createdAt: meta.now ?? new Date(),
+    createdAt: meta.now,
   });
   return groupId;
 }
@@ -469,8 +477,10 @@ export async function unmergeLink(
   const splitBefore =
     row.removedAt === null ? await captureSplitMembership(tx, [before]) : new Map<string, string>();
   const accountCounts = await captureAccountCounts(tx, [before]);
+  const now = await clockNow(tx);
   const result = await unlink(tx, linkId, {
     by: meta.by,
+    now,
     labelsLater: true,
     ...(meta.reason === undefined ? {} : { reason: meta.reason }),
   });
@@ -489,6 +499,7 @@ export async function unmergeLink(
     separated && meta.allowRelink !== true
       ? await assertNotSame(tx, row.aIdentityId, row.bIdentityId, {
           by: meta.by,
+          now,
           ...(meta.reason === undefined ? {} : { reason: meta.reason }),
         })
       : undefined;
@@ -498,6 +509,7 @@ export async function unmergeLink(
       tx,
       [{ a: row.aIdentityId, b: row.bIdentityId }],
       meta.by,
+      now,
       splitBefore,
     );
   if (separated && meta.allowRelink !== true)
@@ -506,17 +518,19 @@ export async function unmergeLink(
       { a: row.aIdentityId, b: row.bIdentityId },
       {
         by: meta.by,
+        now,
         linkId,
         ...(meta.reason === undefined ? {} : { reason: meta.reason }),
         ...(negativeGroupId === undefined ? {} : { negativeGroupId }),
       },
     );
-  const returned = await returnLabels(tx, splitBefore);
+  const returned = await returnLabels(tx, splitBefore, { now });
   if (separated)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       accountChange: { before: accountCounts, cause: 'unmerge' },
       mergeFollowUps: returned.followUps,
+      now,
     });
 
   /*
@@ -528,7 +542,7 @@ export async function unmergeLink(
    * that was already removed captures nothing (`splitBefore` is empty) and
    * announces nothing a second time. No separate guard is needed.
    */
-  await recordFinalSplits(tx, splitBefore, negativeGroupId !== undefined);
+  await recordFinalSplits(tx, splitBefore, negativeGroupId !== undefined, now);
   await returned.announce();
 
   return {
@@ -709,8 +723,10 @@ export async function splitMemberIdentity(
     ? await captureSplitMembership(tx, [identity.memberId])
     : new Map<string, string>();
   const accountCounts = await captureAccountCounts(tx, [identity.memberId]);
+  const now = await clockNow(tx);
   const result = await splitIdentity(tx, identityId, {
     by: meta.by,
+    now,
     labelsLater: true,
     ...(meta.reason === undefined ? {} : { reason: meta.reason }),
     ...(meta.neverAgain === true ? { withNegatives: true } : {}),
@@ -730,14 +746,15 @@ export async function splitMemberIdentity(
     ...new Set(result.events.flatMap((event) => (event.type === 'member.split' ? event.to : []))),
   ];
   const members = [identity.memberId, ...newMemberIds];
-  const returned = await returnLabels(tx, splitBefore);
+  const returned = await returnLabels(tx, splitBefore, { now });
   if (newMemberIds.length > 0)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       accountChange: { before: accountCounts, cause: 'split' },
       mergeFollowUps: returned.followUps,
+      now,
     });
-  await recordFinalSplits(tx, splitBefore, result.negativeGroupId !== undefined);
+  await recordFinalSplits(tx, splitBefore, result.negativeGroupId !== undefined, now);
   await returned.announce();
 
   return {
@@ -1761,10 +1778,10 @@ export async function reopenSeparatedReviews(
   tx: TenantTx,
   pairs: readonly { a: string; b: string }[],
   by: Actor,
+  now: Date,
   splitBefore: ReadonlyMap<string, string> = new Map(),
 ) {
   const { reviewItems } = schema;
-  const now = new Date();
   // A standing assertion between any accounts of the two members
   // prevents both the direct pair and its siblings being linked again.
   const membersNotNegated = sql`not exists (
@@ -1864,10 +1881,10 @@ export async function reopenSeparatedReviews(
 async function rejectUndoneReview(
   tx: TenantTx,
   pair: { a: string; b: string },
-  meta: { by: Actor; reason?: string; linkId: string; negativeGroupId?: string },
+  meta: { by: Actor; now: Date; reason?: string; linkId: string; negativeGroupId?: string },
 ): Promise<void> {
   const { reviewItems } = schema;
-  const now = new Date();
+  const { now } = meta;
   const items = await tx
     .select({ id: reviewItems.id, status: reviewItems.status, score: reviewItems.score })
     .from(reviewItems)

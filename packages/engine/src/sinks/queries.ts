@@ -285,7 +285,7 @@ export async function closeHeldSinkErasure(
         nextAttemptAt: null,
         leasedUntil: null,
         attempts: 0,
-        updatedAt: now,
+        updatedAt: sql`clock_timestamp()`,
       })
       .where(eq(sinkDeliveries.id, deliveryId))
       .returning();
@@ -311,7 +311,7 @@ export async function closeHeldSinkErasure(
       lastError: SINK_ERASURE_CLOSED_ERROR,
       leasedUntil: null,
       nextAttemptAt: null,
-      updatedAt: now,
+      updatedAt: sql`clock_timestamp()`,
     })
     .where(eq(sinkDeliveries.id, deliveryId))
     .returning();
@@ -416,7 +416,7 @@ export async function recoverSinkDeliveries(
   // Other skipped reasons stay terminal.
   await tx
     .update(sinkDeliveries)
-    .set({ status: 'pending', nextAttemptAt: null, updatedAt: now })
+    .set({ status: 'pending', nextAttemptAt: null, updatedAt: sql`clock_timestamp()` })
     .where(
       and(
         eq(sinkDeliveries.status, 'skipped'),
@@ -437,7 +437,7 @@ export async function recoverSinkDeliveries(
   // blocking every later write for its subject.
   await tx
     .update(sinkDeliveries)
-    .set({ nextAttemptAt: null, lastError: null, updatedAt: now })
+    .set({ nextAttemptAt: null, lastError: null, updatedAt: sql`clock_timestamp()` })
     .where(
       and(
         eq(sinkDeliveries.status, 'pending'),
@@ -468,7 +468,7 @@ export async function recoverSinkDeliveries(
       lastError: sql`concat('gave up after six attempts', case when ${sinkDeliveries.lastError} is null then '' else ': ' || ${sinkDeliveries.lastError} end)`,
       leasedUntil: null,
       nextAttemptAt: null,
-      updatedAt: now,
+      updatedAt: sql`clock_timestamp()`,
     })
     .where(
       and(
@@ -659,7 +659,7 @@ export async function retrySinkDelivery(
       leasedUntil: null,
       nextAttemptAt: null,
       lastError: null,
-      updatedAt: now,
+      updatedAt: sql`clock_timestamp()`,
     })
     .where(eq(sinkDeliveries.id, deliveryId))
     .returning();

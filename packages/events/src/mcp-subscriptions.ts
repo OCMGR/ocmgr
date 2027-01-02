@@ -9,10 +9,12 @@ import {
   verifyMcpCallback,
 } from './mcp-callback.js';
 import {
+  canonicalMcpArguments,
   MCP_EVENT_CATALOGUE,
   mcpArgumentsFilter,
   mcpEventVolume,
   mcpWorkspaceVolumes,
+  UUID_FILTERS,
 } from './mcp-catalogue.js';
 import {
   mcpAcknowledgementSince,
@@ -64,6 +66,16 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 export function subscriptionId(
+  workspaceId: string,
+  principal: string,
+  url: string,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  return storedSubscriptionId(workspaceId, principal, url, name, canonicalMcpArguments(args));
+}
+
+function storedSubscriptionId(
   workspaceId: string,
   principal: string,
   url: string,
@@ -160,11 +172,43 @@ export function mcpSubscriptions(options: {
   const now = options.now ?? (() => new Date());
   if (!/^(user|api):.+/.test(principal.principal))
     throw new McpEventError(-32012, 'An authenticated principal is required');
+  // Before UUID filters were normalized, the same subscription could have a
+  // mixed-case key. Reuse its destination and cursor. Prefer the exact old
+  // spelling if several variants already exist, so each can still be canceled.
+  async function resolveId(input: ReturnType<typeof parse>) {
+    const { name, arguments: args, url } = input;
+    const canonical = subscriptionId(workspaceId, identity, url.href, name, args);
+    if (!UUID_FILTERS.some((key) => args[key] !== undefined)) return canonical;
+    const exact = storedSubscriptionId(workspaceId, identity, url.href, name, args);
+    const candidates = await run((tx) =>
+      tx
+        .select({ id: t.id, arguments: t.arguments })
+        .from(t)
+        .where(
+          and(
+            eq(t.principal, principal.principal),
+            clientId === null ? isNull(t.clientId) : eq(t.clientId, clientId),
+            eq(t.eventName, name),
+            eq(t.callbackHash, createHash('sha256').update(url.href).digest('hex')),
+          ),
+        )
+        .orderBy(asc(t.id)),
+    );
+    if (candidates.some((row) => row.id === exact)) return exact;
+    if (candidates.some((row) => row.id === canonical)) return canonical;
+    return (
+      candidates.find(
+        (row) => subscriptionId(workspaceId, identity, url.href, name, row.arguments) === canonical,
+      )?.id ?? canonical
+    );
+  }
+
   return {
     async subscribe(raw: unknown) {
       const input = parse(raw, true);
       if (input.cursor != null) validateMcpCursor(input.cursor);
-      const id = subscriptionId(workspaceId, identity, input.url.href, input.name, input.arguments);
+      const id = await resolveId(input);
+      input.arguments = canonicalMcpArguments(input.arguments);
       if (!client.upsertMcpDestination)
         throw new McpEventError(-32014, 'MCP event delivery is not configured', {
           feature: 'deliveryMode',
@@ -244,7 +288,7 @@ export function mcpSubscriptions(options: {
           expiresAt,
         });
         // Omitted purpose keeps the last description; an explicit empty value clears it.
-        const args = { ...record.arguments };
+        const args = canonicalMcpArguments(record.arguments);
         if (input.arguments.purpose !== undefined) args.purpose = input.arguments.purpose;
         if (args.purpose === '') delete args.purpose;
         await tx
@@ -259,7 +303,7 @@ export function mcpSubscriptions(options: {
             resource: principal.resource ?? null,
           })
           .where(eq(t.id, id));
-        return { ...record, expiresAt, clientId };
+        return { ...record, arguments: args, expiresAt, clientId };
       });
       const replay =
         !previous && input.cursor == null
@@ -282,7 +326,7 @@ export function mcpSubscriptions(options: {
     },
     async unsubscribe(raw: unknown, { requireExisting = false } = {}) {
       const input = parse(raw, false);
-      const id = subscriptionId(workspaceId, identity, input.url.href, input.name, input.arguments);
+      const id = await resolveId(input);
       const { canceled } = await cancelMcpSubscription(
         run,
         workspaceId,

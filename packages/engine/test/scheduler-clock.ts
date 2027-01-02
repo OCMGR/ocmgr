@@ -12,6 +12,8 @@ export async function schedulerClock(t: TestDatabase, now: () => Date): Promise<
       language sql stable as $$
         select current_setting('test.scheduler_now')::timestamptz
       $$;
+    create or replace function scheduler_clock.clock_timestamp() returns timestamptz
+      language sql stable as $$ select scheduler_clock.now() $$;
     grant usage on schema scheduler_clock to ocmgr_app, ocmgr_sweeper;
   `);
   const setClock = async (tx: Tx) => {
