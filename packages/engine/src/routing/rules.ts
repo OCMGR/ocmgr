@@ -99,6 +99,15 @@ function readinessSummary(
   };
 }
 
+/**
+ * A rule's title as the audit trail keeps it. The web names an untitled rule
+ * after its recipient, and an erasure may not change what an audit row says it
+ * was about, so the recipient is left out from the start.
+ */
+function auditedRuleName(name: string): string {
+  return name.replace(/ → DM · .*$/s, ' → DM');
+}
+
 /** Keep the saved watch id but label it with the account's current holder. */
 async function labelWatchedMembers(tx: TenantTx, rules: RoutingRuleView[]) {
   const ids = rules.flatMap((rule) => (rule.member ? [rule.member.id] : []));
@@ -487,7 +496,12 @@ export async function createRoutingRule(
     })
     .returning({ id: routingRules.id });
   if (row === undefined) throw new Error('routing rule insert returned no row');
-  await auditDecision(tx, 'routing_rule.created', { ruleId: row.id, name }, { actor });
+  await auditDecision(
+    tx,
+    'routing_rule.created',
+    { ruleId: row.id, name: auditedRuleName(name) },
+    { actor },
+  );
   return getRoutingRule(tx, row.id);
 }
 
@@ -703,7 +717,7 @@ export async function updateRoutingRule(
   await auditDecision(
     tx,
     'routing_rule.updated',
-    { ruleId: row.id, name: input.name?.trim() ?? row.name },
+    { ruleId: row.id, name: auditedRuleName(input.name?.trim() ?? row.name) },
     input.actor !== undefined ? { actor: input.actor } : {},
   );
   return getRoutingRule(tx, row.id);
@@ -748,7 +762,7 @@ export async function deleteRoutingRule(
   await auditDecision(
     tx,
     'routing_rule.deleted',
-    { ruleId: row.id, name: row.name },
+    { ruleId: row.id, name: auditedRuleName(row.name) },
     input.actor !== undefined ? { actor: input.actor } : {},
   );
   return {

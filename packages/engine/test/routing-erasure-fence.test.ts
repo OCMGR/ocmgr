@@ -22,6 +22,7 @@ import { BACKGROUND_FENCE_MAX_DEFERRAL_MS } from '../src/background-fence.js';
 import { createConnection, readCredentials, updateConnection } from '../src/connections.js';
 import {
   createRoutingRule,
+  deleteRoutingRule,
   deliver,
   evaluateActivity,
   getRoutingRule,
@@ -192,6 +193,24 @@ describe.skipIf(databaseUrl() === null)('routing erasure fence', () => {
       return result;
     });
     expect(names).toEqual(['GitHub activity → DM · Saved colleague', ...typed]);
+  });
+
+  it('never writes the recipient of a generated title to the audit trail', async () => {
+    const { input } = await colleague();
+    const name = `GitHub activity → DM · ${label}`;
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await createRoutingRule(tx, { ...input, name });
+      await updateRoutingRule(tx, { rule: id, name: `Issues → DM · ${label}` });
+      await deleteRoutingRule(tx, { rule: id });
+      const audits = await tx.execute<{ action: string; name: string }>(sql`
+        select action, subjects->>'name' as name from audit_events
+        where subjects->>'ruleId' = ${id} order by action`);
+      expect(audits.rows).toEqual([
+        { action: 'routing_rule.created', name: 'GitHub activity → DM' },
+        { action: 'routing_rule.deleted', name: 'Issues → DM' },
+        { action: 'routing_rule.updated', name: 'Issues → DM' },
+      ]);
+    });
   });
 
   it('rechecks a DM recipient when erasure commits during the provider call', async () => {
