@@ -121,8 +121,10 @@ describe.skipIf(databaseUrl() === null)('bulk label paths are not per-member', (
     // Three bounded tombstone reads guard explicit membership,
     // its history mirror and its event; none is per member.
     // Explicit transition events and dual-reason membership add bounded writes.
+    // The add reads the database's clock once, and once whether a merge or its
+    // undoing still moves any of these memberships.
     expect(counter.count()).toBe(singleCount);
-    expect(counter.count()).toBeLessThan(28);
+    expect(counter.count()).toBeLessThan(29);
   });
 
   it.each(['new', 'existing', 'deleted'] as const)(
