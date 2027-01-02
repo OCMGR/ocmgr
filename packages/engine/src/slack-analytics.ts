@@ -121,8 +121,8 @@ export const ImportSlackAnalyticsOutput = z.strictObject({
   dryRun: z.boolean(),
   /**
    * What the counts mean for the visitor numbers, in words, when a count says
-   * they are short: active members whose last-active day fell after the range
-   * (`outsideRange`, an export taken late) or ids the connection does not hold.
+   * they are short: active members whose last-active day fell outside the range
+   * or ids the connection does not hold.
    * Empty when nothing is short.
    */
   warnings: z.array(z.string()),
@@ -235,6 +235,7 @@ interface Parsed {
   rows: number;
   inactive: number;
   outsideRange: number;
+  beforeRange: number;
   invalid: number;
 }
 
@@ -268,6 +269,7 @@ export async function readSlackAnalytics(
     rows: 0,
     inactive: 0,
     outsideRange: 0,
+    beforeRange: 0,
     invalid: 0,
   };
   let index: Record<SlackAnalyticsField, number | null> | null = null;
@@ -311,6 +313,7 @@ export async function readSlackAnalytics(
       }
       if (day < range.from || day > range.to) {
         out.outsideRange += 1;
+        if (day < range.from) out.beforeRange += 1;
         continue;
       }
       out.records.push({ externalId: userId, day, basis: 'last_seen' });
@@ -419,9 +422,15 @@ export async function importSlackAnalytics(
     totals = err.result;
   }
   const warnings: string[] = [];
-  if (parsed.outsideRange > 0)
+  const before = parsed.beforeRange;
+  const after = parsed.outsideRange - before;
+  if (before > 0)
     warnings.push(
-      `${parsed.outsideRange} active member${parsed.outsideRange === 1 ? "'s" : "s'"} last-active day falls after ${input.to}: nothing was recorded for ${parsed.outsideRange === 1 ? 'them' : 'those members'}, so visitors in this range are undercounted. Export straight after the period closes, while each member's last-active day is still inside it.`,
+      `${before} active ${before === 1 ? 'member was' : 'members were'} last active before ${input.from}. No visits were recorded for them. Check that the selected dates match the Slack export.`,
+    );
+  if (after > 0)
+    warnings.push(
+      `${after} active ${after === 1 ? "member's last-active day falls" : 'members were last active'} after ${input.to}. No visits were recorded for them, so visitors in this range may be undercounted. Export straight after the period closes, while each member's last-active day is still inside it.`,
     );
   if (totals.unknown > 0)
     warnings.push(

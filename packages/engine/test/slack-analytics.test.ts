@@ -280,6 +280,33 @@ describe.skipIf(databaseUrl() === null)("Slack's member analytics export as pres
     expect((await s.presence()).map((r) => r.identityId)).toEqual([s.ada.id]);
   });
 
+  it('distinguishes visits before and after the selected range in import warnings', async () => {
+    const s = await setup();
+    const read = (lines: string[]) =>
+      importSlackAnalytics(s.run, {
+        connectionId: s.connectionId,
+        file: file('outside.csv', [HEADER.join(','), ...lines]),
+        from: '2026-09-21',
+        to: '2026-09-27',
+      });
+    const early = row('Ada', 1, '2026-09-20', 'U0ADA');
+    const before = await read([early]);
+    expect(before).toMatchObject({ outsideRange: 1, received: 0 });
+    expect(before.warnings).toHaveLength(1);
+    expect(before.warnings[0]).toContain('before 2026-09-21');
+    expect(before.warnings[0]).not.toContain('Export straight after');
+    const mixed = await read([
+      early,
+      row('Bo', 1, '2026-09-28', 'U0BO'),
+      row('Cy', 1, '2026-09-29', 'U0CY'),
+    ]);
+    expect(mixed).toMatchObject({ outsideRange: 3, received: 0 });
+    expect(mixed.warnings).toEqual([
+      expect.stringMatching(/^1 .*before 2026-09-21/),
+      expect.stringMatching(/^2 .*after 2026-09-27/),
+    ]);
+    expect(await s.presence()).toEqual([]);
+  });
   it('ignores a column it does not know: the same rows, the same counts', async () => {
     const plain = await setup();
     const extended = await setup();
