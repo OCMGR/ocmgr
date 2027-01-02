@@ -193,7 +193,7 @@ export async function connectionActivated(
     .returning({ id: schema.inboundEvents.id });
   const sinks = await tx
     .update(schema.sinkDeliveries)
-    .set({ nextAttemptAt: null, lastError: null, updatedAt: new Date() })
+    .set({ nextAttemptAt: null, lastError: null, updatedAt: sql`clock_timestamp()` })
     .where(
       and(
         eq(schema.sinkDeliveries.status, 'pending'),

@@ -421,6 +421,8 @@ export async function evaluateActivity(
         destinationConnectionId: r.destination.connectionId,
         channelId: r.destination.kind === 'channel' ? r.destination.channelId : null,
         destinationUserId: r.destination.kind === 'user' ? r.destination.userId : null,
+        // After the fence: an Outcome asks who was in its audience at this time.
+        createdAt: sql`clock_timestamp()`,
       })),
     )
     .onConflictDoNothing({ target: [deliveries.ruleId, deliveries.activityId] })

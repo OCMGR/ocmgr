@@ -206,6 +206,7 @@ describe.skipIf(databaseUrl() === null)('review items around an undone review me
           tx,
           [{ a: s.a, b: s.b }],
           userActor,
+          new Date(),
           new Map([s.a, s.b, s.b2].map((id) => [id, original])),
         );
       });

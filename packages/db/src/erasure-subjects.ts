@@ -22,16 +22,17 @@
  *   written in the same transaction as a merge or a split is attributed to
  *   the members on either side of it. Rows the move's own transaction writes
  *   carry the move's instant, or name the member on the other side too.
- *   Every bound is widened by `SKEW_MS` (100 ms), because the membership rows
- *   are stamped by the application's clock and most other rows by the
- *   database's, and the two can be different machines: even NTP-synchronised
- *   hosts or a Docker VM and its host can disagree by several milliseconds.
+ *   Every bound is widened by `SKEW_MS` (100 ms). Merges, splits and the rows
+ *   they are compared with are dated by the database's clock (`clockNow`), but
+ *   an older release dated some of them by the application's, and the two can
+ *   be different machines: even NTP-synchronised hosts or a Docker VM and its
+ *   host can disagree by several milliseconds.
  *   Within that margin a row another transaction writes near a merge or a
  *   split counts for both sides — the error an erasure can afford — rather
  *   than for whichever side the skew happened to put it on.
  * - **A row's stamp is when it was written, not when its transaction began.**
- *   A merge stamps its window with the application's clock
- *   once it holds the graph lock; a label, note or value write takes the same
+ *   A merge stamps its window with the clock once it
+ *   holds the graph lock; a label, note or value write takes the same
  *   lock after its transaction starts, and can queue behind that merge — or
  *   behind a merge queued ahead of it behind an ingest page. Dated by `now()`
  *   (the start) such a write would land before the survivor's window opens,
@@ -524,8 +525,8 @@ async function accountHistories(
          * out, and the erasure says so.
          */
         if (first !== undefined && first.step.action === 'cache.rebuilt') {
-          // The repair's stamp is the application's clock and the event's the
-          // database's: widened by the margin every bound here is.
+          // An older release stamped the repair by the application's clock, and
+          // the event is the database's: widened by the margin every bound here is.
           const origin = await creationMember(
             identity,
             new Date(accountCreated),

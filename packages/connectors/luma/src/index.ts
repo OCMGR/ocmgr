@@ -414,10 +414,12 @@ export function createLumaConnector(
     cursorSchema: LumaCursor,
     async logo(ctx) {
       const { avatar_url: url } = z
-        .object({ avatar_url: z.string().nullish() })
+        .object({ avatar_url: z.string().trim().nullish() })
         .parse(await client(ctx).get('/v1/calendars/get', {}, ctx.signal));
       // Luma's stock pictures live under a folder that says so.
-      return url && !/\/[^/]*default[^/]*\//i.test(url) ? { url } : null;
+      if (!url) return null;
+      const path = URL.parse(url)?.pathname;
+      return path && !/\/[^/]*default[^/]*\//i.test(path) ? { url } : null;
     },
     async verify(ctx) {
       try {

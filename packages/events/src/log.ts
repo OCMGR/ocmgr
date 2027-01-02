@@ -20,6 +20,7 @@ import {
   segmentDefinitionTree,
 } from '@ocmgr/core';
 import {
+  displayInstant,
   inSet,
   instantKey,
   schema,
@@ -117,10 +118,6 @@ export interface RecordedEvent {
   occurredAt: string;
 }
 
-function eventInstant(value: RecordEventInput['occurredAt']): string {
-  return typeof value === 'string' ? value : (value ?? new Date()).toISOString();
-}
-
 /**
  * Write one event. Returns the id, which is also Outpost's idempotency key.
  *
@@ -131,29 +128,8 @@ function eventInstant(value: RecordEventInput['occurredAt']): string {
  * on a customer's integration.
  */
 export async function recordEvent(tx: TenantTx, input: RecordEventInput): Promise<RecordedEvent> {
-  assertOrganisationPrivacy(input);
-  [input] = (await withEventFilters(tx, [input])) as [RecordEventInput];
-  const occurredAt = eventInstant(input.occurredAt);
-  const id = nextEventId();
-  const payload = parsePayload(input.topic, {
-    ...input.data,
-    specversion: SPEC_VERSION,
-    event_id: id,
-    workspace_id: tx.workspaceId,
-    occurred_at: occurredAt,
-  });
-  const actor = recordingActor(input.topic);
-  await tx.insert(outboundEvents).values({
-    id,
-    topic: input.topic,
-    payload,
-    occurredAt: sql`${occurredAt}::timestamptz`,
-    organisationSubjectMemberId: input.organisationSubjectMemberId,
-    actorType: actor.type,
-    actorId: actor.id,
-    actorClient: actor.clientId,
-  });
-  return { id, topic: input.topic, occurredAt };
+  const [recorded] = await recordEvents(tx, [input]);
+  return recorded as RecordedEvent;
 }
 
 /**
@@ -187,14 +163,19 @@ export async function recordEvents(
   for (const input of inputs) assertOrganisationPrivacy(input);
   inputs = await withEventFilters(tx, inputs);
   const rows = inputs.map((input) => {
-    const occurredAt = eventInstant(input.occurredAt);
+    // Without a time of its own, an event happens when it is written: the insert
+    // below dates it, by the clock that dates the changes and that an erasure
+    // compares it with. Until then the payload has this one, for the parser.
+    const at = input.occurredAt;
+    const occurredAt =
+      at === undefined ? undefined : typeof at === 'string' ? at : at.toISOString();
     const id = nextEventId();
     const payload = parsePayload(input.topic, {
       ...input.data,
       specversion: SPEC_VERSION,
       event_id: id,
       workspace_id: tx.workspaceId,
-      occurred_at: occurredAt,
+      occurred_at: occurredAt ?? new Date().toISOString(),
     });
     const actor = recordingActor(input.topic);
     return {
@@ -208,17 +189,26 @@ export async function recordEvents(
       actorClient: actor.clientId,
     };
   });
+  const written = new Map<string, string>();
   for (let i = 0; i < rows.length; i += EVENT_INSERT_ROWS) {
-    await tx.execute(sql`insert into outbound_events
+    const result = await tx.execute<{
+      id: string;
+      occurred_at: string;
+    }>(sql`insert into outbound_events
       (id, topic, payload, occurred_at, organisation_subject_member_id,
         actor_type, actor_id, actor_client)
-      select id, topic, payload::jsonb, occurred_at, organisation_subject_member_id,
+      with clock as materialized (select date_trunc('milliseconds', clock_timestamp()) as at)
+      select id, topic,
+        case when occurred_at is null
+          then payload::jsonb || jsonb_build_object('occurred_at', ${displayInstant(sql`clock.at`)})
+          else payload::jsonb end,
+        coalesce(occurred_at, clock.at), organisation_subject_member_id,
         actor_type, actor_id, actor_client
       from ${unnestRows(rows.slice(i, i + EVENT_INSERT_ROWS), [
         ['id', 'uuid', (row) => row.id],
         ['topic', 'text', (row) => row.topic],
         ['payload', 'text', (row) => JSON.stringify(row.payload)],
-        ['occurred_at', 'timestamptz', (row) => row.occurredAt],
+        ['occurred_at', 'timestamptz', (row) => row.occurredAt ?? null],
         [
           'organisation_subject_member_id',
           'uuid',
@@ -227,12 +217,14 @@ export async function recordEvents(
         ['actor_type', 'text', (row) => row.actorType],
         ['actor_id', 'text', (row) => row.actorId ?? null],
         ['actor_client', 'text', (row) => row.actorClient ?? null],
-      ])}`);
+      ])} cross join clock
+      returning id, payload->>'occurred_at' as occurred_at`);
+    for (const row of result.rows) written.set(row.id, row.occurred_at);
   }
   return rows.map((r) => ({
     id: r.id,
     topic: r.topic,
-    occurredAt: r.occurredAt,
+    occurredAt: written.get(r.id) as string,
   }));
 }
 

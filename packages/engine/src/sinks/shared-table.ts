@@ -15,7 +15,7 @@ import {
   sinkMappingById,
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { sinkSubjectsOnConnection } from './configuration.js';
 import { connections, SINK_SHARED_TABLE_ERROR, sinkDeliveries, sinks } from './shared.js';
 
@@ -106,15 +106,11 @@ export async function assertConnectionKeepsTablesApart(
  * checked again when it is next delivered, and held again if the change did
  * not split the table.
  */
-export async function releaseSharedTableHolds(
-  tx: TenantTx,
-  connectionId: string,
-  now: Date = new Date(),
-): Promise<number> {
+export async function releaseSharedTableHolds(tx: TenantTx, connectionId: string): Promise<number> {
   const owned = tx.select({ id: sinks.id }).from(sinks).where(eq(sinks.connectionId, connectionId));
   const released = await tx
     .update(sinkDeliveries)
-    .set({ nextAttemptAt: null, lastError: null, updatedAt: now })
+    .set({ nextAttemptAt: null, lastError: null, updatedAt: sql`clock_timestamp()` })
     .where(
       and(
         inArray(sinkDeliveries.sinkId, owned),

@@ -81,7 +81,7 @@ export async function coalesceSinkUpserts(
       lastError: reason,
       leasedUntil: null,
       nextAttemptAt: null,
-      updatedAt: now,
+      updatedAt: sql`clock_timestamp()`,
     })
     .where(
       sql`${sinkDeliveries.id} = any(${sql.param(run.slice(0, -1).map((row) => row.id))}::uuid[])`,

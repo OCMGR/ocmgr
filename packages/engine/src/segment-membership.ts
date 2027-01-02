@@ -37,6 +37,7 @@ import {
   SegmentFilterError,
 } from '@ocmgr/core';
 import {
+  clockNow,
   isWorkspaceId,
   lockSegmentRows,
   lockWorkspace,
@@ -846,7 +847,7 @@ export async function evaluateCoworkers(
   tx: TenantTx,
   coworkers: ReadonlySet<string>,
   renamed: ReadonlySet<string>,
-  options: Pick<EvaluateSegmentsOptions, 'by' | 'groupId'>,
+  options: Pick<EvaluateSegmentsOptions, 'by' | 'groupId' | 'now'>,
 ) {
   if (renamed.size) {
     await evaluateSegmentsFor(tx, [...renamed], { ...options, organisationOnly: 'own' });
@@ -890,7 +891,8 @@ async function evaluateSegments(
     result.deferred = unevaluable;
     return result;
   }
-  const now = options.now ?? (await databaseNow(tx));
+  // After the locks: this change comes after the merge that it waited for.
+  const now = options.now ?? (await clockNow(tx));
   const by = options.by ?? 'evaluate';
 
   if (ids.length > INLINE_MEMBER_LIMIT) {
@@ -1065,7 +1067,7 @@ export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
     })
     .from(segments)
     .where(eq(segments.id, segmentId));
-  const now = await databaseNow(tx);
+  const now = await clockNow(tx);
   // A duplicate continuation after completion must not start another walk.
   // Real invalidations clear evaluatedAt; the next scheduled tick is due again.
   if (
@@ -1128,7 +1130,7 @@ export async function refreshSegment(
   options: EvaluateSegmentsOptions = {},
 ): Promise<RefreshSegmentResult> {
   const [live] = await liveSegments(tx, [segmentId]);
-  const now = options.now ?? (await databaseNow(tx));
+  const now = options.now ?? (await clockNow(tx));
   const by = options.by ?? 'refresh';
   /*
    * Anything a previous clearing left owed, first — this is the call that owes
@@ -2081,7 +2083,7 @@ export const segmentMoveSql = {
   // play, the lookup is one hashed set per evaluation instead of a probe per
   // arrival: on stale statistics that probe plans as a rescan of the window's
   // departures for every arrival.
-  entered: (alias: string, enteredSince?: Date | string, predecessors?: SQL): SQL => {
+  entered: (alias: string, enteredSince?: Date | string | SQL, predecessors?: SQL): SQL => {
     const a = sql.raw(alias);
     if (predecessors !== undefined && enteredSince !== undefined)
       return sql`(${a}.segment_id, ${a}.member_id, ${a}.entered_at) not in (
@@ -2099,15 +2101,19 @@ export const segmentMoveSql = {
     sql`coalesce(${sql.raw(alias)}.left_reason->>'by', '') <> 'promoted-to-explicit'`,
 };
 
+/** Seven days before `now`, or before the database's clock, which dates the moves. */
+export const weekBefore = (now?: Date): SQL =>
+  sql`(${now ? sql`${now}::timestamptz` : sql`statement_timestamp()`} - interval '168 hours')`;
+
 /** The numbers `segmentStatus` puts beside a segment, from the materialised table. */
 export async function segmentMembershipCounts(
   tx: TenantTx,
   segmentId: string,
-  now = new Date(),
+  now?: Date,
 ): Promise<SegmentMembershipCounts> {
   const settings = await getWorkspaceSettings(tx);
   const community = sql`not ${isOutsideCommunitySetSql(settings, sql`sm.member_id`)}`;
-  const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const since = weekBefore(now);
   const [row] = (
     await tx.execute<{
       member_count: number;

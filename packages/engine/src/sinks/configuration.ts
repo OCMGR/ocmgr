@@ -547,7 +547,7 @@ export async function updateSink(
         lastError: null,
         leasedUntil: null,
         nextAttemptAt: null,
-        updatedAt: new Date(),
+        updatedAt: sql`clock_timestamp()`,
       })
       .where(
         and(
