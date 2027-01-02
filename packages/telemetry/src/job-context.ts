@@ -8,6 +8,8 @@ export const JOB_QUEUES = [
   'avatars.hash',
   'crm_clears.rebuild',
   'crm_clears.sweep',
+  'data_check.run',
+  'data_check.sweep',
   'enrich.member',
   'enrichment.sweep',
   'events.held',

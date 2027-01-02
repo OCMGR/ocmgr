@@ -6,6 +6,7 @@ export * from './attendance.js';
 export * from './auth.js';
 export * from './community-events.js';
 export * from './crm.js';
+export * from './data-checks.js';
 export * from './destination-holds.js';
 export * from './employer-counts.js';
 export * from './enrichment.js';

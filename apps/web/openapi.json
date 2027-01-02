@@ -61192,6 +61192,38 @@
                         "lastRollupAt"
                       ]
                     },
+                    "dataCheck": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "checkedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "broken": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "integer"
+                          },
+                          "description": "Rules the stored data breaks, each with how many rows break it. Empty is the good answer. Anything else is a fault in Datum, not in a source: run `ocmgr db check` for the ids and report it."
+                        },
+                        "unfinished": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Rules that ran out of time."
+                        }
+                      },
+                      "required": [
+                        "checkedAt",
+                        "broken",
+                        "unfinished"
+                      ],
+                      "description": "The last daily check that what this workspace stores still adds up: accounts on live members, records that match their accounts, lists that match their filters. Null before the first one."
+                    },
                     "queue": {
                       "type": [
                         "object",
@@ -61868,6 +61900,7 @@
                     "keys",
                     "instanceJudgment",
                     "usage",
+                    "dataCheck",
                     "queue",
                     "connections",
                     "routing",

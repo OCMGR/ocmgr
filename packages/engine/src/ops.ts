@@ -31,6 +31,7 @@ export const InstanceJudgmentUsage = z.object({
 });
 export type InstanceJudgmentUsage = z.infer<typeof InstanceJudgmentUsage>;
 
+import { lastDataCheck } from './data-check-jobs.js';
 import { getJudgmentUsage, type JudgmentUsageView } from './judgment.js';
 import { type KeyVersionStatus, keyVersionStatus } from './key-version.js';
 
@@ -157,6 +158,8 @@ export interface WorkspaceOps {
   };
   connections: OpsConnection[];
   routing: OpsRouting;
+  /** What the last daily check of this workspace’s own data found. */
+  dataCheck: Awaited<ReturnType<typeof lastDataCheck>>;
   /**
    * The instance judgment provider (ADR 0035): whether one is switched
    * on, whether a key is stored, and how many calls this month has spent
@@ -270,6 +273,7 @@ export async function workspaceOps(tx: TenantTx): Promise<WorkspaceOps> {
     from ops.outbound_publications_backfill where workspace_id = ${tx.workspaceId}::uuid`)
   ).rows[0];
   return {
+    dataCheck: await lastDataCheck(tx),
     publicationsBackfill: {
       state: !progress
         ? 'not_started'

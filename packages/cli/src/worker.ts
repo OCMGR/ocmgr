@@ -47,6 +47,8 @@ import {
   configureEgress,
   connectionForRouting,
   crmClearJobs,
+  DATA_CHECK_CRON,
+  dataCheckJobs,
   deferredSegments,
   ENRICHMENT_SWEEP_CRON,
   enqueueBehindKeyRebuilds,
@@ -459,6 +461,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
       options.db.sweeper((tx) => workspacesWithLinks(tx, limit, after)),
   });
   const crmClears = crmClearJobs(options.db);
+  const dataChecks = dataCheckJobs(options.db, hosted);
   const organisationImages = organisationImageJob(options.db);
   /*
    * Tracked-link favicons (ADR 0046): the target host's own icon, fetched here
@@ -570,6 +573,8 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     attribution.sweep,
     crmClears.rebuild,
     crmClears.sweep,
+    dataChecks.run,
+    dataChecks.sweep,
     sinks.deliver,
     sinks.backfillPage,
     sinks.retry,
@@ -705,6 +710,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
           ]
         : []),
       { job: crmClears.sweep as unknown as JobDefinition<never>, cron: '* * * * *' },
+      { job: dataChecks.sweep as unknown as JobDefinition<never>, cron: DATA_CHECK_CRON },
       {
         job: analyticsRefresh as unknown as JobDefinition<never>,
         cron: ANALYTICS_REFRESH_CRON,

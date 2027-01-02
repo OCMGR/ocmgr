@@ -85,6 +85,8 @@ export * from './crm-clear-jobs.js';
 export { observationRetractedSql } from './crm-field-states.js';
 export * from './csv-upload.js';
 export * from './custom-field-archive.js';
+export * from './data-check.js';
+export * from './data-check-jobs.js';
 export * from './default-reports.js';
 export * from './digest.js';
 export * from './discover.js';

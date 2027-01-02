@@ -1,3 +1,4 @@
+import { checkData } from '@ocmgr/engine';
 import {
   DbStatementsInput,
   dbStatementsAccess,
@@ -11,9 +12,35 @@ import { openHandles, requireWorkspace } from '../context.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 export function registerDb(program: Command): void {
-  const statements = program
-    .command('db')
-    .description('Instance database diagnostics')
+  const database = program.command('db').description('Instance database diagnostics');
+  database
+    .command('check')
+    .description('Does what this workspace stores still add up? Every rule, read only')
+    .action(
+      withOutput(async (out, opts: GlobalOptions) => {
+        const workspaceId = requireWorkspace(opts.workspace);
+        const h = openHandles();
+        try {
+          const rules = await checkData(h.db, workspaceId);
+          const broken = rules.filter((rule) => rule.broken !== 0);
+          out.result({ ok: broken.length === 0, rules });
+          if (out.json) return;
+          for (const { rule, says, broken: count, ids } of broken)
+            out.note(
+              count === null
+                ? `${rule}: did not finish in time.`
+                : `${rule}: ${count} break it. ${says} ${ids.slice(0, 10).join(', ')}`,
+            );
+          if (broken.length)
+            out.note(
+              'Work that is still in progress can break a rule for a moment. Run this again in a few minutes: what is still listed is a fault.',
+            );
+        } finally {
+          await h.close();
+        }
+      }),
+    );
+  const statements = database
     .command('statements')
     .description('Query statistics for this database (admin operator)')
     .option('--top <n>', 'Maximum statements (default 20, max 100)')

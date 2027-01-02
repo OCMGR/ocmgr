@@ -243,7 +243,7 @@ export async function organisationEvidenceMembers(tx: TenantTx, key: string): Pr
 }
 
 /** Resolve links before grouping: a person on two aliases still counts once. */
-function derivationSql(scope: readonly string[] | null, before?: string) {
+export function derivationSql(scope: readonly string[] | null, before?: string) {
   return sql`select distinct d.member_id, k.key,
     case when k.key like 'domain:%' then 'email_domain' else 'github_org' end as kind,
     case when k.key like 'domain:%' then substring(k.key from 8) end as domain,
