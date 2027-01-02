@@ -1726,7 +1726,7 @@ export async function openExplicitMemberships(
     const moves = carriedIn(await carriedMoves(tx, slice, [segmentId]), segmentId);
     // A pending transfer is only a prediction. If this add is the
     // only reason for entry, it must count even before the rebuild.
-    if (by === 'segment.added' && Object.keys(moves.entering).length) {
+    if ((by === 'segment.added' || by === 'ingest.labels') && Object.keys(moves.entering).length) {
       let predicate: SQL | null = null;
       try {
         predicate = await segmentPredicate(tx, definition, undefined, { fewMembers: true });

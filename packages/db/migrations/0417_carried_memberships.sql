@@ -5,11 +5,12 @@
 GRANT CREATE ON SCHEMA analytics TO ocmgr_analytics;--> statement-breakpoint
 SET LOCAL ROLE ocmgr_analytics;--> statement-breakpoint
 CREATE OR REPLACE VIEW analytics.segment_memberships WITH (security_barrier=true) AS
-WITH aliases AS (
+WITH aliases AS NOT MATERIALIZED (
   -- merged_into still names the other person after an undone merge. The
   -- member's original account says who the member is now. Every merge records
   -- the account on both members, so an older redirect needs one more step at
-  -- most. Each join finds one row: a recursive walk makes the planner expect
+  -- most. Inline both uses so the planner can see the unique child key.
+  -- Each join finds one row: a recursive walk makes the planner expect
   -- so many that the analytics cost limit refuses the query.
   SELECT child.id, holder.id AS survivor
   FROM public.members child
@@ -22,8 +23,12 @@ WITH aliases AS (
   WHERE child.status = 'tombstone' AND holder.status = 'active'
 ), intervals AS (
   SELECT sm.id, coalesce(a.survivor, sm.member_id) AS member_id, sm.segment_id,
-         -- Only a marked continuation bridges a gap before a delayed evaluation.
-         coalesce((sm.entered_reason->>'since')::timestamptz, sm.entered_at) AS entered_at,
+         -- Bridge a delayed evaluation only while the original entrant
+         -- and this interval still belong to the same person.
+         CASE WHEN coalesce(origin.survivor, (sm.entered_reason->>'from')::uuid)
+                   = coalesce(a.survivor, sm.member_id)
+              THEN coalesce((sm.entered_reason->>'since')::timestamptz, sm.entered_at)
+              ELSE sm.entered_at END AS entered_at,
          coalesce(sm.left_at, 'infinity'::timestamptz) AS until_at,
          CASE WHEN sm.left_reason->>'by' IN ('merged', 'unmerged', 'promoted-to-explicit')
                    OR sm.left_reason ? 'moved' THEN '-infinity'::timestamptz
@@ -34,6 +39,7 @@ WITH aliases AS (
     CASE WHEN (sm.entered_reason->>'by' = 'merged' OR sm.entered_reason ? 'since')
       AND (sm.left_reason->>'by' IN ('merged','unmerged') OR sm.left_reason ? 'moved')
       THEN (sm.entered_reason->>'from')::uuid ELSE sm.member_id END
+  LEFT JOIN aliases origin ON origin.id = (sm.entered_reason->>'from')::uuid
 ), preceded AS (
   -- The latest end so far, with a real departure winning ties over a transfer.
   SELECT *, max(ARRAY[until_at, real_end]) OVER history AS prior,

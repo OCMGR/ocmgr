@@ -257,7 +257,8 @@ export async function adoptMemberLabels(
           exists(select 1 from ${segmentMemberships} where pending_for = ${from}::uuid and left_at is not null) as pending
       `)
     ).rows;
-    // A second link can arrive before the first profile job runs.
+    // Forward only the target. The original destination starts the walk
+    // through intervening merges and splits when the profile job runs.
     if (only === undefined && presence?.pending)
       await tx.execute(sql`update ${segmentMemberships} set pending_for = ${to}::uuid
         where pending_for = ${from}::uuid and left_at is not null`);
@@ -372,10 +373,11 @@ export async function adoptMemberLabels(
      * the closed row, for an undone merge.
      */
     const waits = only === undefined ? waitingFollowUp(from, origin('null::uuid'), now) : null;
-    // Edits (including inlined filters) invalidate the last whole walk.
-    // A retained row's entry can predate that walk. The sentinel is broken.
-    const currentFilter = sql`g.deleted_at is null and g.evaluated_at is not null
-      and g.evaluated_at <> '9999-01-01T00:00:00Z'::timestamptz`;
+    // Edits (including inlined filters) reset the cursor. Even on the
+    // first walk, a completed page proves its rows used this definition.
+    const currentFilter = sql`g.deleted_at is null and (
+      g.evaluated_at <> '9999-01-01T00:00:00Z'::timestamptz or
+      (g.evaluated_at is null and g.refresh_cursor is not null and sm.member_id <= g.refresh_cursor))`;
     const left = await tx.execute<MembershipRow & { follow_up: boolean }>(sql`
       update ${segmentMemberships} sm
       set left_at = ${now}::timestamptz,

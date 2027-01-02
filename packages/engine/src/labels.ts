@@ -1875,6 +1875,7 @@ export async function applyLabelAssertions(
   const tagByName = new Map<string, { id: string; name: string }>();
   const tagNames = new Map<string, string>();
   const segmentByName = new Map<string, SegmentView>();
+  const segmentById = new Map<string, SegmentView>();
   const fieldByKey = new Map<string, CustomFieldView>();
   // Resolve only Common Room's custom-field IDs, once under the graph fence.
   const compatKeys = assertions.some((a) => a.commonRoomField)
@@ -1930,7 +1931,7 @@ export async function applyLabelAssertions(
       const bySegment = new Map<string, string[]>();
       for (const row of inserted) {
         noteChanged(changed, row.memberId, 'segments');
-        const segment = [...segmentByName.values()].find((s) => s.id === row.segmentId);
+        const segment = segmentById.get(row.segmentId);
         addMemberDeltas(deltas, row.memberId, {
           segments_entered: [{ segment_id: row.segmentId, segment_name: segment?.name ?? '' }],
         });
@@ -1953,6 +1954,7 @@ export async function applyLabelAssertions(
           options.historical ? now : writtenAt,
           options.historical ? 'migration.snapshot' : 'ingest.labels',
           options.deferDerived ? 'held' : 'exclusive',
+          segmentById.get(segmentId)?.definition,
         );
     }
     tagWrites.length = 0;
@@ -2007,6 +2009,7 @@ export async function applyLabelAssertions(
           ...(options.actor !== undefined ? { actor: options.actor } : {}),
         }));
       segmentByName.set(nameOf(key), segment);
+      segmentById.set(segment.id, segment);
       segmentWrites.push({ segmentId: segment.id, memberId, ...actorColumns(options.actor) });
       continue;
     }

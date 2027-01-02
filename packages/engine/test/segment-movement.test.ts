@@ -688,7 +688,7 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
   // Put the filler after every generated v4 member ID.
   const fillLastPage = (tx: TenantTx) =>
     tx.execute(sql`insert into members(id)
-      select ('ffffffff-ffff-ffff-ffff-' || lpad(n::text,12,'0'))::uuid from generate_series(1,2001) n`);
+      select ('ffffffff-ffff-ffff-ffff-' || left(md5(random()::text),12))::uuid from generate_series(1,2001)`);
 
   it('a committed first page carries the snooze even when the next page must restart', async () => {
     const ws = await seedWorkspace(t.system);

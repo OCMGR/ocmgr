@@ -148,12 +148,15 @@ export async function carriedMoves(
         coalesce((p.entered_reason->>'from')::uuid,p.member_id) as source_id,
         -- An older worker can leave an unversioned incoming filter mark.
         -- Keep it in the locked set for cleanup, never as proof of a stay.
+        -- While old and new workers run together in an upgrade, an old one can
+        -- also leave a mark that it should have used. The next evaluation by a
+        -- new worker, within the hour, clears that.
         (p.left_reason ? 'definition_version' or (p.kind <> 'filter' and exists (
           select from segment_members em where em.member_id = p.pending_for
             and em.segment_id = p.segment_id))) as eligible,
-        h.created_at as split_at, h.derived_dirty_at is not null as dirty
+        h.derived_dirty_at is not null as dirty
       from segment_memberships p
-      join lateral (select created_at, derived_dirty_at from members where id = p.pending_for offset 0) h on true
+      join lateral (select derived_dirty_at from members where id = p.pending_for offset 0) h on true
       where p.pending_for is not null and p.pending_for = any(${sql.param(memberIds)}::uuid[])
         and p.segment_id = any(${sql.param(segments)}::uuid[])
       order by p.left_at, p.id for update of p
@@ -161,7 +164,8 @@ export async function carriedMoves(
       select p.*, m.anchor_identity_id::text as account
       from pending p
       join lateral (select anchor_identity_id from members where id = p.source_id offset 0) m on true
-      where p.eligible and p.split_at >= p.left_at and p.destination <> p.holder
+      -- A later merge can forward a return to a much older holder.
+      where p.eligible and p.destination <> p.holder
     ), changes as materialized (
       -- A redirect is permanent, even if the account left before the
       -- merge. Only splits and repairs can divert it. Read those once
@@ -169,8 +173,7 @@ export async function carriedMoves(
       select created_at, subjects from audit_events
       where exists (select from returning_accounts)
         and action in ('member.split','identity.split','cache.rebuilt')
-        and created_at between (select min(left_at) from returning_accounts)
-          and (select max(split_at) from returning_accounts)
+        and created_at between (select min(left_at) from returning_accounts) and statement_timestamp()
     ), legacy as materialized (
       -- A split without account groups could have diverted the account
       -- before a later merge. A repair names only who was repointed.
@@ -192,28 +195,28 @@ export async function carriedMoves(
         where account in (select account from returning_accounts)
       ) relevant
     ), walk as (
-      select id, account, holder, segment_id, split_at, destination as member,
-        left_at as arrived, true as dated, 0 as depth,
+      select id, account, holder, segment_id, destination as member,
+        left_at as arrived, true as dated, 0 as depth, false as undone,
         null::timestamptz as departed, null::timestamptz as returned
       from returning_accounts
       union all
-      select w.id, w.account, w.holder, w.segment_id, w.split_at,
+      select w.id, w.account, w.holder, w.segment_id,
         case when d.at is null then m.merged_into
           when pg_input_is_valid(d.next_holder, 'uuid') then d.next_holder::uuid end,
         coalesce(d.at, q.merged, w.arrived),
-        d.at is not null or q.merged is not null, w.depth + 1,
+        d.at is not null or q.merged is not null, w.depth + 1, w.undone or d.at is not null,
         greatest(w.departed, q.departed, q.added), greatest(w.returned, q.returned)
       from walk w
       join lateral (select merged_into from members where id = w.member offset 0) m on true
       left join divisions d on d.previous = w.member::text and d.account = w.account
-        and d.at between w.arrived and w.split_at and (d.prior is null or d.prior < w.arrived)
+        and d.at >= w.arrived and (d.prior is null or d.prior < w.arrived)
       -- A merge while outside the segment has no closing time here.
       -- Keep the earlier bound for departures, but never infer a return
       -- on the next holder without knowing when the account got there.
       cross join lateral (
         select max(left_at) filter (where left_reason->>'by' = 'merged'
-            and left_at <= w.split_at) as merged,
-          max(left_at) filter (where left_at <= coalesce(d.at, w.split_at)
+            and left_at <= statement_timestamp()) as merged,
+          max(left_at) filter (where left_at <= coalesce(d.at, statement_timestamp())
             and not ${carriedSql.left('sm')}
             and coalesce(left_reason->>'by','') <> 'promoted-to-explicit') as departed,
           -- A hand add belongs to the holder. Only a later filter match
@@ -225,19 +228,20 @@ export async function carriedMoves(
         from segment_memberships sm
         where sm.member_id = w.member and sm.segment_id = w.segment_id
           and (left_at is null or left_at >= w.arrived)
-          and entered_at <= coalesce(d.at, w.split_at)
+          and entered_at <= coalesce(d.at, statement_timestamp())
       ) q
       where w.member <> w.holder and w.depth < 64 and coalesce(d.exits, 1) = 1
         and not exists (select from legacy l
-          where l.created_at between w.arrived and coalesce(d.at, w.split_at)
+          where l.created_at between w.arrived and coalesce(d.at, statement_timestamp())
             and (l.subjects->>'from' = w.member::text or l.subjects->'repointed' ? w.account))
     )
     select p.id, p.segment_id, p.holder, p.left_at is null as leaving,
       ${instantKey(sql`coalesce(h.returned, p.since)`)} as since,
-      p.source, p.dirty, r.id is not null as undone,
+      p.source, p.dirty, coalesce(h.undone, false) as undone,
       p.eligible and p.destination is not null and
-        (r.id is null or (h.id is not null and (h.departed is null or h.returned > h.departed))) as continuous
-    from pending p left join returning_accounts r on r.id = p.id
+        (p.destination = p.holder or
+          (h.id is not null and (h.departed is null or h.returned > h.departed))) as continuous
+    from pending p
     left join walk h on h.id = p.id and h.member = h.holder
     order by p.left_at, p.id
   `);
@@ -253,6 +257,7 @@ export async function carriedMoves(
     else if (row.continuous && row.since !== null) {
       moves.entering[row.holder] = { since: row.since, from: row.source };
       if (row.undone) moves.undone.add(row.holder);
+      else moves.undone.delete(row.holder);
     }
     out.set(row.segment_id, moves);
   }
