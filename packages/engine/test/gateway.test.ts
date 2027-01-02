@@ -516,7 +516,7 @@ describe.skipIf(databaseUrl() === null)('gateway resolution and administration',
             surface: 'mcp_gateway',
             references: [{ requested: a.memberId, resolved: invalid ? b.memberId : a.memberId }],
           },
-          createdAt: new Date(Date.now() - (invalid ? 0 : 60000)),
+          createdAt: new Date(invalid ? '2020-01-02' : '2020-01-01'),
         });
       const first = await listResolutions(tx, { member: a.memberId, limit: 1 }, userActor);
       expect(first.resolutions).toMatchObject([{ tool: 'new', members }]);
@@ -548,7 +548,7 @@ describe.skipIf(databaseUrl() === null)('gateway resolution and administration',
             tool,
             surface: 'mcp',
           },
-          createdAt: new Date(Date.now() - minutes * 60_000),
+          createdAt: new Date(Date.UTC(2020, 0, 1) - minutes * 60_000),
         });
       const first = await listResolutions(tx, { limit: 2 });
       expect(first.resolutions.map((r) => r.tool)).toEqual(['newest', 'middle']);

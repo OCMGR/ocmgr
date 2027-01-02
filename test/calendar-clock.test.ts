@@ -45,6 +45,9 @@ const ALLOWED: Record<string, string> = {
   'packages/engine/test/routing.test.ts':
     'Date.now() only mints a unique externalId; every clock the routing tests compare — rule ' +
     'creation, activity time, the job clock — is pinned together.',
+  'packages/engine/test/segment-movement.test.ts':
+    'The pinned days of the movement reports are all past and compared only with their pinned ' +
+    'period; Date.now() only runs a refresh three weeks ahead, in workspaces with no pinned day.',
   'packages/engine/test/sinks-organisations.test.ts':
     'The pinned last_seen is rendered into a subject, never aged; retention ages everything from ' +
     'one MONTH_AGO read off the wall and prunes against the wall.',

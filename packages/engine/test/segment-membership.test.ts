@@ -1241,7 +1241,7 @@ describe.skipIf(databaseUrl() === null)('materialised segment membership', () =>
 
   it('finds the last clearing version without reading the backlog', async () => {
     const own = await seedWorkspace(t.system);
-    const at = new Date('2026-09-13T12:00:00Z');
+    const at = new Date('2020-09-13T12:00:00Z');
     const id = await t.db.tenant(own, async (tx) => {
       const { id } = await createSegment(tx, { name: 'Cleared' });
       await tx.execute(sql`with made as (
