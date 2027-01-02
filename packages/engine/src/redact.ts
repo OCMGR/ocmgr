@@ -1323,6 +1323,7 @@ export async function redactMember(
     return {
       result,
       now,
+      alreadyErased: plan.alreadyErased,
       identityIds,
       scope,
       labels,
@@ -1375,6 +1376,32 @@ export async function redactMember(
     await tx
       .delete(schema.crmClearRebuilds)
       .where(sql`${schema.crmClearRebuilds.identityId} = any(${sql.param(ids)}::uuid[])`);
+    // A completed erasure closed the duplicate holders too. Look up their
+    // accounts for routing only, without reopening any membership windows.
+    const recipients = [...ids];
+    if (result.alreadyErased) {
+      const sources = await tx.execute<{ connection_id: string }>(sql`
+        select distinct connection_id from identities where member_id = ${memberId}::uuid`);
+      for (const { connection_id } of sources.rows) {
+        const connections = await scopeConnectionIds(tx, connection_id);
+        if (connections.length < 2) continue;
+        const copies = await tx.execute<{ id: string }>(sql`
+          select i.id from identities own join identities i on i.external_id = own.external_id
+          where own.member_id = ${memberId}::uuid and own.connection_id = ${connection_id}::uuid
+            and i.connection_id = any(${sql.param(connections)}::uuid[])`);
+        for (const copy of copies.rows) recipients.push(copy.id);
+      }
+    }
+    // The web copies the picker label into an unnamed rule. Compare the
+    // whole suffix literally while the old label is still available.
+    const suffix = sql`' → DM · ' || r.destination_user_name`;
+    await tx.execute(sql`update routing_rules r set destination_user_name = null,
+        name = case when right(r.name, length(${suffix})) = ${suffix}
+          then left(r.name, -length(r.destination_user_name)) || 'Saved colleague'
+          else r.name end
+      from identities i where i.id = any(${sql.param(recipients)}::uuid[])
+        and i.connection_id = r.destination_connection_id
+        and i.external_id = r.destination_user_id and r.destination_user_name is not null`);
     // Capture keys before profile/organisation recomputes remove memberships.
     // Include other holders whose derived profiles this erasure rebuilds.
     const logoKeys = await tx.execute<{ key: string }>(sql`
