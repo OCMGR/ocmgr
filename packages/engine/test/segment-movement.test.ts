@@ -732,7 +732,7 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       select from generate_series(1, ${INLINE_MEMBER_LIMIT + 1}) returning id`)
     ).rows.map((r) => r.id);
 
-  it.each(['bulk', 'organisation', 'status', 'status reference'])(
+  it.each(['bulk', 'bulk by hand too', 'organisation', 'status', 'status reference'])(
     'keeps a merge and its undo silent across a deferred %s refresh',
     (how) =>
       scenario(async (tx) => {
@@ -746,6 +746,8 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
               : { filter: anyTag('red') },
         });
         await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+        const byHand = how === 'bulk by hand too';
+        if (byHand) await addToSegment(tx, { segment: id, memberIds: [a.memberId] });
         const since = await status(tx, id, a.memberId);
         expect(since).toBeDefined();
         const seen = { key: 'seen', label: 'Seen', tone: 'healthy' } as const;
@@ -771,7 +773,7 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
           });
         } else {
           const others = await unrelatedMembers(tx);
-          if (how === 'bulk') await evaluateSegmentsFor(tx, others);
+          if (how === 'bulk' || byHand) await evaluateSegmentsFor(tx, others);
           else await updateSegment(tx, { segment: id, statuses: [seen] });
         }
         expect(await deferredSegments(tx)).toContain(id);
