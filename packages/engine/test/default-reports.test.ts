@@ -111,6 +111,75 @@ describe.skipIf(databaseUrl() === null)('default reports lifecycle', () => {
       );
     });
   });
+  it('rejects empty or reversed effective periods across all six Home reports', async () => {
+    const ws = await seedWorkspace(t.system, randomUUID(), 'Periods', initializeWorkspace);
+    const { reports } = await t.db.tenant(ws, (tx) => listReports(tx));
+    expect(reports).toHaveLength(DEFAULT_REPORTS.length);
+    for (const { id, default_key } of reports) {
+      for (const params of [
+        { 1: '2024-02-14', 2: '2024-02-14' },
+        { 1: '2024-02-15', 2: '2024-02-14' },
+        { 1: '', 2: '2000-01-01' },
+        { 1: 'tomorrow', 2: null },
+      ]) {
+        await expect(runReport(t.db, ws, { id, params }), default_key ?? id).rejects.toMatchObject({
+          code: 'USAGE',
+          message: expect.stringMatching(/start.*before.*end/i),
+        });
+      }
+    }
+  });
+  it('rounds both Home bounds up without changing the saved timestamps', async () => {
+    const ws = await seedWorkspace(t.system, randomUUID(), 'Precision', initializeWorkspace);
+    const tick = '2024-02-29T12:01:17Z';
+    const after = '2024-02-29T13:01:17.0000001+01:00';
+    const saved = { 1: '2024-02-29', 2: after };
+    const { id } = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const identity = await seedIdentity(tx, connectionId);
+      await tx.insert(schema.activityEvents).values({
+        connectionId,
+        identityId: identity.id,
+        externalId: randomUUID(),
+        type: 'message',
+        occurredAt: new Date(tick),
+      });
+      const weekly = (await listReports(tx)).reports.find((r) => r.default_key === 'active-weekly');
+      if (!weekly) throw new Error('missing weekly report');
+      return updateReport(tx, { id: weekly.id, params: saved }, { type: 'user' });
+    });
+    const run = (params: Record<string, string>) => runReport(t.db, ws, { id, params });
+    expect((await run({})).rows).toMatchObject([{ members: 1 }]);
+    expect((await run({ 2: tick })).rows).toMatchObject([{ members: 0 }]);
+    expect((await run({ 1: tick })).rows).toMatchObject([{ members: 1 }]);
+    const quiet = await run({ 1: after, 2: '2024-03-01' });
+    expect(quiet.rows).toMatchObject([{ members: 0 }]);
+    expect(quiet.report.params).toEqual(saved);
+    await expect(run({ 2: '2024-02-29T01:00:00+01:00' })).rejects.toMatchObject({ code: 'USAGE' });
+    // Rounding crosses midnight. There is no representable timestamp in this window.
+    await expect(run({ 1: '2024-02-29T23:59:59.9999991Z', 2: '2024-03-01' })).rejects.toMatchObject(
+      { code: 'USAGE', message: expect.stringMatching(/start.*before.*end/i) },
+    );
+    expect((await run({ 1: 'yesterday', 2: 'today' })).rows).toHaveLength(1);
+  });
+  it('leaves the ordering and precision of edited Home SQL parameters to Postgres', async () => {
+    const ws = await seedWorkspace(t.system, randomUUID(), 'Edited', initializeWorkspace);
+    const { id } = await t.db.tenant(ws, async (tx) => {
+      const weekly = (await listReports(tx)).reports.find((r) => r.default_key === 'active-weekly');
+      if (!weekly) throw new Error('missing weekly report');
+      return updateReport(
+        tx,
+        {
+          id: weekly.id,
+          chart: null,
+          sql: 'select $1::timestamptz = $2::timestamptz as same',
+          params: { 1: '2024-02-29T12:01:17.0000001Z', 2: '2024-02-29T12:01:17Z' },
+        },
+        { type: 'user' },
+      );
+    });
+    expect((await runReport(t.db, ws, { id })).rows).toEqual([{ same: true }]);
+  });
   it('keeps whole boundary cohorts and widens to historical cohorts only when requested', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
@@ -870,7 +939,7 @@ describe.skipIf(databaseUrl() === null)('six reports on the 20k spike fixture', 
     { 1: '2026-06-03T13:30:00Z', 2: '2026-08-20T08:15:00Z' },
     { 1: '2026-07-01T03:00:00Z', 2: '2026-07-01T20:00:00Z' },
     { 1: '2026-07-01T20:00:00Z', 2: '2026-07-02T03:00:00Z' },
-    { 1: '2026-08-01', 2: '2026-07-01' },
+    { 1: '2026-07-01', 2: '2026-08-01' },
   ];
   async function expectSameAsLive(phase: string) {
     for (const report of REWRITTEN)

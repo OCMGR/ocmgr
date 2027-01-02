@@ -34,6 +34,12 @@ export const HOME_METRICS = {
   },
 } as const satisfies Record<string, ReportMetric>;
 
+export const REPORT_WINDOW_START = {
+  '12_weeks': "now() - interval '12 weeks'",
+  '6_months': "date_trunc('month', now()) - interval '5 months'",
+  '90_days': "now() - interval '90 days'",
+} as const;
+
 /** Presentation only: no population, contribution, cohort or response definitions here. */
 export function metricReportSql({ window, shape, ...metric }: ReportMetric): string {
   // These metrics compile dates to placeholders only. The sample period validates
@@ -42,11 +48,7 @@ export function metricReportSql({ window, shape, ...metric }: ReportMetric): str
     ...metric,
     period: { start: '2000-01-01', end: '2000-02-01' },
   }).query.sql;
-  const start = {
-    '12_weeks': "now() - interval '12 weeks'",
-    '6_months': "date_trunc('month', now()) - interval '5 months'",
-    '90_days': "now() - interval '90 days'",
-  }[window];
+  const start = REPORT_WINDOW_START[window];
   // CASE, not coalesce: analytics.activity is a security-barrier view, and
   // Postgres moves a filter inside one only when it can prove the filter leaks
   // nothing. It cannot prove that of coalesce, so a coalesce bound would read

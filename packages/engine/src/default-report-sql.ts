@@ -7,7 +7,13 @@ export const DEFAULT_REPORT_SQL = Object.fromEntries(
 export type DefaultReportKey = keyof typeof HOME_METRICS;
 
 /** Only a server-owned default key together with its exact current text is trusted. */
-export function isCurrentDefaultReport(text: string, key?: string | null): boolean {
+export function currentDefaultReport(text: string, key?: string | null) {
   const shipped = DEFAULT_REPORT_SQL as Readonly<Record<string, string>>;
-  return !!key && Object.hasOwn(shipped, key) && shipped[key] === text;
+  if (key && Object.hasOwn(shipped, key) && shipped[key] === text)
+    return HOME_METRICS[key as DefaultReportKey];
+  return undefined;
+}
+
+export function isCurrentDefaultReport(text: string, key?: string | null): boolean {
+  return currentDefaultReport(text, key) !== undefined;
 }
