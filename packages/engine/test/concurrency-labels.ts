@@ -14,7 +14,7 @@ export async function watchLabels(t: TestDatabase): Promise<void> {
   await t.superuser.query(`
     create table far_label_writes (
       n bigint default nextval('identity_moves_n_seq'), workspace_id uuid, member_id uuid,
-      anchor uuid, action text, key uuid, value text, previous timestamptz, stamp timestamptz,
+      anchor uuid, action text, key uuid, value text, previous timestamptz, replaced text, stamp timestamptz,
       unique (workspace_id, action, key, stamp)
     );
     create function note_label() returns trigger language plpgsql security definer
@@ -59,14 +59,17 @@ export async function watchLabels(t: TestDatabase): Promise<void> {
           w.action := 'field';
           w.key := new.field_id;
           w.value := new.value;
-          if tg_op = 'UPDATE' then w.previous := old.updated_at; end if;
+          if tg_op = 'UPDATE' then
+            w.previous := old.updated_at;
+            w.replaced := old.value;
+          end if;
           w.stamp := new.updated_at;
         end if;
       end if;
-      insert into far_label_writes(workspace_id,member_id,anchor,action,key,value,previous,stamp)
+      insert into far_label_writes(workspace_id,member_id,anchor,action,key,value,previous,replaced,stamp)
       values(new.workspace_id,w.member_id,
         (select anchor_identity_id from members where id=w.member_id),
-        w.action,w.key,w.value,w.previous,w.stamp)
+        w.action,w.key,w.value,w.previous,w.replaced,w.stamp)
       on conflict do nothing;
       return new;
     end $$;
@@ -99,6 +102,7 @@ type Step = {
   anchor: string | null;
   value: string | null;
   previous: string | null;
+  replaced: string | null;
   stamp: string;
   at: Date;
 };
@@ -115,10 +119,10 @@ export async function checkLabels(
   const { rows: steps } = await t.superuser.query<Step>(
     `
     select m.n, 'move' as action, m.member_id as member, m.identity_id as key,
-      null::uuid as anchor, null::text as value, null::text as previous, null::text as stamp, i.created_at as at
+      null::uuid as anchor, null::text as value, null::text as previous, null::text as replaced, null::text as stamp, i.created_at as at
     from identity_moves m join identities i on i.id=m.identity_id where m.workspace_id=$1
     union all
-    select n, action, member_id, key, anchor, value, previous::text, stamp::text, stamp
+    select n, action, member_id, key, anchor, value, previous::text, replaced, stamp::text, stamp
     from far_label_writes where workspace_id=$1 order by n`,
     [ws],
   );
@@ -156,7 +160,7 @@ export async function checkLabels(
   const picked: Claims = new Map();
   const own = new Map<string, Claims>();
   const notes = new Map<string, Claim & { about: string }>();
-  for (const { action, member, key, anchor, value, previous, stamp, at } of steps) {
+  for (const { action, member, key, anchor, value, previous, replaced, stamp, at } of steps) {
     if (action === 'move') {
       owner.set(key, member);
       continue;
@@ -213,9 +217,12 @@ export async function checkLabels(
       if (
         previous === null
           ? prior.some((id) => !people.get(id)?.unsure)
-          : !prior.some((id) => people.get(id)?.stamp === previous)
+          : !prior.some((id) => {
+              const held = people.get(id);
+              return held?.stamp === previous && held.value === replaced;
+            })
       )
-        bad('LB replaced a value nobody held', { member, key, previous, prior });
+        bad('LB replaced a value nobody held', { member, key, previous, replaced, prior });
       for (const id of prior)
         if (previous === null || people.get(id)?.stamp === previous) people.delete(id);
       own.set(key, people.set(about, claim));

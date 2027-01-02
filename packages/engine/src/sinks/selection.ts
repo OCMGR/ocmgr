@@ -391,6 +391,8 @@ async function enqueueEventDeliveries(
               eq(sinkDeliveries.sinkId, row.id),
               eq(sinkDeliveries.memberId, subjectId),
               eq(sinkDeliveries.action, 'merge'),
+              // Nothing to clear is nothing to lock, for a sink edit to wait on.
+              sql`${sinkDeliveries.sentFields} <> '{}'::jsonb`,
             ),
           );
       /*
