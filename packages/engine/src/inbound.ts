@@ -104,10 +104,11 @@ import {
 } from './inbound-job-group.js';
 import { mergeableInbound } from './inbound-mergeable.js';
 import { redactStandardPush, standardPushAccountKeys } from './inbound-redaction.js';
+import { replayBase } from './inbound-replays.js';
 import { ingest, type ReceiptIngestResult, threadRefOf } from './ingest.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
 import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
-import { instantKey, parseInstantBound } from './instant.js';
+import { displayInstant, instantKey, parseInstantBound } from './instant.js';
 import { rebuildKeys, recentExcludedDomains } from './keys.js';
 import {
   linkManualActor,
@@ -329,18 +330,20 @@ const transportMetadata = {
     string | null
   >`case when ${e.redactedAt} is null then coalesce(${e.headers}->>'x-github-event', ${e.headers}->>'x-discourse-event-type', ${e.headers}->>'x-ocmgr-provider-event', ${e.headers}->>'x-vanilla-event') else null end`,
 };
-const receivedInstant = sql<string>`${instantKey(e.receivedAt)}`;
+const receiptTimes = {
+  cursorAt: instantKey(e.receivedAt),
+  observedAt: displayInstant(e.observedAt),
+  processedAt: displayInstant(e.processedAt) as SQL<string | null>,
+  dispatchedAt: displayInstant(e.dispatchedAt) as SQL<string | null>,
+  nextAttemptAt: displayInstant(e.nextAttemptAt) as SQL<string | null>,
+};
 const metadata = {
   id: e.id,
   connectionId: e.connectionId,
   providerEventId: e.providerEventId,
-  observedAt: e.observedAt,
   verified: e.verified,
   status: e.status,
-  processedAt: e.processedAt,
-  dispatchedAt: e.dispatchedAt,
   error: e.error,
-  nextAttemptAt: e.nextAttemptAt,
   ingestRunId: e.ingestRunId,
   replayedFrom: e.replayedFrom,
   adapter: e.adapter,
@@ -355,7 +358,9 @@ const metadata = {
 function view(
   row: Pick<InboundRow, keyof typeof metadata>,
   payloadMissing: boolean,
-  receivedAt: string,
+  times: Pick<z.infer<typeof InboundView>, Exclude<keyof typeof receiptTimes, 'cursorAt'>> & {
+    cursorAt: string;
+  },
   cleanupPending: boolean,
 ) {
   const hideMetadata = row.redactedAt !== null || cleanupPending;
@@ -395,14 +400,13 @@ function view(
     ingestRunId: row.ingestRunId,
     replayedFrom: row.replayedFrom,
     live: adapterIsLive(row.adapter),
-    receivedAt: preciseIsoTimestamp(receivedAt),
-    observedAt: row.observedAt.toISOString(),
-    processedAt: row.processedAt?.toISOString() ?? null,
-    dispatchedAt: row.dispatchedAt?.toISOString() ?? null,
+    receivedAt: preciseIsoTimestamp(times.cursorAt),
+    observedAt: times.observedAt,
+    processedAt: times.processedAt,
+    dispatchedAt: times.dispatchedAt,
     // A held receipt has no next attempt: it waits for the connection, and
     // the far-future marker that keeps the sweep off it is not a time.
-    nextAttemptAt:
-      row.error === STOPPED_DELIVERY ? null : (row.nextAttemptAt?.toISOString() ?? null),
+    nextAttemptAt: row.error === STOPPED_DELIVERY ? null : times.nextAttemptAt,
   };
 }
 /**
@@ -613,16 +617,19 @@ export async function recordInbound(
     rememberDelivery?: boolean;
     adapter?: string;
     now?: Date;
-    observedAt?: Date;
+    observedAt?: Date | SQL;
     replayedFrom?: string;
     historicalGitHubInstallation?: string | null;
     status?: 'received' | 'ignored';
-    nextAttemptAt?: Date | null;
+    nextAttemptAt?: Date | SQL | null;
   },
 ) {
   const providerEventId =
     input.providerEventId ?? createHash('sha256').update(input.raw).digest('hex');
-  if (!providerEventId || providerEventId.length > 640 || providerEventId.includes('\0'))
+  // Generated keys use PostgreSQL character counts. Keep the intake limit unchanged.
+  const idLength =
+    input.replayedFrom === undefined ? providerEventId.length : Array.from(providerEventId).length;
+  if (!providerEventId || idLength > 640 || providerEventId.includes('\0'))
     throw new InboundPayloadError('Invalid inbound delivery ID');
   // `#replay-` marks a replay's id (`replayInbound`), and erasure reaches a
   // swept replay family by the id before it: a caller's own id may not claim
@@ -906,7 +913,7 @@ export async function listInbound(tx: TenantTx, input: z.input<typeof InboundQue
       ...transportMetadata,
       kind: schema.connections.kind,
       connector: sql<string | null>`${schema.connections.config}->>'connector'`,
-      cursorAt: receivedInstant,
+      times: receiptTimes,
       cleanupPending: sql<boolean>`coalesce(${e.effects}->'erasedRecords' = 'true'::jsonb, false)`,
     })
     .from(e)
@@ -983,11 +990,11 @@ export async function listInbound(tx: TenantTx, input: z.input<typeof InboundQue
   }
   return {
     events: page.map((row) => ({
-      ...view(row, row.payloadMissing, row.cursorAt, row.cleanupPending),
+      ...view(row, row.payloadMissing, row.times, row.cleanupPending),
       sizeBytes: row.cleanupPending || withheld.has(row.id) ? null : row.sizeBytes,
       eventType: row.cleanupPending || withheld.has(row.id) ? null : row.eventType,
     })),
-    ...(rows.length > q.limit && last ? { nextCursor: `${last.cursorAt}|${last.id}` } : {}),
+    ...(rows.length > q.limit && last ? { nextCursor: `${last.times.cursorAt}|${last.id}` } : {}),
   };
 }
 export async function getInbound(
@@ -998,7 +1005,7 @@ export async function getInbound(
   const [entry] = await tx
     .select({
       row: e,
-      receivedAt: receivedInstant,
+      times: receiptTimes,
       historicalGitHubInstallation,
       kind: schema.connections.kind,
       config: schema.connections.config,
@@ -1055,7 +1062,7 @@ export async function getInbound(
           : { payload: stored.payload };
   }
   return {
-    ...view(row, entry.payloadMissing, entry.receivedAt, row.effects?.erasedRecords === true),
+    ...view(row, entry.payloadMissing, entry.times, row.effects?.erasedRecords === true),
     sizeBytes: withheld ? null : entry.sizeBytes,
     eventType: withheld ? null : entry.eventType,
     contentType: redacted || withheld ? 'application/octet-stream' : row.contentType,
@@ -1103,7 +1110,15 @@ export async function replayInbound(tx: TenantTx, id: string) {
   // Graph fence shared: replay numbering is serialized by its parent receipt row (ADR 0053).
   await lockGraph(tx, 'shared', 'inbound.commit');
   const [entry] = await tx
-    .select({ row: e, historicalGitHubInstallation })
+    .select({
+      row: e,
+      historicalGitHubInstallation,
+      base: replayBase(sql`${e.providerEventId}`, sql`${e.id}`),
+      // Apply arrivedAt before a Date can round two distinct instants to the same millisecond.
+      arrival: instantKey(sql`case when ${e.replayedFrom} is not null then ${e.observedAt}
+        else least(${e.observedAt}, ${e.receivedAt}) end`),
+      retry: instantKey(e.nextAttemptAt) as SQL<string | null>,
+    })
     .from(e)
     .innerJoin(schema.connections, eq(schema.connections.id, e.connectionId))
     .where(eq(e.id, id))
@@ -1127,25 +1142,22 @@ export async function replayInbound(tx: TenantTx, id: string) {
     .select({ n: sql<number>`count(*)::int` })
     .from(e)
     .where(eq(e.replayedFrom, id));
-  const base = row.providerEventId.replace(/#replay-.*$/, '').slice(0, 512);
   // Parent id disambiguates replays of replays; the parent lock serialises siblings.
   const receipt = await recordInbound(tx, {
     connectionId: row.connectionId,
-    providerEventId: `${base}#replay-${row.id}-${(count?.n ?? 0) + 1}`,
+    providerEventId: `${entry.base}#replay-${row.id}-${(count?.n ?? 0) + 1}`,
     raw: row.rawPayload ?? Buffer.from(JSON.stringify(row.payload)),
     headers: entry.historicalGitHubInstallation
       ? { ...row.headers, 'x-ocmgr-github-verifier': 'installation' }
       : row.headers,
     verified: true,
     adapter: row.adapter,
-    // A browser's clock can be ahead. Its time is later than the values that
-    // came after the original, and before this copy's own arrival.
-    observedAt: arrivedAt(row),
+    observedAt: sql`${entry.arrival}::timestamptz`,
     replayedFrom: row.id,
     historicalGitHubInstallation: entry.historicalGitHubInstallation,
     // A replay is explicit, so a pause's hold does not carry over to it; a
     // provider's Retry-After does.
-    nextAttemptAt: row.error === STOPPED_DELIVERY ? null : row.nextAttemptAt,
+    nextAttemptAt: row.error === STOPPED_DELIVERY ? null : sql`${entry.retry}::timestamptz`,
   });
   if (row.adapter === 'manual' && !receipt.duplicate) {
     const [accepted] = await tx
@@ -1179,17 +1191,16 @@ export async function inboundHealth(tx: TenantTx, connectionId: string) {
     .select({
       last24h: sql<number>`count(*) filter (where received_at >= now() - interval '24 hours')::int`,
       failed: sql<number>`count(*) filter (where status = 'failed')::int`,
-      lastReceivedAt: sql<Date | null>`max(received_at)`,
-      lastProcessedAt: sql<Date | null>`max(processed_at)`,
+      lastReceivedAt: displayInstant(sql`max(${e.receivedAt})`),
+      lastProcessedAt: displayInstant(sql`max(${e.processedAt})`),
     })
     .from(e)
     .where(eq(e.connectionId, connectionId));
   return {
     last24h: row?.last24h ?? 0,
     failed: row?.failed ?? 0,
-    lastReceivedAt: row?.lastReceivedAt == null ? null : new Date(row.lastReceivedAt).toISOString(),
-    lastProcessedAt:
-      row?.lastProcessedAt == null ? null : new Date(row.lastProcessedAt).toISOString(),
+    lastReceivedAt: row?.lastReceivedAt ?? null,
+    lastProcessedAt: row?.lastProcessedAt ?? null,
   };
 }
 /** How stale `connections.last_success_at` may be from inbound deliveries. */

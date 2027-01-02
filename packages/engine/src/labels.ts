@@ -1397,7 +1397,7 @@ async function writeCustomValue(
   // free to make (an import re-running is exactly that), and it must not turn
   // into an event — nor is clearing a value the member never had.
   if ((previous?.value ?? null) !== value) {
-    await recordMembersUpdated(tx, [memberId], ['custom_fields'], now, {
+    await recordMembersUpdated(tx, [memberId], ['custom_fields'], undefined, {
       custom_fields: [field.key],
     });
     // Imports evaluate the complete page after their batched writes instead.
@@ -2041,7 +2041,7 @@ export async function applyLabelAssertions(
     result.customValues += 1;
   }
   await flush();
-  if (!options.historical) await recordMembersUpdatedByKind(tx, changed, now, deltas);
+  if (!options.historical) await recordMembersUpdatedByKind(tx, changed, undefined, deltas);
   // One evaluation for the complete page: intermediate custom values must
   // not announce segment transitions that the final value would undo.
   if (!options.historical) {

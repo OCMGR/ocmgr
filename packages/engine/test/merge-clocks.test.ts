@@ -766,4 +766,86 @@ describe.skipIf(databaseUrl() === null)('merges and undos when the clocks differ
     expect(await p.run((tx) => segmentStatus(tx, 'Beta'))).toMatchObject(counts);
     expect((await p.run((tx) => listSegments(tx))).segments).toMatchObject([counts]);
   });
+
+  it('keeps the events from after an undo, on erasure', async () => {
+    const p = await pair();
+    clock(-400);
+    const merged = await p.merge();
+    await pause(600);
+    await p.undo(merged.linkId as string);
+    const before = new Set(
+      (await p.run((tx) => tx.select().from(schema.outboundEvents))).map((r) => r.id),
+    );
+    await pause(200);
+    await p.run(async (tx) => {
+      await setCustomField(tx, { memberId: p.a.memberId, field: 'plan', value: 'team' });
+      await applyLabelAssertions(
+        tx,
+        [{ kind: 'tag', externalId: 'a', key: 'imported' }],
+        new Map([['a', p.a.id]]),
+      );
+    });
+    await erase(p, await p.home());
+    const events = (await p.run((tx) => tx.select().from(schema.outboundEvents))).filter(
+      (r) => !before.has(r.id) && r.payload.member_id === p.a.memberId,
+    );
+    expect(events.map((r) => r.topic).sort()).toEqual([
+      'member.tagged',
+      'member.updated',
+      'member.updated',
+    ]);
+    expect(events.filter((r) => r.redactedAt !== null)).toEqual([]);
+  });
+
+  it('announces the new record after the merge that made it', async () => {
+    const p = await pair();
+    await p.run(async (tx) => {
+      const ingestRunId = await seedIngestRun(tx, p.connection);
+      await tx.insert(schema.observations).values({
+        identityId: p.b.id,
+        ingestRunId,
+        field: 'title',
+        value: 'Engineer',
+        valueNorm: 'engineer',
+        observedAt: new Date(),
+      });
+      await recomputeProfiles(tx, [p.b.memberId]);
+    });
+    await p.merge();
+    const events = await p.run((tx) => tx.select().from(schema.outboundEvents));
+    const merged = events.find((r) => r.topic === 'member.merged');
+    const updated = events.find(
+      (r) =>
+        r.topic === 'member.updated' &&
+        r.payload.member_id === p.a.memberId &&
+        (r.payload.changed as string[] | undefined)?.[0] === 'profile',
+    );
+    expect(updated?.occurredAt.getTime()).toBeGreaterThan(merged?.occurredAt.getTime() as number);
+  });
+
+  it('puts a status set by hand after the one that a rule gave just before it', async () => {
+    const p = await pair();
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.a.memberId, tag: 'attended' });
+      await createSegment(tx, {
+        name: 'Beta',
+        statuses: [
+          { key: 'earned', label: 'Earned', tone: 'accent', filter: tagged.filter },
+          { key: 'chosen', label: 'Chosen', tone: 'accent' },
+        ],
+      });
+    });
+    for (let i = 0; i < 10; i++) {
+      await p.setStatus(p.a.memberId, 'chosen');
+      await p.run((tx) => removeFromSegment(tx, { segment: 'Beta', memberIds: [p.a.memberId] }));
+    }
+    const { rows } = await p.run((tx) =>
+      tx.execute<{ status: string }>(sql`select after->>'status' as status from audit_events
+        where action = 'segment.member_status_changed' and after->>'status' is not null
+        order by created_at`),
+    );
+    expect(rows.map((r) => r.status)).toEqual(
+      Array.from({ length: 10 }, () => ['earned', 'chosen']).flat(),
+    );
+  });
 });

@@ -121,14 +121,12 @@ function terminalEvent(
   deliveryId: string,
   memberId: string,
   updated: TerminalDelivery | undefined,
-  now: Date,
 ): RecordEventInput | undefined {
   const status = updated?.status;
   if (updated === undefined || (status !== 'sent' && status !== 'skipped' && status !== 'failed'))
     return undefined;
   return {
     topic: 'routing.delivered',
-    occurredAt: now,
     data: {
       delivery_id: deliveryId,
       rule_id: updated.ruleId,
@@ -150,9 +148,8 @@ export async function announceIfTerminal(
   deliveryId: string,
   memberId: string,
   updated: TerminalDelivery | undefined,
-  now: Date,
 ): Promise<void> {
-  const event = terminalEvent(deliveryId, memberId, updated, now);
+  const event = terminalEvent(deliveryId, memberId, updated);
   if (event === undefined || updated === undefined) return;
   if (await routingSubjectErased(tx, memberId, updated.activityId)) return;
   await recordEvent(tx, event);
@@ -164,10 +161,9 @@ export async function announceIfTerminal(
 export async function announceTerminalBatch(
   tx: TenantTx,
   rows: readonly { id: string; memberId: string; updated: TerminalDelivery }[],
-  now: Date,
 ): Promise<void> {
   const terminal = rows.flatMap((row) => {
-    const event = terminalEvent(row.id, row.memberId, row.updated, now);
+    const event = terminalEvent(row.id, row.memberId, row.updated);
     return event === undefined ? [] : [{ ...row, event }];
   });
   if (terminal.length === 0) return;
@@ -177,8 +173,7 @@ export async function announceTerminalBatch(
     survivors = await resolveMemberIds(tx, members);
   } catch {
     // Keep errors and skips per owner when a chain is malformed.
-    for (const row of terminal)
-      await announceIfTerminal(tx, row.id, row.memberId, row.updated, now);
+    for (const row of terminal) await announceIfTerminal(tx, row.id, row.memberId, row.updated);
     return;
   }
   const erased = await erasedGuard(tx, [...members, ...survivors.values()], 'drop');
@@ -279,7 +274,7 @@ export async function skipDelivery(
   if (updated === undefined) return;
   const { memberId } = await deliveryDestination(tx, deliveryId);
   if ((await erasedGuard(tx, [memberId], 'drop')).size > 0) return;
-  await announceIfTerminal(tx, deliveryId, memberId, updated, now);
+  await announceIfTerminal(tx, deliveryId, memberId, updated);
 }
 
 /** A vendor wait survives duplicate jobs, recovery and process restarts. */

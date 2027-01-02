@@ -52,7 +52,7 @@ export async function rearmDeliveries(
     update sink_deliveries d set status = 'pending', attempts = 0,
       last_error = case when d.last_error = 'BigQuery query is still running' then d.last_error end,
       next_attempt_at = null, leased_until = null, usage_backfill = true,
-      member_id = c.member_id, updated_at = ${now}
+      member_id = c.member_id, updated_at = clock_timestamp()
     from candidates c where d.id = c.id
     returning d.id, d.${ref} as ref, c.attempts
   `)

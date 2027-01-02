@@ -19,6 +19,7 @@ import {
   deliver,
   evaluateActivity,
   recomputeProfiles,
+  updateRoutingRule,
 } from '../src/index.js';
 import {
   createSink,
@@ -34,6 +35,14 @@ import {
  * these are too. The app's clock is ten minutes off here.
  */
 const RealDate = Date;
+
+const SLACK = {
+  connector: 'slack',
+  scopes: ['chat:write'],
+  hasChatWrite: true,
+  hasImWrite: false,
+  joinChannels: false,
+};
 
 describe.skipIf(databaseUrl() === null).each([-600_000, 600_000])(
   'events, cards and copies when the app is %i ms off',
@@ -123,24 +132,18 @@ describe.skipIf(databaseUrl() === null).each([-600_000, 600_000])(
 
     it('dates a card when it is queued and when it is posted', async () => {
       const { ws, run, during } = await workspace();
-      const { destination, activityId } = await run(async (tx) => {
+      const { destination, activityId, ruleId } = await run(async (tx) => {
         const source = await seedConnection(tx, 'github');
         const destination = await seedConnection(tx, 'slack');
         const identity = await seedIdentity(tx, source);
         await recomputeProfiles(tx, [identity.memberId]);
-        await createRoutingRule(tx, {
+        const rule = await createRoutingRule(tx, {
           name: 'issues',
           source: 'github',
           destinationConnectionId: destination,
           destinationChannelId: 'CTEST',
           now: new RealDate('2020-01-01'),
-          checkDestination: async () => ({
-            connector: 'slack',
-            scopes: ['chat:write'],
-            hasChatWrite: true,
-            hasImWrite: false,
-            joinChannels: false,
-          }),
+          checkDestination: async () => SLACK,
         });
         await tx
           .update(schema.connections)
@@ -157,7 +160,7 @@ describe.skipIf(databaseUrl() === null).each([-600_000, 600_000])(
             payload: { title: 'Issue' },
           })
           .returning();
-        return { destination, activityId: activity?.id as string };
+        return { destination, activityId: activity?.id as string, ruleId: rule.id };
       });
       skewed();
       const queued = await during(() =>
@@ -183,6 +186,27 @@ describe.skipIf(databaseUrl() === null).each([-600_000, 600_000])(
         new RealDate(queued.result.after as Date).getTime(),
       );
       posted.expectWithin(row?.postedAt);
+      const [announced] = await run((tx) =>
+        tx
+          .select()
+          .from(schema.outboundEvents)
+          .where(eq(schema.outboundEvents.topic, 'routing.delivered')),
+      );
+      posted.expectWithin(announced?.occurredAt);
+
+      // A segment rule announces who came in since it was switched on.
+      await run((tx) => updateRoutingRule(tx, { rule: ruleId, enabled: false }));
+      const switched = await during(() =>
+        run((tx) =>
+          updateRoutingRule(tx, {
+            rule: ruleId,
+            enabled: true,
+            checkDestination: async () => SLACK,
+          }),
+        ),
+      );
+      const [rule] = await run((tx) => tx.select().from(schema.routingRules));
+      switched.expectWithin(rule?.replyEnabledAt);
     });
 
     it('dates a copy in a CRM when it is claimed and when it is sent', async () => {
@@ -228,6 +252,24 @@ describe.skipIf(databaseUrl() === null).each([-600_000, 600_000])(
         });
       skewed();
       let claimed: Awaited<ReturnType<typeof row>>;
+      // The answer to the first attempt is lost, so it can have left a copy.
+      const lost = await during(() =>
+        deliverSink(
+          t.db,
+          ws,
+          queued?.deliveryId as string,
+          {
+            connectorFor,
+            invoke: async () => {
+              throw new Error('socket hang up');
+            },
+            now,
+          } as SinkRuntime,
+        ),
+      );
+      expect(await row()).toMatchObject({ status: 'pending', attempts: 1, sentAt: null });
+      lost.expectWithin((await row())?.updatedAt);
+      await run((tx) => tx.update(schema.sinkDeliveries).set({ nextAttemptAt: null }));
       const invoke = (async () => {
         claimed ??= await row();
         return {
@@ -250,7 +292,7 @@ describe.skipIf(databaseUrl() === null).each([-600_000, 600_000])(
         ),
       );
       expect(sent.result.status).toBe('sent');
-      expect(claimed).toMatchObject({ memberId, status: 'pending', attempts: 1 });
+      expect(claimed).toMatchObject({ memberId, status: 'pending', attempts: 2 });
       sent.expectWithin(claimed?.updatedAt);
       sent.expectWithin((await row())?.sentAt);
     });

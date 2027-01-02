@@ -20,6 +20,7 @@ import {
   segmentDefinitionTree,
 } from '@ocmgr/core';
 import {
+  displayInstant,
   inSet,
   instantKey,
   schema,
@@ -190,14 +191,16 @@ export async function recordEvents(
   });
   const written = new Map<string, string>();
   for (let i = 0; i < rows.length; i += EVENT_INSERT_ROWS) {
-    const result = await tx.execute<{ id: string; occurred_at: string }>(sql`
-      with clock as materialized (select date_trunc('milliseconds', clock_timestamp()) as at)
-      insert into outbound_events
+    const result = await tx.execute<{
+      id: string;
+      occurred_at: string;
+    }>(sql`insert into outbound_events
       (id, topic, payload, occurred_at, organisation_subject_member_id,
         actor_type, actor_id, actor_client)
+      with clock as materialized (select date_trunc('milliseconds', clock_timestamp()) as at)
       select id, topic,
         case when occurred_at is null
-          then payload::jsonb || jsonb_build_object('occurred_at', to_char(clock.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+          then payload::jsonb || jsonb_build_object('occurred_at', ${displayInstant(sql`clock.at`)})
           else payload::jsonb end,
         coalesce(occurred_at, clock.at), organisation_subject_member_id,
         actor_type, actor_id, actor_client

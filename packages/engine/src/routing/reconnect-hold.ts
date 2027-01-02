@@ -193,7 +193,6 @@ export async function skipWaiting(
     skipped.flatMap(({ id, memberId, ...updated }) =>
       memberId === null || erased.has(memberId) ? [] : [{ id, memberId, updated }],
     ),
-    now,
   );
   return skipped.length;
 }

@@ -30,6 +30,7 @@ import {
   sweepInbound,
 } from '../src/inbound.js';
 import { inboundJobs, MEMBER_BUSY_DEFERRALS } from '../src/inbound-jobs.js';
+import { replayedAfterFailure } from '../src/inbound-replays.js';
 import { intakeRetry } from '../src/intake-retry.js';
 import { PieceStateConflictError } from '../src/piece-store.js';
 import { listActivity } from '../src/query.js';
@@ -725,6 +726,141 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
     await expect(
       t.db.tenant(other, (tx) => pushSourceData(tx, { id: connection, payload: {} })),
     ).rejects.toThrow('not found');
+  });
+  it('recovers only the matching replay family at the provider ID length boundary', async () => {
+    await t.db.tenant(await seedWorkspace(t.system), async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      const prefix = 'x'.repeat(512);
+      const fail = async (id: string) => {
+        await tx
+          .update(schema.inboundEvents)
+          .set({ status: 'failed', failedAt: sql`clock_timestamp()` })
+          .where(eq(schema.inboundEvents.id, id));
+        return id;
+      };
+      const failed = async (providerEventId: string) =>
+        fail(
+          (
+            await recordInbound(tx, {
+              connectionId,
+              providerEventId,
+              verified: true,
+              raw: Buffer.from('{"users":[]}'),
+            })
+          ).inbound_event_id,
+        );
+      const short = await failed(prefix);
+      const long = await failed(prefix + 'a'.repeat(128));
+      const other = await failed(`${prefix}b`);
+      const unicode = await failed('x'.repeat(511) + '🌐'.repeat(64));
+      // Over 512 bytes, but too few characters for any replay key to cut.
+      const wide = await failed('会'.repeat(200));
+      const replay = async (id: string) => (await replayInbound(tx, id)).inbound_event_id;
+      const succeed = async (id: string) => {
+        await tx
+          .update(schema.inboundEvents)
+          .set({ status: 'processed', processedAt: sql`clock_timestamp()` })
+          .where(eq(schema.inboundEvents.id, id));
+      };
+      const recovered = async () =>
+        (
+          await tx.execute<{ id: string }>(sql`
+        select e.id from inbound_events e where e.status = 'failed'
+        and exists (select 1 from inbound_events r where ${replayedAfterFailure})
+        order by e.id`)
+        ).rows.map((row) => row.id);
+      // A retained replay written by the old code names only the 512-character prefix.
+      const legacy = await failed(`${prefix}legacy`);
+      const legacyChild = randomUUID();
+      await tx.insert(schema.inboundEvents).values({
+        id: legacyChild,
+        connectionId,
+        providerEventId: `${prefix}#replay-${legacy}-1`,
+        verified: true,
+        replayedFrom: legacy,
+        payload: { users: [] },
+      });
+      await succeed(legacyChild);
+      expect(await recovered()).toEqual([legacy]);
+
+      const child = await fail(await replay(long));
+      await succeed(await replay(child));
+      expect(await recovered()).toEqual([legacy, long, child].sort());
+      await succeed(await replay(unicode));
+      await succeed(await replay(short));
+      expect(await recovered()).toEqual([legacy, long, child, unicode, short].sort());
+      await succeed(await replay(other));
+      expect(await recovered()).toEqual([legacy, long, child, unicode, short, other].sort());
+      await succeed(await replay(wide));
+      expect(await recovered()).toEqual([legacy, long, child, unicode, short, other, wide].sort());
+    });
+  });
+  it('keeps microsecond receipt times in both log views and connection health', async () => {
+    await t.db.tenant(await seedWorkspace(t.system), async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      await tx.execute(sql`set local time zone 'Asia/Kathmandu'`);
+      const second = new Date().toISOString().split('.')[0];
+      const times = {
+        receivedAt: `${second}.127411Z`,
+        observedAt: `${second}.127409Z`,
+        processedAt: `${second}.127412Z`,
+        dispatchedAt: `${second}.127413Z`,
+        nextAttemptAt: null,
+      };
+      const id = randomUUID();
+      await tx.insert(schema.inboundEvents).values({
+        id,
+        connectionId,
+        providerEventId: 'processed',
+        verified: true,
+        status: 'processed',
+        receivedAt: sql`${times.receivedAt}::timestamptz`,
+        observedAt: sql`${times.observedAt}::timestamptz`,
+        processedAt: sql`${times.processedAt}::timestamptz`,
+        dispatchedAt: sql`${times.dispatchedAt}::timestamptz`,
+      });
+      expect((await listInbound(tx)).events).toMatchObject([times]);
+      expect(await getInbound(tx, id)).toMatchObject(times);
+      expect(await inboundHealth(tx, connectionId)).toMatchObject({
+        lastReceivedAt: times.receivedAt,
+        lastProcessedAt: times.processedAt,
+      });
+    });
+  });
+  it('copies exact arrival and retry times through nested replays, even with clock skew', async () => {
+    await t.db.tenant(await seedWorkspace(t.system), async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      const second = new Date(Date.now() + 86400_000).toISOString().split('.')[0];
+      const receivedAt = `${second}.100136Z`;
+      const nextAttemptAt = `${second}.170136Z`;
+      for (const observedAt of [`${second}.100135Z`, `${second}.100137Z`]) {
+        let id: string = randomUUID();
+        await tx.insert(schema.inboundEvents).values({
+          id,
+          connectionId,
+          providerEventId: observedAt,
+          verified: true,
+          payload: { users: [] },
+          receivedAt: sql`${receivedAt}::timestamptz`,
+          observedAt: sql`${observedAt}::timestamptz`,
+          nextAttemptAt: sql`${nextAttemptAt}::timestamptz`,
+        });
+        const arrival = observedAt < receivedAt ? observedAt : receivedAt;
+        for (let depth = 0; depth < 2; depth++) {
+          id = (await replayInbound(tx, id)).inbound_event_id;
+          const expected = {
+            observedAt: arrival,
+            nextAttemptAt,
+            processedAt: null,
+            dispatchedAt: null,
+          };
+          expect(await getInbound(tx, id)).toMatchObject(expected);
+          expect((await listInbound(tx)).events.find((event) => event.id === id)).toMatchObject(
+            expected,
+          );
+        }
+      }
+    });
   });
   it('preserves microseconds when paging deliveries within one millisecond', async () => {
     const isolated = await seedWorkspace(t.system);

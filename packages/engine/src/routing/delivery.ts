@@ -319,7 +319,7 @@ export async function deliver(
         // posted, and its poster records how it went.
         .where(and(eq(deliveries.id, deliveryId), eq(deliveries.status, 'pending'), notLeased(at)))
         .returning(TERMINAL_RETURNING);
-      await announceIfTerminal(tx, deliveryId, row.member_id, updated, at);
+      await announceIfTerminal(tx, deliveryId, row.member_id, updated);
       return {
         done: { status: 'noop', reason: 'the rule is no longer live' } as const,
         attempts: row.attempts,
@@ -365,7 +365,7 @@ export async function deliver(
           ),
         )
         .returning(TERMINAL_RETURNING);
-      await announceIfTerminal(tx, deliveryId, row.member_id, updated, at);
+      await announceIfTerminal(tx, deliveryId, row.member_id, updated);
       return {
         done: { status: 'noop', reason: 'out of attempts' } as const,
         attempts: row.attempts,
@@ -482,7 +482,7 @@ export async function deliver(
         .returning(TERMINAL_RETURNING);
       // Only a terminal write is announced (`announceIfTerminal`): `record`
       // is called for every outcome, including the ones tried again.
-      await announceIfTerminal(tx, deliveryId, memberId, updated, at);
+      await announceIfTerminal(tx, deliveryId, memberId, updated);
       // Under the same fence as the row: any later merge finds this card, and
       // only an earlier one did not. A look that fails must not undo the row,
       // or the card would be posted again: it asks for an edit instead.

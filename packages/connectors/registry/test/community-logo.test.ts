@@ -85,6 +85,12 @@ const cases: [keyof typeof sources, string, unknown, CommunityLogo | null][] = [
   ],
   [
     'slack',
+    'the next size when a larger icon is blank',
+    slackTeam({ image_230: '   ', image_132: ' https://a/132.png ' }),
+    { url: 'https://a/132.png' },
+  ],
+  [
+    'slack',
     'nothing when Slack drew the icon',
     slackTeam({ image_default: true, image_230: 'https://a/230.png' }),
     null,
@@ -154,6 +160,18 @@ const cases: [keyof typeof sources, string, unknown, CommunityLogo | null][] = [
     { avatar_url: 'https://l/a/x.png' },
     { url: 'https://l/a/x.png' },
   ],
+  [
+    'luma',
+    'a custom image on a host named default',
+    { avatar_url: 'https://default-cdn.example/custom/logo.png' },
+    { url: 'https://default-cdn.example/custom/logo.png' },
+  ],
+  [
+    'luma',
+    'a custom image with default in its query string',
+    { avatar_url: 'https://l/custom/logo.png?variant=default/regular' },
+    { url: 'https://l/custom/logo.png?variant=default/regular' },
+  ],
   ['luma', 'nothing for a stock one', { avatar_url: 'https://l/avatars-default/a.png' }, null],
   [
     'meetup',
@@ -169,6 +187,24 @@ const cases: [keyof typeof sources, string, unknown, CommunityLogo | null][] = [
       data: { network: { id: 'n', favicon: { url: 'https://b/f' }, logo: { url: 'https://b/l' } } },
     },
     { url: 'https://b/f' },
+  ],
+  [
+    'bettermode',
+    'the logo when the favicon URL is null',
+    { data: { network: { id: 'n', favicon: { url: null }, logo: { url: 'https://b/l' } } } },
+    { url: 'https://b/l' },
+  ],
+  [
+    'bettermode',
+    'the logo when the favicon is blank',
+    { data: { network: { id: 'n', favicon: { url: '  ' }, logo: { url: ' https://b/l ' } } } },
+    { url: 'https://b/l' },
+  ],
+  [
+    'bettermode',
+    'nothing when both images are blank',
+    { data: { network: { id: 'n', favicon: { url: '' }, logo: { url: ' ' } } } },
+    null,
   ],
   [
     'bettermode',
