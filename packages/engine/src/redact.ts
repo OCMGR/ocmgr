@@ -1372,6 +1372,12 @@ export async function redactMember(
     await tx
       .delete(schema.crmClearRebuilds)
       .where(sql`${schema.crmClearRebuilds.identityId} = any(${sql.param(ids)}::uuid[])`);
+    // A routing rule that messages a colleague keeps their name for the screen.
+    // The rule and the account id it names stay: nothing is sent to an erased person.
+    await tx.execute(sql`update routing_rules r set destination_user_name = null
+      from identities i where i.id = any(${sql.param(ids)}::uuid[])
+        and i.connection_id = r.destination_connection_id
+        and i.external_id = r.destination_user_id and r.destination_user_name is not null`);
     // Capture keys before profile/organisation recomputes remove memberships.
     // Include other holders whose derived profiles this erasure rebuilds.
     const logoKeys = await tx.execute<{ key: string }>(sql`
