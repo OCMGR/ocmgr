@@ -52,6 +52,7 @@ import {
   xrefKey,
 } from '@ocmgr/core';
 import {
+  clockNow,
   estimateDisproved,
   inSet,
   link,
@@ -1076,8 +1077,6 @@ async function matchPass(
   if (options.allowStaleKeys !== true && options.keysChecked !== true) await assertKeysCurrent(tx);
   const cfg = options.scoring ?? DEFAULT_SCORING;
   const actor: Actor = options.actor ?? { type: 'system' };
-  const now = options.now ?? new Date();
-  const nowIso = now.toISOString();
   const windowDays = options.activityWindowDays ?? 90;
 
   // -- load -----------------------------------------------------------------
@@ -1398,6 +1397,9 @@ async function matchPass(
     return matchPass(tx, scope, options, ids, timer);
 
   timer?.phase('auto_link');
+  // After the last lock: a merge comes after the changes that it waited for.
+  const now = options.now ?? (await clockNow(tx));
+  const nowIso = now.toISOString();
 
   // -- auto-link pass -------------------------------------------------------
   // Ties break on what the data says about each side, not on its id. Every

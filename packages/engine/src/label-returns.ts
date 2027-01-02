@@ -8,6 +8,7 @@
  */
 import { SegmentFilterError } from '@ocmgr/core';
 import {
+  clockNow,
   type LabelChange,
   lockSegmentRows,
   lockWorkspace,
@@ -70,7 +71,7 @@ export async function returnLabels(
     }
   }
   if (source.size === 0) return NOTHING_RETURNED;
-  const now = options.now ?? new Date();
+  const now = options.now ?? (await clockNow(tx));
   const members = [...new Set([...source.keys(), ...source.values()])];
   const erased = await erasedGuard(tx, members, 'drop');
   const returned = await returnMemberLabels(
@@ -281,7 +282,7 @@ export async function sendLabelsHome(
   await lockWorkspace(tx, 'exclusive', 'labels.home');
   const members = await away();
   if (members.length < 2) return 0;
-  const now = options.now ?? new Date();
+  const now = options.now ?? (await clockNow(tx));
   const returned = await returnMemberLabels(tx, members, now, {
     reason: 'back to the member that has their account now',
   });

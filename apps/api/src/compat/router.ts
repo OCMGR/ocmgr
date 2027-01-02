@@ -352,7 +352,8 @@ export function communityV1Router(deps: ServerDeps): Hono<ApiEnv> {
           // the request asked us to forget.
           reason: 'erasure requested via DELETE /community/v1/user/{email}',
           actor: actorFor(principal),
-          now: clock(),
+          // Without one, the erasure reads the clock itself, after its locks.
+          ...(deps.now ? { now: deps.now() } : {}),
         }),
       );
     }
