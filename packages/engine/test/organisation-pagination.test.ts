@@ -89,14 +89,24 @@ describe.skipIf(databaseUrl() === null)(
         } while (cursor);
         expect(new Set(ids).size).toBe(expected.length);
         expect(ids).toEqual(expected);
-        const exported: string[] = [];
-        for await (const page of exportOrganisationPages(
-          (fn) => t.db.tenant(workspace, fn),
-          options,
-        )) {
-          exported.push(...page.map((o) => o.id));
+        for (const [pageSize, reads] of [
+          [undefined, 1],
+          [137, Math.ceil(expected.length / 137)],
+        ] as const) {
+          const exported: string[] = [];
+          let pages = 0;
+          for await (const page of exportOrganisationPages(
+            (fn) => t.db.tenant(workspace, fn),
+            options,
+            pageSize,
+          )) {
+            exported.push(...page.map((o) => o.id));
+            pages += 1;
+          }
+          expect(exported).toEqual(expected);
+          // Each page recounts every organisation, so a large export takes few.
+          expect(pages).toBe(reads);
         }
-        expect(exported).toEqual(expected);
       },
     );
   },

@@ -38,7 +38,6 @@ import { reopenSeparatedReviews } from './unmerge.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
 import {
-  anyEstimateDisproved,
   bulkUnlink,
   link as createLink,
   lockWorkspace,
@@ -241,45 +240,18 @@ async function assertPairsNotSame(
  * and `undoGroup` would answer `INTERNAL` having done nothing. Asking first
  * turns that into one `skipped` row and a reversal that does the rest.
  *
- * It is the trigger's predicate, member for member, including the third arm:
- * an assertion recorded against this exact identity pair blocks the link even
- * when the two are already in one member.
+ * It starts from the two members' accounts, which also covers an assertion
+ * recorded against this exact pair when the two are already in one member.
+ * Reading the workspace's assertions instead costs the whole table per pair,
+ * and a batch can hold `MAX_BULK_UNDO` merges under the workspace lock.
  */
 async function blockingAssertion(
   tx: TenantTx,
-  aIdentityId: string,
-  bIdentityId: string,
+  aMember: string | undefined,
+  bMember: string | undefined,
 ): Promise<boolean> {
-  const bounded = await anyEstimateDisproved(tx, [
-    { select: sql`select id from ${identities}`, label: 'undo_identities' },
-    { select: sql`select id from ${negativeAssertions}`, label: 'undo_negatives' },
-  ]);
-  // Correlate both key columns to the assertion. A constant workspace alone
-  // lets the stale planner repeat a whole-tenant range for every endpoint.
-  const endpoints = bounded
-    ? sql`join lateral (select member_id from ${identities}
-        where workspace_id=n.workspace_id and id=n.a_identity_id offset 0) ia on true
-      join lateral (select member_id from ${identities}
-        where workspace_id=n.workspace_id and id=n.b_identity_id offset 0) ib on true`
-    : sql`join ${identities} ia on ia.id = n.a_identity_id
-      join ${identities} ib on ib.id = n.b_identity_id`;
-  const { rows } = await tx.execute<{ id: string }>(sql`
-    select n.id
-    from ${negativeAssertions} n
-    ${endpoints}
-    where n.revoked_at is null
-      and (
-        (ia.member_id = (select member_id from ${identities} where id = ${aIdentityId}::uuid)
-         and ib.member_id = (select member_id from ${identities} where id = ${bIdentityId}::uuid))
-        or
-        (ia.member_id = (select member_id from ${identities} where id = ${bIdentityId}::uuid)
-         and ib.member_id = (select member_id from ${identities} where id = ${aIdentityId}::uuid))
-        or (n.a_identity_id = ${aIdentityId}::uuid and n.b_identity_id = ${bIdentityId}::uuid)
-        or (n.a_identity_id = ${bIdentityId}::uuid and n.b_identity_id = ${aIdentityId}::uuid)
-      )
-    limit 1
-  `);
-  return rows.length > 0;
+  if (aMember === undefined || bMember === undefined) return false;
+  return (await standingNotSameGroups(tx, aMember, bMember)).length > 0;
 }
 
 /**
@@ -533,16 +505,13 @@ async function reverseSkip(
   const members = await membersOf(tx, endpoints);
   const aMember = members.get(item.a);
   const bMember = members.get(item.b);
-  // `standingNotSameGroups`, as a decision asks it, rather than
-  // `blockingAssertion`: that one reads every assertion in the workspace per
-  // pair, and a batch can hold 500 skips under the workspace lock.
   if (
     aMember === undefined ||
     bMember === undefined ||
     aMember === bMember ||
     (await erasedGraphMembers(tx, members.values())).size > 0 ||
     (await erasedTwinIdentities(tx, endpoints)).size > 0 ||
-    (await standingNotSameGroups(tx, aMember, bMember)).length > 0
+    (await blockingAssertion(tx, aMember, bMember))
   )
     return false;
 
@@ -741,16 +710,16 @@ export async function undoGroup(
        * reversal that restores 399 of 400 and says which one it could not is
        * worth far more than one that restores none.
        */
-      if (await blockingAssertion(tx, original.aIdentityId, original.bIdentityId)) {
+      const sides = await membersOf(tx, [original.aIdentityId, original.bIdentityId]);
+      const fromA = sides.get(original.aIdentityId);
+      const fromB = sides.get(original.bIdentityId);
+      if (await blockingAssertion(tx, fromA, fromB)) {
         skipped.push({
           linkId,
           reason: 'somebody has since said those accounts are not the same person',
         });
         continue;
       }
-      const sides = await membersOf(tx, [original.aIdentityId, original.bIdentityId]);
-      const fromA = sides.get(original.aIdentityId);
-      const fromB = sides.get(original.bIdentityId);
       /*
        * A new link row rather than clearing `removed_at` on the old one.
        *

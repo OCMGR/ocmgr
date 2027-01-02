@@ -1,9 +1,11 @@
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { type SQLWrapper, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PLAN_RECOVERY_UNNAMED } from '../../db/src/prepared.js';
 import {
   databaseUrl,
   freshDatabase,
@@ -95,6 +97,8 @@ describe.skipIf(databaseUrl() === null)(
           ).toBe(true);
           const statement = queries.find((q) => text(q).includes('with matched as'));
           if (!statement) throw Error('Missing busy-thread statement');
+          // A plan reused without its parameters timed out at 30,000 members.
+          expect(text(statement).endsWith(PLAN_RECOVERY_UNNAMED)).toBe(true);
           expect(text(statement).includes('m.id not in (select id from roots')).toBe(
             label === 'unseen',
           );
