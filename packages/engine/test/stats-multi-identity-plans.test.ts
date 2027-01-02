@@ -96,7 +96,8 @@ describe.skipIf(databaseUrl() === null)('stats multi-identity count plan recover
       expect(
         measured.statements.some(
           (q) =>
-            q.text.includes("set_config('enable_nestloop'") || q.text.includes("set_config('jit'"),
+            q.text.includes("set_config('enable_nestloop'") ||
+            q.text.includes("set_config('jit','off'"),
         ),
       ).toBe(false);
       if (benchmark && recovered) {

@@ -3,6 +3,7 @@ import {
   accountPaths,
   clockNow,
   followUpOfExplicit,
+  inSet,
   lockWorkspace,
   schema,
   type TenantTx,
@@ -39,7 +40,7 @@ import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js'
 
 export type { CreateSegmentInput } from './segment-store.js';
 
-const { auditEvents, segmentMembers, members, memberProfiles } = schema;
+const { auditEvents, segmentMembers, segmentMemberships, members, memberProfiles } = schema;
 
 export async function createSegment(
   tx: TenantTx,
@@ -247,12 +248,16 @@ export async function removeFromSegment(
       tx,
       others.rows.map((r) => r.account),
     );
-    await tx.execute(sql`update segment_memberships sm set status = em.status,
-      set_by_type = em.set_by_type, set_by_id = em.set_by_id, snoozed_until = em.snoozed_until,
-      follow_up = ${followUpOfExplicit('em', now, paths)}
-      from segment_members em where em.segment_id = ${row.id}::uuid
-        and sm.segment_id = em.segment_id and sm.member_id = em.member_id and sm.left_at is null
-        and ${inArray(sql`em.member_id`, slice)}`);
+    // Each membership looks its own row up. Joined, a planner whose statistics
+    // are older than the segment's last large add compares every pair.
+    const held = sql`from segment_members em where em.workspace_id = ${segmentMemberships.workspaceId}
+      and em.segment_id = ${segmentMemberships.segmentId} and em.member_id = ${segmentMemberships.memberId}`;
+    await tx.execute(sql`update ${segmentMemberships}
+      set (status, set_by_type, set_by_id, snoozed_until, follow_up) =
+        (select em.status, em.set_by_type, em.set_by_id, em.snoozed_until,
+          ${followUpOfExplicit('em', now, paths)} ${held})
+      where ${segmentMemberships.segmentId} = ${row.id}::uuid and ${segmentMemberships.leftAt} is null
+        and ${inSet(segmentMemberships.memberId, slice, 'uuid')} and exists (select ${held} offset 0)`);
   }
   const removedIds: string[] = [];
   let removed = 0;
@@ -437,8 +442,12 @@ export async function segmentStatus(tx: TenantTx, segment: string): Promise<Segm
     select case when e.member_id is not null then e.status else m.status end as status,
       count(*) filter (where coalesce(case when e.member_id is not null then e.snoozed_until else m.snoozed_until end, '-infinity'::timestamptz) <= now())::int as visible,
       count(*) filter (where case when e.member_id is not null then e.snoozed_until else m.snoozed_until end > now())::int as snoozed
-    from segment_memberships m left join segment_members e
-      on e.segment_id = m.segment_id and e.member_id = m.member_id
+    from segment_memberships m left join lateral (
+      -- Kept apart from the join: until a large add reaches the statistics, a
+      -- planner expects one row on each side and compares every pair.
+      select * from segment_members e where e.workspace_id = m.workspace_id
+        and e.segment_id = m.segment_id and e.member_id = m.member_id offset 0
+    ) e on true
     where m.segment_id = ${row.id}::uuid and m.left_at is null
       and not ${isOutsideCommunitySetSql(settings, sql`m.member_id`)}
     group by 1

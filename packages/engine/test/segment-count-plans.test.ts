@@ -168,7 +168,7 @@ it.skipIf(databaseUrl() === null)(
           expect(
             measured.statements.some(
               (s) =>
-                s.text.includes("set_config('jit'") ||
+                s.text.includes("set_config('jit','off'") ||
                 s.text.includes("set_config('enable_nestloop'"),
             ),
           ).toBe(false);

@@ -38,6 +38,7 @@ import {
 } from '@ocmgr/core';
 import {
   clockNow,
+  inSet,
   isWorkspaceId,
   lockSegmentRows,
   lockWorkspace,
@@ -649,7 +650,7 @@ async function diff(
         where m.id in (select member_id from scope) and ${segment.predicate}
       ),
       open_now as (
-        select sm.id, sm.member_id, sm.kind
+        select sm.id, sm.workspace_id, sm.member_id, sm.kind
         from ${segmentMemberships} sm
         where sm.segment_id = ${segment.id}::uuid
           and sm.left_at is null
@@ -663,7 +664,11 @@ async function diff(
           then case when em.member_id is not null then 'both' else 'filter' end
           when em.member_id is not null then 'explicit' else null end as kind
         from open_now o
-        left join segment_members em on em.segment_id = ${segment.id}::uuid and em.member_id = o.member_id
+        -- Looked up row by row: either side can be newer than its statistics.
+        left join lateral (
+          select e.member_id from segment_members e where e.workspace_id = o.workspace_id
+            and e.segment_id = ${segment.id}::uuid and e.member_id = o.member_id offset 0
+        ) em on true
       ),
       entered as (
         insert into ${segmentMemberships}
@@ -1700,19 +1705,27 @@ export async function openExplicitMemberships(
   else await lockWorkspace(tx, 'exclusive', 'segment.open');
   for (const slice of chunk([...new Set(memberIds)], REFRESH_CHUNK)) {
     if (slice.length === 0) continue;
-    // Adding a second reason retains the membership's entry and status.
+    // Adding a second reason retains the membership's entry and status. Found by
+    // key in one object: these rows are newer than their statistics, so a planner
+    // expects one of them, and joins or looks them up by reading them all each time.
+    const added = schema.segmentMembers;
     await tx.execute(sql`
-      update ${schema.segmentMembers} em set status = f.status, set_by_type = f.set_by_type,
-        set_by_id = f.set_by_id, snoozed_until = f.snoozed_until, follow_up = f.follow_up
-      from ${segmentMemberships} f
-      where f.segment_id = ${segmentId}::uuid and f.left_at is null
-        and f.member_id = em.member_id and em.segment_id = f.segment_id
-        and em.set_by_type is null and em.member_id in (${idScope(slice)})
+      with held as materialized (
+        select jsonb_object_agg(f.member_id, to_jsonb(f)) as by_member from ${segmentMemberships} f
+        where f.segment_id = ${segmentId}::uuid and f.left_at is null
+          and f.member_id = any(${sql.param(slice)}::uuid[])
+      )
+      update ${added} set (status, set_by_type, set_by_id, snoozed_until, follow_up) = (
+        select f.status, f.set_by_type, f.set_by_id, f.snoozed_until, f.follow_up
+        from jsonb_populate_record(null::${segmentMemberships},
+          (select by_member from held)->${added.memberId}::text) f)
+      where ${added.segmentId} = ${segmentId}::uuid and ${inSet(added.memberId, slice, 'uuid')}
+        and ${added.setByType} is null and (select by_member from held) ? ${added.memberId}::text
     `);
     await tx.execute(sql`
       update ${segmentMemberships} set kind = 'both'
       where segment_id = ${segmentId}::uuid and left_at is null and kind = 'filter'
-        and member_id in (${idScope(slice)})
+        and ${inSet(segmentMemberships.memberId, slice, 'uuid')}
     `);
     const moves = carriedIn(await carriedMoves(tx, slice, [segmentId]), segmentId);
     const opened = await tx
@@ -1989,7 +2002,7 @@ export async function segmentHistory(
       select count(*)::int from ${segmentMemberships} sm
       where sm.segment_id = ${segmentId}::uuid
         ${since === undefined ? sql`` : sql`and sm.entered_at >= ${since}::timestamptz`}
-        and ${segmentMoveSql.entered('sm', since)}
+        and ${segmentMoveSql.entered('sm', sql`p.segment_id = ${segmentId}::uuid`, since)}
         and ${community}
     ) as entered, (
       select count(*)::int from ${segmentMemberships} sm
@@ -2165,24 +2178,17 @@ export const segmentMoveSql = {
   // predecessors must have left in that same range. Keep old closed history
   // out of the predecessor lookup as well.
   //
-  // With `predecessors`, a condition over `p.segment_id` naming the segments in
-  // play, the lookup is one hashed set per evaluation instead of a probe per
-  // arrival: on stale statistics that probe plans as a rescan of the window's
-  // departures for every arrival.
-  entered: (alias: string, enteredSince?: Date | string | SQL, predecessors?: SQL): SQL => {
+  // `predecessors` is a condition over `p.segment_id` naming the segments in
+  // play. The lookup is one hashed set per evaluation rather than a probe per
+  // arrival: on stale statistics that probe plans as a rescan of the whole
+  // segment for every arrival.
+  entered: (alias: string, predecessors: SQL, enteredSince?: Date | string | SQL): SQL => {
     const a = sql.raw(alias);
-    const moved = sql`not ${carriedSql.entered(alias)}`;
-    if (predecessors !== undefined && enteredSince !== undefined)
-      return sql`${moved} and (${a}.segment_id, ${a}.member_id, ${a}.entered_at) not in (
-        select p.segment_id, p.member_id, p.left_at from ${segmentMemberships} p
-        where ${predecessors} and p.left_at >= ${enteredSince}::timestamptz
-          and p.left_reason->>'by' = 'promoted-to-explicit')`;
-    return sql`${moved} and not (exists (
-      select 1 from ${segmentMemberships} p
-      where p.segment_id = ${a}.segment_id and p.member_id = ${a}.member_id
-        and p.left_at = ${a}.entered_at
+    return sql`not ${carriedSql.entered(alias)} and (${a}.segment_id, ${a}.member_id, ${a}.entered_at) not in (
+      select p.segment_id, p.member_id, p.left_at from ${segmentMemberships} p
+      where ${predecessors} and p.left_at is not null
         ${enteredSince === undefined ? sql`` : sql`and p.left_at >= ${enteredSince}::timestamptz`}
-        and p.left_reason->>'by' = 'promoted-to-explicit'))`;
+        and p.left_reason->>'by' = 'promoted-to-explicit')`;
   },
   left: (alias: string): SQL =>
     sql`coalesce(${sql.raw(alias)}.left_reason->>'by', '') <> 'promoted-to-explicit'
@@ -2222,7 +2228,7 @@ export async function segmentMembershipCounts(
         s.evaluated_at, s.refresh_queued_at, s.refresh_pages_done, s.definition, s.statuses,
         (select count(*)::int from ${segmentMemberships} sm
           where sm.segment_id = ${segmentId}::uuid and ${community}
-            and sm.entered_at >= ${since}::timestamptz and ${segmentMoveSql.entered('sm')}) as entered_7d,
+            and sm.entered_at >= ${since}::timestamptz and ${segmentMoveSql.entered('sm', sql`p.segment_id = ${segmentId}::uuid`, since)}) as entered_7d,
         (select count(*)::int from ${segmentMemberships} sm
           where sm.segment_id = ${segmentId}::uuid and ${community}
             and sm.left_at >= ${since}::timestamptz and ${segmentMoveSql.left('sm')}) as left_7d

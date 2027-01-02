@@ -28,7 +28,9 @@ import {
   createTag,
   deleteTag,
   getTag,
+  mergeMembers,
 } from '../src/index.js';
+import { resolveMemberIds } from '../src/member-resolution.js';
 
 /** A pool that counts every statement its transactions issue. */
 function countingPool(pool: pg.Pool): { pool: pg.Pool; count: () => number; reset: () => void } {
@@ -166,4 +168,31 @@ describe.skipIf(databaseUrl() === null)('bulk label paths are not per-member', (
       });
     },
   );
+
+  it('follows many merged people in as many queries as one', async () => {
+    const pairs = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'github');
+      const made: string[] = [];
+      for (let i = 0; i < 12; i += 1) {
+        const [kept, lost] = [
+          await seedIdentity(tx, connectionId, { externalId: `kept-${i}` }),
+          await seedIdentity(tx, connectionId, { externalId: `lost-${i}` }),
+        ];
+        const merged = await mergeMembers(tx, {
+          memberId: kept.memberId,
+          otherMemberId: lost.memberId,
+          reason: 'same person',
+        });
+        made.push(merged.memberId === kept.memberId ? lost.memberId : kept.memberId);
+      }
+      return made;
+    });
+    const queries = async (ids: string[]) => {
+      counter.reset();
+      const found = await db.tenant(ws, (tx) => resolveMemberIds(tx, ids));
+      expect(new Set(found.values()).size).toBe(ids.length);
+      return counter.count();
+    };
+    expect(await queries(pairs)).toBe(await queries(pairs.slice(0, 1)));
+  });
 });

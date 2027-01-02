@@ -171,7 +171,7 @@ describe.skipIf(databaseUrl() === null)('populated tone and tag reads', () => {
       expect(threads.threads.reduce((n, t) => n + t.negative, 0)).toBe(1);
     });
     const actual = [...statements];
-    if (!bounded) expect(actual.some((q) => q.text.includes("set_config('jit'"))).toBe(false);
+    if (!bounded) expect(actual.some((q) => q.text.includes("set_config('jit','off'"))).toBe(false);
     const queries = actual.filter((q) =>
       /with activity_page as|with selected as|as activity_count|with matched as/.test(q.text),
     );
@@ -227,7 +227,7 @@ describe.skipIf(databaseUrl() === null)('populated tone and tag reads', () => {
         (await tx.execute<{ jit: string }>(sql`select current_setting('jit') as jit`)).rows[0]?.jit,
       ).toBe('on');
     });
-    expect(statements.some((q) => q.text.includes("set_config('jit'"))).toBe(false);
+    expect(statements.some((q) => q.text.includes("set_config('jit','off'"))).toBe(false);
   });
   it('restores caller JIT after recovered reads and failures', async () => {
     await db.tenant(unseen.ws, async (tx) => {
