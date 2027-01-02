@@ -508,6 +508,73 @@ describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active 
         ).toHaveLength(1);
       });
 
+  /** Another member, with this tag of its own or none, and what the sink has of it. */
+  const other = (f: Scenario, activity: number, tag?: string) =>
+    t.db.tenant(f.ws, async (tx) => {
+      const { memberId } = await seedIdentity(tx, await seedConnection(tx), { activity });
+      if (tag !== undefined) await tagMember(tx, { memberId, tag, actor: by });
+      return memberId;
+    });
+  const tagged = (f: Scenario, memberId: string) =>
+    t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.sinkDeliveries).values({
+        sinkId: f.sink.id,
+        eventId: crypto.randomUUID(),
+        memberId,
+        status: 'sent',
+        sentAt: new Date(),
+        farId: `far-${memberId}`,
+        sentFields: { ocmgr_tags: 'about A' },
+      }),
+    );
+  const join = async (f: Scenario, from: string, into: string) => {
+    await tick();
+    const merged = await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, { memberId: from, otherMemberId: into, reason: 'the same', actor: by }),
+    );
+    expect(merged.memberId).toBe(into);
+    await tick();
+  };
+  const taggedScenario = () =>
+    scenario({
+      during: async (tx, memberId) => {
+        await createTag(tx, { name: 'about A' });
+        await tagMember(tx, { memberId, tag: 'about A', actor: by });
+      },
+    });
+
+  it('erasing A leaves alone what a member sent before B’s tag reached it', async () => {
+    const f = await taggedScenario();
+    await tagged(f, f.bea);
+    const cleo = await other(f, 9);
+    await sent(f, cleo, 'their own title');
+    await join(f, f.bea, cleo);
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow, f.bea].sort());
+  });
+
+  it('erasing A leaves alone a member that brought the same tag of its own', async () => {
+    const f = await taggedScenario();
+    await tagged(f, f.bea);
+    const cleo = await other(f, 9);
+    const dora = await other(f, 1, 'about A');
+    await tagged(f, dora);
+    await join(f, f.bea, cleo);
+    await join(f, dora, cleo);
+    await tagged(f, cleo);
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual(
+      [f.adaOld, f.adaNow, f.bea, cleo].sort(),
+    );
+  });
+
+  it('erasing A clears B’s old record when its tag waits behind the same one of somebody else', async () => {
+    const f = await taggedScenario();
+    await tagged(f, f.bea);
+    const cleo = await other(f, 9, 'about A');
+    await join(f, f.bea, cleo);
+    await tagged(f, cleo);
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow, f.bea].sort());
+  });
+
   it('erasing A leaves B’s record alone for a tag that B had before the merge', async () => {
     const f = await scenario({ pre: true, post: true, before: 'about B' });
     expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow].sort());

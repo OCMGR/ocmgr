@@ -63,7 +63,6 @@ import {
   type ErasureWindow,
   earlierHolders,
   emptiedFactWindows,
-  erasedLabelWindows,
   erasureSubjects,
   type LabelRestoration,
   labelRestorations,
@@ -1241,7 +1240,6 @@ export async function redactMember(
     );
 
     const decidedAt = input.now ?? (await clockNow(tx));
-    const labelWindows = erasedLabelWindows(labels, erasedIds);
     // The audit row records the erasure; it carries counts, never values.
     const [audit] = await tx
       .insert(auditEvents)
@@ -1277,8 +1275,8 @@ export async function redactMember(
           ...(newFactWindows.length > 0
             ? { factWindows: storedFactWindows(closeWindowsAt(newFactWindows, decidedAt)) }
             : {}),
-          ...(labelWindows.length > 0
-            ? { labelWindows: storedFactWindows(closeWindowsAt(labelWindows, decidedAt)) }
+          ...(labels.shown.length > 0
+            ? { labelWindows: storedFactWindows(closeWindowsAt(labels.shown, decidedAt)) }
             : {}),
           notes: erasedNotes.length,
           observations: result.observations,

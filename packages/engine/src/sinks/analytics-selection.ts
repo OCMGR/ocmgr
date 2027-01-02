@@ -2,6 +2,7 @@ import { schema, scopeOverlapsWhere, type TenantTx } from '@ocmgr/db';
 import { AnalyticsSinkConfig } from '@ocmgr/pieces-host';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { sinkSelects } from './configuration.js';
+import { possibleSinkCopy } from './copy-evidence.js';
 import { sinkHasCopy } from './delivery.js';
 import { memberCopyIds, rewriteOtherCopy } from './member-copies.js';
 import {
@@ -96,6 +97,11 @@ export async function enqueueAnalyticsEvent(
       where sink_id=${sink.id}::uuid and analytics_event ? 'workflow'
         and member_id=any(${sql.param(own.memberIds)}::uuid[])
         and ${scopeOverlapsWhere(own, sql`d.member_id`, sql`d.created_at`, sql`coalesce(d.sent_at,d.updated_at)`)}`);
+    // A delivery that never went out keeps no user ID. Up to 0.12, one that had
+    // waited did, and that can be the erased person's address.
+    await tx.execute(sql`update sink_deliveries set far_id = null
+      where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(copies.all.memberIds)}::uuid[])
+        and far_id is not null and action <> 'redact' and status = 'pending' and not ${possibleSinkCopy()}`);
     for (const memberId of copies.all.memberIds) {
       const theirs = await sinkHasCopy(tx, sink.id, 'member', memberId, own);
       if (!theirs && !(await sinkHasCopy(tx, sink.id, 'member', memberId, copies.all))) continue;
@@ -107,9 +113,15 @@ export async function enqueueAnalyticsEvent(
        * their record written again. The ID itself can be that fact when it is
        * an address, so its deletion is queued as usual and waits for an owner
        * to confirm it. Decided from the IDs that were sent: the sink's user
-       * key can change before the delivery and after it.
+       * key can change before the delivery and after it. A tag or a segment is
+       * never an ID, so a member with no more than that is only cleared.
        */
-      const clear = !theirs && !(await sentUnderLostAddress(tx, sink.id, memberId));
+      const clear =
+        !theirs &&
+        !(
+          (await sinkHasCopy(tx, sink.id, 'member', memberId, copies.facts)) &&
+          (await sentUnderLostAddress(tx, sink.id, memberId))
+        );
       await tx
         .update(schema.sinkDeliveries)
         .set({ sentFields: {} })

@@ -83,6 +83,14 @@ export interface AttributedLabels {
   duplicates: string[];
   /** The same as `statuses`, for memberships that wait, by id. */
   duplicateStatuses: string[];
+  /**
+   * The spans in which a member showed a tag or a segment listed here, wherever
+   * the row was then. A CRM, warehouse or analytics record sent in that time
+   * names it, whether or not the member held the person's accounts. Nothing else
+   * about that member is a copy, so these spans never join the scope's. Only
+   * those that the scope does not have.
+   */
+  shown: ErasureWindow[];
   /** Every merge and undo that moved a row of these members. */
   moves: CarriedMove[];
   /** Rows a `labels_adopted` row without listed ids may have carried; see the header. */
@@ -260,6 +268,7 @@ export async function attributedLabels(
     notes: [],
     duplicates: [],
     duplicateStatuses: [],
+    shown: [],
     moves: [],
     unattributable: [],
     retained: [],
@@ -339,6 +348,40 @@ export async function attributedLabels(
     member === row.memberId && row.waits === undefined
       ? scopeCovers(scope, member, at)
       : scopeCoversMoved(scope, member, at);
+  /** The copies that a sink can have named, with the time each was written. */
+  const copies: { kind: 'tags' | 'segments'; row: Row; created: Date }[] = [];
+  const shownIn = ({ kind, row, created }: (typeof copies)[number]): ErasureWindow[] => {
+    const { chain, left } = trail(kind, row, created);
+    const end = row.writtenOn === null ? undefined : left;
+    const spansOf = chain.map((link, i) => ({
+      member: link.member,
+      from: link.since ?? created.getTime(),
+      to: i === 0 ? (end ?? Number.POSITIVE_INFINITY) : (chain[i - 1]?.since as number),
+    }));
+    if (row.writtenOn !== null) {
+      const route = row.origin === null ? [] : (spans.get(row.origin) ?? []);
+      if (left === undefined)
+        spansOf.push({
+          member: row.memberId,
+          from: created.getTime(),
+          to: Number.POSITIVE_INFINITY,
+        });
+      // With its account since it left, as `trail` reads it.
+      else spansOf.push(...route.filter((s) => s.from >= left));
+    }
+    return (
+      spansOf
+        // Behind another label, it does not show where it is now.
+        .filter(
+          (s) => !(row.waits && s.member === row.memberId && s.to === Number.POSITIVE_INFINITY),
+        )
+        .map(({ member, from, to }) => ({
+          memberId: member,
+          from: new Date(from - SKEW_MS),
+          to: Number.isFinite(to) ? new Date(to + SKEW_MS) : null,
+        }))
+    );
+  };
   const decide = (
     kind: LabelKind,
     row: Row,
@@ -430,11 +473,9 @@ export async function attributedLabels(
     const written = new Date(r.updated_at ?? r.created_at);
     const kind = r.tag_id !== null ? 'tags' : 'customFields';
     const row: Row = { ...rowOf(r, r.tag_id ?? r.field_id ?? ''), waits: true };
-    if (
-      whole.has(r.member_id) ||
-      (r.segment_id === null && decide(kind, row, trail(kind, row, written), written, []))
-    )
-      out.duplicates.push(r.id);
+    const copy = r.segment_id === null && decide(kind, row, trail(kind, row, written), written, []);
+    if (copy && kind === 'tags') copies.push({ kind, row, created: written });
+    if (copy || whole.has(r.member_id)) out.duplicates.push(r.id);
   }
 
   const tags = (
@@ -458,6 +499,7 @@ export async function attributedLabels(
     const copy = retain('tags', row, writesOf(where, created, []), () =>
       decide('tags', row, where, created, []),
     );
+    if (copy) copies.push({ kind: 'tags', row, created });
     if (copy || whole.has(r.member_id))
       out.tags.push({ memberId: r.member_id, tagId: r.tag_id, stamp: r.stamp });
   }
@@ -605,8 +647,10 @@ export async function attributedLabels(
         r.status !== null,
         new Date(r.created_at),
       );
-      if (copy()) out.duplicates.push(r.id);
-      else if (r.status !== null && older()) out.duplicateStatuses.push(r.id);
+      if (copy()) {
+        out.duplicates.push(r.id);
+        copies.push({ kind: 'segments', row, created: new Date(r.created_at) });
+      } else if (r.status !== null && older()) out.duplicateStatuses.push(r.id);
     }
   for (const r of segments) {
     const created = new Date(r.created_at);
@@ -618,6 +662,7 @@ export async function attributedLabels(
       copy: attributed,
     } = membership(row, r.has_status, r.status !== null, created);
     const copy = retain('segments', row, writesOf(where, created, statuses), attributed);
+    if (copy) copies.push({ kind: 'segments', row, created });
     if (copy || whole.has(r.member_id))
       out.segments.push({ memberId: r.member_id, segmentId: r.segment_id, stamp: r.stamp });
     else if (r.status !== null && older())
@@ -703,6 +748,31 @@ export async function attributedLabels(
       )
     )
       out.notes.push(r.id);
+  }
+  await follow(copies.map((c) => c.row));
+  out.shown = joinWindows(copies.flatMap(shownIn)).filter(
+    (w) =>
+      !scope.windows.some(
+        (known) =>
+          known.memberId === w.memberId &&
+          (known.from === null || (w.from !== null && known.from <= w.from)) &&
+          (known.to === null || (w.to !== null && known.to >= w.to)),
+      ),
+  );
+  return out;
+}
+
+/** The same spans, those of one member that touch each other as one. */
+function joinWindows(windows: readonly ErasureWindow[]): ErasureWindow[] {
+  const start = (w: ErasureWindow) => w.from?.getTime() ?? Number.NEGATIVE_INFINITY;
+  const end = (w: ErasureWindow) => w.to?.getTime() ?? Number.POSITIVE_INFINITY;
+  const out: ErasureWindow[] = [];
+  for (const w of [...windows].sort(
+    (a, b) => a.memberId.localeCompare(b.memberId) || start(a) - start(b),
+  )) {
+    const last = out.at(-1);
+    if (last?.memberId !== w.memberId || start(w) > end(last)) out.push({ ...w });
+    else if (end(w) > end(last)) last.to = w.to;
   }
   return out;
 }
@@ -1013,46 +1083,4 @@ export function withoutRestored(
     segments: labels.segments.filter((r) => !segments.has(`${r.memberId}|${r.segmentId}`)),
     customValues: labels.customValues.filter((r) => !values.has(`${r.memberId}|${r.fieldId}`)),
   };
-}
-
-/**
- * The spans in which a live member showed a tag or a segment that this erasure
- * takes: on the member that has it now, and on each one it was moved from. A
- * CRM or warehouse row sent in that time names it, whether or not the member
- * held the person's accounts then. Nothing else about that member is a copy, so
- * these spans never join the scope's. No mapping sends custom values.
- */
-export function erasedLabelWindows(
-  labels: Pick<AttributedLabels, 'tags' | 'segments' | 'moves'>,
-  erased: readonly string[],
-): ErasureWindow[] {
-  const out = new Map<string, ErasureWindow>();
-  const add = (memberId: string, from: number, to: number | null) => {
-    if (erased.includes(memberId)) return;
-    const start = from - SKEW_MS;
-    const end = to === null ? null : to + SKEW_MS;
-    const seen = out.get(memberId);
-    out.set(memberId, {
-      memberId,
-      from: new Date(Math.min(start, seen?.from?.getTime() ?? start)),
-      to:
-        end === null || seen?.to === null
-          ? null
-          : new Date(Math.max(end, seen?.to?.getTime() ?? end)),
-    });
-  };
-  const rows = [
-    ...labels.tags.map((r) => ({ ...r, kind: 'tags' as const, key: r.tagId })),
-    ...labels.segments.map((r) => ({ ...r, kind: 'segments' as const, key: r.segmentId })),
-  ];
-  for (const row of rows) {
-    const written = Number(row.stamp) / 1000;
-    add(row.memberId, written, null);
-    for (const move of labels.moves)
-      if (move.at >= written && move.ids[row.kind]?.has(row.key)) {
-        add(move.from, written, move.at);
-        add(move.to, move.at, null);
-      }
-  }
-  return [...out.values()];
 }

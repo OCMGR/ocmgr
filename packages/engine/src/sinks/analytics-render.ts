@@ -428,7 +428,15 @@ export async function analyticsProperties(
         userId: sticky,
         insertId: row.eventId,
         time: row.createdAt.getTime(),
-        properties: { ocmgr_member_id: memberId },
+        properties: {
+          ocmgr_member_id: memberId,
+          // Always written, so never unset. Nothing may follow that empties them.
+          ...Object.fromEntries(
+            loaded.mapping.fields
+              .filter((field) => field.from === '/tags' || field.from === '/segments')
+              .map((field) => [field.to, []]),
+          ),
+        },
         unset: loaded.mapping.fields
           .filter((field) => field.when !== 'always')
           .map((field) => field.to),
