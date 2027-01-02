@@ -21,6 +21,7 @@ import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { STOPPED_DELIVERY } from './constants.js';
 import { memberNotErasedSql, notErasureTombstoneSql } from './erasedGuard.js';
+import { changedProfileFields } from './event-deltas.js';
 import { keysBehind } from './key-version.js';
 import { derivationSql } from './organisations.js';
 import { buildProfiles } from './profiles.js';
@@ -100,18 +101,23 @@ async function unlinkedAccounts(tx: TenantTx, only: Only): Promise<string[]> {
         select member_id from identities where ${among(sql`member_id::text`, only)}
         group by member_id having count(*) > 1)`)
   ).rows;
-  const parent = new Map(rows.map((row) => [row.id, row.id]));
+  // A crossing link is a separate fault. It must never join components via
+  // another member who happens to be in this pass's selection.
+  const nodes = new Map(rows.map(({ id, member }) => [id, { member, parent: id }]));
   const root = (id: string): string => {
     let at = id;
-    for (let up = parent.get(at); up !== undefined && up !== at; up = parent.get(at)) {
-      parent.set(at, parent.get(up) ?? up);
-      at = up;
+    for (let node = nodes.get(at); node && node.parent !== at; node = nodes.get(at)) {
+      at = node.parent;
+      node.parent = nodes.get(at)?.parent ?? at;
     }
     return at;
   };
   for (const row of rows)
-    for (const other of row.linked ?? [])
-      if (parent.has(other)) parent.set(root(row.id), root(other));
+    for (const other of row.linked ?? []) {
+      if (nodes.get(other)?.member !== row.member) continue;
+      const left = nodes.get(root(row.id));
+      if (left) left.parent = root(other);
+    }
   const roots = new Map<string, string>();
   const broken = new Set<string>();
   for (const row of rows) {
@@ -134,8 +140,18 @@ async function staleProfiles(tx: TenantTx, only: Only, inTime: () => void): Prom
     const out: string[] = [];
     for (let at = 0; at < ids.length; at += 100) {
       inTime();
-      for (const { memberId, fields } of await buildProfiles(tx, ids.slice(at, at + 100)))
-        if (fields.some((field) => !LATER_FIELDS.has(field))) out.push(memberId);
+      const batch = ids.slice(at, at + 100);
+      // Only the checker needs the stored explanations. Keep this extra
+      // read off the profile writer's path and out of member event deltas.
+      const stored = await tx.execute<{ member_id: string; why: Record<string, unknown> }>(sql`
+        select member_id, why from member_profiles
+        where member_id = any(${sql.param(batch)}::uuid[])`);
+      const why = new Map(stored.rows.map((row) => [row.member_id, row.why]));
+      for (const { memberId, fields, profile } of await buildProfiles(tx, batch)) {
+        const explanations = changedProfileFields(why.get(memberId) ?? {}, profile.why);
+        if ([...fields, ...explanations].some((field) => !LATER_FIELDS.has(field)))
+          out.push(memberId);
+      }
     }
     return out;
   };
@@ -175,15 +191,16 @@ async function segmentDifferences(tx: TenantTx, only: Only, inTime: () => void):
       segment.definition as Parameters<typeof segmentPredicate>[1],
     ).catch((error: unknown) => {
       // Its owner has to mend it, and the segment says so itself.
-      if (error instanceof SegmentFilterError) return null;
+      if (error instanceof SegmentFilterError) return undefined;
       throw error;
     });
-    if (predicate === null) continue;
+    if (predicate === undefined) continue;
+    // A valid manual segment has no filter matches, but still has explicit members.
     const found = await query(sql`
       with wanted as (
         select m.id as member_id from members m
         left join member_profiles p on p.workspace_id = m.workspace_id and p.member_id = m.id
-        where m.status = 'active' and ${memberNotErasedSql(sql`m.id`)} and ${predicate}
+        where m.status = 'active' and ${memberNotErasedSql(sql`m.id`)} and ${predicate ?? sql`false`}
         union select member_id from segment_members where segment_id = ${segment.id}::uuid
       ), stored as (
         select member_id, entered_at from segment_memberships
@@ -254,7 +271,7 @@ const RULES: readonly Rule[] = [
   },
   {
     name: 'records_match_accounts',
-    says: 'A member’s record is what their accounts say now.',
+    says: 'A member’s record and its explanations match their accounts.',
     find: staleProfiles,
   },
   {
@@ -298,17 +315,26 @@ const RULES: readonly Rule[] = [
   },
   {
     name: 'key_counts_add_up',
-    says: 'The counts matching relies on are the number of keys there are.',
-    // The kinds only: a key is made from a name or an address. While keys are
-    // being rebuilt after an upgrade (`keys.behind`) the counts come last.
-    find: async (tx, only) =>
-      (await keysBehind(tx))
-        ? null
-        : query(sql`select distinct coalesce(k.kind, c.kind) as id
-            from (select kind::text, value, count(*) as n from identity_keys group by 1, 2) k
-            full join (select kind::text, value, n from identity_key_counts where n <> 0) c
-              on c.kind = k.kind and c.value = k.value
-            where k.n is distinct from c.n`)(tx, only),
+    says: 'Each matching key has the correct account count. Only the affected key kinds are shown.',
+    find: async (tx, only) => {
+      // Older queued checks only named a kind. They cannot confirm a particular row.
+      if (only?.some((id) => !id.includes(':')) || (await keysBehind(tx))) return null;
+      // The keys themselves can be names or addresses. Identify a mismatch by
+      // the count row version, or by a contributing row when the count is missing.
+      // A rewrite between passes requires fresh confirmation on the next run.
+      return query(sql`
+        select coalesce(k.kind, c.kind)::text || ':' || coalesce(
+          'count:' || c.row_xmin::text || ':' || c.row_tid::text,
+          (select 'key:' || i.xmin::text || ':' || i.ctid::text
+             from identity_keys i where i.kind = k.kind and i.value = k.value
+             order by i.identity_id limit 1)
+        ) as id
+        from (select kind, value, count(*) as n from identity_keys group by 1, 2) k
+        full join (select kind, value, n, xmin as row_xmin, ctid as row_tid
+                   from identity_key_counts where n <> 0) c
+          on c.kind = k.kind and c.value = k.value
+        where k.n is distinct from c.n`)(tx, only);
+    },
   },
   {
     name: 'changes_reach_lists',
