@@ -408,7 +408,7 @@ export async function bulkUnmerge(
     return a !== undefined && b !== undefined && a !== b;
   });
   if (options.allowRelink === true)
-    await reopenSeparatedReviews(tx, separatedPairs, options.by, splitBefore);
+    await reopenSeparatedReviews(tx, separatedPairs, options.by, now, splitBefore);
   if (options.allowRelink !== true && separatedPairs.length > 0) {
     await assertPairsNotSame(tx, separatedPairs, { by: options.by, reason, groupId, now });
   }
@@ -421,7 +421,7 @@ export async function bulkUnmerge(
    * intermediate states the graph was never in is what `recordMembersMerged`
    * exists to avoid on the other side of the same operation.
    */
-  await recordFinalSplits(tx, splitBefore, options.allowRelink !== true);
+  await recordFinalSplits(tx, splitBefore, options.allowRelink !== true, now);
 
   const members = [...new Set([...before.values(), ...after.values()])];
   if (separatedPairs.length > 0)
@@ -853,7 +853,7 @@ export async function undoGroup(
       return a !== undefined && b !== undefined && a !== b;
     });
     if (meta.allowRelink === true)
-      await reopenSeparatedReviews(tx, separated, meta.by, splitBefore);
+      await reopenSeparatedReviews(tx, separated, meta.by, now, splitBefore);
     if (meta.allowRelink !== true && separated.length > 0) {
       await assertPairsNotSame(tx, separated, {
         by: meta.by,
@@ -864,7 +864,7 @@ export async function undoGroup(
     }
     // `member.split` once per member the reversal broke up, as `bulkUnmerge`
     // does on the other side of the same operation.
-    await recordFinalSplits(tx, splitBefore, meta.allowRelink !== true);
+    await recordFinalSplits(tx, splitBefore, meta.allowRelink !== true, now);
   }
 
   await recordMergedSegmentChanges(tx, segmentChanges);

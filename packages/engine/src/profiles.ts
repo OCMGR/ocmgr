@@ -202,7 +202,7 @@ export async function recomputeProfiles(
     // The durable dirty set closes enqueue/dedupe gaps; this is not a nightly
     // rebuild. Exclusive admin and cluster writers retain inline refresh.
     if (!options.historical)
-      await recordMembersUpdated(tx, changed, ['profile'], undefined, deltas);
+      await recordMembersUpdated(tx, changed, ['profile'], options.now, deltas);
     if (scope !== 'all' && !options.historical && !deferred)
       await refreshOrganisationsFor(tx, slice, {
         evaluateSegments: false,
@@ -259,6 +259,7 @@ export async function recomputeProfiles(
       }
       await evaluateCoworkers(tx, coworkers, renamedCoworkers, {
         by: 'profile.recompute',
+        ...(options.now ? { now: options.now } : {}),
         ...(options.groupId === undefined ? {} : { groupId: options.groupId }),
       });
       await requestEligibleEnrichment(tx, memberIds);

@@ -428,7 +428,7 @@ export async function applyAutomaticStatuses(
         // The time of this write, as for a status that a person sets. The transaction
         // can be older than the merge that it waited for, or that it is part of, and
         // an undone merge asks which of the two came first.
-        createdAt: new Date(),
+        createdAt: sql`clock_timestamp()`,
       })),
     );
 }

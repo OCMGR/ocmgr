@@ -1,5 +1,5 @@
-import { schema, type TenantTx } from '@ocmgr/db';
-import { and, eq, isNull } from 'drizzle-orm';
+import { lockWorkspace, schema, type TenantTx, unlink } from '@ocmgr/db';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   databaseUrl,
@@ -7,24 +7,36 @@ import {
   memberOf,
   seedConnection,
   seedIdentity,
+  seedIngestRun,
   seedWorkspace,
   type TestDatabase,
   userActor,
 } from '../../db/test/harness.js';
 import {
+  addNote,
   addToSegment,
   applyLabelAssertions,
   bulkUnmerge,
   createSegment,
   createTag,
+  getSegmentMemberStatus,
+  listAudit,
   mergeMembers,
   recomputeProfiles,
   redactMember,
+  removeFromSegment,
+  resolveReviewItem,
+  resolveReviewItems,
+  sendLabelsHome,
   setCustomField,
+  setSegmentMemberStatus,
   splitMemberIdentity,
   tagMember,
+  tagMembers,
   undoGroup,
   unmergeLink,
+  untagMember,
+  updateNote,
 } from '../src/index.js';
 
 /**
@@ -36,6 +48,7 @@ import {
 
 const by = userActor;
 const RealDate = Date;
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const sm = schema.segmentMemberships;
 const undoOptions = {
   by,
@@ -96,16 +109,17 @@ describe.skipIf(databaseUrl() === null)('merges and undos when the clocks differ
       return { a, b, connection };
     });
 
-    const merge = () =>
-      run((tx) =>
-        mergeMembers(tx, {
-          memberId: a.memberId,
-          otherMemberId: b.memberId,
-          actor: by,
-          reason: 'same person',
-        }),
-      );
-    const undo = (id: string) => run((tx) => unmergeLink(tx, id, undoOptions));
+    const mergeIn = (tx: TenantTx, other = b.memberId, overrideAssertion = false) =>
+      mergeMembers(tx, {
+        memberId: a.memberId,
+        otherMemberId: other,
+        actor: by,
+        reason: 'same person',
+        overrideAssertion,
+      });
+    const merge = (other?: string, override?: boolean) => run((tx) => mergeIn(tx, other, override));
+    const undo = (id: string, allowRelink = true) =>
+      run((tx) => unmergeLink(tx, id, { ...undoOptions, allowRelink }));
     const split = () =>
       run((tx) =>
         splitMemberIdentity(tx, b.id, { by, allowPinned: true, reason: 'different people' }),
@@ -116,7 +130,45 @@ describe.skipIf(databaseUrl() === null)('merges and undos when the clocks differ
     const memberships = () => run((tx) => tx.select().from(sm));
     const open = async (memberId: string) =>
       (await memberships()).filter((r) => r.memberId === memberId && r.leftAt === null);
-    return { ws, run, a, b, connection, merge, undo, split, bulk, home, memberships, open };
+    /** Each membership that ended did so after it began. */
+    const inOrder = async (memberId: string, count = 1) => {
+      const ended = (await memberships()).filter((r) => r.memberId === memberId && r.leftAt);
+      expect(ended).toHaveLength(count);
+      for (const row of ended)
+        expect(row.leftAt?.getTime()).toBeGreaterThanOrEqual(row.enteredAt.getTime());
+    };
+    const status = (memberId: string) =>
+      run((tx) => getSegmentMemberStatus(tx, { segment: 'Beta', memberId }));
+    const setStatus = (memberId: string, status: string) =>
+      run((tx) => setSegmentMemberStatus(tx, { segment: 'Beta', memberId, status }, by));
+    const tag = (memberId: string) => run((tx) => tagMember(tx, { memberId, tag: 'attended' }));
+    const eventTime = async (topic: string) => {
+      const rows = await run((tx) =>
+        tx.select().from(schema.outboundEvents).where(eq(schema.outboundEvents.topic, topic)),
+      );
+      expect(rows).toHaveLength(1);
+      return rows[0]?.occurredAt.getTime() as number;
+    };
+    return {
+      ws,
+      run,
+      a,
+      b,
+      connection,
+      merge,
+      mergeIn,
+      undo,
+      split,
+      bulk,
+      home,
+      memberships,
+      open,
+      inOrder,
+      status,
+      setStatus,
+      tag,
+      eventTime,
+    };
   }
 
   type Pair = Awaited<ReturnType<typeof pair>>;
@@ -345,5 +397,317 @@ describe.skipIf(databaseUrl() === null)('merges and undos when the clocks differ
     const arrived = await p.open(p.a.memberId);
     expect(arrived).toHaveLength(2);
     for (const row of arrived) expect(row.enteredAt).toEqual(replacement?.createdAt);
+  });
+
+  it('erases a status written while the other person was part of the member', async () => {
+    clock(3_000);
+    const p = await pair();
+    await filter(p);
+    await p.tag(p.a.memberId);
+    await pause(200);
+    const merged = await p.merge();
+    await pause(150);
+    await p.setStatus(p.a.memberId, 'written while together');
+    await pause(150);
+    await p.undo(merged.linkId as string);
+    expect((await p.status(p.a.memberId)).status).toBe('written while together');
+
+    await erase(p, await p.home());
+
+    const edits = await p.run((tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'segment.member_status_changed')),
+    );
+    expect(edits.map((e) => e.after)).toEqual([null]);
+    expect(await p.status(p.a.memberId)).toMatchObject({ member: true, status: null });
+  });
+
+  it('keeps a status written before the other person came, on their erasure', async () => {
+    clock(-3_000);
+    const p = await pair();
+    await filter(p);
+    await p.tag(p.a.memberId);
+    await pause(150);
+    await p.setStatus(p.a.memberId, 'mine');
+    await pause(150);
+    const merged = await p.merge();
+    await pause(150);
+    await p.undo(merged.linkId as string);
+    await erase(p, await p.home());
+    expect(await p.status(p.a.memberId)).toMatchObject({ status: 'mine' });
+  });
+
+  it('keeps a note edited before the other person came, on their erasure', async () => {
+    clock(2_000);
+    const p = await pair();
+    const note = await p.run((tx) =>
+      addNote(
+        tx,
+        {
+          targetType: 'member',
+          targetId: p.a.memberId,
+          requestId: 'before-merge',
+          body: 'Only about A',
+        },
+        by,
+      ),
+    );
+    await p.run((tx) => updateNote(tx, { note_id: note.id, body: 'Still only about A' }, by));
+    await pause(250);
+    const merged = await p.merge();
+    await pause(2_250);
+    await p.undo(merged.linkId as string);
+    await erase(p, await p.home());
+
+    const [kept] = await p.run((tx) =>
+      tx.select().from(schema.notes).where(eq(schema.notes.id, note.id)),
+    );
+    const revisions = await p.run((tx) =>
+      tx.select().from(schema.noteRevisions).where(eq(schema.noteRevisions.noteId, note.id)),
+    );
+    expect(kept).toMatchObject({ body: 'Still only about A', redactedAt: null });
+    expect(revisions.map((r) => r.body)).toEqual(['Only about A']);
+  });
+
+  it('takes back an automatic status that only the merged member had earned', async () => {
+    clock(3_000);
+    const p = await pair();
+    await p.run(async (tx) => {
+      await tagMember(tx, { memberId: p.a.memberId, tag: 'attended' });
+      await createSegment(tx, {
+        name: 'Beta',
+        statuses: [{ key: 'earned', label: 'Earned', tone: 'accent', filter: tagged.filter }],
+      });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.b.memberId] });
+    });
+    const merged = await p.merge();
+    expect((await p.status(p.a.memberId)).status).toBe('earned');
+    await p.undo(merged.linkId as string);
+    expect(await p.status(await p.home())).toMatchObject({ member: true, status: null });
+  });
+
+  it.each(['hand', 'import', 'bulk tag'] as const)(
+    'closes a membership that began by %s just before the merge in order',
+    async (how) => {
+      clock(3_000);
+      const p = await pair();
+      if (how === 'bulk tag') {
+        await filter(p);
+        await p.run((tx) => tagMembers(tx, { memberIds: [p.b.memberId], tag: 'attended' }));
+      } else
+        await p.run(async (tx) => {
+          await createSegment(tx, { name: 'Beta' });
+          if (how === 'hand')
+            await addToSegment(tx, { segment: 'Beta', memberIds: [p.b.memberId] });
+          else
+            await applyLabelAssertions(
+              tx,
+              [{ kind: 'segment', externalId: 'b', key: 'Beta' }],
+              new Map([['b', p.b.id]]),
+            );
+        });
+      await p.merge();
+      await p.inOrder(p.b.memberId);
+    },
+  );
+
+  it('takes somebody off a segment after the merge that put them there', async () => {
+    clock(-3_000);
+    const p = await pair();
+    await p.run(async (tx) => {
+      await createSegment(tx, { name: 'Beta' });
+      await addToSegment(tx, { segment: 'Beta', memberIds: [p.b.memberId] });
+    });
+    await p.merge();
+    await p.run((tx) => removeFromSegment(tx, { segment: 'Beta', memberIds: [p.a.memberId] }));
+    await p.inOrder(p.a.memberId);
+  });
+
+  it.each(['repair', 'erasure'] as const)(
+    'closes a membership that a label %s gave back in order',
+    async (how) => {
+      const p = await pair();
+      await p.run(async (tx) => {
+        await createSegment(tx, { name: 'Beta' });
+        await addToSegment(tx, { segment: 'Beta', memberIds: [p.b.memberId] });
+      });
+      await pause(200);
+      const merged = await p.merge();
+      // What an older release left: the labels stayed on the member that was merged.
+      await p.run((tx) => unlink(tx, merged.linkId as string, { by, reason: 'different people' }));
+      const other = await p.home();
+      const third = await p.run(async (tx) => {
+        const row = await seedIdentity(tx, p.connection, {
+          externalId: 'z',
+          memberCreatedAt: new Date('2019-01-01T00:00:00Z'),
+        });
+        await recomputeProfiles(tx, [row.memberId]);
+        return row.memberId;
+      });
+
+      clock(3_000);
+      if (how === 'repair') expect(await p.run((tx) => sendLabelsHome(tx))).toBe(2);
+      else await erase(p, p.a.memberId);
+      expect((await p.status(other)).member).toBe(true);
+      const again = await p.run((tx) =>
+        mergeMembers(tx, {
+          memberId: third,
+          otherMemberId: other,
+          actor: by,
+          reason: 'same person',
+        }),
+      );
+      expect(again.memberId).toBe(third);
+      await p.inOrder(other);
+    },
+  );
+
+  it('ends a "not the same person" decision after it was made', async () => {
+    clock(3_000);
+    const p = await pair();
+    await p.undo((await p.merge()).linkId as string, false);
+    await p.merge(await p.home(), true);
+    const rows = await p.run((tx) => tx.select().from(schema.negativeAssertions));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.revokedAt?.getTime()).toBeGreaterThanOrEqual(
+      rows[0]?.createdAt.getTime() as number,
+    );
+  });
+
+  const reviewItem = async (tx: TenantTx, x: string, y: string) => {
+    const [a, b] = [x, y].sort() as [string, string];
+    const [item] = await tx
+      .insert(schema.reviewItems)
+      .values({
+        aIdentityId: a,
+        bIdentityId: b,
+        score: 0.7,
+        logit: 0.85,
+        breakdown: { tier: 'probabilistic', p: 0.7, signals: [] },
+        evidence: [],
+      })
+      .returning({ id: schema.reviewItems.id });
+    return item?.id as string;
+  };
+
+  it.each([false, true])(
+    'dates the undo of an accepted review after the acceptance (may be linked again: %s)',
+    async (allowRelink) => {
+      clock(-3_000);
+      const p = await pair();
+      const id = await p.run((tx) => reviewItem(tx, p.a.id, p.b.id));
+      const read = async () => {
+        const [row] = await p.run((tx) =>
+          tx.select().from(schema.reviewItems).where(eq(schema.reviewItems.id, id)),
+        );
+        return row as typeof schema.reviewItems.$inferSelect;
+      };
+      const accepted = await p.run((tx) =>
+        resolveReviewItem(tx, { reviewItemId: id, decision: 'merge', actor: by }),
+      );
+      const before = await read();
+      await p.undo(accepted.linkId as string, allowRelink);
+      const after = await read();
+      expect(after.status).toBe(allowRelink ? 'open' : 'rejected');
+      expect(after.updatedAt.getTime()).toBeGreaterThanOrEqual(before.updatedAt.getTime());
+      if (allowRelink) return;
+      const history = await p.run((tx) => listAudit(tx, { action: 'review.decided' }));
+      expect(history.events.map((e) => e.subjects.decision)).toEqual(['not_same', 'merge']);
+    },
+  );
+
+  it('announces an undo, and an erasure, after the merge', async () => {
+    clock(-3_000);
+    const p = await pair();
+    await p.undo((await p.merge()).linkId as string);
+    const mergedAt = await p.eventTime('member.merged');
+    expect(await p.eventTime('member.split')).toBeGreaterThanOrEqual(mergedAt);
+    await erase(p, p.a.memberId);
+    expect(await p.eventTime('member.redacted')).toBeGreaterThanOrEqual(mergedAt);
+  });
+
+  it('closes what one merge of a batch opened after it began', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(f: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, f);
+    const { first, ids } = await run(async (tx) => {
+      const connection = await seedConnection(tx);
+      const ingestRunId = await seedIngestRun(tx, connection);
+      const people: { id: string; memberId: string }[] = [];
+      for (const n of [0, 1, 2, 3]) {
+        const identity = await seedIdentity(tx, connection, {
+          memberCreatedAt: new Date(`${2020 + n}-01-01T00:00:00Z`),
+        });
+        const email = `person${n}@coworkers.example`;
+        await tx.insert(schema.observations).values({
+          identityId: identity.id,
+          ingestRunId,
+          field: 'email',
+          value: email,
+          valueNorm: email,
+          verified: true,
+          observedAt: new Date(),
+        });
+        people.push(identity);
+      }
+      const id = (n: number) => people[n]?.id as string;
+      await recomputeProfiles(
+        tx,
+        people.map((i) => i.memberId),
+      );
+      await createSegment(tx, {
+        name: 'Three coworkers',
+        definition: { filter: { field: 'organisation.member_count', op: 'eq', value: 3 } },
+      });
+      return {
+        first: people[0]?.memberId as string,
+        ids: [await reviewItem(tx, id(0), id(1)), await reviewItem(tx, id(2), id(3))],
+      };
+    });
+
+    const batch = await run(async (tx) => {
+      // The transaction starts well before the merges.
+      await tx.execute(sql`select pg_sleep(0.02)`);
+      return resolveReviewItems(tx, { ids, decision: 'merge', actor: by });
+    });
+    expect(batch.decided).toHaveLength(2);
+
+    const rows = await run((tx) => tx.select().from(sm).where(eq(sm.memberId, first)));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.leftAt?.getTime()).toBeGreaterThanOrEqual(
+      rows[0]?.enteredAt.getTime() as number,
+    );
+  });
+
+  it('dates a change after the merge that it waited for', async () => {
+    const p = await pair();
+    await filter(p);
+    await p.tag(p.b.memberId);
+    const gate = () => {
+      let resolve = () => {};
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const held = gate();
+    const started = gate();
+    const merging = p.run(async (tx) => {
+      await lockWorkspace(tx, 'exclusive');
+      held.resolve();
+      await started.promise;
+      await tx.execute(sql`select pg_sleep(0.02)`);
+      return p.mergeIn(tx);
+    });
+    await held.promise;
+    const removing = p.run(async (tx) => {
+      await tx.execute(sql`select now()`);
+      started.resolve();
+      return untagMember(tx, { memberId: p.a.memberId, tag: 'attended' });
+    });
+    await merging;
+    expect((await removing).removed).toBe(true);
+    await p.inOrder(p.a.memberId);
   });
 });

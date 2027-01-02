@@ -380,7 +380,7 @@ async function assertNotSame(
   tx: TenantTx,
   aIdentityId: string,
   bIdentityId: string,
-  meta: { by: Actor; reason?: string; now?: Date },
+  meta: { by: Actor; reason?: string; now: Date },
 ): Promise<string | undefined> {
   const [x, y] =
     aIdentityId < bIdentityId ? [aIdentityId, bIdentityId] : [bIdentityId, aIdentityId];
@@ -404,7 +404,7 @@ async function assertNotSame(
     authorId: meta.by.id ?? null,
     reason: meta.reason ?? null,
     groupId,
-    createdAt: meta.now ?? new Date(),
+    createdAt: meta.now,
   });
   return groupId;
 }
@@ -499,6 +499,7 @@ export async function unmergeLink(
     separated && meta.allowRelink !== true
       ? await assertNotSame(tx, row.aIdentityId, row.bIdentityId, {
           by: meta.by,
+          now,
           ...(meta.reason === undefined ? {} : { reason: meta.reason }),
         })
       : undefined;
@@ -508,6 +509,7 @@ export async function unmergeLink(
       tx,
       [{ a: row.aIdentityId, b: row.bIdentityId }],
       meta.by,
+      now,
       splitBefore,
     );
   if (separated && meta.allowRelink !== true)
@@ -516,6 +518,7 @@ export async function unmergeLink(
       { a: row.aIdentityId, b: row.bIdentityId },
       {
         by: meta.by,
+        now,
         linkId,
         ...(meta.reason === undefined ? {} : { reason: meta.reason }),
         ...(negativeGroupId === undefined ? {} : { negativeGroupId }),
@@ -539,7 +542,7 @@ export async function unmergeLink(
    * that was already removed captures nothing (`splitBefore` is empty) and
    * announces nothing a second time. No separate guard is needed.
    */
-  await recordFinalSplits(tx, splitBefore, negativeGroupId !== undefined);
+  await recordFinalSplits(tx, splitBefore, negativeGroupId !== undefined, now);
   await returned.announce();
 
   return {
@@ -751,7 +754,7 @@ export async function splitMemberIdentity(
       mergeFollowUps: returned.followUps,
       now,
     });
-  await recordFinalSplits(tx, splitBefore, result.negativeGroupId !== undefined);
+  await recordFinalSplits(tx, splitBefore, result.negativeGroupId !== undefined, now);
   await returned.announce();
 
   return {
@@ -1775,10 +1778,10 @@ export async function reopenSeparatedReviews(
   tx: TenantTx,
   pairs: readonly { a: string; b: string }[],
   by: Actor,
+  now: Date,
   splitBefore: ReadonlyMap<string, string> = new Map(),
 ) {
   const { reviewItems } = schema;
-  const now = new Date();
   // A standing assertion between any accounts of the two members
   // prevents both the direct pair and its siblings being linked again.
   const membersNotNegated = sql`not exists (
@@ -1878,10 +1881,10 @@ export async function reopenSeparatedReviews(
 async function rejectUndoneReview(
   tx: TenantTx,
   pair: { a: string; b: string },
-  meta: { by: Actor; reason?: string; linkId: string; negativeGroupId?: string },
+  meta: { by: Actor; now: Date; reason?: string; linkId: string; negativeGroupId?: string },
 ): Promise<void> {
   const { reviewItems } = schema;
-  const now = new Date();
+  const { now } = meta;
   const items = await tx
     .select({ id: reviewItems.id, status: reviewItems.status, score: reviewItems.score })
     .from(reviewItems)

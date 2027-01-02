@@ -37,6 +37,7 @@ import {
   SegmentFilterError,
 } from '@ocmgr/core';
 import {
+  clockNow,
   isWorkspaceId,
   lockSegmentRows,
   lockWorkspace,
@@ -846,7 +847,7 @@ export async function evaluateCoworkers(
   tx: TenantTx,
   coworkers: ReadonlySet<string>,
   renamed: ReadonlySet<string>,
-  options: Pick<EvaluateSegmentsOptions, 'by' | 'groupId'>,
+  options: Pick<EvaluateSegmentsOptions, 'by' | 'groupId' | 'now'>,
 ) {
   if (renamed.size) {
     await evaluateSegmentsFor(tx, [...renamed], { ...options, organisationOnly: 'own' });
@@ -890,7 +891,8 @@ async function evaluateSegments(
     result.deferred = unevaluable;
     return result;
   }
-  const now = options.now ?? (await databaseNow(tx));
+  // After the locks: this change comes after the merge that it waited for.
+  const now = options.now ?? (await clockNow(tx));
   const by = options.by ?? 'evaluate';
 
   if (ids.length > INLINE_MEMBER_LIMIT) {
@@ -1065,7 +1067,7 @@ export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
     })
     .from(segments)
     .where(eq(segments.id, segmentId));
-  const now = await databaseNow(tx);
+  const now = await clockNow(tx);
   // A duplicate continuation after completion must not start another walk.
   // Real invalidations clear evaluatedAt; the next scheduled tick is due again.
   if (
@@ -1128,7 +1130,7 @@ export async function refreshSegment(
   options: EvaluateSegmentsOptions = {},
 ): Promise<RefreshSegmentResult> {
   const [live] = await liveSegments(tx, [segmentId]);
-  const now = options.now ?? (await databaseNow(tx));
+  const now = options.now ?? (await clockNow(tx));
   const by = options.by ?? 'refresh';
   /*
    * Anything a previous clearing left owed, first — this is the call that owes
