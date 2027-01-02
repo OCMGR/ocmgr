@@ -9,12 +9,11 @@ import {
   organisationExclusion,
 } from './organisation-exclusion-state.js';
 import { organisationKeyOf } from './organisation-key.js';
-import { OrganisationChangeEffects, organisationChangeEffects } from './organisation-preview.js';
+import { OrganisationChangeEffects, previewOrganisationChange } from './organisation-preview.js';
 import { recordOrganisationEvents } from './organisation-privacy.js';
 import { organisationCommunitySample } from './organisation-send.js';
 import { evaluateOrganisationSetsFor } from './organisation-sets.js';
 import { organisationEvidenceMembers, rebuildOrganisations } from './organisations.js';
-import { reviewSavepoint } from './review-decide.js';
 import { getWorkspaceSettings } from './team-state.js';
 
 export { OrganisationExclusionView } from './organisation-exclusion-state.js';
@@ -82,13 +81,19 @@ export async function excludeOrganisation(
   actor?: Actor,
 ): Promise<z.infer<typeof ExcludeOrganisationOutput>> {
   input = ExcludeOrganisationInput.parse(input);
-  if (input.dry_run) {
-    return reviewSavepoint(tx, true, async (nested) => {
-      const effects = await organisationChangeEffects(nested, input.id);
-      const result = await excludeOrganisation(nested, { ...input, dry_run: false }, actor);
-      return { ...result, dryRun: true, effects };
-    });
-  }
+  if (input.dry_run)
+    return previewOrganisationChange(tx, input.id, (nested, topics) =>
+      applyExclusion(nested, input, actor, topics),
+    );
+  return applyExclusion(tx, input, actor);
+}
+
+async function applyExclusion(
+  tx: TenantTx,
+  input: z.infer<typeof ExcludeOrganisationInput>,
+  actor?: Actor,
+  eventTopics?: Set<string>,
+) {
   await lockWorkspace(tx, 'exclusive', 'organisation.exclusions.add');
   const org = await exactOrganisation(tx, input.id);
   if (await organisationExclusion(tx, org.key))
@@ -114,7 +119,7 @@ export async function excludeOrganisation(
     excludedByType: excludedBy.type,
     excludedById: excludedBy.id,
   });
-  await rebuildOrganisations(tx, affected);
+  await rebuildOrganisations(tx, affected, { eventTopics });
   // Also cover an already memberless row. Keep its id, annotations and history.
   await tx
     .update(schema.organisations)
@@ -147,6 +152,7 @@ export async function excludeOrganisation(
     eventSettings,
     beforeRemoval,
   );
+  eventTopics?.add('organisation.dissolved');
   await evaluateOrganisationSetsFor(tx, [org.id]);
   await tx.insert(schema.auditEvents).values({
     actorType: excludedBy.type,
