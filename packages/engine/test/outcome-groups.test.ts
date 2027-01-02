@@ -20,9 +20,11 @@ import {
   seedWorkspace,
   setHosting,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import { automationCallback } from '../src/automation-callback.js';
 import { recordMergedSegmentChanges } from '../src/events-hooks.js';
+import { tagMember } from '../src/index.js';
 import { mergeMembers } from '../src/merge-members.js';
 import type { OperationsAccess } from '../src/operations-access.js';
 import { outcomeMilliseconds, outcomeStarts } from '../src/outcome-groups.js';
@@ -37,6 +39,7 @@ import {
   saveOutcomeInput,
 } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
+import { refreshSegment } from '../src/segment-membership.js';
 import { addToSegment, createSegment, updateSegment } from '../src/segments.js';
 import { changeSignalWebhook, drainSignals } from '../src/signal-webhooks.js';
 import { unmergeLink } from '../src/unmerge.js';
@@ -915,46 +918,136 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
     },
   );
 
-  it.each([true, false])(
-    'only enrols the final survivor of a chained segment merge if eligible (team tag=%s)',
-    async (team) => {
-      const ws = await workspace();
-      const { a, b, c, plans } = await t.db.tenant(ws, async (tx) => {
-        const connection = await seedConnection(tx);
-        const a = await seedIdentity(tx, connection, { activity: 1 });
-        const b = await seedIdentity(tx, connection);
-        const c = await seedIdentity(tx, connection, { activity: 2 });
-        if (team)
-          await tx.execute(sql`with tag as (insert into tags(name) values('team') returning id)
-            insert into member_tags(member_id,tag_id) select ${a.memberId},id from tag`);
-        const segment = await createSegment(tx, { name: 'Champions' });
-        await addToSegment(tx, { segment: segment.id, memberIds: [b.memberId] });
-        const start = { start: 'segment', startSegment: segment.id, startActivity: undefined };
-        const grouped = await save(tx, definition([{ workflow: await routine(tx) }], start));
-        const plain = await save(tx, { ...start, goal: 'contribution', hours: 24 });
-        await outlastStart(tx);
-        return { a, b, c, plans: [grouped, plain] };
-      });
-      await t.db.tenant(ws, async (tx) => {
-        const first = await linkPair(tx, b.id, a.id);
-        const second = await linkPair(tx, a.id, c.id);
-        await recordMergedSegmentChanges(tx, [
-          ...(first.segmentChanges ?? []),
-          ...(second.segmentChanges ?? []),
-        ]);
-        const { rows } = await tx.execute(sql`select payload->>'member_id' as member_id
+  it('enrols nobody when merges move somebody who is in the segment already', async () => {
+    const ws = await workspace();
+    const { a, b, c, plans } = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const a = await seedIdentity(tx, connection, { activity: 1 });
+      const b = await seedIdentity(tx, connection);
+      const c = await seedIdentity(tx, connection, { activity: 2 });
+      const segment = await createSegment(tx, { name: 'Champions' });
+      await addToSegment(tx, { segment: segment.id, memberIds: [b.memberId] });
+      const start = { start: 'segment', startSegment: segment.id, startActivity: undefined };
+      const grouped = await save(tx, definition([{ workflow: await routine(tx) }], start));
+      const plain = await save(tx, { ...start, goal: 'contribution', hours: 24 });
+      await outlastStart(tx);
+      return { a, b, c, plans: [grouped, plain] };
+    });
+    await t.db.tenant(ws, async (tx) => {
+      const first = await linkPair(tx, b.id, a.id);
+      const second = await linkPair(tx, a.id, c.id);
+      await recordMergedSegmentChanges(tx, [
+        ...(first.segmentChanges ?? []),
+        ...(second.segmentChanges ?? []),
+      ]);
+      const { rows } = await tx.execute(sql`select payload->>'member_id' as member_id
           from outbound_events where topic='segment.member_entered'`);
-        expect(rows).toContainEqual({ member_id: a.memberId });
-        expect(rows).toContainEqual({ member_id: c.memberId });
-        // C inherits A's team tag if present. A is now a tombstone either way.
-        const expected = team ? [] : [{ member_id: c.memberId }];
-        for (const plan of plans) expect(await entries(tx, plan.id)).toMatchObject(expected);
-        expect((await tx.execute(sql`select member_id from routine_deliveries`)).rows).toEqual(
-          expected,
-        );
+      expect(rows).toContainEqual({ member_id: a.memberId });
+      expect(rows).toContainEqual({ member_id: c.memberId });
+      // B joined before the outcomes started. Only their accounts moved since.
+      for (const plan of plans) expect(await entries(tx, plan.id)).toEqual([]);
+      expect((await tx.execute(sql`select member_id from routine_deliveries`)).rows).toEqual([]);
+    });
+  });
+
+  async function startAndGoal(tx: TenantTx) {
+    const connection = await seedConnection(tx);
+    const a = await seedIdentity(tx, connection);
+    const b = await seedIdentity(tx, connection, { activity: 1 });
+    const goal = await createSegment(tx, { name: 'Goal' });
+    const start = await createSegment(tx, { name: 'Start' });
+    const mergeAndUndo = async () => {
+      const result = await mergeMembers(tx, {
+        memberId: b.memberId,
+        otherMemberId: a.memberId,
+        actor: userActor,
       });
-    },
-  );
+      expect(result.memberId).toBe(b.memberId);
+      await unmergeLink(tx, result.linkId as string, {
+        by: userActor,
+        allowPinned: true,
+        reason: 'separate people',
+      });
+    };
+    return { a, b, goal, start, mergeAndUndo };
+  }
+
+  it('keeps the already-in-goal exclusion after undo', async () =>
+    t.db.tenant(await workspace(), async (tx) => {
+      const { a, goal, start, mergeAndUndo } = await startAndGoal(tx);
+      for (const segment of [goal.id, start.id])
+        await addToSegment(tx, { segment, memberIds: [a.memberId] });
+      const definition = outcomeDefinition.parse({
+        start: 'segment',
+        startSegment: start.id,
+        goal: 'segment',
+        goalSegment: goal.id,
+        manual: true,
+        hours: 24,
+      });
+      expect(await previewOutcome(tx, { definition })).toMatchObject({
+        candidates: 1,
+        eligible: 0,
+      });
+      await mergeAndUndo();
+      expect(await previewOutcome(tx, { definition })).toMatchObject({
+        candidates: 1,
+        eligible: 0,
+      });
+    }));
+
+  it('does not borrow the other person’s audience before the merge', async () =>
+    t.db.tenant(await workspace(), async (tx) => {
+      const { a, b, goal, start, mergeAndUndo } = await startAndGoal(tx);
+      await addToSegment(tx, { segment: goal.id, memberIds: [a.memberId] });
+      await addToSegment(tx, { segment: start.id, memberIds: [b.memberId] });
+      const definition = outcomeDefinition.parse({
+        start: 'segment',
+        startSegment: start.id,
+        goal: 'contribution',
+        audience: [{ type: 'segment', id: goal.id }],
+        hours: 24,
+      });
+      expect(await previewOutcome(tx, { definition })).toMatchObject({
+        candidates: 1,
+        eligible: 0,
+      });
+      await mergeAndUndo();
+      expect(await previewOutcome(tx, { definition })).toMatchObject({
+        candidates: 1,
+        eligible: 0,
+      });
+    }));
+
+  it('cannot meet a closed window with another person’s membership brought over later', async () =>
+    t.db.tenant(await workspace(), async (tx) => {
+      const { a, b, goal, start, mergeAndUndo } = await startAndGoal(tx);
+      const definition = outcomeDefinition.parse({
+        start: 'segment',
+        startSegment: start.id,
+        goal: 'segment',
+        goalSegment: goal.id,
+        manual: true,
+        hours: 48,
+      });
+      await tx.execute(sql`with plan as (
+      insert into outcome_plans(name,definition,state,since,request_key)
+      values('Trial',${JSON.stringify(definition)}::jsonb,'active',now()-interval '5 days','trial-merge') returning *)
+      insert into outcome_cases(plan_id,revision,definition,member_id,anchor_id,started_at,deadline,next_check)
+      select id,revision,definition||'{"segmentVersion":1}'::jsonb,${b.memberId},gen_random_uuid(),
+        now()-interval '3 days',now()-interval '1 day',now()-interval '1 day' from plan`);
+      // A had the explicit goal two days ago. B never did. Both graph changes are today.
+      await tx.execute(sql`insert into segment_members(segment_id,member_id,created_by_type,created_at)
+      values(${goal.id},${a.memberId},'system',now()-interval '2 days')`);
+      await tx.execute(sql`insert into segment_memberships(segment_id,member_id,kind,entered_at,entered_reason)
+      values(${goal.id},${a.memberId},'explicit',now()-interval '2 days','{"by":"segment.added"}')`);
+      await mergeAndUndo();
+      await refreshSegment(tx, goal.id);
+      expect(await evaluateOutcomes(tx)).toBe(1);
+      expect(await tx.select().from(schema.outcomeCases)).toMatchObject([
+        { state: 'missed', observedAt: null },
+      ]);
+    }));
 
   async function joinBothGroups(tx: TenantTx, plan: string) {
     for (let i = 0; i < 10; i++) {
@@ -971,6 +1064,21 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         sql`select data from signal_deliveries where topic=${topic} order by created_at,id`,
       )
       .then((r) => r.rows.map((x) => x.data));
+
+  it('says in a webhook which version of the filter somebody entered by', async () => {
+    const ws = await workspace();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into signal_webhooks(name,destination,filters,topics,enabled)
+        values('Amplitude','des_1','{}',array['segment.member_entered'],true)`);
+      const { memberId } = await seedIdentity(tx, await seedConnection(tx));
+      const filter = { field: 'contact.tags' as const, op: 'any_of' as const, value: ['champion'] };
+      await tx.insert(schema.tags).values({ name: 'champion' });
+      await createSegment(tx, { name: 'Champions', definition: { filter } });
+      await tagMember(tx, { memberId, tag: 'champion' });
+      const [data] = await sent(tx, 'segment.member_entered');
+      expect(data).toMatchObject({ membership: { version: 1 } });
+    });
+  });
 
   it('names the group in webhooks, for analytics tools to compare', async () => {
     const ws = await workspace();

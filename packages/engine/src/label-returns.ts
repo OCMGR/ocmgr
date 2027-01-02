@@ -29,6 +29,7 @@ import {
   recordMergedSegmentChanges,
   recordMergedTagChanges,
 } from './events-hooks.js';
+import { carriedIn, carriedMoves, finishMoves, splitMemberships } from './segment-carried.js';
 import { segmentPredicate } from './segment-filter.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
 import { type MergeFollowUps, returnFollowUps } from './segment-statuses.js';
@@ -80,7 +81,17 @@ export async function returnLabels(
     now,
     options.groupId === undefined ? {} : { groupId: options.groupId },
   );
+  await splitMemberships(tx, source);
   const segmentChanges = await moveMemberships(tx, returned.segments, now);
+  // Hand-set returns are complete, even when the label stayed put. An open
+  // 'both' still has its hand-set reason. A closed filter stay can also
+  // predate a filter clear, leaving no evaluation to consume its mark.
+  await tx.execute(sql`
+    update segment_memberships p set pending_for = null
+    where p.pending_for is not null and p.pending_for = any(${sql.param(members)}::uuid[])
+      and (p.kind = 'explicit' or (p.kind = 'both' and p.left_at is null)
+        or exists (select from segments s where s.id = p.segment_id and s.definition = '{}'::jsonb))
+  `);
   await recordLabelsNotCarried(
     tx,
     [...source].map(([newMemberId, from]) => ({ newMemberId, from })),
@@ -166,30 +177,31 @@ async function moveMemberships(
         (
           await tx.execute<Row>(sql`
             update segment_memberships
-            set left_at = ${now}::timestamptz, left_reason = jsonb_build_object('by', 'unmerged')
+            set pending_for = null, left_at = ${now}::timestamptz, left_reason = jsonb_build_object('by', 'unmerged')
             where ${inSegment} and kind <> 'filter' returning id, segment_id, member_id, kind`)
         ).rows,
         'left',
       );
   }
   for (const [segmentId, members] of bySegment(arrived)) {
+    const moves = carriedIn(await carriedMoves(tx, members, [segmentId]), segmentId);
     const ids = sql`${sql.param(members)}::uuid[]`;
     await tx.execute(sql`
       update segment_memberships set kind = 'both'
       where segment_id = ${segmentId}::uuid and left_at is null and kind = 'filter'
         and member_id = any(${ids})`);
-    note(
-      (
-        await tx.execute<Row>(sql`
+    const opened = (
+      await tx.execute<Row>(sql`
           insert into segment_memberships (segment_id, member_id, kind, entered_at, entered_reason)
           select ${segmentId}::uuid, id, 'explicit', ${now}::timestamptz,
-            jsonb_build_object('by', 'unmerged')
+            jsonb_build_object('by', 'unmerged') || coalesce(
+              ${JSON.stringify(moves.entering)}::jsonb -> id::text, '{}')
           from unnest(${ids}) as id
           on conflict do nothing
           returning id, segment_id, member_id, kind`)
-      ).rows,
-      'entered',
-    );
+    ).rows;
+    await finishMoves(tx, moves, members, opened);
+    note(opened, 'entered');
   }
   return changes;
 }

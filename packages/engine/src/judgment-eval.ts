@@ -113,7 +113,41 @@ async function labelledDecisions(
   const rows = await db.tenant(workspaceId, (tx) =>
     tx
       .select({
-        decision: schema.matchDecisions.decision,
+        // A manual override revokes the assertion but leaves the rejection on the item.
+        relinked: sql<boolean>`exists (select 1 from links l
+          where l.a_identity_id = ${schema.reviewItems.aIdentityId}
+            and l.b_identity_id = ${schema.reviewItems.bIdentityId}
+            and l.removed_at is null and l.pinned and l.method = 'manual')
+          or exists (
+            -- The manual link may use other representatives of both people.
+            select from negative_assertions n
+            join identities a on a.id = n.a_identity_id
+            join identities b on b.id = n.b_identity_id and b.member_id = a.member_id
+            -- undoGroup also revokes assertions. Require the override's
+            -- own audit pair and the still-standing manual link.
+            join audit_events revoked on revoked.created_at = n.revoked_at
+              and revoked.action = 'negative_assertion.revoked'
+              and revoked.subjects->'negativeGroupIds' ? n.group_id::text
+            join audit_events merged on merged.created_at = revoked.created_at
+              and merged.action = 'members.merged'
+              and merged.subjects->'memberIds' = revoked.subjects->'memberIds'
+            cross join lateral (select (merged.subjects->>'linkId')::uuid as id offset 0) manual
+            join links l on l.id = manual.id
+              and l.removed_at is null and l.pinned and l.method = 'manual'
+            join identities rep on rep.id = l.a_identity_id and rep.member_id = a.member_id
+            where n.a_identity_id = ${schema.reviewItems.aIdentityId}
+              and n.b_identity_id = ${schema.reviewItems.bIdentityId}
+              and n.revoked_at >= ${schema.reviewItems.updatedAt}
+              -- One endpoint can leave its representative and come back
+              -- by an automatic link while the override itself stays open.
+              and not exists (
+                select from audit_events split
+                cross join lateral jsonb_array_elements(case when jsonb_typeof(split.subjects->'moves')='array'
+                  then split.subjects->'moves' end) move
+                where split.action in ('member.split','identity.split','cache.rebuilt')
+                  and split.created_at > n.revoked_at
+                  and (move->'identities' ? a.id::text) <> (move->'identities' ? b.id::text)))`,
+        status: schema.reviewItems.status,
         breakdown: schema.matchDecisions.breakdown,
         a: schema.reviewItems.aIdentityId,
         b: schema.reviewItems.bIdentityId,
@@ -140,6 +174,8 @@ async function labelledDecisions(
            * forgotten. Filter before the limit so a run evaluates as many
            * pairs as requested.
            */
+          // Undone with leave to match again: nobody's answer stands.
+          inArray(schema.reviewItems.status, ['accepted', 'linked', 'rejected']),
           notErasedIdentitySql(sql`${schema.reviewItems.aIdentityId}`),
           notErasedIdentitySql(sql`${schema.reviewItems.bIdentityId}`),
         ),
@@ -152,7 +188,9 @@ async function labelledDecisions(
   const pairs: LabelledPair[] = rows.map((r) => ({
     a: r.a,
     b: r.b,
-    same: r.decision === 'accept',
+    // The item holds the answer that stands now. Undoing or making a merge by
+    // hand moves it without a decision of its own, since nobody weighed the pair.
+    same: r.status !== 'rejected' || r.relinked,
     breakdown: r.breakdown as unknown as ScoreBreakdown,
   }));
   const ids = [...new Set(pairs.flatMap((p) => [p.a, p.b]))];

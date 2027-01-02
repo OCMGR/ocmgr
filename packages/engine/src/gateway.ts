@@ -11,7 +11,12 @@ import { egressPolicy } from '@ocmgr/egress';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
 import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { RequestRefusedError, UniqueConflictError, uniqueViolation } from './errors.js';
+import {
+  MemberNotFoundError,
+  RequestRefusedError,
+  UniqueConflictError,
+  uniqueViolation,
+} from './errors.js';
 import { expireGatewayReferences } from './gateway-ephemeral.js';
 import {
   checkPieceReferenceProps,
@@ -575,6 +580,28 @@ export async function listResolutions(
       .where(and(eq(a.id, page.cursor), eq(a.action, 'member.fields_resolved'), own));
     if (!known) throw new RequestRefusedError('USAGE', 'Unknown resolution cursor.');
   }
+  // Compute the holder and all its aliases in the audit statement's snapshot.
+  // Follow an anchor in preference to the old redirect, which survives undo.
+  // Only older, unanchored redirects need a walk in either direction.
+  const aliases =
+    page.member &&
+    sql`array(
+    with recursive path(id) as (
+      select ${page.member}::uuid
+      union
+      select coalesce(i.member_id, m.merged_into) from path p join members m on m.id = p.id
+      left join identities i on i.id = m.anchor_identity_id
+      where m.status = 'tombstone'
+    ), holder as (
+      select m.id from path p join members m on m.id = p.id where m.status = 'active'
+    ), family(id) as (
+      (select id from holder union all
+       select t.id from holder h join identities i on i.member_id = h.id
+       join members t on t.anchor_identity_id = i.id and t.status = 'tombstone')
+      union
+      select t.id from family f join members t on t.merged_into = f.id
+      where t.anchor_identity_id is null
+    ) select id::text from family)`;
   const rows = await tx
     .select({
       id: a.id,
@@ -590,7 +617,7 @@ export async function listResolutions(
         eq(a.action, 'member.fields_resolved'),
         own,
         page.server ? sql`${a.subjects}->>'serverId' = ${page.server}` : undefined,
-        page.member ? sql`${a.subjects}->'memberIds' ? ${page.member}` : undefined,
+        aliases ? sql`${a.subjects}->'memberIds' ?| ${aliases}` : undefined,
         page.since
           ? sql`${a.createdAt} >= ${parseInstantBound('since', page.since)}::timestamptz`
           : undefined,
@@ -602,6 +629,14 @@ export async function listResolutions(
     )
     .orderBy(desc(a.createdAt), desc(a.id))
     .limit(page.limit + 1);
+  // An empty page still distinguishes an unknown id from no lookups.
+  if (page.member && !rows.length) {
+    const [found] = await tx
+      .select({ id: schema.members.id })
+      .from(schema.members)
+      .where(eq(schema.members.id, page.member));
+    if (!found) throw new MemberNotFoundError(page.member);
+  }
   const resolutions = rows.slice(0, page.limit).map((row) => {
     const subjects = z.object({ serverId: z.uuid() }).parse(row.subjects);
     const after = z

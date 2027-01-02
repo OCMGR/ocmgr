@@ -77,6 +77,8 @@ export interface MembershipMove {
   id: string;
   member_id: string;
   direction: 'entered' | 'left';
+  /** Its accounts moved here or away: nobody joined, nobody left. */
+  carried?: 'merged' | 'unmerged' | undefined;
 }
 
 /**
@@ -98,12 +100,17 @@ export async function recordMembershipDetails(
   if (moves.length === 0 && moveRows === undefined) return;
   const settings = await getWorkspaceSettings(tx);
   const changes = new Map<string, SegmentChange>();
+  for (const move of moves) {
+    const change = move.carried && membershipChange(move.carried, move.direction, 'merge');
+    if (change) changes.set(move.id, change);
+  }
   if (accounts && definition?.filter) {
     const after = await captureAccountCounts(
       tx,
       moves.map((m) => m.member_id),
     );
     for (const move of moves) {
+      if (move.carried) continue;
       const from = accounts.before.get(move.member_id);
       const to = after.get(move.member_id);
       if (from === undefined || to === undefined || from === to) continue;

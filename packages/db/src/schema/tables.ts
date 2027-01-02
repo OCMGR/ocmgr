@@ -320,6 +320,10 @@ export const members = pgTable(
       .on(t.workspaceId, t.derivedDirtyAt, t.id)
       .where(sql`${t.derivedDirtyAt} is not null`),
     index('members_merged_into_idx').on(t.workspaceId, t.mergedInto),
+    /** Who an account belonged to before a merge, for an evaluation after an undone one. */
+    index('members_retired_anchor_idx')
+      .on(t.workspaceId, t.anchorIdentityId)
+      .where(sql`status = 'tombstone'`),
     /**
      * Every read surface opens with `m.status = 'active'` — search, export,
      * every segment evaluation, the compat contact list — and without this the
@@ -1240,11 +1244,9 @@ export const segments = pgTable(
     /**
      * When `refreshSegment` last walked the whole community for this segment.
      *
-     * `null` means "never, or stale on purpose": a definition that has just
-     * changed, or a hook that found more members to re-check than it was
-     * willing to do inline and left the segment for `segment.refresh`. The
-     * sweep looks for exactly that, so nulling this is how anything asks for a
-     * full re-evaluation without holding a queue handle.
+     * Null until the current filter has had a whole walk. The Unix epoch
+     * marks queued data changes after such a walk, and year 9999 marks a
+     * broken filter. The sweeper can see this column but not the queue time.
      */
     evaluatedAt: timestamptz('evaluated_at'),
     /** Durable refresh backlog and committed keyset progress; no member data is exposed. */
@@ -1445,6 +1447,8 @@ export const segmentMemberships = pgTable(
      * of the member that they have to come apart from.
      */
     waitsBehind: uuid('waits_behind'),
+    /** Which member's next evaluation can continue or end this stay. */
+    pendingFor: uuid('pending_for'),
   },
   (t) => [
     unique('segment_memberships_workspace_id_id_key').on(t.workspaceId, t.id),
@@ -1482,6 +1486,21 @@ export const segmentMemberships = pgTable(
     index('segment_memberships_follow_up_idx')
       .on(t.workspaceId, t.memberId)
       .where(sql`follow_up is not null`),
+    index('segment_memberships_pending_idx')
+      .on(t.workspaceId, t.pendingFor, t.segmentId)
+      .where(sql`pending_for is not null`),
+    index('segment_memberships_pending_segment_idx')
+      .on(t.workspaceId, t.segmentId)
+      .where(sql`pending_for is not null`),
+    index('segment_memberships_clear_version_idx')
+      .on(
+        t.workspaceId,
+        t.segmentId,
+        t.leftAt,
+        sql`((${t.leftReason}->>'definition_version')::int) desc nulls last`,
+        t.id,
+      )
+      .where(sql`kind = 'filter' and left_at is not null`),
     check('segment_memberships_kind', sql`kind in ('filter', 'explicit', 'both')`),
     tenantPolicy(),
   ],

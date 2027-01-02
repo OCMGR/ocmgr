@@ -29,6 +29,7 @@ import {
 import { addToSegment, getSegment } from './labels.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import { getOrganisation } from './organisations.js';
+import { enteredSinceSql } from './segment-carried.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
 
 /**
@@ -386,7 +387,7 @@ export async function getSegmentMemberStatus(
       case when em.member_id is not null then em.set_by_type else sm.set_by_type end as set_by_type,
       case when em.member_id is not null then em.set_by_id else sm.set_by_id end as set_by_id,
       case when em.member_id is not null then em.snoozed_until else sm.snoozed_until end as snoozed_until,
-      sm.entered_at, sm.kind
+      ${enteredSinceSql('sm')} as entered_at, sm.kind
     from segment_memberships sm left join segment_members em
       on em.segment_id = sm.segment_id and em.member_id = sm.member_id
     where sm.segment_id = ${segmentId}::uuid and sm.member_id = ${memberId}::uuid and sm.left_at is null

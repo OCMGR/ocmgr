@@ -1,5 +1,5 @@
 import { schema } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -12,7 +12,11 @@ import {
 } from '../../db/test/harness.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { recomputeProfiles } from '../src/profiles.js';
-import { INLINE_MEMBER_LIMIT, refreshSegment } from '../src/segment-membership.js';
+import {
+  DEFERRED_FILTER_AT,
+  INLINE_MEMBER_LIMIT,
+  refreshSegment,
+} from '../src/segment-membership.js';
 import { addToSegment, createSegment } from '../src/segments.js';
 
 describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers segments', () => {
@@ -212,15 +216,15 @@ describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers seg
         where o.key = 'domain:coworkers.example'
       `);
       await recomputeProfiles(tx, [identity.memberId]);
-      const state = await tx.execute<{ evaluated_at: Date | null; count: number }>(sql`
-        select s.evaluated_at,
+      const state = await tx.execute(sql`
+        select s.evaluated_at = ${DEFERRED_FILTER_AT}::timestamptz as deferred,
           (select count(*)::int from segment_memberships sm
             where sm.segment_id = s.id and sm.left_at is null) as count
         from segments s where s.id = ${segment.id}::uuid
       `);
       // The coworkers are past the bound, so the segment is left to
       // segment.refresh; the profiled member is evaluated immediately.
-      expect(state.rows).toEqual([{ evaluated_at: null, count: 1 }]);
+      expect(state.rows).toEqual([{ deferred: true, count: 1 }]);
     });
   });
 
@@ -259,17 +263,16 @@ describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers seg
       // The first recompute moves the count, and defers.
       await recomputeProfiles(tx, [identity.memberId]);
       const evaluated = async () =>
-        (
-          await tx.execute<{ evaluated_at: Date | null }>(
-            sql`select evaluated_at from segments where id = ${segment.id}::uuid`,
-          )
-        ).rows[0]?.evaluated_at;
-      expect(await evaluated()).toBeNull();
+        (await tx.query.segments.findFirst({ where: eq(schema.segments.id, segment.id) }))
+          ?.evaluatedAt;
+      expect(await evaluated()).toEqual(DEFERRED_FILTER_AT);
       await refreshSegment(tx, segment.id);
-      expect(await evaluated()).not.toBeNull();
+      const settled = await evaluated();
+      expect(settled).toBeInstanceOf(Date);
+      expect(settled).not.toEqual(DEFERRED_FILTER_AT);
       // The second moves nothing: the segment is not marked stale again.
       await recomputeProfiles(tx, [identity.memberId]);
-      expect(await evaluated()).not.toBeNull();
+      expect(await evaluated()).toEqual(settled);
     });
   });
 
@@ -324,10 +327,11 @@ describe.skipIf(databaseUrl() === null)('profile changes affecting coworkers seg
           `)
         ).rows.map((row) => row.member_id);
       expect(await open(contactOnly.id)).toContain(newcomer.memberId);
-      const state = await tx.execute<{ id: string; evaluated_at: Date | null }>(sql`
-        select id, evaluated_at from segments where id in (${contactOnly.id}::uuid, ${sized.id}::uuid)
+      const state = await tx.execute<{ id: string; stale: boolean | null }>(sql`
+        select id, evaluated_at = ${DEFERRED_FILTER_AT}::timestamptz as stale
+        from segments where id in (${contactOnly.id}::uuid, ${sized.id}::uuid)
       `);
-      const stale = Object.fromEntries(state.rows.map((r) => [r.id, r.evaluated_at === null]));
+      const stale = Object.fromEntries(state.rows.map((r) => [r.id, r.stale]));
       // Only the segment an employer can move is left for segment.refresh.
       expect(stale[contactOnly.id]).toBe(false);
       expect(stale[sized.id]).toBe(true);

@@ -60,7 +60,20 @@ import { requireSegmentDefinitionWrite } from './ingest-transaction.js';
 import { instantKey, parseInstantBound } from './instant.js';
 import { skipOutcomeOutsiders } from './outcome-outsiders.js';
 import { validCursorTimestamp } from './query-helpers.js';
-import { recordClearingDepartures } from './segment-clearing-events.js';
+import {
+  type CarriedMoves,
+  carriedBy,
+  carriedIn,
+  carriedMoves,
+  carriedSql,
+  enteredSinceSql,
+  finishMoves,
+} from './segment-carried.js';
+import {
+  clearedSql,
+  clearingVersion,
+  recordClearingDepartures,
+} from './segment-clearing-events.js';
 import { segmentPredicate } from './segment-filter.js';
 import { type SegmentRefreshState, segmentRefreshState } from './segment-refresh-state.js';
 import {
@@ -93,7 +106,7 @@ const { memberProfiles, members, segmentMemberships, segments } = schema;
  * thousand uuids inside somebody's ingest transaction is a different kind of
  * operation from the same statement over two hundred.
  *
- * Above the bound the segment is marked stale (`evaluated_at = null`) and left
+ * Above the bound the segment is marked stale and left
  * for `segment.refresh`, which does the same work chunked and outside anybody's
  * critical path. Marking rather than enqueuing is deliberate: the mark commits
  * with the change that caused it, so a crash between the two cannot lose the
@@ -121,13 +134,14 @@ export interface EvaluateSegmentsResult {
   segments: number;
   /**
    * Segments left for `segment.refresh` because the member set was too large to
-   * re-check inline, or an earlier clearing still owes announcements. Their
-   * `evaluated_at` is null.
+   * re-check inline, or an earlier clearing still owes announcements.
    */
   deferred: string[];
 }
 
 export interface EvaluateSegmentsOptions {
+  /** A shared profile pass still owes its organisation refresh. */
+  rebuilt?: boolean | 'profileOnly';
   mergeFollowUps?: MergeFollowUps;
   accountChange?: AccountCountChange;
   groupId?: string;
@@ -378,7 +392,7 @@ async function liveSegments(
 /**
  * Hand a set of segments to `segment.refresh` instead of doing them here.
  *
- * `evaluated_at = null` is the durable half and is the one that matters: it
+ * The stale evaluation time is the durable half of the request. It
  * commits with the change that caused it, so a process that dies before the
  * queue accepts anything still leaves the request written down. The optional
  * `enqueueRefresh` is only what makes it prompt.
@@ -393,7 +407,7 @@ async function defer(
   await tx
     .update(segments)
     .set({
-      evaluatedAt: null,
+      evaluatedAt: deferredEvaluation,
       refreshCursor: null,
       refreshPagesDone: 0,
       refreshQueuedAt: sql`now()`,
@@ -443,6 +457,15 @@ export async function markSegmentsStale(
  * Until then a refresh answers with the compiler's refusal and leaves it.
  */
 export const BROKEN_FILTER_AT = new Date('9999-01-01T00:00:00.000Z');
+
+// The sweeper sees evaluated_at but not refresh_queued_at. Make data-only
+// work due while retaining proof that this filter had a whole walk. Always
+// queue in the same write so readers hide the marker. A new, edited or
+// just-recovered filter has no such proof and must stay null until completion.
+export const DEFERRED_FILTER_AT = new Date(0);
+export const deferredEvaluation = sql`case
+  when ${segments.evaluatedAt} <> ${BROKEN_FILTER_AT.toISOString()}::timestamptz
+  then ${DEFERRED_FILTER_AT.toISOString()}::timestamptz end`;
 
 export function isBrokenFilterAt(value: Date | string | null | undefined): boolean {
   return value != null && new Date(value).getTime() === BROKEN_FILTER_AT.getTime();
@@ -554,7 +577,7 @@ export async function deferDerivedSegments(
     await tx
       .update(segments)
       .set({
-        evaluatedAt: null,
+        evaluatedAt: deferredEvaluation,
         refreshCursor: null,
         refreshPagesDone: 0,
         refreshQueuedAt: sql`coalesce(${segments.refreshQueuedAt}, now())`,
@@ -606,10 +629,15 @@ async function markBroken(tx: TenantTx, ids: readonly string[]): Promise<string[
 async function diff(
   tx: TenantTx,
   segment: LiveSegment,
-  scope: SQL,
+  ids: readonly string[],
   now: Date,
   by: string,
-  options: Pick<EvaluateSegmentsOptions, 'accountChange' | 'groupId' | 'mergeFollowUps'> = {},
+  carried: CarriedMoves,
+  options: Pick<
+    EvaluateSegmentsOptions,
+    'accountChange' | 'groupId' | 'mergeFollowUps' | 'rebuilt'
+  > = {},
+  scope = idScope(ids),
 ): Promise<{ entered: string[]; left: string[] }> {
   const enteredReason = { by, definition_version: segment.definitionVersion };
   const leftReason = { by, definition_version: segment.definitionVersion };
@@ -649,7 +677,11 @@ async function diff(
         insert into ${segmentMemberships}
           (segment_id, member_id, kind, entered_at, entered_reason)
         select ${segment.id}::uuid, m.member_id, 'filter', ${now}::timestamptz,
-               ${JSON.stringify(enteredReason)}::jsonb
+               ${JSON.stringify(enteredReason)}::jsonb || ${
+                 Object.keys(carried.entering).length === 0
+                   ? sql`'{}'::jsonb`
+                   : sql`coalesce(${JSON.stringify(carried.entering)}::jsonb -> m.member_id::text, '{}')`
+}
         from matches m
         -- Both projections are NOT NULL: matches uses members.id; open_now
         -- uses segment_memberships.member_id, without outer null extension.
@@ -660,7 +692,12 @@ async function diff(
       ),
       departed as (
         update ${segmentMemberships} sm
-        set left_at = ${now}::timestamptz, left_reason = ${JSON.stringify(leftReason)}::jsonb
+        set left_at = ${now}::timestamptz, left_reason = ${JSON.stringify(leftReason)}::jsonb || ${
+          carried.leaving.size === 0
+            ? sql`'{}'::jsonb`
+            : sql`case when sm.member_id = any(${sql.param([...carried.leaving])}::uuid[])
+                then '{"moved": true}'::jsonb else '{}' end`
+        }
         -- Materialize at most REFRESH_CHUNK departure ids once. An IN subquery
         -- can flatten into a nested loop that re-filters open_now for every
         -- membership when this table's tenant statistics lag the member table.
@@ -685,10 +722,13 @@ async function diff(
       select id, 'left' as direction, member_id from departed
     `)
   ).rows;
+  const rebuilt =
+    options.rebuilt === 'profileOnly' ? !segment.readsOwnOrganisation : options.rebuilt;
+  await finishMoves(tx, carried, ids, rows, rebuilt);
   await recordMembershipDetails(
     tx,
     segment.id,
-    rows,
+    rows.map((row) => ({ ...row, carried: carriedBy(carried, row) })),
     by,
     'filter',
     segment.definition,
@@ -835,7 +875,19 @@ export async function evaluateMatchedFollowUps(tx: TenantTx, followUps: MergeFol
         where not exists (select 1 from segment_memberships sm
           where sm.member_id = candidate.member_id and sm.segment_id = ${segment.id}::uuid
             and sm.left_at is null)`;
-      const moved = await diff(tx, segment, scope, now, 'merged', { mergeFollowUps: followUps });
+      const carried = await carriedMoves(tx, slice, [segment.id]);
+      const moved = await diff(
+        tx,
+        segment,
+        slice,
+        now,
+        'merged',
+        carriedIn(carried, segment.id),
+        {
+          mergeFollowUps: followUps,
+        },
+        scope,
+      );
       const entered = moved.entered.map((memberId) => ({ segmentId: segment.id, memberId }));
       await announce(tx, new Map([[segment.id, segment.name]]), entered, [], now);
     }
@@ -919,10 +971,16 @@ async function evaluateSegments(
     ...unevaluable,
   ];
   const names = new Map(live.map((s) => [s.id, s.name]));
+  const carried = await carriedMoves(
+    tx,
+    ids,
+    live.filter((s) => !s.pendingClearing).map((s) => s.id),
+  );
   for (const segment of live) {
     if (segment.pendingClearing) continue;
     for (const slice of chunk(ids, REFRESH_CHUNK)) {
-      const moved = await diff(tx, segment, idScope(slice), now, by, options);
+      const moves = carriedIn(carried, segment.id);
+      const moved = await diff(tx, segment, slice, now, by, moves, options);
       for (const memberId of moved.entered) {
         result.entered.push({ segmentId: segment.id, memberId });
       }
@@ -986,16 +1044,19 @@ async function announceClearing(tx: TenantTx, segmentId: string): Promise<number
   // `timestamptz` arrives as whatever the pool's parser makes of it.
   const at = row.at instanceof Date ? row.at : new Date(row.at);
   let after = '00000000-0000-0000-0000-000000000000';
+  const [clearing] = (await tx.execute<{ version: number | null }>(clearingVersion(segmentId, at)))
+    .rows;
   let announced = 0;
-  for (;;) {
+  while (clearing) {
     const page = (
       await tx.execute<{ id: string; member_id: string }>(sql`
-        select sm.id, sm.member_id from ${segmentMemberships} sm
-        where sm.segment_id = ${segmentId}::uuid
-          and sm.left_at = ${at}::timestamptz
-          and sm.kind = 'filter'
-          and sm.id > ${after}::uuid
-        order by sm.id
+        select id, member_id from ${segmentMemberships}
+        where segment_id = ${segmentId}::uuid
+          and left_at = ${at}::timestamptz
+          and kind = 'filter'
+          and ${clearedSql(clearing.version)}
+          and id > ${after}::uuid
+        order by id
         limit ${ANNOUNCE_CHUNK}
       `)
     ).rows;
@@ -1028,12 +1089,13 @@ async function refreshPage(
   `)
   ).rows;
   const page = rows.slice(0, REFRESH_CHUNK);
+  const ids = page.map((r) => r.id);
+  const carried = carriedIn(await carriedMoves(tx, ids, [live.id]), live.id);
   const moved =
-    page.length === 0
-      ? { entered: [], left: [] }
-      : await diff(tx, live, idScope(page.map((r) => r.id)), now, by);
+    page.length === 0 ? { entered: [], left: [] } : await diff(tx, live, ids, now, by, carried);
   return {
     ...moved,
+    carried,
     next: rows.length > REFRESH_CHUNK ? page.at(-1)?.id : undefined,
     scanned: page.length,
   };
@@ -1069,13 +1131,14 @@ export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
     .where(eq(segments.id, segmentId));
   const now = await clockNow(tx);
   // A duplicate continuation after completion must not start another walk.
-  // Real invalidations clear evaluatedAt; the next scheduled tick is due again.
+  // Invalidations queue a walk even if the last page completed this hour.
   if (
-    !live.pendingClearing &&
     state?.evaluatedAt &&
     !state.queuedAt &&
     state.evaluatedAt >= hourlySweepCutoff(now, SEGMENT_SWEEP_MINUTE)
   ) {
+    // Paying a clearing alone must not start a walk invisible to the sweeper.
+    if (live.pendingClearing) await announceClearing(tx, segmentId);
     return { complete: true, pagesDone: state.pagesDone };
   }
   await announceClearing(tx, segmentId);
@@ -1097,11 +1160,11 @@ export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
   await tx
     .update(segments)
     .set({
+      // Keep the previous whole walk during an hourly refresh. Edits
+      // already cleared it. Readers hide it until the queue clears.
       refreshCursor: page.next ?? null,
       refreshPagesDone: pagesDone,
       refreshQueuedAt: currentWindow ? state.queuedAt : now,
-      // No completed evaluation may be reported while only part is committed.
-      evaluatedAt: null,
     })
     .where(eq(segments.id, segmentId));
   if (page.next === undefined) {
@@ -1266,10 +1329,13 @@ export async function refreshSegment(
     evaluatedAt: now.toISOString(),
     announced,
   };
+  const carried = new Set<string>();
   let after: string | null = null;
   let pagesDone = 0;
   for (;;) {
     const moved = await refreshPage(tx, live, after, now, by);
+    for (const id of moved.entered) if (id in moved.carried.entering) carried.add(id);
+    for (const id of moved.left) if (moved.carried.leaving.has(id)) carried.add(id);
     for (const memberId of moved.entered) result.entered.push({ segmentId, memberId });
     for (const memberId of moved.left) result.left.push({ segmentId, memberId });
     if (moved.scanned > 0) pagesDone++;
@@ -1278,6 +1344,11 @@ export async function refreshSegment(
   }
   await tx.update(segments).set({ refreshPagesDone: pagesDone }).where(eq(segments.id, segmentId));
   await announce(tx, new Map([[live.id, live.name]]), result.entered, result.left, now);
+  // Subscribers see both ends. Only the person asking for a count omits moves.
+  if (carried.size) {
+    result.entered = result.entered.filter((t) => !carried.has(t.memberId));
+    result.left = result.left.filter((t) => !carried.has(t.memberId));
+  }
   result.memberCount = await stamp(tx, segmentId, now);
   return result;
 }
@@ -1397,8 +1468,7 @@ async function stamp(tx: TenantTx, segmentId: string, now: Date): Promise<number
  * — and a segment nobody has touched is one full member scan an hour, which is
  * the cheapest query in this file.
  *
- * `evaluated_at is null` is in the same list, which is how a definition change
- * and a deferred hook (see `INLINE_MEMBER_LIMIT`) both reach the sweep.
+ * Queued walks and definitions without a completed walk are due immediately.
  */
 export async function staleSegments(
   tx: TenantTx,
@@ -1421,7 +1491,7 @@ async function dueSegments(
         ${segmentId === undefined ? sql`` : sql`and s.id = ${segmentId}::uuid`}
         and (
           ((s.definition <> '{}'::jsonb or exists (select 1 from jsonb_array_elements(s.statuses) st where st ? 'filter'))
-            and (s.evaluated_at is null or s.evaluated_at < ${cutoff}::timestamptz))
+            and (s.refresh_queued_at is not null or s.evaluated_at is null or s.evaluated_at < ${cutoff}::timestamptz))
           -- A clearing whose departures are closed and unannounced. It has no
           -- filter and no walk to do, so the clause above cannot see it, and
           -- what it needs is exactly what segment.refresh does first.
@@ -1437,8 +1507,8 @@ async function dueSegments(
 
 /**
  * Segments a write in this workspace has deferred and nobody has walked since:
- * `evaluated_at` null (a save or a hook past `INLINE_MEMBER_LIMIT`, a team
- * change) or a clearing whose departures are still owed. Not the ones that are
+ * a queued walk, a definition without a completed walk, or a clearing
+ * whose departures are still owed. Not the ones that are
  * merely due the next hourly tick.
  *
  * What a served write reads *after it commits*, so the process holding a queue
@@ -1626,6 +1696,7 @@ export async function openExplicitMemberships(
   now: Date,
   by = 'explicit',
   mode: 'exclusive' | 'held' = 'exclusive',
+  definition?: SegmentDefinition,
 ): Promise<void> {
   if (memberIds.length === 0) return;
   // A shared graph fence stabilises definitions; the caller's member locks
@@ -1652,6 +1723,28 @@ export async function openExplicitMemberships(
       where segment_id = ${segmentId}::uuid and left_at is null and kind = 'filter'
         and member_id in (${idScope(slice)})
     `);
+    const moves = carriedIn(await carriedMoves(tx, slice, [segmentId]), segmentId);
+    // A pending transfer is only a prediction. If this add is the
+    // only reason for entry, it must count even before the rebuild.
+    if ((by === 'segment.added' || by === 'ingest.labels') && Object.keys(moves.entering).length) {
+      let predicate: SQL | null = null;
+      try {
+        predicate = await segmentPredicate(tx, definition, undefined, { fewMembers: true });
+      } catch (error) {
+        if (!(error instanceof SegmentFilterError)) throw error;
+      }
+      const matches =
+        predicate &&
+        (
+          await tx.execute<{ id: string }>(sql`
+        select m.id from members m left join member_profiles p on p.member_id = m.id
+        where m.id = any(${sql.param(Object.keys(moves.entering))}::uuid[]) and ${predicate}
+      `)
+        ).rows;
+      const retained = new Set(matches?.map(({ id }) => id));
+      for (const id of Object.keys(moves.entering))
+        if (!retained.has(id)) delete moves.entering[id];
+    }
     const opened = await tx
       .insert(segmentMemberships)
       .values(
@@ -1660,15 +1753,20 @@ export async function openExplicitMemberships(
           memberId,
           kind: 'explicit',
           enteredAt: now,
-          enteredReason: { by },
+          enteredReason: { by, ...moves.entering[memberId] },
         })),
       )
       .onConflictDoNothing()
       .returning({ id: segmentMemberships.id, member_id: segmentMemberships.memberId });
+    await finishMoves(tx, moves, slice, opened);
     await recordMembershipDetails(
       tx,
       segmentId,
-      opened.map((m) => ({ ...m, direction: 'entered' })),
+      opened.map((m) => ({
+        ...m,
+        direction: 'entered',
+        carried: carriedBy(moves, { ...m, direction: 'entered' }),
+      })),
       by,
       'explicit',
     );
@@ -1704,7 +1802,11 @@ export async function closeMemberships(
     if (slice.length === 0) continue;
     const closed = await tx
       .update(segmentMemberships)
-      .set({ leftAt: now, leftReason: { by } })
+      .set({
+        leftAt: now,
+        leftReason: { by },
+        pendingFor: null,
+      })
       .where(
         and(
           eq(segmentMemberships.segmentId, segmentId),
@@ -1712,11 +1814,20 @@ export async function closeMemberships(
           inArray(segmentMemberships.memberId, slice),
         ),
       )
-      .returning({ id: segmentMemberships.id, member_id: segmentMemberships.memberId });
+      .returning({
+        id: segmentMemberships.id,
+        member_id: segmentMemberships.memberId,
+      });
+    // A dirty miss after this removal must not preserve a predecessor
+    // from before the departure. Retained filter matches never closed.
+    const departed = closed.map((r) => r.member_id);
+    if (departed.length)
+      await tx.execute(sql`update segment_memberships set pending_for = null
+        where segment_id = ${segmentId}::uuid and pending_for = any(${sql.param(departed)}::uuid[])`);
     await recordMembershipDetails(
       tx,
       segmentId,
-      closed.map((m) => ({ ...m, direction: 'left' })),
+      closed.map(({ id, member_id }) => ({ id, member_id, direction: 'left' })),
       by,
       'explicit',
     );
@@ -1767,7 +1878,7 @@ export async function segmentsForMembers(
         entered_at: Date | string;
         status: string | null;
       }>(sql`
-        select sm.member_id, s.id, s.name, sm.kind, sm.entered_at,
+        select sm.member_id, s.id, s.name, sm.kind, ${enteredSinceSql('sm')} as entered_at,
                case when explicit.member_id is not null then explicit.status else sm.status end as status
         from ${segmentMemberships} sm
         join ${segments} s on s.id = sm.segment_id
@@ -1949,7 +2060,9 @@ export async function segmentHistory(
           from ${segmentMemberships} sm
           union all
           select sm.id, sm.segment_id, sm.member_id, sm.kind, 'left' as direction,
-                 sm.left_at as at, sm.left_reason - 'follow_up_to' as reason, sm.left_change, sm.left_size_after
+                 sm.left_at as at, case when sm.left_reason->>'by' = 'merged'
+                   then sm.left_reason - 'follow_up_to' - 'definition_version'
+                   else sm.left_reason - 'follow_up_to' end as reason, sm.left_change, sm.left_size_after
           from ${segmentMemberships} sm
           where sm.left_at is not null
           union all
@@ -2073,6 +2186,9 @@ export interface SegmentMembershipCounts {
  * departure, and the explicit row opened at the moment a promotion closed its
  * predecessor is not an arrival. Both rows stay in the history, where the
  * promotion is meant to be legible.
+ *
+ * Accounts moving between members are the same: a merge or its undoing closes
+ * and opens rows for somebody who stayed where they were (`carriedSql`).
  */
 export const segmentMoveSql = {
   // When the caller counts only recent arrivals, their matching promotion
@@ -2085,12 +2201,13 @@ export const segmentMoveSql = {
   // departures for every arrival.
   entered: (alias: string, enteredSince?: Date | string | SQL, predecessors?: SQL): SQL => {
     const a = sql.raw(alias);
+    const moved = sql`not ${carriedSql.entered(alias)}`;
     if (predecessors !== undefined && enteredSince !== undefined)
-      return sql`(${a}.segment_id, ${a}.member_id, ${a}.entered_at) not in (
+      return sql`${moved} and (${a}.segment_id, ${a}.member_id, ${a}.entered_at) not in (
         select p.segment_id, p.member_id, p.left_at from ${segmentMemberships} p
         where ${predecessors} and p.left_at >= ${enteredSince}::timestamptz
           and p.left_reason->>'by' = 'promoted-to-explicit')`;
-    return sql`not (exists (
+    return sql`${moved} and not (exists (
       select 1 from ${segmentMemberships} p
       where p.segment_id = ${a}.segment_id and p.member_id = ${a}.member_id
         and p.left_at = ${a}.entered_at
@@ -2098,7 +2215,8 @@ export const segmentMoveSql = {
         and p.left_reason->>'by' = 'promoted-to-explicit'))`;
   },
   left: (alias: string): SQL =>
-    sql`coalesce(${sql.raw(alias)}.left_reason->>'by', '') <> 'promoted-to-explicit'`,
+    sql`coalesce(${sql.raw(alias)}.left_reason->>'by', '') <> 'promoted-to-explicit'
+      and not ${carriedSql.left(alias)}`,
 };
 
 /** Seven days before `now`, or before the database's clock, which dates the moves. */
@@ -2147,7 +2265,7 @@ export async function segmentMembershipCounts(
     memberCount: row?.member_count ?? 0,
     teamExcluded: row?.team_excluded ?? 0,
     ...(broken ? { broken: true } : {}),
-    ...(row?.evaluated_at != null && !broken
+    ...(row?.evaluated_at != null && row.refresh_queued_at == null && !broken
       ? { evaluatedAt: new Date(row.evaluated_at).toISOString() }
       : {}),
     enteredLast7d: row?.entered_7d ?? 0,

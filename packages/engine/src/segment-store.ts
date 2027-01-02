@@ -22,7 +22,12 @@ import {
   filterReferences,
   pinLegacyFilterReferences,
 } from './segment-filter-references.js';
-import { isBrokenFilterAt, segmentMoveSql, weekBefore } from './segment-membership.js';
+import {
+  deferredEvaluation,
+  isBrokenFilterAt,
+  segmentMoveSql,
+  weekBefore,
+} from './segment-membership.js';
 import { addSegmentOwners, type SegmentOwner } from './segment-owner.js';
 import {
   readSegmentDetails,
@@ -435,7 +440,9 @@ export async function listSegments(
         teamExcluded: row.team_excluded ?? 0,
         memberCount: row.member_count ?? 0,
         ...(isBrokenFilterAt(row.evaluated_at) ? { broken: true as const } : {}),
-        ...(row.evaluated_at != null && !isBrokenFilterAt(row.evaluated_at)
+        ...(row.evaluated_at != null &&
+        row.refresh_queued_at == null &&
+        !isBrokenFilterAt(row.evaluated_at)
           ? { evaluatedAt: iso(row.evaluated_at) }
           : {}),
         enteredLast7d: row.entered_7d ?? 0,
@@ -663,18 +670,10 @@ export async function storeSegmentUpdate(
       ...(input.name !== undefined ? { name: input.name.trim() } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       definition: definition as Record<string, unknown>,
-      ...(changedStatuses
+      ...(changedDefinition ? { definitionVersion: sql`${segments.definitionVersion} + 1` } : {}),
+      ...(changedDefinition || changedStatuses
         ? {
-            evaluatedAt: null,
-            refreshCursor: null,
-            refreshPagesDone: 0,
-            refreshQueuedAt: sql`now()`,
-          }
-        : {}),
-      ...(changedDefinition
-        ? {
-            definitionVersion: sql`${segments.definitionVersion} + 1`,
-            evaluatedAt: null,
+            evaluatedAt: changedDefinition ? null : deferredEvaluation,
             refreshCursor: null,
             refreshPagesDone: 0,
             refreshQueuedAt: sql`now()`,
@@ -809,6 +808,19 @@ async function invalidateSegmentReferrers(tx: TenantTx, segmentId: string): Prom
     if ([...refs].some((id) => affected.has(id))) invalidated.add(referrer);
   }
   invalidated.delete(segmentId); // The edited segment is reset by its own save.
+  // The trigger sees only the edited segment's version. Inlining its new
+  // filter also invalidates transfers in dependent membership filters,
+  // including paused ones. A status-only dependency leaves membership alone.
+  affected.delete(segmentId);
+  if (affected.size)
+    // A later undo must not recreate these marks. The referring segment's
+    // own version is unchanged, so retire the proof on its merge closes too.
+    await tx.execute(sql`update segment_memberships set pending_for = null,
+        left_reason = case when left_reason->>'by' = 'merged'
+          then left_reason - 'definition_version' else left_reason end
+      where segment_id = any(${sql.param([...affected])}::uuid[])
+        and (pending_for is not null or
+          (left_reason->>'by' = 'merged' and left_reason ? 'definition_version'))`);
   // A save's recoverBrokenSegments pass requeues only filters that compile
   // again. Keep the broken sentinel for those still broken after this edit.
   for (const row of rows) if (isBrokenFilterAt(row.evaluatedAt)) invalidated.delete(row.id);
@@ -816,7 +828,8 @@ async function invalidateSegmentReferrers(tx: TenantTx, segmentId: string): Prom
   await tx
     .update(segments)
     .set({
-      evaluatedAt: null,
+      evaluatedAt: sql`case when ${segments.id} = any(${sql.param([...affected])}::uuid[])
+        then null else ${deferredEvaluation} end`,
       refreshCursor: null,
       refreshPagesDone: 0,
       refreshQueuedAt: sql`now()`,
