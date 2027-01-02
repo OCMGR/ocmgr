@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import { databaseUrl, freshDatabase, seedWorkspace } from '../../db/test/harness.js';
 import { listSegments } from '../src/segment-store.js';
-import { measurePool } from './measure-pool.js';
+import { changesPlan, measurePool } from './measure-pool.js';
 
 const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 const size = benchmark ? 5000 : 100;
@@ -137,10 +137,10 @@ it.skipIf(databaseUrl() === null)(
       for (const [state, prepare, scalar] of cases) {
         const f = await prepare();
         for (const limit of [25, 1]) {
-          measured.statements.length = 0;
           const start = performance.now();
           const result = await db.tenant(f.ws, async (tx) => {
             if (benchmark) await tx.execute(sql`set local statement_timeout='5s'`);
+            measured.statements.length = 0;
             return listSegments(tx, { query: 'Fixture', limit, now });
           });
           expect(result.total).toBe(25);
@@ -165,13 +165,7 @@ it.skipIf(databaseUrl() === null)(
           );
           if (!query) throw Error('Missing counters');
           expect(query.text.includes('picked as materialized')).toBe(!scalar);
-          expect(
-            measured.statements.some(
-              (s) =>
-                s.text.includes("set_config('jit','off'") ||
-                s.text.includes("set_config('enable_nestloop'"),
-            ),
-          ).toBe(false);
+          expect(measured.statements.some(changesPlan)).toBe(false);
           const actualMs = performance.now() - start;
           if (benchmark) {
             const rows = await t.db.tenant(f.ws, async (tx) => {

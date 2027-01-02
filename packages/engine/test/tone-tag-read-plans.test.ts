@@ -15,6 +15,7 @@ import {
 import { getTag, listTags } from '../src/labels.js';
 import { listActivity, listBusyThreads } from '../src/query.js';
 import { toneSummary } from '../src/tone-summary.js';
+import { changesPlan } from './measure-pool.js';
 
 const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 const count = benchmark ? 5000 : 150;
@@ -148,9 +149,9 @@ describe.skipIf(databaseUrl() === null)('populated tone and tag reads', () => {
     await t?.close();
   });
   async function check(f: Fixture, bounded: boolean, label: string) {
-    statements.length = 0;
     await db.tenant(f.ws, async (tx) => {
       if (benchmark) await tx.execute(sql`set local statement_timeout='10s'`);
+      statements.length = 0;
       const tag = await getTag(tx, 'fixture');
       expect(tag.activity_count).toBe(count * 3 - 4);
       const tags = await listTags(tx);
@@ -171,7 +172,7 @@ describe.skipIf(databaseUrl() === null)('populated tone and tag reads', () => {
       expect(threads.threads.reduce((n, t) => n + t.negative, 0)).toBe(1);
     });
     const actual = [...statements];
-    if (!bounded) expect(actual.some((q) => q.text.includes("set_config('jit','off'"))).toBe(false);
+    if (!bounded) expect(actual.some(changesPlan)).toBe(false);
     const queries = actual.filter((q) =>
       /with activity_page as|with selected as|as activity_count|with matched as/.test(q.text),
     );
@@ -219,15 +220,15 @@ describe.skipIf(databaseUrl() === null)('populated tone and tag reads', () => {
     check(healthy, false, 'healthy'));
   it('bounds populated unseen tone and tag reads', () => check(unseen, true, 'unseen'));
   it('leaves tiny tenant JIT settings unchanged', async () => {
-    statements.length = 0;
     await db.tenant(tiny.ws, async (tx) => {
       await tx.execute(sql`set local jit='on'`);
+      statements.length = 0;
       expect((await getTag(tx, 'fixture')).activity_count).toBe(2);
       expect(
         (await tx.execute<{ jit: string }>(sql`select current_setting('jit') as jit`)).rows[0]?.jit,
       ).toBe('on');
     });
-    expect(statements.some((q) => q.text.includes("set_config('jit','off'"))).toBe(false);
+    expect(statements.some(changesPlan)).toBe(false);
   });
   it('restores caller JIT after recovered reads and failures', async () => {
     await db.tenant(unseen.ws, async (tx) => {
