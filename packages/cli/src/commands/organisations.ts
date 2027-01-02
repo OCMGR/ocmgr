@@ -41,8 +41,8 @@ import {
   OrganisationSetPreviewInput,
   OrganisationSetUpdateInput,
   type OrganisationSort,
-  organisationChangeEffects,
   organisationsToCsv,
+  previewOrganisationAlias,
   previewOrganisationSet,
   RestoreOrganisationInput,
   rebuildOrganisations,
@@ -332,16 +332,10 @@ export function registerOrganisations(program: Command): void {
       )
       .action(
         withOutput(async (out, opts: GlobalOptions, canonical: string, alias: string) => {
+          const apply = opts.dryRun && command === 'alias' ? previewOrganisationAlias : fn;
           out.result(
             await write(requireWorkspace(opts.workspace), opts.dryRun === true, (tx) =>
-              (async () => {
-                const effects =
-                  opts.dryRun && command === 'alias'
-                    ? await organisationChangeEffects(tx, alias, true)
-                    : undefined;
-                const result = await fn(tx, { canonical, alias, actor: terminalActor() });
-                return { ...result, ...(effects ? { effects } : {}) };
-              })(),
+              apply(tx, { canonical, alias, actor: terminalActor() }),
             ),
           );
         }),

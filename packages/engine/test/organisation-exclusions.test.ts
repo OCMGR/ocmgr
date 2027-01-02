@@ -23,8 +23,10 @@ import {
   listOrganisationExclusions,
   listOrganisations,
   listTags,
+  previewOrganisationAlias,
   rebuildOrganisations,
   restoreOrganisation,
+  setOrganisationCustomField,
   stats,
   tagOrganisation,
 } from '../src/index.js';
@@ -49,6 +51,15 @@ async function seed(tx: TenantTx) {
     });
   await rebuildOrganisations(tx);
   return person;
+}
+
+async function updatesFor(tx: TenantTx, id: string) {
+  return (
+    await tx.execute<{ changed: string[]; members: number }>(sql`
+    select payload->'changed' as changed, (payload->>'members')::int as members
+    from outbound_events where topic = 'organisation.updated' and payload->>'organisation_id' = ${id}
+  `)
+  ).rows;
 }
 
 describe.skipIf(databaseUrl() === null)('reversible organisation exclusions', () => {
@@ -178,6 +189,78 @@ describe.skipIf(databaseUrl() === null)('reversible organisation exclusions', ()
     });
   });
 
+  it('announces the return of a retained empty alias exactly once, unless still excluded', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await seed(tx);
+      const canonical = 'domain:acme.io',
+        alias = 'domain:idle.io';
+      await tx
+        .insert(schema.organisations)
+        .values({ key: alias, name: 'Idle', kind: 'email_domain' });
+      await tagOrganisation(tx, { organisation: alias, tag: 'customer' });
+      const { id } = await getOrganisation(tx, alias);
+      const before = (await updatesFor(tx, id)).length;
+      await aliasOrganisation(tx, { canonical, alias });
+      await aliasOrganisation(tx, { canonical, alias, remove: true });
+      await rebuildOrganisations(tx);
+      expect((await getOrganisation(tx, alias)).id).toBe(id);
+      const updates = await updatesFor(tx, id);
+      expect(updates).toHaveLength(before + 1);
+      expect(updates).toContainEqual({ changed: ['aliases'], members: 0 });
+      await aliasOrganisation(tx, { canonical, alias });
+      await excludeOrganisation(tx, { id });
+      await aliasOrganisation(tx, { canonical, alias, remove: true });
+      expect(await updatesFor(tx, id)).toHaveLength(before + 1);
+    });
+  });
+
+  it('keeps edits on an excluded company quiet until restoration, including alias decisions', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await seed(tx);
+      const canonical = 'domain:acme.io',
+        alias = 'domain:other.io';
+      const { id } = await getOrganisation(tx, canonical);
+      const other = await getOrganisation(tx, alias);
+      await excludeOrganisation(tx, { id });
+      const before = await updatesFor(tx, id);
+      await tagOrganisation(tx, { organisation: id, tag: 'customer' });
+      await setOrganisationCustomField(tx, {
+        organisation: canonical,
+        field: 'tier',
+        value: 'Gold',
+      });
+      const preview = await previewOrganisationAlias(tx, { canonical, alias });
+      expect(preview.effects.eventTopics).toEqual(['organisation.dissolved']);
+      expect(preview.effects.summary).not.toContain('also receive updates');
+      await aliasOrganisation(tx, { canonical, alias });
+      await aliasOrganisation(tx, { canonical, alias, remove: true });
+      expect(await updatesFor(tx, id)).toEqual(before);
+      // The returning alternate's membership and alias transition share an update.
+      expect(await updatesFor(tx, other.id)).toEqual([
+        { changed: expect.arrayContaining(['members', 'aliases']), members: 1 },
+      ]);
+      await restoreOrganisation(tx, { id });
+      expect(await getOrganisation(tx, id)).toMatchObject({
+        tags: ['customer'],
+        customFields: [{ key: 'tier', value: 'Gold' }],
+      });
+      expect(await updatesFor(tx, id)).toContainEqual({ changed: ['exclusion'], members: 1 });
+    });
+  });
+
+  it('previews only dissolution when all alias members also belong to the canonical company', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await seed(tx);
+      const alias = 'domain:other.io';
+      await aliasOrganisation(tx, { canonical: 'domain:acme.io', alias });
+      const preview = await excludeOrganisation(tx, { id: alias, dry_run: true });
+      expect(preview.effects?.eventTopics).toEqual(['organisation.dissolved']);
+    });
+  });
+
   it('excludes only the named alias evidence and keeps the excluded alias readable', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
@@ -196,6 +279,12 @@ describe.skipIf(databaseUrl() === null)('reversible organisation exclusions', ()
       await rebuildOrganisations(tx);
       const alias = await getOrganisation(tx, 'domain:other.io');
       await aliasOrganisation(tx, { canonical: 'domain:acme.io', alias: alias.key });
+      expect((await getOrganisation(tx, 'domain:acme.io')).members).toBe(2);
+      const preview = await excludeOrganisation(tx, { id: alias.id, dry_run: true });
+      expect(preview.effects?.eventTopics).toEqual([
+        'organisation.dissolved',
+        'organisation.updated',
+      ]);
       expect((await getOrganisation(tx, 'domain:acme.io')).members).toBe(2);
       await excludeOrganisation(tx, { id: alias.id });
       expect(await getOrganisation(tx, alias.key)).toMatchObject({

@@ -19,14 +19,8 @@ describe.skipIf(databaseUrl() === null)('organisation exclusions CLI', () => {
   afterAll(async () => {
     await db?.close();
   });
-  it('excludes, lists, shows and restores through JSON, rolling back both dry-run mutations', async () => {
-    const ws = await seedWorkspace(db.system);
-    await db.db.tenant(ws, (tx) =>
-      tx
-        .insert(schema.organisations)
-        .values({ key: 'domain:personal.test', name: 'Personal', kind: 'email_domain' }),
-    );
-    const call = async (...args: string[]) =>
+  function organisations(ws: string) {
+    return async (...args: string[]) =>
       JSON.parse(
         (
           await exec(process.execPath, [CLI_BIN, 'organisations', ...args, '--json'], {
@@ -34,6 +28,41 @@ describe.skipIf(databaseUrl() === null)('organisation exclusions CLI', () => {
           })
         ).stdout,
       );
+  }
+
+  it('previews an alias before and after linking without reporting work twice', async () => {
+    const ws = await seedWorkspace(db.system);
+    const canonical = 'domain:primary.test',
+      alias = 'domain:alternate.test';
+    await db.db.tenant(ws, (tx) =>
+      tx.insert(schema.organisations).values([
+        { key: canonical, name: 'Primary', kind: 'email_domain' },
+        { key: alias, name: 'Alternate', kind: 'email_domain' },
+      ]),
+    );
+    const call = organisations(ws);
+    const preview = () => call('alias', canonical, alias, '--dry-run');
+    expect(await preview()).toMatchObject({
+      changed: true,
+      dryRun: true,
+      effects: { eventTopics: ['organisation.dissolved', 'organisation.updated'] },
+    });
+    expect(await call('alias', canonical, alias)).toMatchObject({ changed: true });
+    expect(await preview()).toMatchObject({
+      changed: false,
+      dryRun: true,
+      effects: { sinks: [], eventTopics: [] },
+    });
+  });
+
+  it('excludes, lists, shows and restores through JSON, rolling back both dry-run mutations', async () => {
+    const ws = await seedWorkspace(db.system);
+    await db.db.tenant(ws, (tx) =>
+      tx
+        .insert(schema.organisations)
+        .values({ key: 'domain:personal.test', name: 'Personal', kind: 'email_domain' }),
+    );
+    const call = organisations(ws);
     expect(await call('exclude', 'domain:personal.test', '--dry-run')).toMatchObject({
       dissolved: true,
       dryRun: true,

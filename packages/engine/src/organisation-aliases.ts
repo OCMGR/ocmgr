@@ -5,6 +5,7 @@ import { OrganisationAliasError, OrganisationNotFoundError } from './errors.js';
 import { actorColumns } from './label-helpers.js';
 import { organisationReadySql } from './organisation-erasure.js';
 import { organisationKeyOf } from './organisation-key.js';
+import { previewOrganisationChange } from './organisation-preview.js';
 import { recordOrganisationEvents } from './organisation-privacy.js';
 import { rebuildOrganisations } from './organisations.js';
 
@@ -24,9 +25,22 @@ export async function listOrganisationAliases(tx: TenantTx) {
   };
 }
 
-export async function aliasOrganisation(
+type AliasInput = { canonical: string; alias: string; actor?: Actor };
+
+export function previewOrganisationAlias(tx: TenantTx, input: AliasInput) {
+  return previewOrganisationChange(tx, input.alias, (nested, topics) =>
+    applyAlias(nested, input, topics),
+  );
+}
+
+export function aliasOrganisation(tx: TenantTx, input: AliasInput & { remove?: boolean }) {
+  return applyAlias(tx, input);
+}
+
+async function applyAlias(
   tx: TenantTx,
-  input: { canonical: string; alias: string; actor?: Actor; remove?: boolean },
+  input: AliasInput & { remove?: boolean },
+  eventTopics?: Set<string>,
 ) {
   await lockWorkspace(tx, 'exclusive', 'organisation.alias');
   const canonical = organisationKeyOf(input.canonical);
@@ -97,7 +111,7 @@ export async function aliasOrganisation(
           github_login: string | null;
         }>(sql`select id,key,kind,name,domain,github_login from organisations where key = ${alias}`)
       ).rows[0];
-      if (row)
+      if (row) {
         await recordOrganisationEvents(tx, [
           {
             topic: 'organisation.dissolved',
@@ -112,37 +126,19 @@ export async function aliasOrganisation(
             },
           },
         ]);
+        eventTopics?.add('organisation.dissolved');
+      }
     }
-    await rebuildOrganisations(tx);
-    const row = (
-      await tx.execute<{
-        id: string;
-        key: string;
-        kind: string;
-        name: string;
-        domain: string | null;
-        github_login: string | null;
-        member_count: number;
-        employees: number | null;
-      }>(sql`select * from organisations where key = ${canonical}`)
-    ).rows[0];
-    if (row)
-      await recordOrganisationEvents(tx, [
-        {
-          topic: 'organisation.updated',
-          data: {
-            organisation_id: row.id,
-            key: row.key,
-            kind: row.kind,
-            name: row.name,
-            domain: row.domain,
-            github_login: row.github_login,
-            members: row.member_count,
-            employees: row.employees,
-            changed: ['aliases'],
-          },
-        },
-      ]);
+    // Fold the decision into the rebuild's update, including a newly visible
+    // alternate with zero members. Removed or still excluded rows stay silent.
+    await rebuildOrganisations(tx, 'all', {
+      aliasChangedKeys: input.remove ? [canonical, alias] : [canonical],
+      eventTopics,
+    });
+    const [row] = await tx
+      .select({ id: schema.organisations.id })
+      .from(schema.organisations)
+      .where(eq(schema.organisations.key, canonical));
     await tx.insert(schema.auditEvents).values({
       actorType: input.actor?.type ?? 'user',
       actorId: input.actor?.id ?? null,
@@ -153,9 +149,6 @@ export async function aliasOrganisation(
   }
   return { canonical, alias, changed };
 }
-export async function unaliasOrganisation(
-  tx: TenantTx,
-  input: { canonical: string; alias: string; actor?: Actor },
-) {
+export async function unaliasOrganisation(tx: TenantTx, input: AliasInput) {
   return aliasOrganisation(tx, { ...input, remove: true });
 }
