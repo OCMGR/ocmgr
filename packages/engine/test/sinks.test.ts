@@ -1895,12 +1895,21 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
         .insert(schema.members)
         .values({ status: 'tombstone', mergedInto: member })
         .returning({ id: schema.members.id });
-      return m?.id as string;
+      const id = m?.id as string;
+      // Typed on it after the last export, and moved on with the merge.
+      await tx
+        .insert(schema.memberProfiles)
+        .values({ memberId: id, attrs: { name: 'Ada', title: 'Countess' } });
+      return id;
     });
     await t.db.tenant(ws, (tx) =>
-      tx
-        .insert(schema.sinkDeliveries)
-        .values({ sinkId: sink.id, eventId: crypto.randomUUID(), memberId: loser, status: 'sent' }),
+      tx.insert(schema.sinkDeliveries).values({
+        sinkId: sink.id,
+        eventId: crypto.randomUUID(),
+        memberId: loser,
+        status: 'sent',
+        sentFields: { ocmgr_name: 'Ada' },
+      }),
     );
     const [merge] = await t.db.tenant(ws, (tx) =>
       enqueueSinkDeliveries(tx, {
@@ -1915,6 +1924,16 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
     expect(input.id).toBe(loser);
     expect(input.properties.ocmgr_member_id).toBe(loser);
     expect(input.properties.ocmgr_merged_into).toBe(member);
+    // The log says what the contact holds. A title that was never sent is in
+    // neither: an erasure would not look for it in a delivery after the merge.
+    expect(input.properties).not.toHaveProperty('jobtitle');
+    const [logged] = await t.db.tenant(ws, (tx) =>
+      tx
+        .select({ status: schema.sinkDeliveries.status, sent: schema.sinkDeliveries.sentFields })
+        .from(schema.sinkDeliveries)
+        .where(eq(schema.sinkDeliveries.id, merge?.deliveryId as string)),
+    );
+    expect(logged).toEqual({ status: 'sent', sent: { ocmgr_name: 'Ada' } });
   });
 
   async function mergedContacts(failure?: string) {

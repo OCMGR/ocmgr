@@ -289,6 +289,15 @@ export async function awkwardCommunity(
       ],
     );
 
+  // And in some communities, a member of staff who is a bot everywhere.
+  if (seed % 4 === 0)
+    for (const { connection, externalId } of accounts.filter((a) => /-(9|18)$/.test(a.externalId)))
+      await t.superuser.query(
+        `insert into non_person_accounts (workspace_id, connection_id, external_id, evidence, evidence_at, classified_at)
+         values ($1, $2, $3, 'bot', now(), now()) on conflict do nothing`,
+        [ws, connection, externalId],
+      );
+
   for (const { id: connectionId, kind: source, run: ingestRunId } of connections.slice(0, 4)) {
     const authors = accounts.filter((a) => a.connection === connectionId && !a.quiet);
     if (authors.length === 0) continue;

@@ -380,6 +380,19 @@ async function enqueueEventDeliveries(
         if (!(await organisationCopyIsLive(tx, row.id, subjectId))) continue;
         rowAction = 'dissolve';
       }
+      // Up to 0.11, the log of a merge held what the old member said then, sent
+      // or not, and its date can be after the time that the erasure is about.
+      if (rowAction === 'redact')
+        await tx
+          .update(sinkDeliveries)
+          .set({ sentFields: {} })
+          .where(
+            and(
+              eq(sinkDeliveries.sinkId, row.id),
+              eq(sinkDeliveries.memberId, subjectId),
+              eq(sinkDeliveries.action, 'merge'),
+            ),
+          );
       /*
        * The filter decides who travels, and it is *not* consulted for a
        * redaction. Somebody who has left a segment has still had a copy of

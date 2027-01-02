@@ -14,7 +14,7 @@ export async function watchLabels(t: TestDatabase): Promise<void> {
   await t.superuser.query(`
     create table far_label_writes (
       n bigint default nextval('identity_moves_n_seq'), workspace_id uuid, member_id uuid,
-      anchor uuid, action text, key uuid, value text, previous text, stamp timestamptz,
+      anchor uuid, action text, key uuid, value text, previous timestamptz, stamp timestamptz,
       unique (workspace_id, action, key, stamp)
     );
     create function note_label() returns trigger language plpgsql security definer
@@ -59,7 +59,7 @@ export async function watchLabels(t: TestDatabase): Promise<void> {
           w.action := 'field';
           w.key := new.field_id;
           w.value := new.value;
-          if tg_op = 'UPDATE' then w.previous := old.value; end if;
+          if tg_op = 'UPDATE' then w.previous := old.updated_at; end if;
           w.stamp := new.updated_at;
         end if;
       end if;
@@ -118,7 +118,7 @@ export async function checkLabels(
       null::uuid as anchor, null::text as value, null::text as previous, null::text as stamp, i.created_at as at
     from identity_moves m join identities i on i.id=m.identity_id where m.workspace_id=$1
     union all
-    select n, action, member_id, key, anchor, value, previous, stamp::text, stamp
+    select n, action, member_id, key, anchor, value, previous::text, stamp::text, stamp
     from far_label_writes where workspace_id=$1 order by n`,
     [ws],
   );
@@ -206,17 +206,18 @@ export async function checkLabels(
     if (action === 'segment.member_added') picked.set(about, claim);
     if (action === 'field') {
       const people: Claims = own.get(key) ?? new Map();
-      // Values in this world name the write. The previous visible value
-      // and any older value of the anchor are both superseded.
+      // The value it replaced and any older value of the anchor are both
+      // superseded. The stamp names that value, not its text: an import can
+      // write the same text on two people, and one of them can wait.
       const prior = beside.filter((id) => people.has(id));
       if (
         previous === null
           ? prior.some((id) => !people.get(id)?.unsure)
-          : !prior.some((id) => people.get(id)?.value === previous)
+          : !prior.some((id) => people.get(id)?.stamp === previous)
       )
         bad('LB replaced a value nobody held', { member, key, previous, prior });
       for (const id of prior)
-        if (previous === null || people.get(id)?.value === previous) people.delete(id);
+        if (previous === null || people.get(id)?.stamp === previous) people.delete(id);
       own.set(key, people.set(about, claim));
     }
   }
