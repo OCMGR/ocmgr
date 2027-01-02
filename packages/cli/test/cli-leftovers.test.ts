@@ -40,6 +40,7 @@ vi.mock('@ocmgr/engine', async (original) => ({
   sendMemberCard: mocks.sendMemberCard,
   runRoutingTest: mocks.runRoutingTest,
   setWorkspaceSettings: mocks.setWorkspaceSettings,
+  workspaceLogoView: vi.fn(async () => ({ source: null, foundFrom: null })),
   checkMemberToAgent: mocks.checkMemberToAgent,
   checkMemberToSubscription: mocks.checkMemberToSubscription,
 }));

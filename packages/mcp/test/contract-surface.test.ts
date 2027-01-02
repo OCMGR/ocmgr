@@ -199,6 +199,16 @@ describe('contract query validation', () => {
   });
 });
 
+it('a logo is bounded base64, or null, and is never read as a data URL', () => {
+  const input = TOOL_DEFINITIONS.set_workspace_settings.input;
+  const largest = Buffer.alloc(8 * 1024 * 1024).toString('base64');
+  expect(input.safeParse({ logo: largest }).success).toBe(true);
+  expect(input.safeParse({ logo: `${largest}AAAA` }).success).toBe(false);
+  expect(input.safeParse({ logo: null }).success).toBe(true);
+  for (const logo of ['', 'data:image/png;base64,AAAA', 'AA AA', 'https://example.com/a.png'])
+    expect(input.safeParse({ logo }).success).toBe(false);
+});
+
 it('settings accept GET spellings, retain aliases, and reject conflicts', () => {
   const input = TOOL_DEFINITIONS.set_workspace_settings.input;
   expect(

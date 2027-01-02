@@ -114,6 +114,11 @@ export const CLI_WITHOUT_TOOL: AllowlistEntry[] = [
     reason: 'Binary file download; get_organisation exposes hasLogo.',
   },
   {
+    cli: 'ocmgr workspace refresh-logo',
+    reason:
+      'Terminal equivalent of the lookup the app starts by itself when a source is connected or a day has passed; get_workspace_settings says where the logo came from.',
+  },
+  {
     cli: 'ocmgr links refresh-icons',
     reason:
       'Terminal maintenance equivalent of images.link_icons; the worker fetches due link favicons automatically.',
@@ -501,6 +506,11 @@ export const REST_WITHOUT_TOOL: RouteAllowlistEntry[] = [
     route: 'GET /auth/context',
     reason:
       'The sign-in page reads it before anything has authenticated, to know which buttons to draw and whether this browser already has a session. There is no agent equivalent of "which browser is this", and the workspace list it carries is `listMemberships`, which an agent reads through `list_my_workspaces` for the person behind its connection.',
+  },
+  {
+    route: 'GET /auth/workspace-logo/{workspaceId}',
+    reason:
+      'The logo’s bytes, for the workspace menu, which draws every workspace the signed-in person belongs to rather than the one a credential names. get_workspace_settings says which logo is shown and set_workspace_settings changes it.',
   },
   {
     route: 'GET /auth/avatar/{userId}',

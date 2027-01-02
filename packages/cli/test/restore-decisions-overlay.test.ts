@@ -912,6 +912,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     const target = await s.restore(nightly);
     await target.pool.query('drop table label_duplicates');
     await target.pool.query('drop table data_checks');
+    await target.pool.query('drop table workspace_logos');
     for (const table of ['member_tags', 'segment_members', 'member_custom_values', 'notes'])
       await target.pool.query(
         `alter table ${table} drop column origin_identity_id, drop column origin_member_id`,

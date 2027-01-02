@@ -949,6 +949,19 @@ export function createDiscourseConnector(
       }
       return bodies;
     },
+    async logo(ctx) {
+      const client = clientFor(ctx);
+      const info = await client.getAllowing<Record<string, unknown>>('/site/basic-info.json', {});
+      // The square ones only: `logo_url` is the wide header wordmark. Discourse
+      // serves its own sketch for a forum that never uploaded one.
+      for (const value of [info?.data.logo_small_url, info?.data.apple_touch_icon_url]) {
+        if (typeof value !== 'string' || value === '') continue;
+        const url = URL.parse(value, client.baseUrl);
+        if (!url || url.pathname === '/' || /logo-sketch/.test(url.pathname)) continue;
+        return { url: url.href };
+      }
+      return null;
+    },
     async verify(ctx): Promise<VerifyResult> {
       try {
         const client = clientFor(ctx);

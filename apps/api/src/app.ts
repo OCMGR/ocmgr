@@ -38,6 +38,7 @@ import { VERSION } from './version.js';
  */
 
 import { createMcpGuard, publicUrlOriginProblem } from '@ocmgr/auth';
+import { connectorForConnection, credentialsFor } from '@ocmgr/connectors';
 import { isApiKeyToken } from '@ocmgr/db';
 import {
   auditErasureRefusal,
@@ -654,6 +655,18 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
       ...(options.maxBodyBytes === undefined ? {} : { maxBodyBytes: options.maxBodyBytes }),
       ...(options.cellCookieDomain ? { cellCookieDomain: options.cellCookieDomain } : {}),
       ...(options.photos ? { photos: options.photos } : {}),
+      // Logos follow the same switch: both are pictures fetched behind a page load.
+      ...(options.photos
+        ? {
+            logos: {
+              connectorFor: connectorForConnection,
+              credentialsFor: (connector, stored) =>
+                credentialsFor(connector, options.credentialEnv ?? {}, stored),
+              ...(options.hosted === undefined ? {} : { hosted: options.hosted }),
+              ...(options.photos.fetch ? { fetch: options.photos.fetch } : {}),
+            },
+          }
+        : {}),
     });
   }
 

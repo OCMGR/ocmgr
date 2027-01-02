@@ -233,6 +233,22 @@ export function createBettermodeConnector(
       }
       return result;
     },
+    async logo(ctx) {
+      const image = z.object({ url: z.string().optional() }).nullish();
+      const network = z
+        .object({ id: z.string(), favicon: image, logo: image })
+        .parse(
+          (
+            await client(ctx).query(
+              'query OcmgrLogo { network { id favicon { ... on Image { url } } logo { ... on Image { url } } } }',
+            )
+          ).network,
+        );
+      assertNetwork(ctx, network.id);
+      // The favicon is the square one; the logo is usually a wide wordmark.
+      const url = network.favicon?.url ?? network.logo?.url;
+      return url ? { url } : null;
+    },
     async verify(ctx) {
       try {
         const api = client(ctx);

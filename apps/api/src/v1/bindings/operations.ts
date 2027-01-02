@@ -1,4 +1,4 @@
-import { TOOL_DEFINITIONS } from '@ocmgr/mcp';
+import { MAX_LOGO_BASE64, TOOL_DEFINITIONS } from '@ocmgr/mcp';
 
 import { bindTool, bool, int, object, only, str } from './shared.js';
 
@@ -99,6 +99,8 @@ export const binding69 = bindTool(TOOL_DEFINITIONS.set_workspace_settings, {
   method: 'PATCH',
   path: '/settings',
   scope: 'admin',
+  // An uploaded logo travels in the body as base64.
+  maxBodyBytes: MAX_LOGO_BASE64 + 64 * 1024,
   input: (_c, body) => object(body, 'the request body'),
 });
 

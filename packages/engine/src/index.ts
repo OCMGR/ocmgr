@@ -240,3 +240,4 @@ export * from './url-secret.js';
 export * from './usage.js';
 export * from './v2-queries.js';
 export * from './workflow.js';
+export * from './workspace-logo.js';

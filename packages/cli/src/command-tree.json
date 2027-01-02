@@ -2427,6 +2427,11 @@
         "registration": "registerAdmin"
       },
       {
+        "name": "refresh-logo",
+        "description": "Ask the connected sources for the workspace logo now, without waiting a day",
+        "registration": "registerWorkspaceSettings"
+      },
+      {
         "name": "settings",
         "description": "What \"the community\" means here: team domains, the reply window, and whether outbound events may carry personal data",
         "commands": [
@@ -2462,6 +2467,14 @@
               {
                 "flags": "--no-require-two-factor",
                 "description": "Make two-factor optional"
+              },
+              {
+                "flags": "--logo <file>",
+                "description": "Use this PNG, JPEG, GIF or WebP image as the logo, up to 8 MB"
+              },
+              {
+                "flags": "--no-logo",
+                "description": "Remove the uploaded logo; the one from a source, or initials, shows again"
               },
               {
                 "flags": "--sso-default-role <role>",

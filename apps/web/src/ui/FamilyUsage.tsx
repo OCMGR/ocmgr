@@ -1,4 +1,6 @@
 import { useUsage } from '../api/queries/workspace.js';
+import { useSession } from '../api/session.js';
+import { WorkspaceAvatar } from './WorkspaceAvatar.js';
 
 const monthName = new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' });
 const count = (value: number) => value.toLocaleString('en-GB');
@@ -6,6 +8,7 @@ const count = (value: number) => value.toLocaleString('en-GB');
 /** Family totals are returned by the server; this table never requests another tenant. */
 export function FamilyUsage() {
   const usage = useUsage();
+  const session = useSession();
   const family = usage.data?.family;
   if (!family) return null;
   const month = usage.data?.months[0]?.month;
@@ -42,7 +45,13 @@ export function FamilyUsage() {
               >
                 <th scope="row" className="min-w-0 grow text-left font-normal">
                   <div className="flex items-center gap-2.5">
-                    <span className="size-4 shrink-0 rounded-chip bg-clay" aria-hidden="true" />
+                    {/* A workspace the person is not in has no logo they may read. */}
+                    <WorkspaceAvatar
+                      workspace={
+                        session.data?.workspaces?.find((w) => w.id === workspace.id) ?? workspace
+                      }
+                      size={16}
+                    />
                     <span className="flex flex-wrap items-baseline gap-x-2">
                       <span className="text-row font-medium text-ink">{workspace.name}</span>
                       <span className="text-fine text-muted">

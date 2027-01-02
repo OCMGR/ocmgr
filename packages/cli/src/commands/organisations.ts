@@ -9,8 +9,9 @@
  * after a bulk load or a version upgrade. Its allowlist entry in
  * `packages/mcp/src/parity.ts` says so.
  */
-import { connectorForConnection, posterFor } from '@ocmgr/connectors';
-import { linkSettingsFrom } from '@ocmgr/core';
+import { readFile, stat } from 'node:fs/promises';
+import { connectorForConnection, credentialsFor, posterFor } from '@ocmgr/connectors';
+import { linkSettingsFrom, RequestRefusedError } from '@ocmgr/core';
 import { readWorkspaceFacts } from '@ocmgr/db';
 import {
   AgentPrivacyMode,
@@ -33,6 +34,7 @@ import {
   listOrganisationExclusions,
   listOrganisationSets,
   listOrganisations,
+  MAX_LOGO_UPLOAD_BYTES,
   MAX_REPLY_SLA_HOURS,
   ORGANISATION_SORTS,
   OrganisationSetCreateInput,
@@ -43,15 +45,18 @@ import {
   type OrganisationSort,
   organisationChangeEffects,
   organisationsToCsv,
+  preparedLogo,
   previewOrganisationSet,
   RestoreOrganisationInput,
   rebuildOrganisations,
   refreshOrganisationLogos,
   refreshOrganisationSet,
+  refreshWorkspaceLogo,
   renderExport,
   resolveConnectionCredentials,
   restoreOrganisation,
   sendOrganisationCard,
+  setWorkspaceLogo,
   setWorkspaceSettings,
   TEAM_TAG,
   tagOrganisation,
@@ -59,6 +64,7 @@ import {
   unaliasOrganisation,
   untagOrganisation,
   updateOrganisationSet,
+  workspaceLogoView,
 } from '@ocmgr/engine';
 import { isMcpSubscription } from '@ocmgr/events';
 import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
@@ -799,10 +805,47 @@ export function registerOrganisations(program: Command): void {
  * top-level `settings`, because a workspace is what these settings belong to
  * and `ocmgr workspace create` uses the same group.
  */
+async function logoFromFile(path: string): Promise<Buffer> {
+  let size: number;
+  try {
+    size = (await stat(path)).size;
+    if (size <= MAX_LOGO_UPLOAD_BYTES) return await preparedLogo(await readFile(path));
+  } catch (error) {
+    if (error instanceof RequestRefusedError) throw error;
+    throw new CliError('USAGE', `--logo could not read ${path}`, 'Check the path of the image.');
+  }
+  throw new CliError('USAGE', '--logo must be an image of at most 8 MB');
+}
+
 export function registerWorkspaceSettings(program: Command): void {
   const workspace =
     program.commands.find((c) => c.name() === 'workspace') ??
     program.command('workspace').description('Workspaces');
+  workspace
+    .command('refresh-logo')
+    .description('Ask the connected sources for the workspace logo now, without waiting a day')
+    .action(
+      withOutput(async (out, opts: GlobalOptions) => {
+        const h = openHandles();
+        try {
+          out.result(
+            await refreshWorkspaceLogo(
+              h.db,
+              requireWorkspace(opts.workspace),
+              {
+                connectorFor: connectorForConnection,
+                credentialsFor: (connector, stored) =>
+                  credentialsFor(connector, process.env, stored),
+              },
+              { force: true, dryRun: opts.dryRun === true },
+            ),
+          );
+        } finally {
+          await h.close();
+        }
+      }),
+    );
+
   const settings = workspace
     .command('settings')
     .description(
@@ -817,6 +860,7 @@ export function registerWorkspaceSettings(program: Command): void {
         const ws = requireWorkspace(opts.workspace);
         const current = await read(ws, async (tx) => ({
           ...(await getWorkspaceSettings(tx)),
+          logo: await workspaceLogoView(tx),
           ...(await getWorkspaceIdentity(tx, process.env.OCMGR_PUBLIC_URL)),
           ...(await readWorkspaceFacts(tx)),
         }));
@@ -853,6 +897,11 @@ export function registerWorkspaceSettings(program: Command): void {
     )
     .option('--require-two-factor', 'Require two-factor for people who do not use SSO')
     .option('--no-require-two-factor', 'Make two-factor optional')
+    .option('--logo <file>', 'Use this PNG, JPEG, GIF or WebP image as the logo, up to 8 MB')
+    .option(
+      '--no-logo',
+      'Remove the uploaded logo; the one from a source, or initials, shows again',
+    )
     .option('--sso-default-role <role>', 'Default SSO membership: member or viewer')
     .option('--agent-privacy <mode>', 'standard, masked or pseudonymous')
     .option('--judgment-enabled', 'Allow instance judgment and thread tone for this workspace')
@@ -879,6 +928,8 @@ export function registerWorkspaceSettings(program: Command): void {
             requireTwoFactor?: boolean | undefined;
             ssoDefaultRole?: 'member' | 'viewer';
             agentPrivacy?: string;
+            /** `false` is --no-logo. */
+            logo?: string | false;
             clearTeamDomains?: boolean;
             replySlaHours?: string;
             eventsIncludePersonalData?: boolean;
@@ -906,6 +957,7 @@ export function registerWorkspaceSettings(program: Command): void {
             opts.requireTwoFactor === undefined &&
             opts.ssoDefaultRole === undefined &&
             opts.agentPrivacy === undefined &&
+            opts.logo === undefined &&
             teamDomains === undefined &&
             opts.replySlaHours === undefined &&
             events === undefined &&
@@ -914,7 +966,7 @@ export function registerWorkspaceSettings(program: Command): void {
           ) {
             throw new CliError(
               'USAGE',
-              'nothing to set: pass --agent-privacy, --team-domains (or --clear-team-domains), --reply-sla-hours, --judgment-enabled and/or --events-include-personal-data',
+              'nothing to set: pass --logo, --agent-privacy, --team-domains (or --clear-team-domains), --reply-sla-hours, --judgment-enabled and/or --events-include-personal-data',
             );
           }
           // Before the transaction opens, like the JSON below: a window past a
@@ -932,8 +984,14 @@ export function registerWorkspaceSettings(program: Command): void {
             opts.enrichmentCaps === undefined
               ? undefined
               : EnrichmentCaps.parse(parseJsonFlag(opts.enrichmentCaps, '--enrichment-caps'));
-          const result = await write(ws, opts.dryRun === true, (tx) =>
-            setWorkspaceSettings(tx, {
+          const logo =
+            typeof opts.logo === 'string'
+              ? await logoFromFile(opts.logo)
+              : opts.logo === false
+                ? null
+                : undefined;
+          const result = await write(ws, opts.dryRun === true, async (tx) => ({
+            ...(await setWorkspaceSettings(tx, {
               expected: opts.expectedFields,
               // An explicit empty list is how the engine clears it, and
               // only --clear-team-domains sends one.
@@ -952,8 +1010,12 @@ export function registerWorkspaceSettings(program: Command): void {
               // At a terminal the actor is a person holding DATABASE_URL; the
               // audit row a changed setting writes says so.
               actor: terminalActor(),
-            }),
-          );
+            })),
+            logo: await (async () => {
+              if (logo !== undefined) await setWorkspaceLogo(tx, logo, terminalActor());
+              return workspaceLogoView(tx);
+            })(),
+          }));
           // Team domains and the reply window both affect segment filters.
           if ((teamDomains !== undefined || replySlaHours !== undefined) && opts.dryRun !== true)
             await queueDeferredSegments(out, ws);
