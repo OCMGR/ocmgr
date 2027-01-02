@@ -983,7 +983,7 @@ export async function updateConnection(
       const { sinkDeliveries, sinks } = schema;
       await tx
         .update(sinkDeliveries)
-        .set({ nextAttemptAt: null, lastError: null, updatedAt: now?.() ?? new Date() })
+        .set({ nextAttemptAt: null, lastError: null, updatedAt: sql`clock_timestamp()` })
         .where(
           and(
             eq(sinkDeliveries.status, 'pending'),
