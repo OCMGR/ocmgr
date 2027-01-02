@@ -14,6 +14,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
+import type { ExploreResult } from '../src/explore/protocol.js';
 import { TOOLS_BY_NAME } from '../src/tools/index.js';
 import { sweep, sweepTools } from './tool-sweep-fixture.js';
 
@@ -24,8 +25,90 @@ const MEMBERS = 20_000;
  * then time out on the tenth.
  */
 const CALLS = 12;
-/** A slow read is repeated for this long, then left: it has run often enough. */
-const READ_BUDGET_MS = 10_000;
+/** Bound each read, but report any that never reached the reused plan. */
+const READ_BUDGET_MS = 90_000;
+
+async function checkRead(name: string, call: () => Promise<unknown>) {
+  const started = performance.now();
+  // Some fixture IDs deliberately do not exist, so ordinary refusals are expected.
+  const failure = /timeout|Failed query|Estimated query cost exceeds/i;
+  for (let n = 1; n <= CALLS; n++) {
+    if (performance.now() - started >= READ_BUDGET_MS)
+      return `${name} stopped after ${n - 1} of ${CALLS} calls at the time limit`;
+    const errors: string[] = [];
+    try {
+      const result = await call();
+      if (name === 'explore') {
+        // Both explore and the calls the fixture returns can report an error as data.
+        const output = result as ExploreResult;
+        const replies = Array.isArray(output.value) ? [output, ...output.value] : [output];
+        for (const reply of replies) {
+          if (reply?.error) errors.push(`${reply.error.code} ${reply.error.message}`);
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof Error)) throw e;
+      // The caller's full member–organisation join should exceed the 100,000 SQL cost ceiling.
+      if (name === 'run_query' && /^Estimated query cost exceeds 100,000(?:;|$)/.test(e.message))
+        continue;
+      errors.push(`${e.message} ${e.cause instanceof Error ? e.cause.message : ''}`);
+    }
+    const error = errors.find((message) => failure.test(message));
+    if (error) return `${name}, call ${n} (${error})`;
+    if (name === 'run_query')
+      return `${name}, call ${n} (expected a cost refusal at 100,000, remove the exception if the query now fits)`;
+  }
+  return undefined;
+}
+
+it('counts timeouts returned by explore and reads refused on estimated cost', async () => {
+  expect(
+    await checkRead('explore', async () => ({
+      error: { code: 'TIMEOUT', message: 'Deadline exceeded' },
+    })),
+  ).toContain('explore, call 1');
+  expect(
+    await checkRead('explore', async () => ({
+      value: [
+        { error: { code: 'INVALID_INPUT', message: 'Estimated query cost exceeds 100,000' } },
+      ],
+    })),
+  ).toContain('explore, call 1');
+  expect(
+    await checkRead('get_metric', async () => {
+      throw new Error('Estimated query cost exceeds 100,000');
+    }),
+  ).toContain('get_metric, call 1');
+});
+
+it('requires the caller SQL cost refusal on every run_query call', async () => {
+  const refused = async () => {
+    throw new Error('Estimated query cost exceeds 100,000; narrow the range or use a rollup');
+  };
+  expect(await checkRead('run_query', refused)).toBeUndefined();
+  let calls = 0;
+  expect(await checkRead('run_query', async () => (++calls === CALLS ? [] : refused()))).toContain(
+    'run_query, call 12 (expected a cost refusal',
+  );
+  expect(
+    await checkRead('run_query', async () => {
+      throw new Error('statement timeout');
+    }),
+  ).toContain('run_query, call 1 (statement timeout');
+});
+
+it('names a read that ran out of time before the plan could be reused', async () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    expect(
+      await checkRead('list_connections', async () => {
+        clock.mockReturnValue(READ_BUDGET_MS);
+      }),
+    ).toContain('list_connections stopped after 1 of 12');
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 /** A community arriving all at once, in the shape the connectors leave it. */
 async function importCommunity(
@@ -130,26 +213,14 @@ describe.skipIf(databaseUrl() === null)('every read of a community that has just
     const reads = Object.entries(sweep(ids)).filter(
       ([name, args]) => !('skip' in args) && TOOLS_BY_NAME.get(name)?.annotations.readOnlyHint,
     );
-    const timedOut: string[] = [];
+    const failures: string[] = [];
     const recent = new Date(Date.now() - 3 * 86_400_000).toISOString();
     for (const [name, args] of reads) {
-      const started = performance.now();
-      for (let n = 1; n <= CALLS && performance.now() - started < READ_BUDGET_MS; n++) {
-        const error = await call(
-          ws,
-          name,
-          name === 'export_activity' ? { ...args, since: recent } : args,
-          false,
-        ).then(
-          () => null,
-          (e: Error) => `${e.message} ${e.cause instanceof Error ? e.cause.message : ''}`,
-        );
-        if (error !== null && /timeout|Failed query/i.test(error)) {
-          timedOut.push(`${name}, call ${n}`);
-          break;
-        }
-      }
+      const failure = await checkRead(name, () =>
+        call(ws, name, name === 'export_activity' ? { ...args, since: recent } : args, false),
+      );
+      if (failure) failures.push(failure);
     }
-    expect(timedOut).toEqual([]);
+    expect(failures).toEqual([]);
   }, 600_000);
 });

@@ -1,4 +1,4 @@
-import { refreshStatistics } from '@ocmgr/db';
+import { refreshStatistics, tolerateLostConnections } from '@ocmgr/db';
 import { defineSystemJob } from '@ocmgr/jobs';
 import pg from 'pg';
 import { z } from 'zod';
@@ -17,13 +17,19 @@ export function statisticsRefreshJob(options: { connectionString: string }) {
     sendOptions: () => ({ singletonKey: 'statistics.refresh' }),
     work: { localConcurrency: 1 },
     run: async (_payload, ctx) => {
-      const pool = new pg.Pool({
-        connectionString: options.connectionString,
-        max: 1,
-        connectionTimeoutMillis: 5_000,
-      });
+      const pool = tolerateLostConnections(
+        new pg.Pool({
+          connectionString: options.connectionString,
+          max: 1,
+          connectionTimeoutMillis: 5_000,
+        }),
+      );
       try {
-        const tables = await refreshStatistics(pool, { signal: ctx.signal });
+        const tables = await refreshStatistics(pool, {
+          signal: ctx.signal,
+          onFailure: (tables) => ctx.log('database statistics refresh failed', { tables }),
+        });
+        ctx.signal?.throwIfAborted();
         if (tables.length > 0) ctx.log('database statistics refreshed', { tables });
       } finally {
         await pool.end();
