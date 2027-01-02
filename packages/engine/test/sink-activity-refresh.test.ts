@@ -13,6 +13,7 @@ import {
 } from '../../db/test/harness.js';
 import { ingest } from '../src/ingest.js';
 import { recomputeProfiles } from '../src/profiles.js';
+import { activityRefreshes } from '../src/sinks/activity-refresh.js';
 import { analyticsUserKey } from '../src/sinks/analytics-render.js';
 import { DEFAULT_SINK_TOPICS } from '../src/sinks/shared.js';
 import { sweepSinkEvents } from '../src/sinks.js';
@@ -273,4 +274,70 @@ it.skipIf(databaseUrl() === null)(
     }
   },
   60000,
+);
+
+it.skipIf(databaseUrl() === null)(
+  'refreshes a last_seen-only sink for a one-microsecond change',
+  async () => {
+    const t = await freshDatabase();
+    try {
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        const connectionId = await seedConnection(tx);
+        const { memberId, id: identityId } = await seedIdentity(tx, connectionId);
+        const [sink] = await tx
+          .insert(schema.sinks)
+          .values({
+            connectionId,
+            name: 'Times',
+            kind: 'warehouse',
+            mapping: 's3',
+            fields: ['last_seen'],
+            enabled: true,
+            verifiedAt: new Date(),
+            topics: ['member.updated'],
+          })
+          .returning();
+        if (!sink) throw Error('Missing sink');
+        const add = async (at: string) => {
+          const id = crypto.randomUUID();
+          await tx.insert(schema.activityEvents).values({
+            id,
+            connectionId,
+            externalId: id,
+            identityId,
+            type: 'message',
+            occurredAt: sql`${at}::timestamptz`,
+            payload: {},
+          });
+          return { id: crypto.randomUUID(), payload: { activity_id: id } };
+        };
+        const first = '2025-03-01T12:00:00.123001Z';
+        const last = '2025-03-01T12:00:00.123002Z';
+        await add(first);
+        const subject = await renderSinkSubject(tx, memberId);
+        expect(subject?.last_seen).toBe(first);
+        await tx.insert(schema.sinkDeliveries).values({
+          sinkId: sink.id,
+          eventId: crypto.randomUUID(),
+          subjectKind: 'member',
+          memberId,
+          action: 'upsert',
+          status: 'sent',
+          sentAt: new Date(),
+          sentFields: { last_seen: first },
+        });
+        expect(await activityRefreshes(tx, sink, [await add(first)], [])).toHaveLength(0);
+        expect(await activityRefreshes(tx, sink, [await add(last)], [])).toMatchObject([
+          { memberId, activityRefresh: true },
+        ]);
+        expect(await renderSinkSubject(tx, memberId)).toMatchObject({
+          first_seen: first,
+          last_seen: last,
+        });
+      });
+    } finally {
+      await t.close();
+    }
+  },
 );
