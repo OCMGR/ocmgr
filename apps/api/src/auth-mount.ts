@@ -340,7 +340,8 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
         '/auth/oauth/connectors/revoke',
         '/auth/avatar',
       ].includes(c.req.path) ||
-      c.req.path.startsWith('/auth/avatar/')
+      c.req.path.startsWith('/auth/avatar/') ||
+      c.req.path.startsWith('/auth/workspace-logo/')
     ) {
       const verdict = limiter.take(`session:${anonymousBucket(clientIp(c))}`);
       for (const [key, value] of Object.entries(rateLimitHeaders(verdict))) c.header(key, value);
@@ -440,7 +441,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
     if (remember !== null) c.header('Set-Cookie', remember);
     const [workspaces, photo] = await Promise.all([
       listMemberships(auth, session.userId).then((memberships) =>
-        withLogos(options.db, memberships, options.logos),
+        withLogos(options.db, memberships, session.workspaceId, options.logos),
       ),
       contextPhoto(auth, session, options.photos),
     ]);

@@ -113,6 +113,25 @@ const cases: [keyof typeof sources, string, unknown, CommunityLogo | null][] = [
     },
     { url: 'https://cdn.example.com/icon.png' },
   ],
+  [
+    'discourse',
+    'nothing when both are the stock sketch, one of them resized',
+    {
+      logo_small_url: '/images/discourse-logo-sketch-small.png',
+      apple_touch_icon_url:
+        'https://cdn.example.com/optimized/1X/_129430568242d1b7f853bb13ebea28b3f6af4e7_2_180x180.png',
+    },
+    null,
+  ],
+  [
+    'discourse',
+    'the touch icon as the second choice',
+    { logo_small_url: '/uploads/small.svg', apple_touch_icon_url: '/uploads/touch.png' },
+    {
+      url: 'https://forum.example.com/uploads/small.svg',
+      fallbackUrl: 'https://forum.example.com/uploads/touch.png',
+    },
+  ],
   ['discourse', 'nothing for only a wordmark', { logo_url: '/wide.png' }, null],
   [
     'flarum',
@@ -197,12 +216,29 @@ describe('the logo a source has for its community', () => {
     expect(await teams()).toEqual({ bytes: Buffer.from([1, 2, 3]) });
     expect(String(graph.mock.lastCall?.[0])).toMatch(/\/photo\/\$value$/);
   });
-  it.each([404, 403])('treats a Teams %i as no picture', async (status) => {
-    graph.mockResolvedValueOnce(new Response(null, { status }));
+  it('treats a Teams 404 as no picture', async () => {
+    graph.mockResolvedValueOnce(new Response(null, { status: 404 }));
     expect(await teams()).toBeNull();
   });
-  it('treats a Teams outage as a failure, not as a removed picture', async () => {
-    graph.mockResolvedValueOnce(new Response(null, { status: 503 }));
-    await expect(teams()).rejects.toMatchObject({ code: 'teams_http_503' });
+  it.each([403, 503])(
+    'treats a Teams %i as a failure, not as a removed picture',
+    async (status) => {
+      graph.mockResolvedValueOnce(new Response(null, { status }));
+      await expect(teams()).rejects.toMatchObject({ code: `teams_http_${status}` });
+    },
+  );
+  it('treats a Discourse refusal as a failure', async () => {
+    const connector = createDiscourseConnector({
+      fetch: async () => new Response('{}', { status: 403 }),
+    });
+    await expect(
+      connector.logo?.({
+        config: connector.configSchema.parse(sources.discourse[1]),
+        credentials: sources.discourse[2],
+        connectionId: 'c',
+        ingestRunId: 'logo',
+        now: () => '2027-01-02T12:00:00.000Z',
+      }),
+    ).rejects.toThrow();
   });
 });

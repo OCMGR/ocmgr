@@ -23,7 +23,7 @@ function titleOf(logo: Logo): string {
 function detailOf(logo: Logo, isOwner: boolean): string {
   if (!isOwner) return 'Only a workspace owner can change the logo.';
   if (logo.source === 'connection') return 'Upload your own image to replace it.';
-  if (logo.source === null) return 'None of your connected sources has a logo.';
+  if (logo.source === null) return 'Upload an image, or connect a source that has a logo.';
   return logo.foundFrom === null
     ? 'Remove it to go back to your initials.'
     : `Remove it to go back to the one from ${sourceName(logo.foundFrom)}.`;

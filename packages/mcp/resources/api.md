@@ -2753,13 +2753,14 @@ count as a logo.
 `GET /v1/settings` returns `logo.source` (`upload`, `connection` or null) and
 `logo.foundFrom`, the connector whose logo is shown or would be shown without
 the upload. `PATCH /v1/settings` takes `logo`: an image as base64 (PNG, JPEG,
-GIF or WebP, at most 8 MB), or null to remove the upload. It needs the admin
+GIF or WebP, at most 8 MB and 16 megapixels), or null to remove the upload. It needs the admin
 scope. At a terminal, use `ocmgr workspace settings set --logo <file>` or
 `--no-logo`.
 
 The server keeps a 256px WebP copy, so browsers never ask a vendor for it. It
-asks the sources again when they change and once a day. A source that cannot be
-reached keeps its last logo and is asked again after six hours.
+asks the sources again when they change, when one is verified, and once a day. A
+source that cannot be reached keeps its last logo and is asked again after six
+hours. A paused source keeps its last logo and is not asked.
 `ocmgr workspace refresh-logo` asks now.
 
 ## Profile photos

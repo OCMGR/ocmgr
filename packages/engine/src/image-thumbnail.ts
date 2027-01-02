@@ -43,18 +43,27 @@ async function isGeneratedIdenticon(
   meta: { width?: number; height?: number },
 ): Promise<boolean> {
   if (meta.width !== 420 || meta.height !== 420) return false;
-  // A 35px border, then 70px blocks: twelve 35px cells see every block twice.
-  const cells = await image
+  const { data, info } = await image
     .clone()
-    .resize(12, 12, { fit: 'fill', kernel: 'nearest' })
     .toColourspace('srgb')
     .removeAlpha()
     .raw()
-    .toBuffer();
+    .toBuffer({ resolveWithObject: true });
+  // A 35px border, then 70px blocks: the middle of each of 12 by 12 cells.
+  const colour = (x: number, y: number) => {
+    const at = ((y * 35 + 17) * info.width + x * 35 + 17) * info.channels;
+    return data.subarray(at, at + info.channels).toString('hex');
+  };
   const colours = new Set<string>();
-  for (let at = 0; at < cells.length; at += 3)
-    colours.add(`${cells[at]},${cells[at + 1]},${cells[at + 2]}`);
-  return colours.size <= 2 && cells[0] === 240 && cells[1] === 240 && cells[2] === 240;
+  for (let y = 0; y < 12; y++)
+    for (let x = 0; x < 12; x++) {
+      const edge = x === 0 || y === 0 || x === 11 || y === 11;
+      if (edge && colour(x, y) !== 'f0f0f0') return false;
+      // The left half is drawn again on the right.
+      if (colour(x, y) !== colour(11 - x, y)) return false;
+      colours.add(colour(x, y));
+    }
+  return colours.size <= 2;
 }
 
 /**

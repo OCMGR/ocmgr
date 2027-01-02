@@ -80,7 +80,7 @@ describe('Settings, General, Logo', () => {
     mountAt('/settings');
     const logo = within(await section());
     expect(await logo.findByText('Showing initials')).toBeVisible();
-    expect(logo.getByText('None of your connected sources has a logo.')).toBeVisible();
+    expect(logo.getByText('Upload an image, or connect a source that has a logo.')).toBeVisible();
     expect(logo.queryByRole('button', { name: 'Remove' })).toBeNull();
     server.use(
       http.patch('/v1/settings', async ({ request }) => {

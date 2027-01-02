@@ -208,8 +208,8 @@ export const teamsConnector: Connector<Config, string> = {
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
-      // Graph answers 404 for a team without a picture, and 403 without the consent.
-      if (response.status === 404 || response.status === 403) return null;
+      // Graph answers 404 for a team without a picture.
+      if (response.status === 404) return null;
       throw invalid(`teams_http_${response.status}`);
     }
     return { bytes: await readBytesBounded(response, { maxBytes: 2 * 1024 * 1024, signal }) };

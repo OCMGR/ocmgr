@@ -17,6 +17,7 @@ import { movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db'
 import { egressFetch, ResponseBodyLimitError, readBytesBounded } from '@ocmgr/egress';
 import { asc, ne, sql } from 'drizzle-orm';
 import { isProvenanceConnection } from './carriers.js';
+import { STOPPED_STATUSES } from './connection-status.js';
 import { storedConnectorSettings } from './connector-config.js';
 import { auditDecision } from './decision-audit.js';
 import type { StoredImage } from './entity-images.js';
@@ -31,6 +32,8 @@ const LOGO_RETRY_MS = 6 * 3_600_000;
 /** How long one lookup may run before another process may start its own. */
 const LOGO_CLAIM_MS = 5 * 60_000;
 const CONNECTION_TIMEOUT_MS = 20_000;
+/** Every source together, so a lookup ends while its claim still holds. */
+const LOOKUP_TIMEOUT_MS = LOGO_CLAIM_MS - 60_000;
 const MAX_FETCHED_BYTES = 2 * 1024 * 1024;
 
 export interface WorkspaceLogoView {
@@ -96,7 +99,7 @@ export async function preparedLogo(input: Uint8Array): Promise<Buffer> {
       'USAGE',
       input.length > MAX_LOGO_UPLOAD_BYTES
         ? 'That image is over 8 MB. Choose a smaller one.'
-        : 'That file is not an image Datum can read. Choose a PNG, JPEG, GIF or WebP.',
+        : 'That file is not an image Datum can read. Choose a PNG, JPEG, GIF or WebP of up to 16 megapixels.',
     );
   return image;
 }
@@ -128,7 +131,11 @@ export async function setWorkspaceLogo(
   );
 }
 
-/** The connections that can be asked, oldest first, and a fingerprint of them. */
+/**
+ * The connections that have a logo to give, oldest first, and a fingerprint of
+ * them. Verification is in it because replacing a credential clears it: a new
+ * key can belong to another community.
+ */
 async function logoConnections(tx: TenantTx, runtime: WorkspaceLogoRuntime) {
   const rows = await tx
     .select({
@@ -136,7 +143,8 @@ async function logoConnections(tx: TenantTx, runtime: WorkspaceLogoRuntime) {
       kind: schema.connections.kind,
       name: schema.connections.name,
       config: schema.connections.config,
-      lastVerifyOk: schema.connections.lastVerifyOk,
+      status: schema.connections.status,
+      lastVerifyAt: schema.connections.lastVerifyAt,
     })
     .from(schema.connections)
     .where(ne(schema.connections.status, 'disconnected'))
@@ -144,7 +152,9 @@ async function logoConnections(tx: TenantTx, runtime: WorkspaceLogoRuntime) {
   const connections = rows.flatMap((row) => {
     if (isProvenanceConnection(row)) return [];
     const connector = runtime.connectorFor(row);
-    return connector?.logo ? [{ ...row, connector }] : [];
+    return connector?.logo
+      ? [{ ...row, connector, stopped: STOPPED_STATUSES.includes(row.status) }]
+      : [];
   });
   const version = createHash('sha256')
     .update(
@@ -152,7 +162,8 @@ async function logoConnections(tx: TenantTx, runtime: WorkspaceLogoRuntime) {
         connections.map((c) => [
           c.id,
           c.connector.name,
-          c.lastVerifyOk,
+          c.stopped,
+          c.lastVerifyAt,
           storedConnectorSettings(c.config),
         ]),
       ),
@@ -171,27 +182,45 @@ export async function workspaceLogoDue(
   runtime: WorkspaceLogoRuntime,
 ): Promise<boolean> {
   const now = runtime.now?.() ?? new Date();
-  if (await movementPaused(tx, runtime.hosted, now)) return false;
   const { connections, version } = await logoConnections(tx, runtime);
   const { rows } = await tx.execute<{ due: boolean }>(sql`
     select ${claimable(version, now)} as due from workspace_logos where source = 'connection'`);
-  return rows[0]?.due ?? connections.length > 0;
+  if (!(rows[0]?.due ?? connections.length > 0)) return false;
+  return !(await movementPaused(tx, runtime.hosted, now));
 }
 
 async function fetchLogo(logo: CommunityLogo, runtime: WorkspaceLogoRuntime, signal: AbortSignal) {
   if ('bytes' in logo) return workspaceLogoThumbnail(logo.bytes);
+  const image = await fetchPicture(logo.url, logo.maybeIdenticon === true, runtime, signal);
+  return image === null && logo.fallbackUrl !== undefined
+    ? fetchPicture(logo.fallbackUrl, false, runtime, signal)
+    : image;
+}
+
+/**
+ * Null only when the picture is gone or is not one Datum can use. Any other
+ * refusal, and a page where the picture should be, says nothing about the logo.
+ */
+async function fetchPicture(
+  url: string,
+  refuseIdenticon: boolean,
+  runtime: WorkspaceLogoRuntime,
+  signal: AbortSignal,
+) {
   const request = runtime.fetch ?? egressFetch(undefined, undefined, { kind: 'workspace-logo' });
-  const response = await request(logo.url, { redirect: 'error', signal });
-  if (!response.ok) {
+  const response = await request(url, { redirect: 'error', signal });
+  const page = /^(?:text\/html|application\/(?:xhtml\+xml|json))\b/i.test(
+    response.headers.get('content-type') ?? '',
+  );
+  if (!response.ok || page) {
     void response.body?.cancel().catch(() => undefined);
-    if (response.status === 429 || response.status >= 500)
-      throw new Error('The logo could not be fetched right now');
-    return null;
+    if (response.status === 404 || response.status === 410) return null;
+    throw new Error('The logo could not be fetched right now');
   }
   try {
     return await workspaceLogoThumbnail(
       await readBytesBounded(response, { maxBytes: MAX_FETCHED_BYTES, signal }),
-      { refuseIdenticon: logo.maybeIdenticon === true },
+      { refuseIdenticon },
     );
   } catch (error) {
     if (error instanceof ResponseBodyLimitError) return null;
@@ -245,11 +274,19 @@ export async function refreshWorkspaceLogo(
   let asked = 0;
   let found: { image: Buffer; connectionId: string; connector: string } | null = null;
   let keep = false;
+  const deadline = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
   for (const row of claim.connections) {
+    // A paused source is not asked, and the logo it gave before stays.
+    if (row.stopped) {
+      if (row.id !== claim.current) continue;
+      keep = true;
+      break;
+    }
     asked++;
     try {
       const { connector } = row;
-      const signal = AbortSignal.timeout(CONNECTION_TIMEOUT_MS);
+      const signal = AbortSignal.any([deadline, AbortSignal.timeout(CONNECTION_TIMEOUT_MS)]);
+      signal.throwIfAborted();
       const stored = await resolveConnectionCredentials(run, row, runtime.connectorFor, {
         dryRun: options.dryRun === true,
       });

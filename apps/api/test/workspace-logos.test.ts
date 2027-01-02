@@ -1,5 +1,8 @@
+import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { schema } from '@ocmgr/db';
-import { refreshWorkspaceLogo, workspaceLogoView } from '@ocmgr/engine';
+import { setCredentials, workspaceLogoView } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +15,7 @@ import {
 import { emailSignIn } from '../../../packages/auth/test/two-factor-helpers.js';
 import { createApp } from '../src/app.js';
 import { RateLimiter } from '../src/rate-limit.js';
+import { withLogos } from '../src/workspace-logos.js';
 
 /** A 1×1 PNG: decodable, so the server re-encodes it as a 256px WebP. */
 const PNG = Buffer.from(
@@ -21,6 +25,38 @@ const PNG = Buffer.from(
 /** The same picture past the 1 MB every other request body is held to. */
 const LARGE = Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024)]);
 
+/** A Discourse forum with a small logo, which can hold its answers back. */
+async function startForum() {
+  let asked = 0;
+  let open = 0;
+  let peak = 0;
+  let gate = Promise.resolve();
+  const server = createServer(async (_request, response) => {
+    asked++;
+    open++;
+    peak = Math.max(peak, open);
+    await gate;
+    open--;
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ logo_small_url: 'https://pictures.example/a.png' }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    asked: () => asked,
+    open: () => open,
+    peak: () => peak,
+    hold() {
+      let release = () => {};
+      gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
 describe.skipIf(databaseUrl() === null)('workspace logos', () => {
   let h: AuthHarness;
   let app: ReturnType<typeof createApp>;
@@ -29,8 +65,12 @@ describe.skipIf(databaseUrl() === null)('workspace logos', () => {
   let owner: string[];
   let member: string[];
   let outsider: string[];
+  let forum: Awaited<ReturnType<typeof startForum>>;
 
   beforeAll(async () => {
+    vi.stubEnv('OCMGR_MASTER_KEYS', `logos:${randomBytes(32).toString('base64')}`);
+    vi.stubEnv('OCMGR_EGRESS_PRIVATE', 'allow');
+    forum = await startForum();
     h = await authHarness();
     ours = await h.workspace('Ours');
     theirs = await h.workspace('Theirs');
@@ -58,7 +98,9 @@ describe.skipIf(databaseUrl() === null)('workspace logos', () => {
     outsider = await person('outsider@example.test', theirs, 'owner');
   });
   afterAll(async () => {
+    await forum?.close();
     await h?.close();
+    vi.unstubAllEnvs();
   });
 
   const request = (path: string, cookies: string[], body?: unknown) =>
@@ -130,48 +172,97 @@ describe.skipIf(databaseUrl() === null)('workspace logos', () => {
     expect(await logoFor(owner)).toBeNull();
   });
 
-  it('looks behind the page load when a source is connected, and only for that workspace', async () => {
-    await h.t.db.tenant(ours, (tx) =>
-      tx.insert(schema.connections).values({
-        kind: 'generic',
-        name: 'Luma',
-        status: 'active',
-        config: { connector: 'luma' },
-      }),
-    );
+  const connect = (workspace: string, name: string, values: Record<string, unknown> = {}) =>
+    h.t.db.tenant(workspace, async (tx) => {
+      const [row] = await tx
+        .insert(schema.connections)
+        .values({
+          kind: 'discourse',
+          name,
+          status: 'active',
+          config: { baseUrl: forum.url },
+          ...values,
+        })
+        .returning({ id: schema.connections.id });
+      if (!row) throw new Error('no connection');
+      await setCredentials(tx, row.id, { apiKey: 'key', apiUsername: 'system' });
+    });
+
+  it('finds a logo behind the page load when a source is connected, and only for that workspace', async () => {
+    await connect(ours, 'Forum');
     // The page does not wait for the source: this answer still has no logo.
     expect(await logoFor(owner)).toBeNull();
-    await vi.waitFor(async () => {
-      const { rows } = await h.t.superuser.query(
-        `select workspace_id from workspace_logos where source = 'connection'`,
-      );
-      expect(rows).toEqual([{ workspace_id: ours }]);
+    await vi.waitFor(async () => expect(await logoFor(member)).toMatch(/\?v=/), { timeout: 5000 });
+    expect(forum.asked()).toBe(1);
+    expect(await h.t.db.tenant(ours, workspaceLogoView)).toEqual({
+      source: 'connection',
+      foundFrom: 'discourse',
     });
-    const found = await refreshWorkspaceLogo(
-      h.t.db,
-      ours,
-      {
-        connectorFor: () =>
-          ({
-            name: 'luma',
-            setup: { inputs: [] },
-            configSchema: { parse: (value: unknown) => value },
-            logo: async () => ({ url: 'https://pictures.example/a' }),
-          }) as never,
-        credentialsFor: (_connector, stored) => stored,
-        fetch: (async () => new Response(new Uint8Array(PNG))) as typeof fetch,
-      },
-      { force: true },
-    );
-    expect(found).toMatchObject({ source: 'connection', foundFrom: 'luma' });
-    expect(await logoFor(member)).toMatch(/\?v=/);
+    expect((await request((await logoFor(member)) as string, member)).status).toBe(200);
     expect(await logoFor(outsider)).toBeNull();
     await h.t.db.tenant(ours, (tx) =>
       tx
         .update(schema.connections)
         .set({ status: 'disconnected' })
-        .where(eq(schema.connections.name, 'Luma')),
+        .where(eq(schema.connections.name, 'Forum')),
     );
-    expect(await h.t.db.tenant(ours, workspaceLogoView)).toEqual({ source: null, foundFrom: null });
+    expect(await logoFor(owner)).toBeNull();
+  });
+
+  it('runs two lookups at once at most, and answers again without asking about closed workspaces', async () => {
+    const email = 'many@example.test';
+    await emailSignIn(h, email);
+    const spaces: string[] = [];
+    for (let n = 0; n < 5; n++) {
+      const id = await h.workspace(`Many ${n}`);
+      await h.joinWorkspace(email, id, 'owner');
+      await connect(id, 'Forum');
+      spaces.push(id);
+    }
+    const cookies = jar([], (await emailSignIn(h, email)).cookies);
+    const release = forum.hold();
+    expect((await request('/auth/context', cookies)).status).toBe(200);
+    await vi.waitFor(() => expect(forum.open()).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(forum.open()).toBe(2);
+    release();
+    const logos = async () =>
+      (
+        (await (await request('/auth/context', cookies)).json()) as {
+          workspaces: { logo: string | null }[];
+        }
+      ).workspaces.filter((w) => w.logo !== null).length;
+    await vi.waitFor(async () => expect(await logos()).toBe(5), { timeout: 10_000 });
+    expect(forum.peak()).toBe(2);
+    const read = vi.spyOn(h.t.db, 'tenant');
+    expect(await logos()).toBe(5);
+    const reads = new Set(read.mock.calls.map(([id]) => id));
+    read.mockRestore();
+    expect(spaces.filter((id) => reads.has(id)).length).toBeLessThanOrEqual(1);
+  });
+
+  it('answers with initials when a logo cannot be read', async () => {
+    const failing = vi.spyOn(h.t.db, 'tenant').mockImplementationOnce(() => {
+      throw new Error('no connection to spare');
+    });
+    const memberships = [{ workspaceId: ours, name: 'Ours', slug: 'ours', role: 'owner' as const }];
+    expect(await withLogos(h.t.db, memberships, ours, undefined)).toMatchObject([{ logo: null }]);
+    failing.mockRestore();
+  });
+
+  it('serves the picture only after the second factor a workspace asks for', async () => {
+    await request('/v1/settings', owner, { logo: PNG.toString('base64') });
+    const address = (await logoFor(member)) as string;
+    const require = (requireTwoFactor: boolean) =>
+      h.t.db.tenant(ours, (tx) => tx.update(schema.workspaceSettings).set({ requireTwoFactor }));
+    await require(true);
+    expect((await request(address, member)).status).toBe(404);
+    await require(false);
+    expect((await request(address, member)).status).toBe(200);
+  });
+
+  it('is under the same request limit as the page itself', async () => {
+    const response = await request(`/auth/workspace-logo/${ours}`, owner);
+    expect(response.headers.get('x-ratelimit-limit')).toBe('1000');
   });
 });

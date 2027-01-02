@@ -1122,6 +1122,8 @@ export type DiscoveryOptions = z.infer<typeof DiscoveryOptions>;
 export type CommunityLogo =
   | {
       url: string;
+      /** A second picture to use when the first is missing or is an SVG. */
+      fallbackUrl?: string;
       /** The source draws an identicon when no logo is set and does not say which this is. */
       maybeIdenticon?: boolean;
     }

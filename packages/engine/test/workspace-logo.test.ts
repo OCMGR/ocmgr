@@ -97,6 +97,16 @@ describe('the stored logo', () => {
       .png()
       .toBuffer();
     expect(await workspaceLogoThumbnail(flat, { refuseIdenticon: true })).not.toBeNull();
+    // Two flat colours on GitHub's own grey, but not mirrored.
+    const corner = await sharp({
+      create: { width: 420, height: 420, channels: 3, background: '#f0f0f0' },
+    })
+      .composite([
+        { input: await sharp(flat).resize(140, 140).png().toBuffer(), top: 70, left: 70 },
+      ])
+      .png()
+      .toBuffer();
+    expect(await workspaceLogoThumbnail(corner, { refuseIdenticon: true })).not.toBeNull();
   });
 
   it.each([
@@ -106,7 +116,8 @@ describe('the stored logo', () => {
   ])('refuses %s as an upload', async (_what, bytes) => {
     await expect(preparedLogo(bytes)).rejects.toMatchObject({
       code: 'USAGE',
-      message: 'That file is not an image Datum can read. Choose a PNG, JPEG, GIF or WebP.',
+      message:
+        'That file is not an image Datum can read. Choose a PNG, JPEG, GIF or WebP of up to 16 megapixels.',
     });
   });
   it('refuses an upload over 8 MB before decoding it', async () => {
@@ -278,6 +289,74 @@ describe.skipIf(databaseUrl() === null)('a workspace logo', () => {
     give(slack, await green());
     expect(await refresh()).toMatchObject({ foundFrom: 'slack', asked: 1, failed: [] });
     expect((await pixel((await shown()) as Buffer, 9, 9))[1]).toBeGreaterThan(150);
+  });
+
+  it.each([
+    ['a refused picture', () => new Response(null, { status: 403 })],
+    ['a timeout', () => new Response(null, { status: 408 })],
+    [
+      'a page where the picture should be',
+      () =>
+        new Response('<p>Wait</p>', { headers: { 'content-type': 'text/html; charset=utf-8' } }),
+    ],
+  ])('keeps the logo through %s', async (_what, answer) => {
+    const slack = await connect('slack', await red());
+    await connect('github', await green());
+    await refresh();
+    pictures.set(`https://pictures.example/${slack}`, answer);
+    expect(await refresh({ force: true })).toMatchObject({ foundFrom: 'slack', failed: ['slack'] });
+    pictures.delete(`https://pictures.example/${slack}`);
+    expect(await refresh({ force: true })).toMatchObject({ foundFrom: 'github', failed: [] });
+  });
+
+  const setStatus = (id: string, status: 'active' | 'paused' | 'needs_reauth') =>
+    tenant((tx) =>
+      tx.update(schema.connections).set({ status }).where(eq(schema.connections.id, id)),
+    );
+  it.each(['paused', 'needs_reauth'] as const)(
+    'does not ask a %s source, and keeps the logo it gave',
+    async (status) => {
+      const slack = await connect('slack', await red());
+      const github = await connect('github', await green());
+      await refresh();
+      await setStatus(slack, status);
+      asked.length = 0;
+      expect(await refresh({ force: true })).toMatchObject({ foundFrom: 'slack', asked: 0 });
+      expect(await shown()).not.toBeNull();
+      expect(asked).toEqual([]);
+      // One that never gave a logo is passed over until it is active again.
+      await tenant((tx) => tx.execute(sql`delete from workspace_logos`));
+      expect(await refresh()).toMatchObject({ foundFrom: 'github', asked: 1 });
+      expect(asked).toEqual([github]);
+      await setStatus(slack, 'active');
+      expect(await refresh()).toMatchObject({ foundFrom: 'slack', asked: 1 });
+    },
+  );
+
+  it('asks again when a connection is given another credential', async () => {
+    const slack = await connect('slack', await red());
+    await refresh();
+    for (const lastVerifyAt of [new Date(clock), null]) {
+      await tenant((tx) =>
+        tx.update(schema.connections).set({ lastVerifyAt }).where(eq(schema.connections.id, slack)),
+      );
+      expect(await refresh()).toMatchObject({ asked: 1 });
+      expect(await refresh()).toMatchObject({ asked: 0 });
+    }
+  });
+
+  it('uses the second picture when the first is an SVG or is missing', async () => {
+    const forum = await connect(
+      'discourse',
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+    );
+    const url = `https://pictures.example/${forum}`;
+    logos.set(forum, async () => ({ url, fallbackUrl: `${url}/touch` }));
+    const touch = await green();
+    pictures.set(`${url}/touch`, () => new Response(new Uint8Array(touch)));
+    expect(await refresh()).toMatchObject({ foundFrom: 'discourse' });
+    pictures.delete(url);
+    expect(await refresh({ force: true })).toMatchObject({ foundFrom: 'discourse', failed: [] });
   });
 
   it('moves on when a source removes its logo', async () => {

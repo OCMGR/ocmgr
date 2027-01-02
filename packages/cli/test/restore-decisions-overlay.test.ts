@@ -29,6 +29,7 @@ import {
   segmentHistoryFor,
   setCredentials,
   setCustomField,
+  setWorkspaceLogo,
   setWorkspaceSettings,
   tagMember,
   unmergeLink,
@@ -908,6 +909,8 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
         actor: { type: 'user', id: 'u1' },
       }),
     );
+    const logo = Buffer.from('uploaded that afternoon');
+    await s.source.db.tenant(s.ws, (tx) => setWorkspaceLogo(tx, logo));
     const hourly = await s.hourly();
     const target = await s.restore(nightly);
     await target.pool.query('drop table label_duplicates');
@@ -933,6 +936,8 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
       where created_at >= 1798697345493`);
     await s.overlay(target.url, hourly);
     expect(await labelsOf(target.pool)).toHaveLength(6);
+    const logos = await target.pool.query('select source, image from workspace_logos');
+    expect(logos.rows).toEqual([{ source: 'upload', image: logo }]);
   }, 300_000);
 
   it('restores a transferred installation and its renewed grant cutoff before routing', async () => {
