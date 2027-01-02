@@ -67,13 +67,11 @@ import { activityWindow } from './activity-window.js';
 import { chunk } from './chunk.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { MemberNotFoundError, RequestRefusedError } from './errors.js';
-import { parseInstantBound } from './instant.js';
+import { displayInstantText, instantKey, parseInstantBound } from './instant.js';
 import {
   attributionPlanRecovery,
   conversionSource,
-  cursorInstant,
   decodeLinkCursor,
-  displayLinkInstant,
   encodeLinkCursor,
   previousLinkClick,
   type ReportedColumns,
@@ -254,7 +252,7 @@ async function linkKeys(tx: TenantTx): Promise<LinkKeys> {
   const rows = await tx
     .select({
       id: schema.trackedLinks.id,
-      created: cursorInstant(sql`${schema.trackedLinks.createdAt}`).mapWith(String),
+      created: instantKey(sql`${schema.trackedLinks.createdAt}`).mapWith(String),
       targetUrl: schema.trackedLinks.targetUrl,
       utmPolicy: schema.trackedLinks.utmPolicy,
       utmSource: schema.trackedLinks.utmSource,
@@ -273,7 +271,7 @@ async function linkKeys(tx: TenantTx): Promise<LinkKeys> {
     id: string;
     at: string;
     before: Partial<UtmFields>;
-  }>(sql`select subjects->>'linkId' as id, ${cursorInstant(sql`created_at`)} as at,
+  }>(sql`select subjects->>'linkId' as id, ${instantKey(sql`created_at`)} as at,
       "before"
     from audit_events where action = 'tracked_link.updated'
       and "before" ?| array['utmSource','utmMedium','utmCampaign','utmContent','utmTerm','utmPolicy','targetUrl']
@@ -327,7 +325,7 @@ async function loadConversions(tx: TenantTx, ids: readonly string[]): Promise<Co
     click_token: string | null;
     referrer_host: string | null;
   }>(sql`
-    select a.id, a.type, ${cursorInstant(sql`a.occurred_at`)} as occurred_at, i.member_id,
+    select a.id, a.type, ${instantKey(sql`a.occurred_at`)} as occurred_at, i.member_id,
       a.connection_id, a.thread_ref,
       aa.activity_event_id is not null as has_reported,
       aa.utm_source, aa.utm_medium, aa.utm_campaign, aa.utm_content, aa.utm_term,
@@ -889,7 +887,7 @@ export async function sweepAttributionPage(
   // The second arm is attribution a later read filled in beside an activity
   // older than the window: it is new evidence, so it is walked by its own time.
   const rows = await tx.execute<{ id: string; created_at: string }>(sql`
-    select id, ${cursorInstant(sql`at`)} as created_at from (
+    select id, ${instantKey(sql`at`)} as created_at from (
       (select a.id, a.created_at as at from activity_events a
       join identities i on i.id = a.identity_id
       where ${from(sql`a.created_at`)}
@@ -1078,6 +1076,19 @@ const GROUP_KEY: Record<AttributionGroup, SQL> = {
 };
 
 /**
+ * The period a report and its list of conversions share. Signup Sources supplies
+ * the first UTC midnight. Like the rolling default, the period runs through now.
+ * An event's history has no implicit end.
+ */
+function attributionPeriod(cutoff: string | null, eventId: string | undefined, now: Date) {
+  if (cutoff === null) return (_time: SQL) => sql``;
+  const since = sql`${cutoff}::timestamptz`;
+  if (eventId !== undefined) return (time: SQL) => sql`and ${time} >= ${since}`;
+  const window = activityWindow({ since }, sql`${now.toISOString()}::timestamptz`);
+  return (time: SQL) => sql`and ${window.includes(time)}`;
+}
+
+/**
  * Conversions by channel, source, campaign, item or link, each with its basis
  * breakdown, and one row for the conversions no link explains. Clicks beside
  * them exclude bots, previews and scanners. Your team is left out of both
@@ -1113,21 +1124,7 @@ export async function getAttributionReport(
         ).toISOString()
       : undefined);
   const cutoff = since === undefined ? null : parseInstantBound('since', since);
-  // Signup Sources supplies the first UTC midnight. Like the rolling default,
-  // this report runs through now. An event's history has no implicit end.
-  const window =
-    cutoff && input.event_id === undefined
-      ? activityWindow(
-          { since: sql`${cutoff}::timestamptz` },
-          sql`${now.toISOString()}::timestamptz`,
-        )
-      : undefined;
-  const inPeriod = (time: SQL) =>
-    window
-      ? sql`and ${window.includes(time)}`
-      : cutoff
-        ? sql`and ${time} >= ${cutoff}::timestamptz`
-        : sql``;
+  const inPeriod = attributionPeriod(cutoff, input.event_id, now);
   const types = input.types === 'events_and_forms' ? SIGNUP_TYPES : CONVERSION_TYPES;
   const inWindow = sql`${conversionSql(types)}
       ${input.source ? sql`and ${conversionSource} = ${input.source}` : sql``}
@@ -1360,7 +1357,7 @@ type StoredRow = {
 };
 
 const storedSelect = sql`
-  select a.id as activity_id, a.type, ${cursorInstant(sql`a.occurred_at`)} as occurred_at, i.member_id,
+  select a.id as activity_id, a.type, ${instantKey(sql`a.occurred_at`)} as occurred_at, i.member_id,
     (select ce.id from community_events ce where ce.connection_id = a.connection_id and ce.thread_ref = a.thread_ref
       order by ce.starts_at desc limit 1) as community_event_id,
     ca.link_id, l.host, l.slug, l.channel, l.source, l.campaign, l.content,
@@ -1374,7 +1371,7 @@ function storedView(settings: LinkSettings, r: StoredRow): ConversionAttribution
   return {
     activityId: r.activity_id,
     type: r.type,
-    occurredAt: displayLinkInstant(r.occurred_at),
+    occurredAt: displayInstantText(r.occurred_at),
     memberId: r.member_id,
     communityEventId: r.community_event_id,
     linkId: r.link_id,
@@ -1407,6 +1404,11 @@ export async function listConversionAttributions(
   const cursor = input.cursor === undefined ? null : decodeLinkCursor(input.cursor, order);
   const memberId = input.member_id ? await attributionMember(tx, input.member_id) : undefined;
   if (memberId === null) return { conversions: [], nextCursor: null };
+  const inPeriod = attributionPeriod(
+    input.since ? parseInstantBound('since', input.since) : null,
+    input.event_id,
+    new Date(),
+  );
   const rows = await tx.execute<StoredRow>(sql`${storedSelect}
     where ${notErasedIdentitySql(sql`a.identity_id`)}
       ${input.team === true ? sql`` : sql`and not ${isOutsideCommunitySql(ws, sql`i.member_id`)}`}
@@ -1414,7 +1416,7 @@ export async function listConversionAttributions(
       ${eventFilter}
       ${input.link_id ? sql`and ca.link_id = ${input.link_id}::uuid` : sql``}
       ${input.basis ? sql`and ca.basis = ${input.basis}` : sql``}
-      ${input.since ? sql`and a.occurred_at >= ${parseInstantBound('since', input.since)}::timestamptz` : sql``}
+      ${inPeriod(sql`a.occurred_at`)}
       ${
         cursor === null
           ? sql``
@@ -1454,7 +1456,7 @@ export async function explainAttribution(
     member_id: string;
     community_event_id: string | null;
   }>(sql`
-    select a.id, a.type, ${cursorInstant(sql`a.occurred_at`)} as occurred_at, i.member_id,
+    select a.id, a.type, ${instantKey(sql`a.occurred_at`)} as occurred_at, i.member_id,
       (select ce.id from community_events ce where ce.connection_id = a.connection_id and ce.thread_ref = a.thread_ref
         order by ce.starts_at desc limit 1) as community_event_id
     from activity_events a join identities i on i.id = a.identity_id
@@ -1483,7 +1485,7 @@ export async function explainAttribution(
   return {
     activityId: activity.id,
     type: activity.type,
-    occurredAt: displayLinkInstant(activity.occurred_at),
+    occurredAt: displayInstantText(activity.occurred_at),
     memberId: activity.member_id,
     conversion: conversion !== undefined,
     communityEventId: activity.community_event_id,

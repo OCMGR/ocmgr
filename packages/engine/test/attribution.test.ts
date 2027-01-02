@@ -970,7 +970,7 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
         });
       });
       await sweep(ws);
-      const read = (filter: { event_id?: string }) =>
+      const read = (filter: { event_id?: string; since?: string }) =>
         t.db.tenant(ws, async (tx) => ({
           totals: (await getAttributionReport(tx, filter, on.settings)).totals,
           types: (await listConversionAttributions(tx, filter, on.settings)).conversions
@@ -985,6 +985,20 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
         totals: { conversions: 4, utm_link: 2, unattributed: 2 },
         types: ['event_registered', 'form_submitted'],
       });
+
+      // A source can date a signup after now. The list for a period leaves it
+      // out, as the report for that period does, and an event keeps it.
+      const since = new Date(Date.now() - 86_400_000).toISOString();
+      expect((await read({ since })).types).toEqual(['event_registered', 'form_submitted']);
+      await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`update activity_events set occurred_at = now() + interval '2 days'
+          where external_id = 'event_registered-true' and connection_id = ${connectionId}`),
+      );
+      expect(await read({ since })).toMatchObject({
+        totals: { conversions: 3, utm_link: 1 },
+        types: ['form_submitted'],
+      });
+      expect((await read({ since, event_id: event.id })).types).toEqual(['event_registered']);
     });
 
     it('repairs old stored answers after the model changes, outside the new-conversion window', async () => {

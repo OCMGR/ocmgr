@@ -2,13 +2,7 @@ import { postgresMicrosecondBound, requestInstant } from '@ocmgr/core';
 import { type SQL, sql } from 'drizzle-orm';
 import { InvalidInstantError } from './errors.js';
 
-/** Fixed width for chronological ordering across independently read pages. */
-export const instantKey = (at: SQL) =>
-  sql<string>`to_char(${at} at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-
-/** Keep the familiar millisecond spelling when no extra precision is needed. */
-export const displayInstant = (at: SQL) =>
-  sql<string>`regexp_replace(${instantKey(at)}, '000Z$', 'Z')`;
+export { displayInstant, displayInstantText, instantKey } from '@ocmgr/db';
 
 /**
  * PostgreSQL's JSON timestamp output is ISO regardless of DateStyle. Keep the

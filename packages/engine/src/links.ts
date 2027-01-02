@@ -10,6 +10,7 @@
  * good by the unique index inside the transaction: a race between two
  * workspaces ends in CONFLICT for the slower one, never a duplicate.
  */
+
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   type Actor,
@@ -47,13 +48,12 @@ import { csvCell } from './csv.js';
 import { auditEmailReveal, type RevealSurface } from './email-reveal-audit.js';
 import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { PartialRecipientMintError, RequestRefusedError } from './errors.js';
+import { displayInstantText, instantKey } from './instant.js';
 import { linkIconHost, linkIconHosts } from './link-icons.js';
 import { renderQr } from './link-qr.js';
 import {
   attributionPlanRecovery,
-  cursorInstant,
   decodeLinkCursor,
-  displayLinkInstant,
   encodeLinkCursor,
   previousLinkClick,
 } from './link-sql.js';
@@ -1054,7 +1054,7 @@ export async function listTrackedLinks(
   const like = input.query ? `%${input.query.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : undefined;
   const cursor = input.cursor ? decodeLinkCursor(input.cursor) : undefined;
   const page = await tx.execute<{ id: string; at: string }>(sql`
-    select l.id, ${cursorInstant(sql`l.created_at`)} as at from tracked_links l
+    select l.id, ${instantKey(sql`l.created_at`)} as at from tracked_links l
     where true
       ${input.include_archived ? sql`` : sql`and l.archived_at is null`}
       ${input.channel ? sql`and l.channel = ${input.channel}` : sql``}
@@ -1108,7 +1108,7 @@ export async function listLinkClicks(
     member_id: string | null;
     name: string | null;
   }>(sql`
-    select c.id, ${cursorInstant(sql`c.clicked_at`)} as at, c.via, c.ua_class, c.suspect, c.referrer_host,
+    select c.id, ${instantKey(sql`c.clicked_at`)} as at, c.via, c.ua_class, c.suspect, c.referrer_host,
       c.recipient_id is not null as personal, i.member_id, p.attrs->>'name' as name
     from link_clicks c
     left join identities i on i.id = c.identity_id
@@ -1126,7 +1126,7 @@ export async function listLinkClicks(
   return {
     clicks: page.map((row) => ({
       id: row.id,
-      clickedAt: displayLinkInstant(row.at),
+      clickedAt: displayInstantText(row.at),
       via: row.via,
       uaClass: row.ua_class,
       suspect: row.suspect,

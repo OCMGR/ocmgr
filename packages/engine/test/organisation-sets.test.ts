@@ -200,6 +200,26 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
       leftAt: expect.any(String),
     });
   });
+  it('gives one set the same times on its own page and in the list', async () => {
+    const ws = await seedWorkspace(db.system);
+    await db.db.tenant(ws, async (tx) => {
+      const { id } = await createOrganisationSet(tx, { name: 'Timed', filter });
+      for (const digits of ['123456', '123000']) {
+        await tx.execute(sql`update organisation_sets
+          set evaluated_at = ${`2026-12-01T10:00:00.${digits}Z`}::timestamptz,
+            deleted_at = ${`2026-12-02T10:00:00.${digits}Z`}::timestamptz where id = ${id}`);
+        const shown = digits === '123000' ? '123' : digits;
+        const times = {
+          evaluatedAt: `2026-12-01T10:00:00.${shown}Z`,
+          archivedAt: `2026-12-02T10:00:00.${shown}Z`,
+        };
+        expect((await getOrganisationSet(tx, { id, limit: 1 })).set).toMatchObject(times);
+        expect(
+          (await listOrganisationSets(tx, { limit: 5, include_archived: true })).sets,
+        ).toMatchObject([times]);
+      }
+    });
+  });
   it('closes memberships during the hourly orphan dissolution', async () => {
     const ws = await seedWorkspace(db.system);
     await db.db.tenant(ws, async (tx) => {

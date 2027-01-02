@@ -23,6 +23,7 @@ export {
 } from './follow-ups.js';
 export * from './hosting.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
+export { displayInstant, displayInstantText, INSTANT_FORMAT, instantKey } from './instant.js';
 export * from './job-attempt.js';
 export * from './label-origins.js';
 export * from './labels.js';
