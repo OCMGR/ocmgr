@@ -34,7 +34,7 @@ import { captureAccountCounts } from './segment-transition-details.js';
 import { randomUUID } from 'node:crypto';
 import { type Actor, type ReviewItem, type ReviewStatus, skipReviewItem } from '@ocmgr/core';
 import { fenceSavepoint, link, lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import {
   IdentityNotFoundError,
@@ -140,32 +140,27 @@ export async function standingNotSameGroups(
 ): Promise<string[]> {
   const aIds = await identitiesOfMember(tx, aMember);
   const bIds = await identitiesOfMember(tx, bMember);
-  if (aIds.length === 0 || bIds.length === 0) return [];
-  const groups = new Set<string>();
-  for (const aSlice of chunk(aIds)) {
-    for (const bSlice of chunk(bIds)) {
-      const rows = await tx
-        .select({ groupId: negativeAssertions.groupId })
-        .from(negativeAssertions)
-        .where(
-          and(
-            isNull(negativeAssertions.revokedAt),
-            or(
-              and(
-                inArray(negativeAssertions.aIdentityId, aSlice),
-                inArray(negativeAssertions.bIdentityId, bSlice),
-              ),
-              and(
-                inArray(negativeAssertions.aIdentityId, bSlice),
-                inArray(negativeAssertions.bIdentityId, aSlice),
-              ),
-            ),
-          ),
-        );
-      for (const r of rows) groups.add(r.groupId);
-    }
-  }
-  return [...groups].sort();
+  const [ids, other] = aIds.length <= bIds.length ? [aIds, bMember] : [bIds, aMember];
+  // Start from the member with fewer accounts and look each one up by itself.
+  // With stale statistics a statement for all of them reads every assertion in
+  // the workspace, and a batch asks this once per pair (ADR 0039).
+  const { rows } = await tx.execute<{ group_id: string }>(sql`
+    select distinct n.group_id
+    from unnest(${sql.param(ids)}::uuid[]) account(id)
+    cross join lateral (
+      (select group_id, b_identity_id as other from ${negativeAssertions}
+        where workspace_id = ${tx.workspaceId}::uuid and a_identity_id = account.id
+          and revoked_at is null)
+      union all
+      (select group_id, a_identity_id from ${negativeAssertions}
+        where workspace_id = ${tx.workspaceId}::uuid and b_identity_id = account.id
+          and revoked_at is null)
+      offset 0
+    ) n
+    where (select i.member_id from ${identities} i
+      where i.workspace_id = ${tx.workspaceId}::uuid and i.id = n.other) = ${other}::uuid
+  `);
+  return rows.map((row) => row.group_id).sort();
 }
 
 /** How to overrule a standing "not the same": the one call that revokes one. */

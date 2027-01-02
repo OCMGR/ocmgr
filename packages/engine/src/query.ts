@@ -27,7 +27,13 @@ import type {
   SourceKind,
 } from '@ocmgr/core';
 import { compareInstants, compareStrings, preciseIsoTimestamp } from '@ocmgr/core';
-import { anyEstimateDisproved, estimateDisproved, schema, type TenantTx } from '@ocmgr/db';
+import {
+  anyEstimateDisproved,
+  estimateDisproved,
+  schema,
+  type TenantTx,
+  withFreshPlan,
+} from '@ocmgr/db';
 import { type EnrichmentObservation, EnrichmentProvenance } from '@ocmgr/enrichment-core';
 import { and, eq, getTableColumns, inArray, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -2175,6 +2181,8 @@ async function listBusyThreadsPage(
           participants < ${key.participants} or (participants = ${key.participants} and (
             last_at < ${key.lastAt}::timestamptz or (last_at = ${key.lastAt}::timestamptz and
               (connection_id, thread_ref) > (${key.connectionId}::uuid, ${threadRef})))))))`;
+  // Planned afresh each time. Reused without its parameters, this statement
+  // gets a plan that compares every event with every root.
   const rows = (
     await tx.execute<{
       connection_id: string;
@@ -2192,7 +2200,8 @@ async function listBusyThreadsPage(
       answered: boolean;
       root_id: string | null;
       original_ref: string | null;
-    }>(sql`
+    }>(
+      withFreshPlan(sql`
     with matched as (
       select a.workspace_id, a.connection_id, ${threadKeySql(sql`a.thread_ref`)} as thread_ref, a.occurred_at, a.id, a.ref, a.type,
              i.source_kind, i.member_id,
@@ -2268,7 +2277,8 @@ async function listBusyThreadsPage(
     ) page
     left join roots r on r.connection_id = page.connection_id and r.thread_ref = page.thread_ref
     order by page.replies desc, page.participants desc, page.last_at desc, page.connection_id, page.thread_ref
-  `)
+  `),
+    )
   ).rows;
   const page = rows.slice(0, limit);
   // Enrich only this bounded page, using the feed's exact needs-reply predicate.
