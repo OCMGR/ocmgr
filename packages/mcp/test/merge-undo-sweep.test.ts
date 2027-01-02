@@ -378,11 +378,13 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
             // The pre-merge snapshot still has the old open row.
             const end = after.tables[memberships]?.find((x) => x.id === r.id);
             if (!end) throw new Error('Missing departure');
+            // The history leaves out the version that a merge kept for its undoing.
+            const { definition_version, ...merged } = end.left_reason as Row;
             expected.push({
               ...person,
               direction: 'left',
               at: new Date(String(end.left_at)).toISOString(),
-              reason: end.left_reason,
+              reason: merged.by === 'merged' ? merged : end.left_reason,
               change: end.left_change,
               sizeAfter: end.left_size_after,
             });
@@ -478,7 +480,11 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
                 left_at: expect.any(String),
                 ...(name === memberships
                   ? {
-                      left_reason: { by: 'merged', into: merged.memberId },
+                      left_reason: {
+                        by: 'merged',
+                        into: merged.memberId,
+                        ...(row.kind === 'explicit' ? {} : { definition_version: 1 }),
+                      },
                       left_change: { cause: 'link', summary: 'linked accounts' },
                       left_size_after: expect.any(Number),
                     }

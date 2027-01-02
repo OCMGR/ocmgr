@@ -372,11 +372,18 @@ export async function adoptMemberLabels(
      * the closed row, for an undone merge.
      */
     const waits = only === undefined ? waitingFollowUp(from, origin('null::uuid'), now) : null;
+    // Edits (including inlined filters) invalidate the last whole walk.
+    // A retained row's entry can predate that walk. The sentinel is broken.
+    const currentFilter = sql`g.deleted_at is null and g.evaluated_at is not null
+      and g.evaluated_at <> '9999-01-01T00:00:00Z'::timestamptz`;
     const left = await tx.execute<MembershipRow & { follow_up: boolean }>(sql`
       update ${segmentMemberships} sm
       set left_at = ${now}::timestamptz,
-          left_reason = jsonb_build_object('by', 'merged', 'into', ${to}::text),
-          pending_for = case when sm.kind in ('filter','both') and ${only === undefined} then ${to}::uuid end
+          left_reason = jsonb_build_object('by', 'merged', 'into', ${to}::text)
+            || case when sm.kind <> 'explicit' and ${currentFilter}
+                 then jsonb_build_object('definition_version', g.definition_version) else '{}'::jsonb end,
+          pending_for = case when sm.kind in ('filter','both') and ${only === undefined}
+            and ${currentFilter} then ${to}::uuid end
           ${
             waits === null
               ? sql``
@@ -384,10 +391,11 @@ export async function adoptMemberLabels(
           waits_behind = case when sm.kind = 'filter' and coalesce(sm.status, sm.snoozed_until::text) is not null
             then (select anchor_identity_id from members where id = ${to}::uuid) end`
           }
-      where sm.member_id = ${from}::uuid and sm.left_at is null
+      from segments g
+      where sm.member_id = ${from}::uuid and sm.left_at is null and g.id = sm.segment_id
         and ${among(sql`sm.segment_id`, 'segments')}
       returning sm.id, sm.segment_id, sm.member_id, sm.kind,
-        sm.kind = 'filter' and (sm.snoozed_until is not null or
+        sm.pending_for is not null and sm.kind = 'filter' and (sm.snoozed_until is not null or
           (sm.status is not null and sm.set_by_type in ('user','api','operator')))
           and not exists (select 1 from ${segmentMemberships} existing
             where existing.member_id = ${to}::uuid and existing.segment_id = sm.segment_id
@@ -806,12 +814,17 @@ export async function clearMemberLabels(
             select member_id, segment_id from jsonb_to_recordset(${JSON.stringify(gone)}::jsonb)
               as removed(member_id uuid, segment_id uuid))`);
       await tx.execute(sql`
+        with closed as (
         update ${segmentMemberships} sm
-        set left_at = clock_timestamp(), left_reason = jsonb_build_object('by', 'redacted'), status = null, set_by_type = null, set_by_id = null, snoozed_until = null
+        set pending_for = null, left_at = clock_timestamp(), left_reason = jsonb_build_object('by', 'redacted'), status = null, set_by_type = null, set_by_id = null, snoozed_until = null
         where sm.left_at is null and sm.kind = 'explicit'
           and (sm.member_id, sm.segment_id) in (
             select member_id, segment_id from jsonb_to_recordset(${JSON.stringify(gone)}::jsonb)
               as removed(member_id uuid, segment_id uuid))
+        returning member_id, segment_id)
+        update ${segmentMemberships} set pending_for = null
+        where left_at is not null and pending_for is not null
+          and (pending_for, segment_id) in (select member_id, segment_id from closed)
       `);
     }
   }
@@ -834,6 +847,9 @@ export async function clearMemberLabels(
    * when the erasure began to wait for its lock, and one can open after that. A status somebody set on the
    * membership (ADR 0036) is somebody's words about this person, so it goes.
    */
+  // An erased holder can have incoming marks even without an open row.
+  await tx.execute(sql`update ${segmentMemberships} set pending_for = null
+    where pending_for = any(${sql.param(ids)}::uuid[])`);
   await tx.execute(sql`
     update ${segmentMemberships} sm
     set left_at = clock_timestamp(), left_reason = jsonb_build_object('by', 'redacted'), status = null, set_by_type = null, set_by_id = null, snoozed_until = null

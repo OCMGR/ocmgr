@@ -31,6 +31,7 @@ import {
   segmentHistoryFor,
   segmentStatus,
   setSegmentMemberStatus,
+  splitMemberIdentity,
   sweepSegmentRoutes,
   tagMember,
   undoGroup,
@@ -56,6 +57,7 @@ import {
   evaluateSegmentsFor,
   recoverBrokenSegments,
   refreshSegment,
+  refreshSegmentPage,
 } from '../src/segment-membership.js';
 import { mergeFollowUps } from '../src/segment-statuses.js';
 
@@ -320,6 +322,31 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
     expect(await rowsOf(ws)).toHaveLength(2);
   });
 
+  it('a real end wins a tie with a merge close in analytics', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const { id: segmentId } = await createSegment(tx, { name: 'Tied' });
+      const { memberId } = await seedIdentity(tx, await seedConnection(tx));
+      const stay = { segmentId, memberId, enteredAt: before, leftAt: during };
+      await tx.insert(schema.segmentMemberships).values([
+        { ...stay, leftReason: { by: 'merged' } },
+        {
+          ...stay,
+          enteredAt: during,
+          enteredReason: { since: before.toISOString() },
+          leftReason: { by: 'removed' },
+        },
+        { ...stay, enteredAt: during, leftReason: { by: 'merged' } },
+        { segmentId, memberId, enteredAt: during },
+      ]);
+    });
+    const periods = await rowsOf(ws);
+    expect(periods).toHaveLength(2);
+    expect(Date.parse(String(periods[0]?.left_at))).toBe(during.getTime());
+    expect(Date.parse(String(periods[1]?.entered_at))).toBe(during.getTime());
+    expect(periods[1]?.left_at).toBeNull();
+  });
+
   it('distinguishes a legacy promotion from a real return at the same instant, even after segment deletion', async () => {
     const ws = await seedWorkspace(t.system);
     const id = await t.db.tenant(ws, async (tx) => {
@@ -478,6 +505,328 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
   const scenario = async (fn: (tx: TenantTx) => Promise<void>) =>
     t.db.tenant(await seedWorkspace(t.system), fn);
 
+  const active = { filter: { all: [anyTag('red'), { not: anyTag('blocked') }] } };
+  const pendingFor = async (tx: TenantTx, member: string) =>
+    (await tx.execute(sql`select id from segment_memberships where pending_for=${member}`)).rows;
+  const checkEntry = async (tx: TenantTx, id: string, who: string) => {
+    expect((await segmentHistoryFor(tx, id)).totals.entered).toBe(2);
+    expect(await tx.select().from(schema.outcomeCases)).toMatchObject([{ memberId: who }]);
+    expect(await sweepSegmentRoutes(tx, {})).toHaveLength(1);
+  };
+
+  it.each(['bulk', 'identity'])('a plain %s split stays silent through legacy audit rows', (how) =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Red', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      const since = await status(tx, id, a.memberId);
+      await watch(tx, id);
+      await join(tx, a.memberId, b.memberId);
+      // Unrelated old repairs in the walk's time range cannot poison the batch.
+      await tx.execute(sql`insert into audit_events(action,actor_type,subjects,created_at)
+        select 'cache.rebuilt','system',s,sm.left_at from segment_memberships sm
+        cross join (values ('{"repointed":[]}'::jsonb), ('{"moves":null}'::jsonb),
+          ('{"moves":[{"identities":{}}]}'::jsonb)) legacy(s)
+        where sm.member_id=${a.memberId} and sm.segment_id=${id}`);
+      const options = { by: userActor, allowPinned: true, reason: 'separate' };
+      if (how === 'bulk')
+        await bulkUnmerge(tx, { ...options, filter: { connectionId: a.connectionId } });
+      else await splitMemberIdentity(tx, a.id, options);
+      const returned = await memberOf(tx, a.id);
+      expect(returned).not.toBe(b.memberId);
+      expect(await status(tx, id, returned)).toBe(since);
+      expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 1, left: 0 });
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+      expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
+    }),
+  );
+
+  it('cannot prove a return through a legacy repair of the account', () =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Red', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      const first = await join(tx, a.memberId, b.memberId);
+      await tx.execute(sql`insert into audit_events(action,actor_type,subjects,created_at)
+        values('cache.rebuilt','system',jsonb_build_object('repointed',array[${a.id}::text]),clock_timestamp())`);
+      await watch(tx, id);
+      await undo(tx, first);
+      await checkEntry(tx, id, await memberOf(tx, a.id));
+    }));
+
+  it('keeps the proof for A when a later unversioned B close returns with it', () =>
+    scenario(async (tx) => {
+      const { a, b, c } = await people(tx);
+      const { id } = await createSegment(tx, {
+        name: 'Either',
+        definition: { filter: anyTag('red', 'blue') },
+      });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      const since = await status(tx, id, a.memberId);
+      await tagMember(tx, { memberId: b.memberId, tag: 'blue' });
+      await join(tx, a.memberId, b.memberId);
+      const last = await join(tx, b.memberId, c.memberId);
+      await tx.execute(sql`update segment_memberships set left_reason=left_reason-'definition_version'
+        where member_id=${b.memberId} and segment_id=${id}`);
+      await watch(tx, id);
+      await undo(tx, last);
+      expect(await memberOf(tx, a.id)).toBe(await memberOf(tx, b.id));
+      expect(await status(tx, id, await memberOf(tx, a.id))).toBe(since);
+      expect((await segmentHistoryFor(tx, id)).totals.entered).toBe(2);
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+    }));
+
+  it('consumes an older worker’s unversioned pending filter mark without hiding the entry', () =>
+    scenario(async (tx) => {
+      const { a, b, id } = await queued(tx);
+      await tx.execute(sql`update segment_memberships set left_reason=left_reason-'definition_version'
+        where member_id=${a.memberId} and pending_for=${b.memberId}`);
+      await watch(tx, id);
+      await recomputeProfiles(tx, [b.memberId], { membershipChanged: true });
+      await checkEntry(tx, id, b.memberId);
+      expect(await pendingFor(tx, b.memberId)).toEqual([]);
+    }));
+
+  it('counts a hand add before a dirty profile rebuild when the combined filter misses', () =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Active', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      await link(tx, a.id, b.id, linkMeta());
+      await watch(tx, id);
+      await addToSegment(tx, { segment: id, memberIds: [b.memberId] });
+      await checkEntry(tx, id, b.memberId);
+      expect(await pendingFor(tx, b.memberId)).toEqual([]);
+    }));
+
+  it('an intervening hand add on B cannot supply a filter stay on A', () =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Active', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      const first = await join(tx, a.memberId, b.memberId);
+      await addToSegment(tx, { segment: id, memberIds: [b.memberId] });
+      await watch(tx, id);
+      await undo(tx, first);
+      expect((await segmentHistoryFor(tx, id)).totals.entered).toBe(3);
+      expect(await tx.select().from(schema.outcomeCases)).toMatchObject([
+        { memberId: await memberOf(tx, a.id) },
+      ]);
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(1);
+    }));
+
+  it('a pending departure never hides a hand removal', () =>
+    scenario(async (tx) => {
+      const { a } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Manual' });
+      const edit = { segment: id, memberIds: [a.memberId] };
+      await addToSegment(tx, edit);
+      await tx.execute(
+        sql`update segment_memberships set pending_for=member_id where segment_id=${id}`,
+      );
+      await watch(tx, id, 'segment.left');
+      await removeFromSegment(tx, edit);
+      expect((await segmentHistoryFor(tx, id)).totals.left).toBe(1);
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(1);
+    }));
+
+  it('bulk removal ends incoming transfers before the matcher rebuild', () =>
+    scenario(async (tx) => {
+      const { a, b, c } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Active', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await addToSegment(tx, { segment: id, memberIds: [a.memberId, c.memberId] });
+      await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      await link(tx, a.id, b.id, linkMeta());
+      expect(await pendingFor(tx, b.memberId)).toHaveLength(1);
+      expect(
+        await removeFromSegment(tx, { segment: id, memberIds: [b.memberId, c.memberId] }),
+      ).toMatchObject({ removed: 2, stillMatched: [] });
+      expect(await pendingFor(tx, b.memberId)).toEqual([]);
+      await watch(tx, id);
+      await addToSegment(tx, { segment: id, memberIds: [b.memberId] });
+      expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 3, left: 2 });
+      expect(await tx.select().from(schema.outcomeCases)).toMatchObject([{ memberId: b.memberId }]);
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(1);
+    }));
+
+  it('a departure on the intermediate holder breaks a stay on bulk undo', () =>
+    scenario(async (tx) => {
+      const { a, b, c } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Active', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await join(tx, a.memberId, b.memberId);
+      await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      await join(tx, b.memberId, c.memberId);
+      await watch(tx, id);
+      await bulkUnmerge(tx, {
+        filter: { connectionId: a.connectionId },
+        by: userActor,
+        allowPinned: true,
+        reason: 'separate people',
+      });
+      expect(await memberOf(tx, a.id)).not.toBe(await memberOf(tx, b.id));
+      expect((await segmentHistoryFor(tx, id)).totals.left).toBe(1);
+      await checkEntry(tx, id, await memberOf(tx, a.id));
+    }));
+
+  it('matcher follow-up after a deferred edit cannot transfer the previous filter result', () =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, {
+        name: 'Colour',
+        definition: { filter: anyTag('red') },
+      });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await tagMember(tx, { memberId: b.memberId, tag: 'blue' });
+      await setSegmentMemberStatus(
+        tx,
+        { memberId: a.memberId, segment: id, snooze_until: '2040-02-03' },
+        userActor,
+      );
+      await tx.execute(sql`insert into members select from generate_series(1,2001)`);
+      await updateSegment(tx, { segment: id, definition: { filter: anyTag('blue') } });
+      await watch(tx, id);
+      const merged = await link(tx, a.id, b.id, linkMeta());
+      const followUps = mergeFollowUps(merged.segmentChanges ?? []);
+      expect(followUps.has(id)).toBe(false);
+      await recomputeProfiles(tx, [b.memberId], { membershipChanged: true });
+      await checkEntry(tx, id, b.memberId);
+    }));
+
+  it('undo cannot revive a transfer when an inlined filter changed', () =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const source = await createSegment(tx, { name: 'Active', definition: active });
+      const { id } = await createSegment(tx, {
+        name: 'Dependent',
+        definition: { filter: { field: 'contact.segments', op: 'any_of', value: [source.id] } },
+      });
+      for (const tag of ['red', 'blue']) await tagMember(tx, { memberId: a.memberId, tag });
+      await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      const first = await join(tx, a.memberId, b.memberId);
+      await updateSegment(tx, {
+        segment: source.id,
+        definition: { filter: { all: [anyTag('blue'), { not: anyTag('blocked') }] } },
+      });
+      const versions = await tx.execute(
+        sql`select definition_version from segments where id=${id}`,
+      );
+      expect(versions.rows).toEqual([{ definition_version: 1 }]);
+      await watch(tx, id);
+      await undo(tx, first);
+      await checkEntry(tx, id, await memberOf(tx, a.id));
+    }));
+
+  it.each(['plain', 'queued', 'chain', 'retained', 'hourly'])(
+    'preserves the first entry across a %s merge and undo',
+    (how) =>
+      scenario(async (tx) => {
+        const { a, b, c } = await people(tx);
+        const { id } = await createSegment(tx, {
+          name: 'Red',
+          definition: { filter: anyTag('red') },
+        });
+        await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+        const since = await status(tx, id, a.memberId);
+        if (how === 'retained' || how === 'hourly')
+          await updateSegment(tx, { segment: id, definition: active });
+        if (how === 'hourly') {
+          await tx.execute(sql`insert into members select from generate_series(1,2001)`);
+          await tx.execute(
+            sql`update segments set evaluated_at=now()-interval '2 hours' where id=${id}`,
+          );
+          expect((await refreshSegmentPage(tx, id)).complete).toBe(false);
+          expect((await segmentStatus(tx, id)).evaluatedAt).toBeUndefined();
+        }
+        await watch(tx, id);
+        const first =
+          how === 'queued'
+            ? (await link(tx, a.id, b.id, linkMeta())).linkId
+            : await join(tx, a.memberId, b.memberId);
+        if (how === 'queued')
+          await recomputeProfiles(tx, [b.memberId], { membershipChanged: true });
+        expect(await status(tx, id, b.memberId)).toBe(since);
+        if (how === 'chain') await join(tx, b.memberId, c.memberId);
+        await undo(tx, first);
+        expect(await status(tx, id, await memberOf(tx, a.id))).toBe(since);
+        expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 1, left: 0 });
+        expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+        expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
+      }),
+  );
+
+  it('a real filter departure clears dirty incoming rows in the same evaluation', () =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, {
+        name: 'Red',
+        definition: { filter: anyTag('red') },
+      });
+      for (const memberId of [a.memberId, b.memberId])
+        await tagMember(tx, { memberId, tag: 'red' });
+      await link(tx, a.id, b.id, linkMeta());
+      expect(await pendingFor(tx, b.memberId)).toHaveLength(1);
+      await untagMember(tx, { memberId: b.memberId, tag: 'red' });
+      expect(await pendingFor(tx, b.memberId)).toEqual([]);
+      expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 2, left: 1 });
+    }));
+
+  it('a returned hand-set stay keeps its date across a filter clear', () =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, {
+        name: 'Red',
+        definition: { filter: anyTag('red') },
+      });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await addToSegment(tx, { segment: id, memberIds: [a.memberId] });
+      const since = await status(tx, id, a.memberId);
+      const first = await join(tx, a.memberId, b.memberId);
+      await updateSegment(tx, { segment: id, definition: {} });
+      await watch(tx, id);
+      await undo(tx, first);
+      expect(await status(tx, id, await memberOf(tx, a.id))).toBe(since);
+      expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 1, left: 0 });
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+      expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
+    }));
+
+  it('uses the later genuine entry on the intermediate holder', () =>
+    scenario(async (tx) => {
+      const { a, b, c } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Active', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      const first = await join(tx, a.memberId, b.memberId);
+      await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      await untagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      const since = await status(tx, id, b.memberId);
+      await join(tx, b.memberId, c.memberId);
+      await watch(tx, id);
+      await undo(tx, first);
+      expect(await status(tx, id, await memberOf(tx, a.id))).toBe(since);
+      expect((await segmentHistoryFor(tx, id)).totals.entered).toBe(2);
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+      expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
+    }));
+
+  it('cannot prove continuity from a legacy filter close without a version', () =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Active', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      const first = await join(tx, a.memberId, b.memberId);
+      await tx.execute(sql`update segment_memberships set left_reason=left_reason-'definition_version'
+        where member_id=${a.memberId} and segment_id=${id}`);
+      await watch(tx, id);
+      await undo(tx, first);
+      await checkEntry(tx, id, await memberOf(tx, a.id));
+    }));
+
   it('announces a real join after the merged profile already failed the filter', async () =>
     scenario(async (tx) => {
       const { a, b } = await people(tx);
@@ -488,7 +837,7 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       await tagMember(tx, { memberId: a.memberId, tag: 'red' });
       await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
       const first = await status(tx, id, a.memberId);
-      await join(tx, a.memberId, b.memberId);
+      const merged = await join(tx, a.memberId, b.memberId);
       expect(
         (await tx.execute(sql`select id from segment_memberships where left_at is null`)).rows,
       ).toHaveLength(0);
@@ -505,10 +854,16 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
           )
         ).rows,
       ).toHaveLength(1);
-      expect(await status(tx, id, b.memberId)).not.toEqual(first);
+      const later = await status(tx, id, b.memberId);
+      expect(later).not.toEqual(first);
       expect((await segmentHistoryFor(tx, id)).totals.entered).toBe(2);
       expect(await tx.select().from(schema.outcomeCases)).toHaveLength(1);
       expect(await sweepSegmentRoutes(tx, {})).toHaveLength(1);
+      // B never had a row to close on the miss. Its later real entry
+      // still supersedes the original date when the account goes home.
+      await undo(tx, merged);
+      expect(await status(tx, id, await memberOf(tx, a.id))).toBe(later);
+      expect((await segmentHistoryFor(tx, id)).totals.entered).toBe(2);
     }));
 
   it('returns the original stay when the combined profile never matched', async () =>
@@ -1226,7 +1581,7 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
         await tx.execute(sql`with seg as (
           insert into segments(name) select 'history-'||n from generate_series(1,20000) n returning id
         ) insert into segment_memberships(segment_id,member_id,entered_at,entered_reason,left_at,left_reason)
-          select id,${a.memberId}::uuid,now()-interval '2 days','{"by":"tag.added"}'::jsonb,now()-interval '1 day','{"by":"merged"}'::jsonb from seg
+          select id,${a.memberId}::uuid,now()-interval '2 days','{"by":"tag.added"}'::jsonb,now()-interval '1 day',jsonb_build_object('by','merged','into',${b.memberId}::text,'definition_version',1) from seg
           union all select id,${b.memberId}::uuid,now()-interval '1 day',jsonb_build_object('by','profile.recompute','from',${a.memberId}::text,'since',now()-interval '2 days'),null,null from seg`);
 
         await splitMemberships(tx, new Map([[current, b.memberId]]));

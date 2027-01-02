@@ -435,7 +435,9 @@ export async function listSegments(
         teamExcluded: row.team_excluded ?? 0,
         memberCount: row.member_count ?? 0,
         ...(isBrokenFilterAt(row.evaluated_at) ? { broken: true as const } : {}),
-        ...(row.evaluated_at != null && !isBrokenFilterAt(row.evaluated_at)
+        ...(row.evaluated_at != null &&
+        row.refresh_queued_at == null &&
+        !isBrokenFilterAt(row.evaluated_at)
           ? { evaluatedAt: iso(row.evaluated_at) }
           : {}),
         enteredLast7d: row.entered_7d ?? 0,
@@ -814,8 +816,14 @@ async function invalidateSegmentReferrers(tx: TenantTx, segmentId: string): Prom
   // including paused ones. A status-only dependency leaves membership alone.
   affected.delete(segmentId);
   if (affected.size)
-    await tx.execute(sql`update segment_memberships set pending_for = null
-      where pending_for is not null and segment_id = any(${sql.param([...affected])}::uuid[])`);
+    // A later undo must not recreate these marks. The referring segment's
+    // own version is unchanged, so retire the proof on its merge closes too.
+    await tx.execute(sql`update segment_memberships set pending_for = null,
+        left_reason = case when left_reason->>'by' = 'merged'
+          then left_reason - 'definition_version' else left_reason end
+      where segment_id = any(${sql.param([...affected])}::uuid[])
+        and (pending_for is not null or
+          (left_reason->>'by' = 'merged' and left_reason ? 'definition_version'))`);
   // A save's recoverBrokenSegments pass requeues only filters that compile
   // again. Keep the broken sentinel for those still broken after this edit.
   for (const row of rows) if (isBrokenFilterAt(row.evaluatedAt)) invalidated.delete(row.id);

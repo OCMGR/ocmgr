@@ -26,8 +26,8 @@ WITH aliases AS (
          coalesce((sm.entered_reason->>'since')::timestamptz, sm.entered_at) AS entered_at,
          coalesce(sm.left_at, 'infinity'::timestamptz) AS until_at,
          CASE WHEN sm.left_reason->>'by' IN ('merged', 'unmerged', 'promoted-to-explicit')
-                   OR sm.left_reason ? 'moved' THEN sm.left_at
-              ELSE '-infinity'::timestamptz END AS resumes_by
+                   OR sm.left_reason ? 'moved' THEN '-infinity'::timestamptz
+              ELSE 'infinity'::timestamptz END AS real_end
   -- A membership that a merge carried over and its undoing took away again was
   -- never the survivor's own.
   FROM public.segment_memberships sm LEFT JOIN aliases a ON a.id =
@@ -35,17 +35,21 @@ WITH aliases AS (
       AND (sm.left_reason->>'by' IN ('merged','unmerged') OR sm.left_reason ? 'moved')
       THEN (sm.entered_reason->>'from')::uuid ELSE sm.member_id END
 ), preceded AS (
-  -- The latest end so far, and until when an entry continues that row.
-  SELECT *, max(ARRAY[until_at, resumes_by]) OVER (
-    PARTITION BY segment_id, member_id ORDER BY entered_at, until_at, id
-    ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior
+  -- The latest end so far, with a real departure winning ties over a transfer.
+  SELECT *, max(ARRAY[until_at, real_end]) OVER history AS prior,
+         -- A zero-length transfer immediately after that departure already
+         -- started the new period. Do not split it a second time.
+         lag(CASE WHEN real_end = '-infinity'::timestamptz THEN entered_at END) OVER history AS transfer_start
   FROM intervals
+  WINDOW history AS (PARTITION BY segment_id, member_id ORDER BY entered_at, until_at, real_end, id
+    ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
 ), numbered AS (
   -- Overlapping accounts count once. Adjacent intervals remain two moves
   -- unless the earlier endpoint records a link or a change of reason.
-  SELECT *, count(*) FILTER (WHERE (prior[1] > entered_at OR prior[2] >= entered_at) IS NOT TRUE)
+  SELECT *, count(*) FILTER (WHERE (prior[1] > entered_at OR
+    (prior[1] = entered_at AND (prior[2] = '-infinity'::timestamptz OR transfer_start = entered_at))) IS NOT TRUE)
     OVER (PARTITION BY segment_id, member_id
-          ORDER BY entered_at, until_at, id ROWS UNBOUNDED PRECEDING) AS period
+          ORDER BY entered_at, until_at, real_end, id ROWS UNBOUNDED PRECEDING) AS period
   FROM preceded
 ), periods AS (
   SELECT member_id, segment_id, min(entered_at) AS entered_at,
@@ -82,10 +86,11 @@ BEGIN
  FOR p IN select * from outcome_plans where state='active' and definition->>'start'='segment' LOOP
   FOR e IN select * from batch where topic='segment.member_entered' and payload->>'segment_id'=p.definition->>'startSegment'
    AND (outsiders IS NULL OR (payload->>'member_id')::uuid<>ALL(outsiders))
-   -- A merge or its undoing moved accounts of somebody who was in the segment.
-   AND NOT exists(select from segment_memberships m where m.segment_id=(batch.payload->>'segment_id')::uuid
-    and m.member_id=(batch.payload->>'member_id')::uuid and m.entered_at=batch.occurred_at
-    and (m.entered_reason->>'by' in ('merged','unmerged') or m.entered_reason ? 'since')) LOOP
+   -- Only suppress a known transfer. A real entry can share its timestamp.
+   AND (select bool_and(coalesce(m.entered_reason->>'by' in ('merged','unmerged'),false)
+                        or coalesce(m.entered_reason ? 'since',false))
+        from segment_memberships m where m.segment_id=(batch.payload->>'segment_id')::uuid
+          and m.member_id=(batch.payload->>'member_id')::uuid and m.entered_at=batch.occurred_at) IS NOT TRUE LOOP
    PERFORM enrol_outcome(p,(e.payload->>'member_id')::uuid,e.id,null,null,e.occurred_at);
   END LOOP;
  END LOOP;
