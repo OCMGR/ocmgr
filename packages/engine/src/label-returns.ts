@@ -28,6 +28,7 @@ import {
   recordMergedSegmentChanges,
   recordMergedTagChanges,
 } from './events-hooks.js';
+import { carriedIn, carriedMoves } from './segment-carried.js';
 import { segmentPredicate } from './segment-filter.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
 import { type MergeFollowUps, returnFollowUps } from './segment-statuses.js';
@@ -171,6 +172,11 @@ async function moveMemberships(
         'left',
       );
   }
+  const carried = await carriedMoves(
+    tx,
+    arrived.map((c) => c.memberId),
+    now,
+  );
   for (const [segmentId, members] of bySegment(arrived)) {
     const ids = sql`${sql.param(members)}::uuid[]`;
     await tx.execute(sql`
@@ -182,7 +188,8 @@ async function moveMemberships(
         await tx.execute<Row>(sql`
           insert into segment_memberships (segment_id, member_id, kind, entered_at, entered_reason)
           select ${segmentId}::uuid, id, 'explicit', ${now}::timestamptz,
-            jsonb_build_object('by', 'unmerged')
+            jsonb_build_object('by', 'unmerged') || coalesce(
+              ${JSON.stringify(carriedIn(carried, segmentId).entering)}::jsonb -> id::text, '{}')
           from unnest(${ids}) as id
           on conflict do nothing
           returning id, segment_id, member_id, kind`)

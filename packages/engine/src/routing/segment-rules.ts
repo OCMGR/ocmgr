@@ -10,6 +10,7 @@ import {
 } from '@ocmgr/db';
 import { and, eq, gt, isNull, type SQL, sql } from 'drizzle-orm';
 import { needsBoundedMemberLookup } from '../member-plan-estimate.js';
+import { carriedSql } from '../segment-carried.js';
 import { filterReferences } from '../segment-filter-references.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from '../team.js';
 import {
@@ -201,6 +202,14 @@ export async function sweepSegmentRoutes(
               -- clock a few seconds behind cannot hide the first arrival.
               and not exists (select 1 from ${deliveries} dx
                                where dx.rule_id = ${rule.id}::uuid and dx.event_id = oe.id)
+              -- A merge, or its undoing, moved accounts of somebody who stayed
+              -- in the segment: there is nothing to tell the channel.
+              and not exists (select 1 from ${schema.segmentMemberships} sm
+                where sm.segment_id = ${segmentId}::uuid
+                  and sm.member_id = (oe.payload->>'member_id')::uuid
+                  and case when oe.topic = 'segment.member_left'
+                    then sm.left_at = oe.occurred_at and ${carriedSql.left('sm')}
+                    else sm.entered_at = oe.occurred_at and ${carriedSql.entered('sm')} end)
           ) e
           -- Still somebody: a transition up to a day old can name a
           -- member merged away since, whose card would name a tombstone, or one

@@ -320,6 +320,10 @@ export const members = pgTable(
       .on(t.workspaceId, t.derivedDirtyAt, t.id)
       .where(sql`${t.derivedDirtyAt} is not null`),
     index('members_merged_into_idx').on(t.workspaceId, t.mergedInto),
+    /** Who an account belonged to before a merge, for an evaluation after an undone one. */
+    index('members_retired_anchor_idx')
+      .on(t.workspaceId, t.anchorIdentityId)
+      .where(sql`status = 'tombstone'`),
     /**
      * Every read surface opens with `m.status = 'active'` — search, export,
      * every segment evaluation, the compat contact list — and without this the

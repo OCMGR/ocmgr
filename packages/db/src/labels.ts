@@ -44,6 +44,7 @@ import {
 } from './erasure-subjects.js';
 import { clearFollowUps, followUpWritten, waitingFollowUp } from './follow-ups.js';
 import { inSet } from './in-set.js';
+import { instantKey } from './instant.js';
 import {
   type Kind,
   keepDuplicates,
@@ -408,7 +409,12 @@ export async function adoptMemberLabels(
       insert into ${segmentMemberships}
         (segment_id, member_id, kind, entered_at, entered_reason)
       select s.segment_id, ${to}::uuid, 'explicit', ${now}::timestamptz,
-             jsonb_build_object('by', 'merged', 'from', ${from}::text)
+             jsonb_strip_nulls(jsonb_build_object('by', 'merged', 'from', ${from}::text,
+               -- The person has been in the segment since then (segment-carried.ts).
+               'since', (select ${instantKey(sql`coalesce((c.entered_reason->>'since')::timestamptz, c.entered_at)`)}
+                 from ${segmentMemberships} c where c.segment_id = s.segment_id
+                   and c.member_id = ${from}::uuid and c.left_at = ${now}::timestamptz
+                 order by c.entered_at desc limit 1)))
       from ${segmentMembers} s
       where s.member_id = ${to}::uuid and ${among(sql`s.segment_id`, 'segments')}
       on conflict do nothing

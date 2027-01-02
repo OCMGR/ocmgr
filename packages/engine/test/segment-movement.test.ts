@@ -17,12 +17,16 @@ import {
   applyLabelAssertions,
   createSegment,
   createTag,
+  getSegmentMemberStatus,
   mergeMembers,
   recomputeProfiles,
   redactMember,
+  removeFromSegment,
   segmentHistoryFor,
+  segmentStatus,
   tagMember,
   unmergeLink,
+  untagMember,
 } from '../src/index.js';
 import { getMetric } from '../src/metrics/index.js';
 import { METRIC_RECIPES } from '../src/metrics/recipes.js';
@@ -151,15 +155,100 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       expect(after.filter((r) => r.member_id === again?.memberId)).toEqual([
         { ...first, member_id: again?.memberId },
       ]);
-      const others = after.filter((r) => r.member_id === other.memberId);
-      if (how === 'by hand') expect(others).toEqual([]);
-      else
-        for (const row of others)
-          expect(Date.parse(String(row.entered_at))).toBeGreaterThan(
-            Date.parse(String(first?.entered_at)),
-          );
+      expect(after).toHaveLength(1);
+      await t.db.tenant(ws, async (tx) => {
+        const memberId = again?.memberId as string;
+        // Nobody joined or left: the page, the history and the member agree.
+        expect(await segmentStatus(tx, segmentId)).toMatchObject({
+          enteredLast7d: 1,
+          leftLast7d: 0,
+        });
+        expect((await segmentHistoryFor(tx, segmentId)).totals).toEqual({ entered: 1, left: 0 });
+        const { enteredAt } = await getSegmentMemberStatus(tx, { segment: segmentId, memberId });
+        expect(Date.parse(String(enteredAt))).toBe(Date.parse(String(first?.entered_at)));
+      });
     },
   );
+
+  it.each(['by hand', 'by its filter'])(
+    'still counts people who join or leave %s between a merge and its undo',
+    async (how) => {
+      const ws = await seedWorkspace(t.system);
+      const byHand = how === 'by hand';
+      const filter = { field: 'contact.tags' as const, op: 'any_of' as const, value: ['champion'] };
+      const { other, person, segment } = await t.db.tenant(ws, async (tx) => {
+        const c = await seedConnection(tx);
+        const other = await seedIdentity(tx, c, { memberCreatedAt: before });
+        const person = await seedIdentity(tx, c, { memberCreatedAt: during });
+        await createTag(tx, { name: 'champion' });
+        const made = await createSegment(tx, {
+          name: 'Real moves',
+          ...(byHand ? {} : { definition: { filter } }),
+        });
+        return { other, person, segment: made.id };
+      });
+      const put = (memberId: string, inside: boolean) =>
+        t.db.tenant(ws, async (tx) => {
+          if (byHand)
+            await (inside ? addToSegment : removeFromSegment)(tx, {
+              segment,
+              memberIds: [memberId],
+            });
+          else await (inside ? tagMember : untagMember)(tx, { memberId, tag: 'champion' });
+        });
+      const totals = () =>
+        t.db.tenant(ws, async (tx) => (await segmentHistoryFor(tx, segment)).totals);
+      await put(person.memberId, true);
+      const merged = await t.db.tenant(ws, (tx) =>
+        mergeMembers(tx, {
+          memberId: other.memberId,
+          otherMemberId: person.memberId,
+          reason: 'same person',
+          actor: userActor,
+        }),
+      );
+      expect(await totals()).toEqual({ entered: 1, left: 0 });
+      await put(other.memberId, false);
+      expect(await totals()).toEqual({ entered: 1, left: 1 });
+      await put(other.memberId, true);
+      expect(await totals()).toEqual({ entered: 2, left: 1 });
+      await put(other.memberId, false);
+      const linkId = merged.linkId as string;
+      await t.db.tenant(ws, (tx) =>
+        unmergeLink(tx, linkId, { by: userActor, allowPinned: true, reason: 'two people' }),
+      );
+      expect(await totals()).toEqual({ entered: 2, left: 2 });
+      const again = await t.db.tenant(ws, (tx) =>
+        tx.query.identities.findFirst({ where: eq(schema.identities.id, person.id) }),
+      );
+      await put(again?.memberId as string, true);
+      await put(other.memberId, true);
+      expect(await totals()).toEqual({ entered: 4, left: 2 });
+    },
+  );
+
+  it('counts a survivor who was in the segment as well, left it and came back', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { a, b, segment } = await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx);
+      const a = await seedIdentity(tx, c, { memberCreatedAt: before });
+      const b = await seedIdentity(tx, c, { memberCreatedAt: during });
+      await createTag(tx, { name: 'champion' });
+      const filter = { field: 'contact.tags' as const, op: 'any_of' as const, value: ['champion'] };
+      const made = await createSegment(tx, { name: 'Both', definition: { filter } });
+      return { a, b, segment: made.id };
+    });
+    const memberId = a.memberId;
+    for (const who of [memberId, b.memberId])
+      await t.db.tenant(ws, (tx) => tagMember(tx, { memberId: who, tag: 'champion' }));
+    await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, { memberId, otherMemberId: b.memberId, reason: 'same', actor: userActor }),
+    );
+    await t.db.tenant(ws, (tx) => untagMember(tx, { memberId, tag: 'champion' }));
+    await t.db.tenant(ws, (tx) => tagMember(tx, { memberId, tag: 'champion' }));
+    const { totals } = await t.db.tenant(ws, (tx) => segmentHistoryFor(tx, segment));
+    expect(totals).toEqual({ entered: 3, left: 1 });
+  });
 
   it('does not count a departure while the profile of a matched account waits to be rebuilt', async () => {
     const ws = await seedWorkspace(t.system);

@@ -26,6 +26,7 @@ import {
   previewReferences,
 } from './gateway-resolve.js';
 import { parseInstantBound } from './instant.js';
+import { memberAliasIds } from './member-resolution.js';
 
 const AuthMode = z.enum(['none', 'oauth2', 'cimd']);
 const Status = z.enum(['pending', 'connected', 'needs_auth', 'error']);
@@ -575,6 +576,9 @@ export async function listResolutions(
       .where(and(eq(a.id, page.cursor), eq(a.action, 'member.fields_resolved'), own));
     if (!known) throw new RequestRefusedError('USAGE', 'Unknown resolution cursor.');
   }
+  // A row keeps the member id that was used. A merge, or its undoing, can have
+  // given that person another one since.
+  const aliases = page.member && (await memberAliasIds(tx, page.member));
   const rows = await tx
     .select({
       id: a.id,
@@ -590,7 +594,7 @@ export async function listResolutions(
         eq(a.action, 'member.fields_resolved'),
         own,
         page.server ? sql`${a.subjects}->>'serverId' = ${page.server}` : undefined,
-        page.member ? sql`${a.subjects}->'memberIds' ? ${page.member}` : undefined,
+        aliases ? sql`${a.subjects}->'memberIds' ?| ${sql.param(aliases)}::text[]` : undefined,
         page.since
           ? sql`${a.createdAt} >= ${parseInstantBound('since', page.since)}::timestamptz`
           : undefined,

@@ -59,6 +59,14 @@ import { requireSegmentDefinitionWrite } from './ingest-transaction.js';
 import { instantKey, parseInstantBound } from './instant.js';
 import { skipOutcomeOutsiders } from './outcome-outsiders.js';
 import { validCursorTimestamp } from './query-helpers.js';
+import {
+  type CarriedMoves,
+  carriedBy,
+  carriedIn,
+  carriedMoves,
+  carriedSql,
+  enteredSinceSql,
+} from './segment-carried.js';
 import { recordClearingDepartures } from './segment-clearing-events.js';
 import { segmentPredicate } from './segment-filter.js';
 import { type SegmentRefreshState, segmentRefreshState } from './segment-refresh-state.js';
@@ -608,6 +616,7 @@ async function diff(
   scope: SQL,
   now: Date,
   by: string,
+  carried: CarriedMoves,
   options: Pick<EvaluateSegmentsOptions, 'accountChange' | 'groupId' | 'mergeFollowUps'> = {},
 ): Promise<{ entered: string[]; left: string[] }> {
   const enteredReason = { by, definition_version: segment.definitionVersion };
@@ -648,7 +657,11 @@ async function diff(
         insert into ${segmentMemberships}
           (segment_id, member_id, kind, entered_at, entered_reason)
         select ${segment.id}::uuid, m.member_id, 'filter', ${now}::timestamptz,
-               ${JSON.stringify(enteredReason)}::jsonb
+               ${JSON.stringify(enteredReason)}::jsonb || ${
+                 Object.keys(carried.entering).length === 0
+                   ? sql`'{}'::jsonb`
+                   : sql`coalesce(${JSON.stringify(carried.entering)}::jsonb -> m.member_id::text, '{}')`
+}
         from matches m
         -- Both projections are NOT NULL: matches uses members.id; open_now
         -- uses segment_memberships.member_id, without outer null extension.
@@ -659,7 +672,12 @@ async function diff(
       ),
       departed as (
         update ${segmentMemberships} sm
-        set left_at = ${now}::timestamptz, left_reason = ${JSON.stringify(leftReason)}::jsonb
+        set left_at = ${now}::timestamptz, left_reason = ${JSON.stringify(leftReason)}::jsonb || ${
+          carried.leaving.length === 0
+            ? sql`'{}'::jsonb`
+            : sql`case when sm.member_id = any(${sql.param(carried.leaving)}::uuid[])
+                then '{"moved": true}'::jsonb else '{}' end`
+        }
         -- Materialize at most REFRESH_CHUNK departure ids once. An IN subquery
         -- can flatten into a nested loop that re-filters open_now for every
         -- membership when this table's tenant statistics lag the member table.
@@ -687,7 +705,7 @@ async function diff(
   await recordMembershipDetails(
     tx,
     segment.id,
-    rows,
+    rows.map((row) => ({ ...row, carried: carriedBy(carried, row) })),
     by,
     'filter',
     segment.definition,
@@ -834,7 +852,10 @@ export async function evaluateMatchedFollowUps(tx: TenantTx, followUps: MergeFol
         where not exists (select 1 from segment_memberships sm
           where sm.member_id = candidate.member_id and sm.segment_id = ${segment.id}::uuid
             and sm.left_at is null)`;
-      const moved = await diff(tx, segment, scope, now, 'merged', { mergeFollowUps: followUps });
+      const carried = await carriedMoves(tx, slice, now);
+      const moved = await diff(tx, segment, scope, now, 'merged', carriedIn(carried, segment.id), {
+        mergeFollowUps: followUps,
+      });
       const entered = moved.entered.map((memberId) => ({ segmentId: segment.id, memberId }));
       await announce(tx, new Map([[segment.id, segment.name]]), entered, [], now);
     }
@@ -917,10 +938,12 @@ async function evaluateSegments(
     ...unevaluable,
   ];
   const names = new Map(live.map((s) => [s.id, s.name]));
+  const carried = await carriedMoves(tx, ids, now);
   for (const segment of live) {
     if (segment.pendingClearing) continue;
     for (const slice of chunk(ids, REFRESH_CHUNK)) {
-      const moved = await diff(tx, segment, idScope(slice), now, by, options);
+      const moves = carriedIn(carried, segment.id);
+      const moved = await diff(tx, segment, idScope(slice), now, by, moves, options);
       for (const memberId of moved.entered) {
         result.entered.push({ segmentId: segment.id, memberId });
       }
@@ -1026,10 +1049,12 @@ async function refreshPage(
   `)
   ).rows;
   const page = rows.slice(0, REFRESH_CHUNK);
+  const ids = page.map((r) => r.id);
+  const carried = carriedIn(await carriedMoves(tx, ids, now), live.id);
   const moved =
     page.length === 0
       ? { entered: [], left: [] }
-      : await diff(tx, live, idScope(page.map((r) => r.id)), now, by);
+      : await diff(tx, live, idScope(ids), now, by, carried);
   return {
     ...moved,
     next: rows.length > REFRESH_CHUNK ? page.at(-1)?.id : undefined,
@@ -1765,7 +1790,7 @@ export async function segmentsForMembers(
         entered_at: Date | string;
         status: string | null;
       }>(sql`
-        select sm.member_id, s.id, s.name, sm.kind, sm.entered_at,
+        select sm.member_id, s.id, s.name, sm.kind, ${enteredSinceSql('sm')} as entered_at,
                case when explicit.member_id is not null then explicit.status else sm.status end as status
         from ${segmentMemberships} sm
         join ${segments} s on s.id = sm.segment_id
@@ -2071,6 +2096,9 @@ export interface SegmentMembershipCounts {
  * departure, and the explicit row opened at the moment a promotion closed its
  * predecessor is not an arrival. Both rows stay in the history, where the
  * promotion is meant to be legible.
+ *
+ * Accounts moving between members are the same: a merge or its undoing closes
+ * and opens rows for somebody who stayed where they were (`carriedSql`).
  */
 export const segmentMoveSql = {
   // When the caller counts only recent arrivals, their matching promotion
@@ -2083,12 +2111,13 @@ export const segmentMoveSql = {
   // departures for every arrival.
   entered: (alias: string, enteredSince?: Date | string, predecessors?: SQL): SQL => {
     const a = sql.raw(alias);
+    const moved = sql`not ${carriedSql.entered(alias)}`;
     if (predecessors !== undefined && enteredSince !== undefined)
-      return sql`(${a}.segment_id, ${a}.member_id, ${a}.entered_at) not in (
+      return sql`${moved} and (${a}.segment_id, ${a}.member_id, ${a}.entered_at) not in (
         select p.segment_id, p.member_id, p.left_at from ${segmentMemberships} p
         where ${predecessors} and p.left_at >= ${enteredSince}::timestamptz
           and p.left_reason->>'by' = 'promoted-to-explicit')`;
-    return sql`not (exists (
+    return sql`${moved} and not (exists (
       select 1 from ${segmentMemberships} p
       where p.segment_id = ${a}.segment_id and p.member_id = ${a}.member_id
         and p.left_at = ${a}.entered_at
@@ -2096,7 +2125,8 @@ export const segmentMoveSql = {
         and p.left_reason->>'by' = 'promoted-to-explicit'))`;
   },
   left: (alias: string): SQL =>
-    sql`coalesce(${sql.raw(alias)}.left_reason->>'by', '') <> 'promoted-to-explicit'`,
+    sql`coalesce(${sql.raw(alias)}.left_reason->>'by', '') <> 'promoted-to-explicit'
+      and not ${carriedSql.left(alias)}`,
 };
 
 /** The numbers `segmentStatus` puts beside a segment, from the materialised table. */

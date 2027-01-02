@@ -35,6 +35,7 @@ import {
 import { buildTrend, outcomeTrend } from './outcome-trend.js';
 import { firstContributionSql } from './query.js';
 import { FULL_READ, piecePollFailedSql } from './runs.js';
+import { carriedSql, enteredSinceSql } from './segment-carried.js';
 import { deterministicId } from './sinks/shared.js';
 import { getWorkspaceSettings, isOutsideCommunitySql, isTeamMemberSql } from './team-state.js';
 import { conversationTypeSql, threadReplyContributionSql } from './thread-activity.js';
@@ -503,8 +504,8 @@ export async function previewOutcome(
         left join agent_member_sends ms on ms.id=${triggerId} and ms.subscription_id=w.destination_id
         where w.destination_id=${d.workflow} and ${memberNotErasedSql(workflowSubject)}`
       : d.start === 'segment'
-        ? sql`select member_id,entered_at at_time,null::uuid activity_id from segment_memberships s where segment_id=${d.startSegment}
-            and exists (select 1 from members m where m.id=s.member_id and m.merged_into is null)`
+        ? sql`select member_id,${enteredSinceSql('s')} at_time,null::uuid activity_id from segment_memberships s where segment_id=${d.startSegment}
+            and not ${carriedSql.left('s')} and exists (select 1 from members m where m.id=s.member_id and m.merged_into is null)`
         : d.start === 'question'
           ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule} and ${notErasedIdentitySql(sql`i.id`)}`
           : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days'
@@ -573,7 +574,7 @@ export async function previewOutcome(
         where t.member_id in (select holder from audience) and t.tag_id in (select id from conditions where type='tag')
         and not exists(select from outcome_tag_periods p where p.member_id=t.member_id and p.tag_id=t.tag_id and p.left_at is null)
       union all
-      select member_id,segment_id,'segment',entered_at,left_at from segment_memberships
+      select member_id,segment_id,'segment',${enteredSinceSql('segment_memberships')},left_at from segment_memberships
         where member_id in (select holder from audience) and segment_id in (select id from conditions where type='segment')
     ), periods_by_member as materialized (
       select holder,id,kind,range_agg(tstzrange(entered_at,left_at,'[)')) spans from intervals group by holder,id,kind
@@ -700,10 +701,10 @@ async function evidenceSql(
   );
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
   return sql`select * from (
- select m.id ref,m.entered_at at_time from segment_memberships m join segments s on s.id=m.segment_id
+ select m.id ref,${enteredSinceSql('m')} at_time from segment_memberships m join segments s on s.id=m.segment_id
  where c.goal='segment' and m.member_id in (c.member_id,c.entrant) and m.segment_id=(c.definition->>'goalSegment')::uuid
  and s.deleted_at is null and s.definition_version=(c.definition->>'segmentVersion')::int
- and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and m.entered_at>c.started_at and m.entered_at<=least(c.deadline,now())
+ and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and ${enteredSinceSql('m')}>c.started_at and ${enteredSinceSql('m')}<=least(c.deadline,now())
  and (m.kind='filter' and coalesce(m.entered_reason->>'by','') not like 'segment.%' or m.kind='explicit' and (c.definition->>'manual')::boolean)
  union all
  select a.id,a.occurred_at from identities i join activity_events a on a.identity_id=i.id and a.workspace_id=c.workspace_id
