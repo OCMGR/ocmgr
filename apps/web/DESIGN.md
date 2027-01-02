@@ -330,7 +330,7 @@ section applies only to those screens.
   `#555`) shows the workspace host under the heading. Menus never use mono.
 - **The left menu.** 240px, `#D8D8D8`, 56px top padding. Links are Inter
   Tight 15px, 8px 12px padding. On phones it becomes a top bar: the OCMGR
-  tiles at 28px and a white "Docs ↗" pill. The form column (440px) is
+  tiles at 28px and a white "Docs" pill. The form column (440px) is
   top-aligned at the same 56px, so the tiles in the menu and the DATUM tiles
   share a top edge.
 - **Controls are capsules.** Everything is 56px tall with a full pill radius.

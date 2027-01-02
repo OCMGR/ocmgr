@@ -47,7 +47,7 @@ export function FactorFrame({
               ← ocmgr.com
             </a>
             <a className={styles.docsLink} href="https://ocmgr.com/docs">
-              Docs ↗
+              Docs
             </a>
           </nav>
         </aside>
