@@ -5715,7 +5715,7 @@ export interface paths {
     put?: never;
     /**
      * Retry a failed sink delivery
-     * @description Put one `failed` delivery back in the queue with its attempts reset, once whatever failed it is fixed. Nothing else re-queues a failed delivery, and a backfill skips erased members, so this is the only way back for an erasure that spent its six attempts (for example on a connection waiting to be reauthorised, before such deliveries were held). The next sweep delivers it through every check a fresh delivery passes. It writes to somebody else’s system again, so it is admin and audited. The only retryable skip is a legacy Amplitude redact with exactly `Amplitude request refused (400)`. New rejections stay pending.
+     * @description Put one `failed` delivery back in the queue with its attempts reset, once whatever failed it is fixed. Nothing else re-queues a failed delivery. The next sweep delivers it through every check a fresh delivery passes. It writes to somebody else’s system again, so it is admin and audited. The only skipped delivery that it accepts is an Amplitude redact with exactly `Amplitude request refused (400)`. Rejected erasures stay pending, and Datum retries them.
      *
      *     Needs the `admin` scope. The same capability is `retry_sink_delivery` over MCP and `ocmgr sink retry` at a terminal.
      */
