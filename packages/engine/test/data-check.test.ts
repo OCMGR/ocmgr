@@ -78,7 +78,8 @@ describe.skipIf(databaseUrl() === null)('the daily check of stored data', () => 
     const world = await World.create(t, i, random, `check${n++}`, { labels: true });
     for (let burst = 0; burst < 2; burst++) {
       const ops = await world.ops(4, 0);
-      for (const op of ops) await op.run(i.db as never).catch(() => {});
+      // One that is refused, such as an undo with nothing to undo, changes nothing.
+      for (const op of ops) await op.run().catch(() => {});
     }
     await world.settle();
     return world.ws;
