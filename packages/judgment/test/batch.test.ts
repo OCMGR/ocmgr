@@ -86,6 +86,8 @@ describe('batching', () => {
     expect(result.unasked).toBe(1);
     expect(result.answers.has('p0')).toBe(true);
     expect(result.answers.has('p9')).toBe(false);
+    expect(result.asked).toBe(1);
+    expect(result.unanswered.get('p9')).toBe('state_too_large');
   });
 
   /**
@@ -229,6 +231,9 @@ describe('batching', () => {
     expect(result.failures).toBe(3);
     expect(result.answers.size).toBe(0);
     expect(result.unasked).toBe(150);
+    expect(result.asked).toBe(45);
+    expect(result.unanswered.get('p44')).toBe('provider_failed');
+    expect(result.unanswered.get('p45')).toBe('breaker_open');
     expect(told).toBe(broken);
   });
 
@@ -247,6 +252,8 @@ describe('batching', () => {
     expect(provider.calls).toHaveLength(2);
     expect(result.answers.size).toBe(30);
     expect(result.unasked).toBe(15);
+    expect(result.asked).toBe(30);
+    expect(result.unanswered.get('p30')).toBe('call_limit');
   });
 
   it('reserves once per call, not once per subject, and stops when refused', async () => {
@@ -259,6 +266,8 @@ describe('batching', () => {
       },
     });
     expect(reserved).toBe(3);
+    expect(result.asked).toBe(30);
+    expect(result.unanswered.get('p30')).toBe('budget_unavailable');
     expect(provider.calls).toHaveLength(2);
     expect(result.answers.size).toBe(30);
     expect(result.unasked).toBe(15);

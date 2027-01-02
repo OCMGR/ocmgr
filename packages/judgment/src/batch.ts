@@ -60,6 +60,14 @@ export interface AskBatchedOptions {
   onBreak?(error: JudgmentError): void;
 }
 
+export type UnansweredReason =
+  | 'state_too_large'
+  | 'call_limit'
+  | 'budget_unavailable'
+  | 'missing_answer'
+  | 'provider_failed'
+  | 'breaker_open';
+
 export interface AskBatchedResult {
   answers: Map<string, JudgmentAnswer>;
   /** Calls actually sent, successful or not. */
@@ -69,7 +77,11 @@ export interface AskBatchedResult {
   failures: number;
   /** True when three consecutive failures stopped the run early. */
   breakerOpen: boolean;
-  /** Subjects nobody asked about: the breaker, the budget or the cap. */
+  /** Questions submitted, including failed calls and partial replies. */
+  asked: number;
+  /** Each subject without an answer, keyed by question ID. */
+  unanswered: Map<string, UnansweredReason>;
+  /** Legacy count of subjects without answers, including failed calls. */
   unasked: number;
   /**
    * The versioned model that answered, as the last successful call reported.
@@ -204,21 +216,27 @@ export async function askBatched(
     refunded: 0,
     failures: 0,
     breakerOpen: false,
+    asked: 0,
+    unanswered: new Map(),
     unasked: 0,
     model: null,
     models: new Map(),
     truncation: measureStates(subjects, { stateKey, preamble, maxStateChars: maxChars }),
   };
+  const skip = (items: readonly JudgmentSubject[], reason: UnansweredReason) => {
+    result.unasked += items.length;
+    for (const item of items) result.unanswered.set(item.id, reason);
+  };
   let consecutive = 0;
   let remaining = [...subjects];
   while (remaining.length > 0) {
     const { batch, oversized, split } = batches(remaining, perCall, maxChars, preamble, stateKey);
-    result.unasked += oversized.length;
+    skip(oversized, 'state_too_large');
     const taken = new Set([...batch, ...oversized].map((s) => s.id));
     remaining = remaining.filter((s) => !taken.has(s.id));
     if (batch.length === 0) continue;
     if (options.maxCalls !== undefined && result.calls >= options.maxCalls) {
-      result.unasked += batch.length + remaining.length;
+      skip([...batch, ...remaining], 'call_limit');
       break;
     }
     if (options.reserve !== undefined) {
@@ -235,11 +253,12 @@ export async function askBatched(
         reserved = false;
       }
       if (!reserved) {
-        result.unasked += batch.length + remaining.length;
+        skip([...batch, ...remaining], 'budget_unavailable');
         break;
       }
     }
     result.calls += 1;
+    result.asked += batch.length;
     if (split) result.truncation.splitCalls += 1;
     const state = {
       ...preamble,
@@ -255,7 +274,7 @@ export async function askBatched(
       for (const s of batch) {
         const answer = reply.answers[s.id];
         if (answer === undefined) {
-          result.unasked += 1;
+          skip([s], 'missing_answer');
         } else {
           result.answers.set(s.id, answer);
           result.models.set(s.id, reply.model);
@@ -274,10 +293,10 @@ export async function askBatched(
       // The breaker counts failures, refunded or not: an outage is an outage.
       result.failures += 1;
       consecutive += 1;
-      result.unasked += batch.length;
+      skip(batch, 'provider_failed');
       if (consecutive >= BREAKER_FAILURES) {
         result.breakerOpen = true;
-        result.unasked += remaining.length;
+        skip(remaining, 'breaker_open');
         options.onBreak?.(error);
         break;
       }
