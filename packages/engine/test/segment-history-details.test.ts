@@ -1,5 +1,5 @@
-import { schema } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { createDb, schema, withPlanRecovery } from '@ocmgr/db';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -24,6 +24,8 @@ import {
   tagMember,
   updateSegment,
 } from '../src/index.js';
+import { recordMembershipDetails } from '../src/segment-transition-details.js';
+import { measurePool } from './measure-pool.js';
 
 describe.skipIf(databaseUrl() === null)('segment history details', () => {
   let t: TestDatabase;
@@ -380,6 +382,77 @@ describe.skipIf(databaseUrl() === null)('segment history details', () => {
       expect(clearing.every((r) => r.change?.cause === 'filter_edit')).toBe(true);
       // Sizes count down through the batch; the clearing empties the segment.
       expect(clearing.map((r) => r.sizeAfter)).toContain(0);
+    });
+  });
+
+  it('counts down across bounded writes when clearing a filter', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const measured = measurePool(t.pool);
+    await createDb(measured.pool).tenant(workspace, async (tx) => {
+      const { id } = await createSegment(tx, { name: 'Clear all' });
+      await tx.execute(sql`with people as (
+        insert into members(id) select gen_random_uuid() from generate_series(1, 10001) returning id
+      ) insert into segment_memberships(segment_id, member_id)
+        select ${id}::uuid, id from people`);
+      measured.statements.length = 0;
+      await refreshSegment(tx, id, { by: 'segment.updated', announceInline: 0 });
+      const writes = measured.statements.filter((q) => q.text.includes('left_size_after) ='));
+      expect(writes.map((q) => q.rows)).toEqual([10000, 1]);
+      expect(measured.statements.some((q) => q.text.includes('jsonb_object_agg(id, s)'))).toBe(
+        false,
+      );
+      const sizes = await tx.execute<{ n: number }>(sql`
+        select left_size_after as n from segment_memberships
+        where segment_id = ${id}::uuid order by member_id`);
+      expect(sizes.rows.map((r) => r.n)).toEqual(
+        Array.from({ length: 10001 }, (_, i) => 10000 - i),
+      );
+    });
+  });
+
+  it('can reopen the cursor after a failed fetch and stamp both ends once', async () => {
+    const workspace = await seedWorkspace(t.system);
+    await t.db.tenant(workspace, async (tx) => {
+      const { id } = await createSegment(tx, { name: 'Both ends' });
+      const { memberId } = await seedIdentity(tx, await seedConnection(tx));
+      await tx.insert(schema.segmentMemberships).values({
+        segmentId: id,
+        memberId,
+        enteredAt: new Date('2020-01-01'),
+        leftAt: new Date('2020-01-02'),
+      });
+      const stamp = (fail: boolean, by = 'segment.updated') =>
+        withPlanRecovery(tx, 'joins', () =>
+          recordMembershipDetails(
+            tx,
+            id,
+            [],
+            by,
+            'filter',
+            undefined,
+            undefined,
+            sql`
+          select id, member_id, direction, ${fail ? sql`to_jsonb(1 / (length(direction) - 4))` : sql`null::jsonb`}
+          from segment_memberships cross join (values ('entered'), ('left')) v(direction)
+          where segment_id = ${id}::uuid`,
+          ),
+        );
+      await tx.execute(sql`savepoint before_details`);
+      await expect(stamp(true)).rejects.toMatchObject({
+        query: expect.stringContaining('fetch forward'),
+        cause: { code: '22012' },
+      });
+      await tx.execute(sql`rollback to before_details`);
+      await stamp(false);
+      await stamp(false, 'segment.refresh');
+      expect(await tx.select().from(schema.segmentMemberships)).toMatchObject([
+        {
+          sizeAfter: 1,
+          leftSizeAfter: 0,
+          change: { cause: 'filter_edit' },
+          leftChange: { cause: 'filter_edit' },
+        },
+      ]);
     });
   });
 });

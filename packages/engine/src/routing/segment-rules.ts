@@ -160,6 +160,10 @@ export async function sweepSegmentRoutes(
       and oe.payload->>'segment_id' = ${segmentId}
       and oe.occurred_at >= ${floor.toISOString()}::timestamptz
       ${switchedOn === null ? sql`` : sql`and oe.occurred_at >= ${switchedOn instanceof Date ? switchedOn.toISOString() : switchedOn}::timestamptz`}`;
+    const transfers = (end: 'entered_at' | 'left_at', carried: SQL) => sql`
+      select sm.member_id, sm.${sql.raw(end)} from ${schema.segmentMemberships} sm
+      where sm.segment_id = ${segmentId}::uuid and sm.${sql.raw(end)} >= ${floor.toISOString()}::timestamptz
+      group by 1, 2 having bool_and(${carried})`;
     const tags = (rule.filter.tags ?? []).map((t) => t.trim().toLowerCase()).filter((t) => t);
     const person = [
       ...(rule.filter.not_team
@@ -211,18 +215,19 @@ export async function sweepSegmentRoutes(
           -- audit row commits before its event, which is what every other
           -- reader fences on too. Asked before the limit, with the rule's own
           -- person clauses, so what they exclude never takes a place in it.
-          join ${schema.members} mm on mm.id = e.member_id and mm.status = 'active'
+          -- One key lookup for each event: as a plain join, old statistics can
+          -- make it read every active member instead.
+          cross join lateral (select from ${schema.members}
+            where id = e.member_id and status = 'active' offset 0) mm
           where not exists (select 1 from ${schema.auditEvents} ra
                             where ra.action = 'member.redacted'
                               and ra.subjects->>'memberId' = e.member_id::text)
             -- A real transition can share a transfer's timestamp. Only
-            -- suppress the event if every matching end is a transfer.
-            and (select bool_and(case when e.topic = 'segment.member_left'
-                     then ${carriedSql.left('sm')} else ${carriedSql.entered('sm')} end)
-              from ${schema.segmentMemberships} sm
-              where sm.segment_id = ${segmentId}::uuid and sm.member_id = e.member_id
-                and case when e.topic = 'segment.member_left'
-                  then sm.left_at else sm.entered_at end = e.occurred_at) is not true
+            -- suppress the event if every matching end is a transfer. These
+            -- are read once: a lookup for each event can read the segment.
+            and not case when e.topic = 'segment.member_left'
+              then (e.member_id, e.occurred_at) in (${transfers('left_at', carriedSql.left('sm'))})
+              else (e.member_id, e.occurred_at) in (${transfers('entered_at', carriedSql.entered('sm'))}) end
           ${person.length > 0 ? sql`and ${sql.join(person, sql` and `)}` : sql``}
           order by e.occurred_at, e.id
           limit ${limit}

@@ -15,7 +15,7 @@ import {
 import { addIdentityFragment } from '../src/fragments.js';
 import { needsBoundedMemberLookup } from '../src/member-plan-estimate.js';
 import { stats } from '../src/stats.js';
-import { measurePool } from './measure-pool.js';
+import { changesPlan, measurePool } from './measure-pool.js';
 
 const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 const size = benchmark ? 10000 : 200;
@@ -93,12 +93,7 @@ describe.skipIf(databaseUrl() === null)('stats multi-identity count plan recover
       const query = measured.statements.find((q) => /having count\(\*\) > 1/.test(q.text));
       if (!query) throw new Error('missing multi-identity query');
       expect(query.text.includes('i.member_id not in')).toBe(recovered);
-      expect(
-        measured.statements.some(
-          (q) =>
-            q.text.includes("set_config('enable_nestloop'") || q.text.includes("set_config('jit'"),
-        ),
-      ).toBe(false);
+      expect(measured.statements.some(changesPlan)).toBe(false);
       if (benchmark && recovered) {
         const bound = sql.join(
           query.text

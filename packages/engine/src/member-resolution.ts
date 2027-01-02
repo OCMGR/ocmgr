@@ -1,4 +1,11 @@
-import { erasureSubjects, inSet, membershipRecord, schema, type TenantTx } from '@ocmgr/db';
+import {
+  erasureSubjects,
+  inSet,
+  membershipRecord,
+  schema,
+  type TenantTx,
+  withFreshPlan,
+} from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { MemberNotFoundError } from './errors.js';
 import { memberAnchor, UnrecoverableMemberReferenceError } from './member-anchor.js';
@@ -40,6 +47,7 @@ export async function resolveMemberIds(
   // Discover each row once, a hop at a time. Shared tails and references that
   // begin partway down another chain must not be mistaken for cycles.
   const rows = new Map<string, MemberRow | undefined>();
+  const resolved = new Map<string, string>();
   let divided: boolean | undefined;
   let pending = new Set(memberIds.map((id) => id.toLowerCase()));
   while (pending.size > 0) {
@@ -50,46 +58,67 @@ export async function resolveMemberIds(
       .from(members)
       .where(inSet(members.id, probes, 'uuid'));
     const aliases = found.filter((r) => r.status === 'tombstone').map((r) => r.id);
-    if (unavailable === 'omit' && aliases.length && divided === undefined) {
+    if (aliases.length) {
+      // Prove the anchor and read its active holder in one snapshot. Following
+      // the holder again could follow a merge made after the account left it.
+      // There is a workspace index for merges, no index by loser. Keep the
+      // array visible to the planner so a large ANY can use a hash lookup.
+      // Only the first loss can shortcut memberAnchor's chronological walk.
+      // Cast its id here: beside the row policy, a cast in the lookup would
+      // stop it using the primary key and read every merged person per id.
+      const proven = await tx.execute<{ id: string; holder: string }>(
+        withFreshPlan(sql`
+        with losses as materialized (
+          select distinct on (a.subjects->>'loser')
+            (a.subjects->>'loser')::uuid as id, a.subjects->'moved' as moved from audit_events a
+          where a.action = 'member.merged'
+            and a.subjects->>'loser' = any(${sql.param(aliases)}::text[])
+            and jsonb_typeof(a.subjects->'linkId') = 'string'
+            and jsonb_typeof(a.subjects->'moved') = 'array'
+          order by a.subjects->>'loser', a.created_at, a.id
+        )
+        select l.id, anchor.holder from losses l
+        cross join lateral (
+          select i.member_id as holder from members m
+          join identities i on i.id = m.anchor_identity_id
+          join members h on h.id = i.member_id and h.status = 'active'
+          where m.id = l.id and m.status = 'tombstone' and l.moved ? m.anchor_identity_id::text
+          offset 0
+        ) anchor`),
+      );
+      for (const { id, holder } of proven.rows) resolved.set(id, holder);
+    }
+    // Only legacy or rebuilt anchors still need the history walk. A stored
+    // reference can use its redirect if nothing has ever divided the graph.
+    if (
+      unavailable === 'omit' &&
+      divided === undefined &&
+      aliases.some((id) => !resolved.has(id))
+    ) {
       divided =
         (
           await tx.execute(sql`select 1 from audit_events
         where action in ('member.split','identity.split','cache.rebuilt') limit 1`)
         ).rows.length > 0;
     }
-    // Only trust a cached alias when its losing merge proves the account moved.
-    // Read those holders together, leaving legacy and rebuilt anchors to memberAnchor.
-    const anchored = new Map<string, string>();
-    if (divided && aliases.length) {
-      const accounts = await tx.execute<{ id: string; account: string; member_id: string }>(sql`
-        select m.id, i.id as account, i.member_id from members m
-        join identities i on i.id = m.anchor_identity_id
-        where m.id = any(${sql.param(aliases)}::uuid[])`);
-      const anchors = Object.fromEntries(accounts.rows.map((r) => [r.id, r.account]));
-      // One pass over the merges, looking each loser up. Joined to the ids above,
-      // a poor estimate compares every merge with every id.
-      const proven = await tx.execute<{ id: string }>(sql`
-        select a.subjects->>'loser' as id from audit_events a
-        where a.action = 'member.merged'
-          and a.subjects->>'loser' = any(${sql.param(Object.keys(anchors))}::text[])
-          and jsonb_typeof(a.subjects->'linkId') = 'string'
-          and jsonb_typeof(a.subjects->'moved') = 'array'
-          and a.subjects->'moved' ? (${JSON.stringify(anchors)}::jsonb ->> (a.subjects->>'loser'))`);
-      const holds = new Map(accounts.rows.map((r) => [r.id, r.member_id]));
-      for (const { id } of proven.rows) anchored.set(id, holds.get(id) as string);
-    }
     for (const row of found) {
-      const holder = anchored.get(row.id);
-      if (holder) row.mergedInto = holder;
-      else if (row.status === 'tombstone' && divided !== false) {
+      if (resolved.has(row.id)) continue;
+      if (row.status === 'tombstone' && divided !== false) {
         // A redirect remembers the merge, but its anchor remembers the person.
         // Recover legacy anchors from immutable merge history without writing on reads.
         try {
           const anchor = await memberAnchor(tx, row.id, false, unavailable);
           const [account] = await tx
-            .select({ memberId: identities.memberId })
+            .select({ memberId: identities.memberId, status: members.status })
             .from(identities)
+            .leftJoin(members, eq(members.id, identities.memberId))
             .where(eq(identities.id, anchor));
+          // The same snapshot rule applies to a recovered account. Leave a
+          // broken redirect to the usual missing-member and cycle checks.
+          if (account?.status === 'active') {
+            resolved.set(row.id, account.memberId);
+            continue;
+          }
           if (account) row.mergedInto = account.memberId;
         } catch (error) {
           if (!(error instanceof UnrecoverableMemberReferenceError)) throw error;
@@ -129,7 +158,6 @@ export async function resolveMemberIds(
 
   // Resolve the discovered graph locally, compressing successful paths. The
   // cycle set belongs to this path only; a previously resolved tail is safe.
-  const resolved = new Map<string, string>();
   originals: for (const original of memberIds) {
     let id = original.toLowerCase();
     const path = new Set<string>();

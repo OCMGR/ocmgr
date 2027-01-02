@@ -86,6 +86,8 @@ export interface MembershipMove {
  * every caller. One count and one window over the batch, never a count per row.
  * Ties are applied in member/id order, the reverse of history's keyset order.
  * No values are backfilled into old history or changed on a no-op evaluation.
+ * The rows are newer than their statistics, so a planner expects one of them and
+ * would join by comparing every pair: each row is looked up by its key instead.
  */
 export async function recordMembershipDetails(
   tx: TenantTx,
@@ -137,7 +139,7 @@ export async function recordMembershipDetails(
   }
   const enteredChange = membershipChange(by, 'entered', mutation, definition);
   const leftChange = membershipChange(by, 'left', mutation, definition);
-  await tx.execute(sql`
+  const endpoints = sql`
     with moved as materialized (
       select v.*, case when v.direction = 'entered' then sm.entered_at else sm.left_at end as at,
         case when ${isOutsideCommunitySetSql(settings, sql`v.member_id`)} then 0
@@ -147,8 +149,10 @@ export async function recordMembershipDetails(
         sql`select * from jsonb_to_recordset(${JSON.stringify(moves.map((m) => ({ ...m, detail: changes.get(m.id) ?? null })))}::jsonb)
         as x(id uuid, member_id uuid, direction text, detail jsonb)`
       }) v(id, member_id, direction, detail)
-      join ${schema.segmentMemberships} sm on sm.id = v.id
-    ), final_size as (
+      cross join lateral (
+        select r.entered_at, r.left_at from ${schema.segmentMemberships} r where r.id = v.id offset 0
+      ) sm
+    ), final_size as materialized (
       select count(*)::int as n from ${schema.segmentMemberships} sm
       where sm.segment_id = ${segmentId}::uuid and sm.left_at is null
         and not ${isOutsideCommunitySetSql(settings, sql`sm.member_id`)}
@@ -156,21 +160,49 @@ export async function recordMembershipDetails(
       select id, direction, detail, (n - sum(delta) over () + sum(delta) over (
         order by at, member_id, direction, id rows unbounded preceding))::int as n
       from moved cross join final_size
-    )
-    , endpoints as (
-      select id, max(n) filter (where direction = 'entered') as entered_size,
-        max(n) filter (where direction = 'left') as left_size,
-        (jsonb_agg(detail) filter (where direction = 'entered'))->0 as entered_detail,
-        (jsonb_agg(detail) filter (where direction = 'left'))->0 as left_detail
+    ), endpoints as (
+      select id, jsonb_build_object(
+        'entered', max(n) filter (where direction = 'entered'),
+        'left', max(n) filter (where direction = 'left'),
+        'enteredDetail', (jsonb_agg(detail) filter (where direction = 'entered'))->0,
+        'leftDetail', (jsonb_agg(detail) filter (where direction = 'left'))->0) as s
       from sizes group by id
-    )
+    )`;
+  const stamp = (ids: string[]) => sql`
     update ${schema.segmentMemberships} sm set
-      change = case when sm.size_after is null and s.entered_size is not null then coalesce(nullif(s.entered_detail, 'null'::jsonb), ${enteredChange ? JSON.stringify(enteredChange) : null}::jsonb) else sm.change end,
-      size_after = coalesce(sm.size_after, s.entered_size),
-      left_change = case when sm.left_size_after is null and s.left_size is not null then coalesce(nullif(s.left_detail, 'null'::jsonb), ${leftChange ? JSON.stringify(leftChange) : null}::jsonb) else sm.left_change end,
-      left_size_after = coalesce(sm.left_size_after, s.left_size)
-    from endpoints s where sm.id = s.id
-  `);
+      (change, size_after, left_change, left_size_after) = (select
+        case when sm.size_after is null and s->'entered' <> 'null' then coalesce(nullif(s->'enteredDetail', 'null'), ${enteredChange ? JSON.stringify(enteredChange) : null}::jsonb) else sm.change end,
+        coalesce(sm.size_after, (s->>'entered')::int),
+        case when sm.left_size_after is null and s->'left' <> 'null' then coalesce(nullif(s->'leftDetail', 'null'), ${leftChange ? JSON.stringify(leftChange) : null}::jsonb) else sm.left_change end,
+        coalesce(sm.left_size_after, (s->>'left')::int)
+        from (select (select s from by_id)->(sm.id::text) as s offset 0) found)
+    where sm.id = any(${sql.param(ids)}::uuid[])`;
+  if (moveRows === undefined) {
+    await tx.execute(sql`${endpoints},
+      by_id as materialized (select jsonb_object_agg(id, s) as s from endpoints)
+      ${stamp(moves.map((m) => m.id))}`);
+    return;
+  }
+
+  // A cleared filter can cover the whole workspace. Keep one window over
+  // all departures, but fetch only a page of the resulting sizes at a time.
+  // Use the same bound as a full add_to_segment request, so a million
+  // departures take 100 updates. The cursor sees the pre-stamp snapshot.
+  // Rollback (including to a savepoint before DECLARE) closes it on error.
+  const pageSize = 10_000;
+  await tx.execute(sql`declare membership_sizes no scroll cursor for
+    ${endpoints} select id, s from endpoints`);
+  for (;;) {
+    const { rows } = await tx.execute<{ id: string; s: unknown }>(
+      sql`fetch forward ${sql.raw(String(pageSize))} from membership_sizes`,
+    );
+    if (!rows.length) break;
+    const page = Object.fromEntries(rows.map(({ id, s }) => [id, s]));
+    await tx.execute(sql`with by_id as materialized (select ${JSON.stringify(page)}::jsonb as s)
+      ${stamp(Object.keys(page))}`);
+    if (rows.length < pageSize) break;
+  }
+  await tx.execute(sql`close membership_sizes`);
 }
 
 export interface AccountCountChange {

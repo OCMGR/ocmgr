@@ -367,7 +367,7 @@ export async function listSegments(
                where m.segment_id = s.id and ${staffMember} and m.left_at is null) as team_excluded,
              (select count(*)::int from ${segmentMemberships} m
                where m.segment_id = s.id and ${community} and m.entered_at >= ${since}::timestamptz
-                 and ${segmentMoveSql.entered('m', since, sql`p.segment_id = s.id`)}) as entered_7d,
+                 and ${segmentMoveSql.entered('m', sql`p.segment_id = s.id`, since)}) as entered_7d,
              (select count(*)::int from ${segmentMemberships} m
                where m.segment_id = s.id and ${community} and m.left_at >= ${since}::timestamptz
                  and ${segmentMoveSql.left('m')}) as left_7d
@@ -393,7 +393,7 @@ export async function listSegments(
         count(*) filter (where m.left_at is null and ${community})::int as member_count,
         count(*) filter (where m.left_at is null and ${staffMember})::int as team_excluded,
         count(*) filter (where ${community} and m.entered_at >= ${since}::timestamptz
-          and ${segmentMoveSql.entered('m', since, sql`p.segment_id = any(array(select id from picked))`)})::int as entered_7d,
+          and ${segmentMoveSql.entered('m', sql`p.segment_id = any(array(select id from picked))`, since)})::int as entered_7d,
         count(*) filter (where ${community} and m.left_at >= ${since}::timestamptz
           and ${segmentMoveSql.left('m')})::int as left_7d
       from ${segmentMemberships} m

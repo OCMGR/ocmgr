@@ -17,7 +17,7 @@ const preview = {
     left: [{ id: 'seg-2', name: 'Newcomers', before: 5, after: 4 }],
   },
 };
-function laneServer({ refuse = false, fail = false, skipCount = 0 } = {}) {
+function laneServer({ refuse = false, fail = 0, skipCount = 0, loseUndo = false } = {}) {
   const decided = new Set<string>();
   const batches: Record<string, unknown>[] = [];
   const undos: Record<string, unknown>[] = [];
@@ -47,8 +47,13 @@ function laneServer({ refuse = false, fail = false, skipCount = 0 } = {}) {
       batches.push(body);
       if (fail)
         return HttpResponse.json(
-          { error: { code: 'DATABASE', message: 'offline' } },
-          { status: 503 },
+          {
+            error:
+              fail === 409
+                ? { code: 'CONFLICT', message: 'Cannot merge' }
+                : { code: 'DATABASE', message: 'offline' },
+          },
+          { status: fail },
         );
       const refused = refuse
         ? [{ id: 'high-1', code: 'CONFLICT', message: 'A standing not-the-same assertion' }]
@@ -68,6 +73,7 @@ function laneServer({ refuse = false, fail = false, skipCount = 0 } = {}) {
       undos.push((await request.json()) as Record<string, unknown>);
       const removed = decided.size - skipCount;
       for (const id of [...decided].slice(0, removed)) decided.delete(id);
+      if (loseUndo) return HttpResponse.error();
       const skipped = [...decided].map((linkId) => ({ linkId, reason: 'already undone' }));
       return HttpResponse.json({ ...(removed ? {} : { unchanged: true }), skipped, removed });
     }),
@@ -236,16 +242,69 @@ describe('approved review layout', () => {
     expect(screen.getByRole('checkbox', { name: /Select Tomasz/ })).toBeChecked();
   });
 
-  it('keeps the checked lane intact after a whole-call failure', async () => {
-    laneServer({ fail: true });
+  it.each([409, 408, 503])('keeps the checked lane intact after a %i failure', async (fail) => {
+    const { arrive } = laneServer({ fail });
     const { user } = mountAt('/review');
     await user.click(
       await screen.findByRole('checkbox', { name: 'Select all high-confidence pairs' }),
     );
     await user.click(await screen.findByRole('button', { name: 'Merge selected (2)' }));
+    arrive();
     await user.click(screen.getByRole('button', { name: 'Merge 2' }));
-    expect(await screen.findByText('Nothing was merged. Try again.')).toBeVisible();
+    if (fail === 409)
+      expect(await screen.findByText('Nothing was merged. Try again.')).toBeVisible();
+    else {
+      expect(
+        await screen.findByText(/batch merge may have gone through. Check History/),
+      ).toBeVisible();
+      await waitFor(() =>
+        expect(screen.getByText('High confidence ≥ 95%')).toHaveTextContent('· 3'),
+      );
+    }
     expect(screen.getByRole('button', { name: 'Merge selected (2)' })).toBeEnabled();
+  });
+
+  it('refreshes the queue when the undo went through but its answer was lost', async () => {
+    laneServer({ loseUndo: true });
+    const { user } = await reviewAll();
+    await user.click(screen.getByRole('button', { name: 'Merge 2' }));
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Select all high-confidence pairs')).toBeNull(),
+    );
+    await user.click(undo);
+    expect(await screen.findByText(/undo may have gone through. Check History/)).toBeVisible();
+    expect(await screen.findByLabelText('Select all high-confidence pairs')).toBeEnabled();
+  });
+
+  it('ignores the toast while the list is undoing the same group', async () => {
+    laneServer();
+    const hold = deferredResponse();
+    let calls = 0;
+    server.use(
+      http.post('/v1/audit-groups/:id/undo', async () => {
+        calls++;
+        await hold.promise;
+        return HttpResponse.json(
+          { error: { code: 'CONFLICT', message: 'Cannot undo' } },
+          { status: 409 },
+        );
+      }),
+    );
+    const { user } = await reviewAll();
+    await user.click(screen.getByRole('button', { name: 'Merge 2' }));
+    try {
+      await user.click(await screen.findByText('Undo batch 1'));
+      fireEvent.click(screen.getByText('Undo'));
+      expect(screen.getByText(/A batch action is in progress/)).toBeVisible();
+    } finally {
+      hold.resolve();
+    }
+    expect(
+      await screen.findByText('That undo did not go through — the merges still stand.'),
+    ).toBeVisible();
+    expect(calls).toBe(1);
+    expect(screen.getByText('Undo batch 1')).toBeEnabled();
   });
 
   it('disables merging on a dry-run conflict, including M', async () => {
@@ -311,6 +370,31 @@ describe('review read states', () => {
     expect(await screen.findByText('Nothing to review.')).toBeVisible();
   });
 
+  it('waits for the high-confidence lane and reports its failure even when judgment is empty', async () => {
+    const hold = deferredResponse();
+    server.use(
+      http.get('/v1/review', async ({ request }) => {
+        if (!new URL(request.url).searchParams.has('min_score'))
+          return HttpResponse.json({ items: [], total: 0 });
+        await hold.promise;
+        return HttpResponse.json(
+          { error: { code: 'DATABASE', message: 'offline' } },
+          { status: 503 },
+        );
+      }),
+    );
+    mountAt('/review');
+    try {
+      await waitFor(() => expect(screen.getByText('Needs judgment')).toHaveTextContent('· 0'));
+      expect(screen.getByText('Reading the queue…')).toBeVisible();
+    } finally {
+      hold.resolve();
+    }
+    await screen.findByText(/Could not load the high-confidence pairs/);
+    expect(screen.getByText('Could not read the queue. Try again.')).toBeVisible();
+    expect(screen.queryByText('Nothing to review.')).toBeNull();
+  });
+
   it('hides an empty lane and shows the empty screen', async () => {
     server.use(http.get('/v1/review', () => HttpResponse.json({ items: [], total: 0 })));
     mountAt('/review');
@@ -328,9 +412,12 @@ describe('review read states', () => {
     const { user } = mountAt('/review');
     expect(await screen.findByText(/Could not load the high-confidence pairs/)).toBeVisible();
     expect(screen.queryByText('Nothing to review.')).toBeNull();
+    const queue = within(screen.getByTestId('queue-scroller'));
+    const failure = await queue.findByText(/Could not read the queue/);
     server.use(http.get('/v1/review', () => HttpResponse.json({ items: [], total: 0 })));
-    await user.click(screen.getAllByRole('button', { name: 'Retry' })[1] as HTMLElement);
+    await user.click(within(failure).getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Nothing to review.')).toBeVisible();
+    expect(queue.queryByText(/Could not load the high-confidence pairs/)).toBeNull();
   });
 
   it('keeps pair emails scoped, forgets a reveal on navigation and hides locally', async () => {
@@ -432,9 +519,13 @@ it('offers per-member splits to writers and hides batch Undo', async () => {
   expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull();
 });
 
-it('loads the rest of the checked lane and chunks over 500 into independently undoable groups', async () => {
+function groupedLane(count: number, second?: () => Promise<Response>, refuseFirst = false) {
+  const merged = new Set<string>();
+  const removed: number[] = [];
+  const groups = new Map<string, string[]>();
   const batches: string[][] = [];
-  const all = Array.from({ length: 501 }, (_, index) => ({
+  const undone: string[] = [];
+  const all = Array.from({ length: count }, (_, index) => ({
     ...ITEMS[0],
     id: `batch-${index}`,
     score: 0.99,
@@ -443,36 +534,184 @@ it('loads the rest of the checked lane and chunks over 500 into independently un
     http.get('/v1/review', ({ request }) => {
       const q = new URL(request.url).searchParams;
       const lane = q.has('min_score');
+      const open = all.filter((item) => !merged.has(item.id));
       const next = q.has('cursor');
       return HttpResponse.json({
-        items: lane ? (next ? all.slice(6) : all.slice(0, 6)).map(maskItem) : [],
-        total: q.has('max_score') ? 0 : 501,
-        ...(lane && !next ? { nextCursor: 'remaining' } : {}),
+        items: lane ? (next ? open.slice(6) : open.slice(0, 6)).map(maskItem) : [],
+        total: q.has('max_score') ? 0 : open.length,
+        ...(lane && !next && open.length > 6 ? { nextCursor: 'remaining' } : {}),
       });
     }),
     http.post('/v1/review\\:decide', async ({ request }) => {
       const { ids } = (await request.json()) as { ids: string[] };
       batches.push(ids);
+      if (batches.length === 2 && second) return second();
+      const refused =
+        batches.length === 1 && refuseFirst
+          ? [{ id: 'batch-0', code: 'CONFLICT', message: 'Refused' }]
+          : [];
+      const accepted = ids.filter((id) => !refused.some((r) => r.id === id));
+      for (const id of accepted) merged.add(id);
+      const groupId = `group-${batches.length}`;
+      if (accepted.length) groups.set(groupId, accepted);
       return HttpResponse.json({
-        groupId: `group-${batches.length}`,
-        decided: ids.map((id) => ({ reviewItemId: id })),
-        refused: [],
+        ...(accepted.length ? { groupId } : {}),
+        decided: accepted.map((id) => ({ reviewItemId: id })),
+        refused,
         memberIdsChanged: [],
         auditIds: [],
         profilesRebuilt: 0,
       });
     }),
+    http.post('/v1/audit-groups/:id/undo', ({ params }) => {
+      undone.push(String(params.id));
+      const ids = groups.get(String(params.id)) ?? [];
+      const skipped = ids
+        .filter((id) => !merged.delete(id))
+        .map((linkId) => ({ linkId, reason: 'already undone' }));
+      const n = ids.length - skipped.length;
+      removed.push(n);
+      return HttpResponse.json({ removed: n, skipped, unchanged: !n });
+    }),
   );
+  return { batches, undone, removed, merged };
+}
+
+it('loads the rest of the checked lane and sends it in groups, with one Undo for them all', async () => {
+  const { batches, undone, removed } = groupedLane(501);
   const { user } = mountAt('/review');
   expect(await screen.findByRole('button', { name: 'Merge selected (0)' })).toBeDisabled();
   await user.click(screen.getByRole('checkbox', { name: 'Select all high-confidence pairs' }));
   expect(screen.getByRole('button', { name: 'Show the other 495' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Merge selected (501)' }));
   await user.click(screen.getByRole('button', { name: 'Merge 501' }));
-  await waitFor(() => expect(batches.map((ids) => ids.length)).toEqual([500, 1]));
-  expect(await screen.findByRole('button', { name: 'Undo batch 1' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Undo batch 2' })).toBeVisible();
+  await waitFor(() =>
+    expect(batches.map((ids) => ids.length)).toEqual([100, 100, 100, 100, 100, 1]),
+  );
+  expect(await screen.findByRole('button', { name: 'Undo batch 6' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(undone).toEqual([6, 5, 4, 3, 2, 1].map((n) => `group-${n}`)));
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Undone' })).toHaveLength(6));
+  expect(screen.getByText('Batch merge undone.')).toBeVisible();
+  expect(removed).toEqual([1, 100, 100, 100, 100, 100]);
 }, 15000);
+
+it.each([false, true])(
+  'keeps the first receipt on retry (already undone: %s)',
+  async (undoFirst) => {
+    const hold = deferredResponse();
+    const { batches, undone, merged } = groupedLane(101, async () => {
+      await hold.promise;
+      return HttpResponse.json(
+        { error: { code: 'CONFLICT', message: 'Refused' } },
+        { status: 409 },
+      );
+    });
+    const { user } = mountAt('/review');
+    await user.click(await screen.findByLabelText('Select all high-confidence pairs'));
+    await user.click(await screen.findByText('Merge selected (101)'));
+    await user.click(await screen.findByText('Merge 101'));
+    try {
+      expect(await screen.findByText('Undo batch 1')).toBeDisabled();
+    } finally {
+      hold.resolve();
+    }
+    await screen.findByText(/The next batch could not be merged/);
+    await waitFor(() =>
+      expect(screen.getByText('High confidence ≥ 95%')).toHaveTextContent(/· 1$/),
+    );
+    if (undoFirst) {
+      await user.click(screen.getByText('Undo batch 1'));
+      await screen.findByText('Undone');
+      await waitFor(() =>
+        expect(screen.getByText('High confidence ≥ 95%')).toHaveTextContent('· 101'),
+      );
+      const more = screen.queryByText('Show the other 95');
+      if (more) await user.click(more);
+    }
+    await user.click(await screen.findByText('Merge selected (1)'));
+    await user.click(await screen.findByText('Merge 1'));
+    const undo = await screen.findByText('Undo');
+    expect(
+      screen.getByText(undoFirst ? 'Merged 1 pair' : 'Merged 101 pairs', {
+        selector: '[aria-live] span',
+      }),
+    ).toBeVisible();
+    expect(batches[2]).toEqual(['batch-100']);
+    expect(screen.getByText('Undo batch 2')).toBeEnabled();
+    if (!undoFirst) expect(screen.getByText('Undo batch 1')).toBeEnabled();
+    // Keyboard activation still reaches the button as the toast fades.
+    fireEvent.click(undo);
+    fireEvent.click(undo);
+    await waitFor(() => expect(screen.getAllByText('Undone')).toHaveLength(2));
+    expect(undone).toEqual(undoFirst ? ['group-1', 'group-3'] : ['group-3', 'group-1']);
+    expect(merged.size).toBe(0);
+  },
+);
+
+it.each([1, 2])('starts fresh after a completed run of %i with a refusal', async (size) => {
+  const { undone, merged } = groupedLane(size, undefined, true);
+  const { user } = mountAt('/review');
+  await user.click(await screen.findByLabelText('Select all high-confidence pairs'));
+  await user.click(await screen.findByText(`Merge selected (${size})`));
+  await user.click(await screen.findByText(`Merge ${size}`));
+  await screen.findByText('Show 1 refused pair');
+  if (size > 1)
+    await waitFor(() =>
+      expect(screen.getByText('High confidence ≥ 95%')).toHaveTextContent(/· 1$/),
+    );
+  await user.click(screen.getByText('Merge selected (1)'));
+  await user.click(await screen.findByText('Merge 1'));
+  await screen.findByText(`Undo batch ${size}`);
+  expect(screen.queryByText('Show 1 refused pair')).toBeNull();
+  expect(screen.getByText('Merged 1 pair', { selector: '[aria-live] span' })).toBeVisible();
+  await user.click(screen.getByText('Undo'));
+  await screen.findByText('Batch merge undone.');
+  expect(undone).toEqual(['group-2']);
+  expect(merged.size).toBe(size - 1);
+  if (size === 2) expect(screen.getByText('Undo batch 1')).toBeEnabled();
+});
+
+it('keeps an interrupted receipt separately when the next selection adds another pair', async () => {
+  const { undone, merged } = groupedLane(102, async () =>
+    HttpResponse.json({ error: { code: 'CONFLICT', message: 'Refused' } }, { status: 409 }),
+  );
+  const { user } = mountAt('/review');
+  await user.click(await screen.findByLabelText('Select all high-confidence pairs'));
+  await user.click(screen.getAllByLabelText(/Select Priya/)[0] as HTMLElement);
+  await user.click(screen.getByText('Merge selected (101)'));
+  await user.click(await screen.findByText('Merge 101'));
+  await screen.findByText(/The next batch could not be merged/);
+  await waitFor(() => expect(screen.getByText('High confidence ≥ 95%')).toHaveTextContent(/· 2$/));
+  await user.click(screen.getByLabelText('Select all high-confidence pairs'));
+  await user.click(screen.getByText('Merge selected (2)'));
+  await user.click(await screen.findByText('Merge 2'));
+  await screen.findByText('Undo batch 2');
+  expect(screen.getByText('Merged 2 pairs', { selector: '[aria-live] span' })).toBeVisible();
+  await user.click(screen.getByText('Undo'));
+  await screen.findByText('Batch merge undone.');
+  expect(undone).toEqual(['group-3']);
+  expect(merged.size).toBe(100);
+  await user.click(screen.getByText('Undo batch 1'));
+  await waitFor(() => expect(screen.getAllByText('Undone')).toHaveLength(2));
+  expect(merged.size).toBe(0);
+});
+
+it('reports earlier undo results when the next answer is lost', async () => {
+  const { merged, undone } = groupedLane(102);
+  server.use(http.post('/v1/audit-groups/group-1/undo', () => HttpResponse.error()));
+  const { user } = mountAt('/review');
+  await user.click(await screen.findByLabelText('Select all high-confidence pairs'));
+  await user.click(screen.getByText('Merge selected (102)'));
+  await user.click(await screen.findByText('Merge 102'));
+  const undo = await screen.findByText('Undo');
+  merged.delete('batch-101');
+  await user.click(undo);
+  await screen.findByText(/Undid 1 merge. Skipped 1. That undo may have gone through/);
+  expect(undone).toEqual(['group-2']);
+  expect(screen.getByText('Partly undone')).toBeDisabled();
+  expect(screen.getByText('Undo batch 1')).toBeEnabled();
+});
 
 it('keeps status fixed during a batch and restores decisions with its receipt', async () => {
   laneServer();
@@ -616,10 +855,16 @@ it('keeps only refused and unsent ticks after a later batch fails', async () => 
     id: String(index),
   }));
   let calls = 0;
+  const decided = new Set<string>();
   server.use(
     http.get('/v1/review', ({ request }) => {
       const q = new URL(request.url).searchParams;
-      const rows = calls ? [pairs[0], pairs[500], { ...ITEMS[1], id: 'new', score: 0.99 }] : pairs;
+      const rows = calls
+        ? [
+            ...pairs.filter((pair) => !decided.has(pair.id)),
+            { ...ITEMS[1], id: 'new', score: 0.99 },
+          ]
+        : pairs;
       const more = !calls && !q.has('cursor');
       return HttpResponse.json({
         items: q.has('min_score')
@@ -629,13 +874,14 @@ it('keeps only refused and unsent ticks after a later batch fails', async () => 
         ...(more && q.has('min_score') ? { nextCursor: 'more' } : {}),
       });
     }),
-    http.post('/v1/review:decide', async ({ request }) => {
+    http.post('/v1/review\\:decide', async ({ request }) => {
       const { ids } = (await request.json()) as { ids: string[] };
       if (++calls > 1)
         return HttpResponse.json(
           { error: { code: 'DATABASE', message: 'offline' } },
           { status: 503 },
         );
+      for (const id of ids.slice(1)) decided.add(id);
       return HttpResponse.json({
         groupId: 'first',
         decided: ids.slice(1).map((reviewItemId) => ({ reviewItemId })),
@@ -652,9 +898,14 @@ it('keeps only refused and unsent ticks after a later batch fails', async () => 
   );
   await user.click(screen.getByRole('button', { name: 'Merge selected (501)' }));
   await user.click(screen.getByRole('button', { name: 'Merge 501' }));
-  await screen.findByText(/The next batch could not be merged/);
+  await screen.findByText(
+    /Merged 99 pairs. The next batch merge may have gone through. Check History/,
+  );
   expect(await screen.findByRole('checkbox', { name: /Select Tomasz/ })).not.toBeChecked();
-  expect(screen.getByRole('button', { name: 'Merge selected (2)' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Merge selected (402)' })).toBeEnabled();
+  expect(screen.getAllByRole('checkbox', { name: /Select Priya/, checked: true })).toHaveLength(
+    402,
+  );
 });
 
 it('keeps the unloaded part of Select all when a search narrows the merge', async () => {
@@ -715,11 +966,12 @@ function resizeLane() {
     },
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }));
-  return async () => {
+  return async (stayOnPhone = false) => {
     act(() => {
       phone = true;
       for (const notify of listeners) notify();
     });
+    if (stayOnPhone) return;
     await screen.findByRole('button', { name: /2 near-certain pairs/ });
     act(() => {
       phone = false;
@@ -727,6 +979,29 @@ function resizeLane() {
     });
   };
 }
+
+it('keeps Undo available on a phone after the lane empties and a reload fails', async () => {
+  const resize = resizeLane();
+  const { undos } = laneServer();
+  try {
+    const { user, queryClient } = await reviewAll();
+    await user.click(await screen.findByText('Merge 2'));
+    await screen.findByText('Undo batch 1');
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Select all high-confidence pairs')).toBeNull(),
+    );
+    await resize(true);
+    await user.click(await screen.findByRole('button', { name: 'Batch results' }));
+    server.use(http.get('/v1/review', () => HttpResponse.error()));
+    await act(() => queryClient.refetchQueries({ queryKey: ['review', 'open', 0.95] }));
+    await screen.findByText(/Could not load the high-confidence pairs/);
+    await user.click(screen.getByText('Undo batch 1'));
+    await screen.findByText('Undone');
+    expect(undos).toHaveLength(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it('keeps a remounted lane busy and applies a decision received after resize', async () => {
   const resize = resizeLane();
@@ -754,6 +1029,7 @@ it('keeps a remounted lane busy and applies a decision received after resize', a
     pending.resolve();
     await waitFor(() => expect(box).toBeEnabled());
     expect(box).not.toBeChecked();
+    expect(await screen.findByText('Undo batch 1')).toBeEnabled();
   } finally {
     pending.resolve();
     vi.unstubAllGlobals();

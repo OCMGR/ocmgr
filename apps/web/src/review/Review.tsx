@@ -29,7 +29,7 @@ import { Control } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
-import { BatchLane } from './BatchLane.js';
+import { BatchLane, useBatchMerges } from './BatchLane.js';
 import { Breakdown } from './Breakdown.js';
 import { Detail } from './Detail.js';
 import { Help, ReasonPrompt } from './Dialogs.js';
@@ -125,8 +125,8 @@ function ReviewQueue({
     setDefaultChecked(false);
     setSelectionExceptions(new Set(ids));
   }, []);
-  const [mergingCount, setMergingCount] = useState(0);
-  const batchBusy = mergingCount > 0;
+  const merges = useBatchMerges();
+  const batchBusy = merges.mergingCount > 0 || merges.undoing;
   const toggle = useCallback((id: string) => {
     setTickRevision((n) => n + 1);
     setSelectionExceptions((previous) => {
@@ -214,9 +214,9 @@ function ReviewQueue({
   // Exhausting the queue does not make its first pair the one in the link.
   // Wait for the reviewer to choose a replacement before accepting decisions.
   const selected = seeking ? undefined : (asked ?? laneItems[0]);
-  const failed =
-    queue.isError ||
-    (filter.status === 'open' && (phoneLane === 'certain' || seeking) && lane.isError);
+  const needsLane = filter.status === 'open' && (phoneLane !== 'judgement' || seeking);
+  const failed = queue.isError || (needsLane && lane.isError);
+  const loading = queue.isPending || (needsLane && lane.isPending) || seeking;
   const missingTarget =
     missing && !queue.hasNextPage && (filter.status !== 'open' || !lane.hasNextPage) && !failed;
   const preview = useReviewPreview(selected, canWrite && !!selected && !isSettled(selected));
@@ -482,8 +482,7 @@ function ReviewQueue({
       remaining={Math.max(0, (laneTotal ?? 0) - laneLoaded.length)}
       canWrite={canWrite}
       admin={admin}
-      mergingCount={mergingCount}
-      onMerging={setMergingCount}
+      merges={merges}
       reason={pendingReason ?? BATCH_REASON}
       customReason={pendingReason !== undefined}
       onReasonUsed={() => setPendingReason(undefined)}
@@ -583,7 +582,10 @@ function ReviewQueue({
             batchBusy={batchBusy}
             judgementTotal={queue.data?.pages[0]?.total}
             decidedToday={today.isError ? undefined : today.data?.total}
-            onRetry={() => void queue.refetch()}
+            onRetry={() => {
+              void queue.refetch();
+              if (lane.isError) void lane.refetch();
+            }}
             lane={filter.status === 'open' && !phone ? batchLane : undefined}
             total={total}
             loaded={loaded.length}
@@ -628,7 +630,7 @@ function ReviewQueue({
           </div>
         ) : selected === undefined ? (
           <div className="flex grow flex-col gap-3">
-            <Empty loading={(queue.isPending || seeking) && !failed} failed={failed} />
+            <Empty loading={loading && !failed} failed={failed} />
             {(queue.isError || lane.isError) && (
               <Control
                 className="self-center md:hidden"
@@ -669,21 +671,27 @@ function ReviewQueue({
         </Control>
       )}
 
-      {phone && filter.status === 'open' && !!laneTotal && (
-        <button
-          type="button"
-          className="mx-4 mb-4 flex items-center justify-between gap-3 rounded-sheet bg-panel p-3 text-left text-base md:hidden"
-          onClick={() => setShowPhoneBatch(true)}
-        >
-          <span>
-            {counted(laneTotal, 'near-certain pair')}
-            <span className="block text-fine text-muted">
-              Check them as a list and merge together
+      {phone &&
+        filter.status === 'open' &&
+        (!!laneTotal || merges.receipts.length > 0 || merges.refused.length > 0) && (
+          <button
+            type="button"
+            className="mx-4 mb-4 flex items-center justify-between gap-3 rounded-sheet bg-panel p-3 text-left text-base md:hidden"
+            onClick={() => setShowPhoneBatch(true)}
+          >
+            <span>
+              {laneTotal ? counted(laneTotal, 'near-certain pair') : 'Batch results'}
+              {!!laneTotal && (
+                <span className="block text-fine text-muted">
+                  Check them as a list and merge together
+                </span>
+              )}
             </span>
-          </span>
-          <span className="text-accent-text">›</span>
-        </button>
-      )}
+            <span aria-hidden="true" className="text-accent-text">
+              ›
+            </span>
+          </button>
+        )}
       {phone && showPhoneBatch && (
         <Sheet
           title="Near-certain pairs"

@@ -30,3 +30,10 @@ export function measurePool(pool: pg.Pool) {
     });
   return { pool: bind(pool), statements };
 }
+
+/** Check the read after tenant role setup, including parameterised set_config calls. */
+export function changesPlan({ text }: { text: string }) {
+  return /\bset_config\s*\(|\b(?:set\s+(?:local\s+|session\s+)?|reset\s+)"?(?:jit|enable_nestloop)\b/i.test(
+    text,
+  );
+}

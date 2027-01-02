@@ -10,16 +10,20 @@
  * behavioural test passes just as happily against the version that issues a
  * thousand of them.
  */
-import { createDb, schema, type TenantDb } from '@ocmgr/db';
+import { createDb, schema, type TenantDb, withoutPlanRecoveryMarker } from '@ocmgr/db';
+import { eq } from 'drizzle-orm';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  linkPair,
+  memberOf,
   seedConnection,
   seedIdentity,
   seedWorkspace,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import {
   addToSegment,
@@ -28,19 +32,28 @@ import {
   createTag,
   deleteTag,
   getTag,
+  mergeMembers,
 } from '../src/index.js';
+import { resolveMemberIds } from '../src/member-resolution.js';
+import { unmergeLink } from '../src/unmerge.js';
 
 /** A pool that counts every statement its transactions issue. */
-function countingPool(pool: pg.Pool): { pool: pg.Pool; count: () => number; reset: () => void } {
+function countingPool(
+  pool: pg.Pool,
+  after?: (text: string) => Promise<void>,
+): { pool: pg.Pool; count: () => number; reset: () => void } {
   let n = 0;
   const bind = <T extends object>(target: T) =>
     new Proxy(target, {
       get(t, prop, receiver) {
         const value = Reflect.get(t, prop, receiver);
         if (prop === 'query' && typeof value === 'function') {
-          return (...args: unknown[]) => {
+          return async (...args: unknown[]) => {
             n += 1;
-            return (value as (...a: unknown[]) => unknown).apply(t, args);
+            const result = await value.apply(t, args);
+            const query = args[0] as string | { text: string };
+            await after?.(typeof query === 'string' ? query : query.text);
+            return result;
           };
         }
         if (prop === 'connect' && typeof value === 'function') {
@@ -166,6 +179,128 @@ describe.skipIf(databaseUrl() === null)('bulk label paths are not per-member', (
         created: false,
         restored: false,
       });
+    },
+  );
+
+  it('follows many merged people in as many queries as one', async () => {
+    const pairs = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'github');
+      const made = new Map<string, string>();
+      for (let i = 0; i < 12; i += 1) {
+        const [kept, lost] = [
+          await seedIdentity(tx, connectionId, { externalId: `kept-${i}` }),
+          await seedIdentity(tx, connectionId, { externalId: `lost-${i}` }),
+        ];
+        const merged = await mergeMembers(tx, {
+          memberId: kept.memberId,
+          otherMemberId: lost.memberId,
+          reason: 'same person',
+        });
+        made.set(
+          merged.memberId === kept.memberId ? lost.memberId : kept.memberId,
+          merged.memberId,
+        );
+      }
+      return made;
+    });
+    const queries = async (ids: string[]) => {
+      counter.reset();
+      const found = await db.tenant(ws, (tx) => resolveMemberIds(tx, ids));
+      expect(new Set(found.values()).size).toBe(ids.length);
+      for (const id of ids) expect(found.get(id)).toBe(pairs.get(id));
+      return counter.count();
+    };
+    const ids = [...pairs.keys()];
+    expect(await queries(ids)).toBe(await queries(ids.slice(0, 1)));
+    const statements: string[] = [];
+    const reader = countingPool(t.pool, async (text) => {
+      if (text.includes("subjects->>'loser'")) statements.push(text);
+    });
+    await createDb(reader.pool).tenant(ws, (tx) => resolveMemberIds(tx, ids));
+    expect(statements).toHaveLength(1);
+    for (const text of statements) expect(withoutPlanRecoveryMarker(text)).not.toBe(text);
+  });
+
+  it('does not let a later loss override the original merge endpoint', async () => {
+    const workspace = await seedWorkspace(t.system);
+    await t.db.tenant(workspace, async (tx) => {
+      const connection = await seedConnection(tx);
+      const a = await seedIdentity(tx, connection, { activity: 2 });
+      const b = await seedIdentity(tx, connection);
+      const other = await seedIdentity(tx, connection);
+      const { linkId } = await linkPair(tx, a.id, b.id);
+      // The cache agrees only with the later record. The first link still
+      // identifies B without the cache.
+      await tx
+        .update(schema.members)
+        .set({ anchorIdentityId: other.id })
+        .where(eq(schema.members.id, b.memberId));
+      await tx.insert(schema.auditEvents).values({
+        actorType: 'system',
+        action: 'member.merged',
+        createdAt: new Date('2100-01-01'),
+        subjects: { loser: b.memberId, survivor: other.memberId, moved: [other.id], linkId },
+      });
+      const ids = [b.memberId, b.memberId.toUpperCase(), b.memberId];
+      for (const mode of ['throw', 'omit'] as const)
+        expect(await resolveMemberIds(tx, ids, mode)).toEqual(
+          new Map(ids.map((id) => [id, a.memberId])),
+        );
+    });
+  });
+
+  it.each([
+    ['throw', false],
+    ['omit', false],
+    ['throw', true],
+    ['omit', true],
+  ] as const)(
+    'never follows a merge made after the anchor left (%s, legacy %s)',
+    async (unavailable, legacy) => {
+      const ws = await seedWorkspace(t.system);
+      const { a, b, z, linkId } = await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        const a = await seedIdentity(tx, connection, { activity: 2 });
+        const b = await seedIdentity(tx, connection);
+        const z = await seedIdentity(tx, connection, { activity: 5 });
+        const { linkId } = await linkPair(tx, a.id, b.id);
+        expect(await memberOf(tx, b.id)).toBe(a.memberId);
+        if (legacy)
+          await tx
+            .update(schema.members)
+            .set({ anchorIdentityId: null })
+            .where(eq(schema.members.id, b.memberId));
+        // Exercise the anchor path even on versions that skip it in omit
+        // mode until the first split.
+        await tx.insert(schema.auditEvents).values({
+          action: 'member.split',
+          actorType: 'system',
+          subjects: { from: z.memberId, to: [] },
+        });
+        return { a, b, z, linkId };
+      });
+      // Commit the split and the unrelated merge just after the anchor read.
+      let split = '';
+      const reader = countingPool(t.pool, async (text) => {
+        const read = legacy
+          ? /from "identities" (?:left join "members" .* )?where "identities"."id"/i
+          : /join identities i on i.id = m.anchor_identity_id/i;
+        if (split || !read.test(text)) return;
+        split = await t.db.tenant(ws, async (tx) => {
+          await unmergeLink(tx, linkId, { by: userActor, allowRelink: true });
+          const own = await memberOf(tx, b.id);
+          expect(own).not.toBe(a.memberId);
+          await linkPair(tx, a.id, z.id);
+          expect(await memberOf(tx, a.id)).toBe(z.memberId);
+          expect(await memberOf(tx, b.id)).toBe(own);
+          return own;
+        });
+      });
+      const found = await createDb(reader.pool).tenant(ws, (tx) =>
+        resolveMemberIds(tx, [b.memberId], unavailable),
+      );
+      expect(split).not.toBe('');
+      expect([a.memberId, split]).toContain(found.get(b.memberId));
     },
   );
 });

@@ -142,7 +142,10 @@ const ROLE = Symbol('ocmgr.planRole');
  * The session is always on UTC here: weeks, months and zoneless dates in SQL
  * must not follow the time zone a self-hosted server happens to be set to.
  * Use ISO output and keep the session's date order so PostgreSQL parses
- * previously saved positions as before. */
+ * previously saved positions as before.
+ * JIT is off as in the Postgres we ship: compiling one of these reads on a
+ * server that has it on (the default) took longer than running it, enough to
+ * pass an analytics read's five-second limit on 20,000 members. */
 export async function setRole(
   tx: Tx,
   role: string,
@@ -160,7 +163,7 @@ export async function setRole(
   }).map(([name, value]) => sql`, set_config(${name}, ${value}, true)`);
   await tx.execute(
     withFreshPlan(
-      sql`select set_config('role', ${role}, true), set_config('TimeZone', 'UTC', true), set_config('DateStyle', 'ISO', true)${timeout}${sql.join(extra, sql``)}`,
+      sql`select set_config('role', ${role}, true), set_config('TimeZone', 'UTC', true), set_config('DateStyle', 'ISO', true), set_config('jit', 'off', true)${timeout}${sql.join(extra, sql``)}`,
     ),
   );
   // PostgreSQL's `none` restores the login owner, the handle's initial namespace.

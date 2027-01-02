@@ -402,11 +402,9 @@ export async function memberListExtras(
       where smx.member_id = m.id and smx.segment_id = ${segment.id}::uuid and smx.left_at is null
     )`);
     if (!options.showSnoozed)
-      extra.push(
-        sql`(${segmentStatusSql(segment.id, sql`m.id`, 'snoozed_until')} is null or ${segmentStatusSql(segment.id, sql`m.id`, 'snoozed_until')} <= now())`,
-      );
+      extra.push(sql`not ${statusInSegmentSql(segment.id, sql`snoozed_until > now()`)}`);
     if (wantsStatus) {
-      extra.push(sql`${segmentStatusSql(segment.id)} = ${options.segmentStatus?.trim()}`);
+      extra.push(statusInSegmentSql(segment.id, sql`status = ${options.segmentStatus?.trim()}`));
     }
   }
   if (options.hasNotes !== undefined) {
@@ -427,13 +425,29 @@ export async function memberListExtras(
 }
 
 /**
+ * Whether the status `m` has in one segment answers `condition`, by the
+ * precedence of `segmentStatusSql`. Inside `coalesce` Postgres may hash the
+ * segment once instead of looking each member up. Until a large change reaches
+ * the statistics, each lookup could read the whole segment.
+ */
+function statusInSegmentSql(segmentId: string, condition: SQL): SQL {
+  const explicit = (member: SQL) => sql`select from segment_members e
+    where e.segment_id = ${segmentId}::uuid and e.member_id = ${member}`;
+  return sql`coalesce(exists (${explicit(sql`m.id`)} and ${condition}) or exists (
+    select from segment_memberships f
+    where f.segment_id = ${segmentId}::uuid and f.member_id = m.id and f.left_at is null
+      and ${condition} and not coalesce(exists (${explicit(sql`f.member_id`)}), false)
+  ), false)`;
+}
+
+/**
  * A member's status in one segment, as a scalar over `m`: the explicit row's,
  * then the open membership's — the same precedence `getSegmentMemberStatus`
  * reads with.
  */
 function segmentStatusSql(
   segmentId: string,
-  member: SQL = sql`m.id`,
+  member: SQL,
   field: 'status' | 'set_by_type' | 'snoozed_until' = 'status',
 ): SQL {
   return sql`(select ${sql.identifier(field)} from (
