@@ -4,17 +4,21 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { IdentityFragment, ObservationField } from '@ocmgr/core';
-import { schema } from '@ocmgr/db';
+import { link, schema } from '@ocmgr/db';
 import { FAKE_ENV, MAX_STATE_CHARS, pairStateHash } from '@ocmgr/judgment';
-import { eq } from 'drizzle-orm';
+import { eq, isNull } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  linkMeta,
+  memberOf,
   seedConnection,
+  seedIdentity,
   seedIngestRun,
   seedWorkspace,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import { fakeJudgmentServer } from '../../judgment/test/server.js';
 import {
@@ -22,12 +26,14 @@ import {
   ingest,
   JudgmentProviderUnavailableError,
   matchIdentities,
+  mergeMembers,
   pairSubject,
   rebuildKeys,
   redactMember,
   refreshKeyCounts,
   resolveReviewItem,
   setWorkspaceSettings,
+  unmergeLink,
 } from '../src/index.js';
 import { activitySummaries } from '../src/judgment.js';
 
@@ -609,11 +615,148 @@ describe.skipIf(databaseUrl() === null)('evaluate_judgment', () => {
         { ...base, id: '00000000-0000-4000-8000-000000000002', decision: 'reject', createdAt },
         { ...base, decision: 'skip', createdAt: new Date(createdAt.getTime() + 1000) },
       ]);
+      await tx
+        .update(schema.reviewItems)
+        .set({ status: 'rejected' })
+        .where(eq(schema.reviewItems.id, item.id));
     });
     const evaluate = (limit: number) =>
       evaluateJudgment(t.db, workspace, { provider: 'fake', limit }, { env: FAKE });
     expect((await evaluate(1)).labels).toEqual({ same: 0, different: 1 });
     expect((await evaluate(2)).labels).toEqual({ same: 1, different: 1 });
+  });
+
+  it('labels a pair by the answer that stands after a merge is undone', async () => {
+    const workspace = await seedWorkspace(t.system);
+    await twoDecidedPairs(workspace);
+    const evaluate = async () =>
+      (await evaluateJudgment(t.db, workspace, { provider: 'fake', limit: 10 }, { env: FAKE }))
+        .labels;
+    const undo = (allowRelink: boolean) =>
+      t.db.tenant(workspace, async (tx) => {
+        const [link] = await tx
+          .select({ id: schema.links.id })
+          .from(schema.links)
+          .where(isNull(schema.links.removedAt))
+          .limit(1);
+        if (!link) throw new Error('Expected a link');
+        await unmergeLink(tx, link.id, {
+          by: { type: 'user', id: 'tester' },
+          reason: 'two people',
+          allowPinned: true,
+          allowRelink,
+        });
+      });
+    expect(await evaluate()).toEqual({ same: 2, different: 0 });
+    await undo(false);
+    expect(await evaluate()).toEqual({ same: 1, different: 1 });
+    // Undone with leave to match again, the pair is undecided.
+    await undo(true);
+    expect(await evaluate()).toEqual({ same: 0, different: 1 });
+  });
+
+  it.each(['withdrawn', 'separated'])(
+    'does not credit a later matcher link after an assertion was %s',
+    async (how) => {
+      const workspace = await seedWorkspace(t.system);
+      await twoDecidedPairs(workspace);
+      await t.db.tenant(workspace, async (tx) => {
+        const [original] = await tx
+          .select()
+          .from(schema.links)
+          .where(isNull(schema.links.removedAt))
+          .limit(1);
+        if (!original) throw new Error('Expected an accepted link');
+        const { negativeGroupId } = await unmergeLink(tx, original.id, {
+          by: userActor,
+          reason: 'separate',
+          allowPinned: true,
+        });
+        if (!negativeGroupId) throw new Error('Expected an assertion');
+        if (how === 'withdrawn') {
+          // Reproduce the stored result of a withdrawal without an override.
+          await tx
+            .update(schema.negativeAssertions)
+            .set({ revokedAt: new Date() })
+            .where(eq(schema.negativeAssertions.groupId, negativeGroupId));
+        } else {
+          const rep = await seedIdentity(tx, await seedConnection(tx), {
+            memberCreatedAt: new Date('2020-01-01'),
+          });
+          const first = await mergeMembers(tx, {
+            memberId: rep.memberId,
+            otherMemberId: await memberOf(tx, original.aIdentityId),
+            actor: userActor,
+          });
+          if (!first.linkId) throw new Error('Expected a representative link');
+          const override = await mergeMembers(tx, {
+            memberId: rep.memberId,
+            otherMemberId: await memberOf(tx, original.bIdentityId),
+            actor: userActor,
+            overrideAssertion: true,
+            reason: 'corrected',
+          });
+          expect(override.assertionsRevoked).toBe(1);
+          await unmergeLink(tx, first.linkId, {
+            by: userActor,
+            allowPinned: true,
+            allowRelink: true,
+            reason: 'separate',
+          });
+          expect(await memberOf(tx, original.aIdentityId)).not.toBe(
+            await memberOf(tx, original.bIdentityId),
+          );
+        }
+        await link(tx, original.aIdentityId, original.bIdentityId, linkMeta());
+        expect(await memberOf(tx, original.aIdentityId)).toBe(
+          await memberOf(tx, original.bIdentityId),
+        );
+      });
+      const report = await evaluateJudgment(t.db, workspace, { provider: 'fake' }, { env: FAKE });
+      expect(report.labels).toEqual({ same: 1, different: 1 });
+    },
+  );
+
+  it.each(['override', 'skip', 'stale'])('uses the answer after undo and %s', async (action) => {
+    const workspace = await seedWorkspace(t.system);
+    await twoDecidedPairs(workspace);
+    await t.db.tenant(workspace, async (tx) => {
+      const [link] = await tx
+        .select()
+        .from(schema.links)
+        .where(isNull(schema.links.removedAt))
+        .limit(1);
+      if (!link) throw new Error('Expected a link');
+      await unmergeLink(tx, link.id, {
+        by: userActor,
+        reason: 'undo',
+        allowPinned: true,
+        allowRelink: action !== 'override',
+      });
+      const [item] = await tx
+        .select()
+        .from(schema.reviewItems)
+        .where(eq(schema.reviewItems.aIdentityId, link.aIdentityId));
+      if (!item) throw new Error('Expected a review');
+      if (action === 'override') {
+        const merged = await mergeMembers(tx, {
+          memberId: await memberOf(tx, item.aIdentityId),
+          otherMemberId: await memberOf(tx, item.bIdentityId),
+          overrideAssertion: true,
+          reason: 'verified',
+          actor: userActor,
+        });
+        expect(merged.assertionsRevoked).toBeGreaterThan(0);
+      } else if (action === 'skip') {
+        await resolveReviewItem(tx, { reviewItemId: item.id, decision: 'skip', actor: userActor });
+      } else
+        await tx
+          .update(schema.reviewItems)
+          .set({ status: 'stale' })
+          .where(eq(schema.reviewItems.id, item.id));
+    });
+    const report = await evaluateJudgment(t.db, workspace, { provider: 'fake' }, { env: FAKE });
+    expect(report.labels).toEqual({ same: action === 'override' ? 2 : 1, different: 0 });
   });
 
   /**

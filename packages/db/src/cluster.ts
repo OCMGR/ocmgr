@@ -56,6 +56,8 @@ import { lockWorkspace, requireGraphFence } from './workspace-lock.js';
 export type { AuditStamp } from './cluster-persist.js';
 
 export interface LinkMeta extends AuditStamp {
+  /** This caller rebuilds the survivor before committing. */
+  rebuildInline?: boolean;
   /** The matcher closes co-membered reviews in one batch before committing. */
   deferReviewClosure?: boolean;
   /** Matcher only: the complete affected member set is already locked FOR UPDATE. */
@@ -234,6 +236,22 @@ export async function link(
     delta.audit = delta.audit.map((record) => ({ ...record, reason }));
   }
   const persisted = await persistDelta(tx, delta, now, stampOf(meta));
+  // The matcher can evaluate follow-up straight away, before the queued
+  // profile sees the accounts. Only a pending transfer needs protection
+  // from a stale miss, including one forwarded from an earlier link.
+  const survivor = delta.tombstoned[0]?.mergedInto;
+  if (!meta.rebuildInline && survivor) {
+    await tx
+      .update(members)
+      .set({ derivedDirtyAt: sql`clock_timestamp()` })
+      .where(
+        and(
+          eq(members.id, survivor),
+          isNull(members.derivedDirtyAt),
+          sql`exists (select from segment_memberships where pending_for = ${survivor}::uuid)`,
+        ),
+      );
+  }
   // A manual merge or a restored link settles queued pairs too, including skipped ones.
   for (const ids of inChunks(meta.deferReviewClosure ? [] : [...state.identities.keys()])) {
     await tx

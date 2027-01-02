@@ -350,6 +350,7 @@ export async function applyMigrationRecords(tx: TenantTx, run: Run, page: Migrat
         ) as blocked`);
         if (removed || blocked.rows[0]?.blocked) continue;
         await link(tx, anchor.id, child.id, {
+          rebuildInline: true,
           method: 'import',
           confidence: 1,
           pinned: false,

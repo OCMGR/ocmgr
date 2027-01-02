@@ -121,6 +121,7 @@ export async function refreshDerivedProfiles(
       await tx.transaction((nested) =>
         evaluateSegmentsFor(Object.assign(nested, { workspaceId: tx.workspaceId }), memberIds, {
           by: 'profile.recompute',
+          rebuilt: true,
           organisationOnly: 'own',
         }),
       );

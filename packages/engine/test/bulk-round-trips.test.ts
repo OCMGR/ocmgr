@@ -108,8 +108,10 @@ describe.skipIf(databaseUrl() === null)('bulk label paths are not per-member', (
     // Three bounded tombstone reads guard explicit membership,
     // its history mirror and its event; none is per member.
     // Explicit transition events and dual-reason membership add bounded writes.
+    // The add reads the database's clock once, and once whether a merge or its
+    // undoing still moves any of these memberships.
     expect(counter.count()).toBe(singleCount);
-    expect(counter.count()).toBeLessThan(28);
+    expect(counter.count()).toBeLessThan(29);
   });
 
   it.each(['new', 'existing', 'deleted'] as const)(
@@ -147,9 +149,10 @@ describe.skipIf(databaseUrl() === null)('bulk label paths are not per-member', (
       // usage-count plan probes must not increase their query cost.
       // A new field definition reads once whether its name overlaps another's.
       // A revived tag also takes the fence and reads the organisation sets, once.
+      // Whether a merge or its undoing moved any of them is one read.
       // The page also reads the database's clock: when it writes, and when it
       // evaluates the segments, which comes after any segment it made.
-      expect(counter.count()).toBeLessThan(state === 'deleted' ? 34 : 32);
+      expect(counter.count()).toBeLessThan(state === 'deleted' ? 35 : 33);
       const tag = await t.db.tenant(ws, (tx) => getTag(tx, tagName));
       expect(tag.memberCount).toBe(N);
       expect(tag.deletedAt).toBeUndefined();

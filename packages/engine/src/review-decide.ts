@@ -300,6 +300,7 @@ export async function writeMergeLink(
     await memberAnchor(tx, input.a.memberId);
     await memberAnchor(tx, input.b.memberId);
     const applied = await link(tx, input.a.identityId, input.b.identityId, {
+      rebuildInline: true,
       confidence: input.confidence,
       method: input.method,
       evidence: input.evidence,

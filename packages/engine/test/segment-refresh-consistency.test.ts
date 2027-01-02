@@ -195,6 +195,26 @@ describe.skipIf(databaseUrl() === null)('resumable segment refresh consistency',
     expect(await t.db.tenant(ws, (tx) => staleSegments(tx))).not.toContain(dependent.id);
   });
 
+  it('pays an owed clearing without starting a second walk on a current filter', async () => {
+    const ws = await seed();
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await createSegment(tx, {
+        name: 'Current',
+        definition: { filter: community },
+      });
+      await tx.execute(sql`update segments set evaluated_at=clock_timestamp()+interval '1 second',
+        refresh_queued_at=null, announce_left_at=now() where id=${id}`);
+      expect(await refreshSegmentPage(tx, id)).toMatchObject({ complete: true });
+      expect(
+        (
+          await tx.execute(
+            sql`select announce_left_at,refresh_queued_at from segments where id=${id}`,
+          )
+        ).rows,
+      ).toEqual([{ announce_left_at: null, refresh_queued_at: null }]);
+    });
+  });
+
   it('status progress and evaluation timestamp must come from the same snapshot', async () => {
     const ws = await seed();
     const segment = await t.db.tenant(ws, (tx) =>

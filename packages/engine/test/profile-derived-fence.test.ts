@@ -33,7 +33,7 @@ import { DERIVED_PROFILE_BATCH_SIZE, refreshDerivedProfiles } from '../src/profi
 import { markDerivedDirty } from '../src/profile-dirty.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
-import { BROKEN_FILTER_AT, refreshSegment } from '../src/segment-membership.js';
+import { BROKEN_FILTER_AT, DEFERRED_FILTER_AT, refreshSegment } from '../src/segment-membership.js';
 import { createSegment } from '../src/segments.js';
 import { writeThreadFacts } from '../src/thread-facts.js';
 
@@ -403,7 +403,7 @@ describe.skipIf(databaseUrl() === null)('shared ingest derived work and source r
       open: (await tx.execute(sql`select member_id from segment_memberships where left_at is null`))
         .rows,
     }));
-    expect(before.segments[0]?.evaluatedAt).toBeNull();
+    expect(before.segments[0]?.evaluatedAt).toEqual(DEFERRED_FILTER_AT);
     expect(before.open).toHaveLength(1); // Bo was locked; Ada was handed to refresh.
     await h.db.tenant(p.ws, (tx) => refreshSegment(tx, segment.id));
     await h.db.tenant(p.ws, (tx) => refreshSegment(tx, segment.id));
@@ -1057,7 +1057,7 @@ describe.skipIf(databaseUrl() === null)('shared ingest derived work and source r
       expect(await tx.select().from(schema.identities)).toHaveLength(1);
       expect(await tx.select().from(schema.members)).toHaveLength(1);
       const [segment] = await tx.select().from(schema.segments);
-      expect(segment?.evaluatedAt).toBeNull();
+      expect(segment?.evaluatedAt).toEqual(DEFERRED_FILTER_AT);
       expect(segment?.refreshQueuedAt).toBeInstanceOf(Date);
       const [delivery] = await tx.select().from(schema.inboundEvents);
       expect(delivery?.status).toBe('processed');

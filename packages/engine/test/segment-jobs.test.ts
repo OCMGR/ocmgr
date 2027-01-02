@@ -37,7 +37,7 @@ import {
   workspacesWithStaleSegments,
 } from '../src/index.js';
 
-import { prioritizedSegmentWorkspaces } from '../src/segment-membership.js';
+import { DEFERRED_FILTER_AT, prioritizedSegmentWorkspaces } from '../src/segment-membership.js';
 
 import { schedulerClock } from './scheduler-clock.js';
 
@@ -529,27 +529,34 @@ describe.skipIf(databaseUrl() === null)('the sweep across workspaces', () => {
     }
   });
 
-  it('keyset-pages pending, null and tied timestamp priorities using only sweeper grants', async () => {
+  it('keyset-pages pending, null, deferred and older walks using only sweeper grants', async () => {
     const isolated = await freshDatabase();
     try {
       const ids: string[] = [];
-      for (let i = 0; i < 5; i += 1) ids.push(await seedWorkspace(isolated.system));
+      for (let i = 0; i < 6; i += 1) ids.push(await seedWorkspace(isolated.system));
       ids.sort();
       for (const [index, workspaceId] of ids.entries()) {
         await isolated.db.tenant(workspaceId, (tx) =>
           tx.insert(schema.segments).values({
             name: 'Priority',
             definition: RECENT,
-            evaluatedAt: index === 2 ? null : new Date('2020-01-01T00:00:00Z'),
+            evaluatedAt:
+              index === 2
+                ? null
+                : index === 5
+                  ? DEFERRED_FILTER_AT
+                  : new Date('2020-01-01T00:00:00Z'),
+            refreshQueuedAt: index === 5 ? new Date() : null,
             // Pending outranks even an unevaluated workspace. Among owed work,
             // use the clearing's age, not the (unrelated) evaluation timestamp.
-            announceLeftAt: index >= 3 ? new Date(`2020-01-0${6 - index}T00:00:00Z`) : null,
+            announceLeftAt:
+              index === 3 || index === 4 ? new Date(`2020-01-0${6 - index}T00:00:00Z`) : null,
           }),
         );
       }
       let after: Awaited<ReturnType<typeof prioritizedSegmentWorkspaces>>[number] | undefined;
       const found: string[] = [];
-      for (let i = 0; i < 6; i += 1) {
+      for (let i = 0; i <= ids.length; i += 1) {
         const page = await isolated.db.sweeper((tx) =>
           prioritizedSegmentWorkspaces(tx, {
             limit: 1,
@@ -561,7 +568,7 @@ describe.skipIf(databaseUrl() === null)('the sweep across workspaces', () => {
         if (!after) throw new Error('missing priority cursor');
         found.push(after.workspaceId);
       }
-      expect(found).toEqual([ids[4], ids[3], ids[2], ids[0], ids[1]]);
+      expect(found).toEqual([ids[4], ids[3], ids[2], ids[5], ids[0], ids[1]]);
     } finally {
       await isolated.close();
     }

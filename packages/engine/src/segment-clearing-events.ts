@@ -8,7 +8,7 @@ import {
   SPEC_VERSION,
   withEventFilters,
 } from '@ocmgr/events';
-import { and, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, type SQL, sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import { erasedGuard } from './erasedGuard.js';
 
@@ -26,6 +26,22 @@ function clearingEventId(workspaceId: string, membershipId: string, topic: strin
   const hex = bytes.toString('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/**
+ * Of the memberships that ended at that instant, those that the clearing ended.
+ * One that the old filter ended in the same transaction is announced already,
+ * and names an earlier version of the definition.
+ */
+export const clearingVersion = (segmentId: string, at: Date): SQL =>
+  sql`select (left_reason->>'definition_version')::int as version from segment_memberships
+    where segment_id = ${segmentId}::uuid and left_at = ${at}::timestamptz and kind = 'filter'
+      and left_reason->>'by' is distinct from 'merged'
+    order by (left_reason->>'definition_version')::int desc nulls last limit 1`;
+
+export const clearedSql = (version: number | null): SQL =>
+  sql`${segmentMemberships.leftReason}->>'by' is distinct from 'merged' and
+    (${segmentMemberships.leftReason}->>'definition_version')::int
+      ${version === null ? sql`is null` : sql`= ${version}::int`}`;
 
 /**
  * Shared by the targeted merge path and the clearing sweep. Both callers hold
@@ -137,6 +153,10 @@ export async function recordPendingMergeDepartures(
     ).rows;
     if (!segment) continue;
     const at = segment.at instanceof Date ? segment.at : new Date(segment.at);
+    const [clearing] = (
+      await tx.execute<{ version: number | null }>(clearingVersion(segmentId, at))
+    ).rows;
+    if (!clearing) continue;
     for (const ids of chunk([...(bySegment.get(segmentId) ?? [])])) {
       let after = '00000000-0000-0000-0000-000000000000';
       for (;;) {
@@ -148,6 +168,7 @@ export async function recordPendingMergeDepartures(
               eq(segmentMemberships.segmentId, segmentId),
               eq(segmentMemberships.leftAt, at),
               eq(segmentMemberships.kind, 'filter'),
+              clearedSql(clearing.version),
               inArray(segmentMemberships.memberId, ids),
               gt(segmentMemberships.id, after),
             ),

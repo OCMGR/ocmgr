@@ -132,7 +132,15 @@ export async function addToSegment(
    * so the two cannot be out of step by more than a transaction.
    */
   const now = await clockNow(tx);
-  await openExplicitMemberships(tx, row.id, changed, now, 'segment.added');
+  await openExplicitMemberships(
+    tx,
+    row.id,
+    changed,
+    now,
+    'segment.added',
+    'exclusive',
+    row.definition,
+  );
   await auditSegmentMembers(tx, 'segment.member_added', row, changed, input.actor, now);
   /*
    * A filter may name another segment, so being put in this one can move
