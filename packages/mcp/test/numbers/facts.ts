@@ -160,14 +160,12 @@ export async function readFacts(t: TestDatabase, ws: string) {
         taggedTeam.has(member) || held(member).some((account) => staffAccounts.has(account.id)),
     ),
   );
+  const onlyBots = (member: string) =>
+    held(member).length > 0 && held(member).every((account) => botAccounts.has(account.id));
   /** Everybody the headline counts mean: neither staff nor only bots. */
-  const community = new Set(
-    [...active].filter(
-      (member) =>
-        !team.has(member) &&
-        !(held(member).length > 0 && held(member).every((account) => botAccounts.has(account.id))),
-    ),
-  );
+  const community = new Set([...active].filter((member) => !team.has(member) && !onlyBots(member)));
+  /** Whose answer is the team's: a bot of theirs that greets everybody has answered nobody. */
+  const answering = new Set([...team].filter((member) => !onlyBots(member)));
 
   const stored: Activity[] = (
     await rows(`select id, identity_id as identity, connection_id as connection, type, ref,
@@ -203,6 +201,7 @@ export async function readFacts(t: TestDatabase, ws: string) {
     held,
     active,
     team,
+    answering,
     community,
     /** Every stored row, an erased member's included. */
     stored,

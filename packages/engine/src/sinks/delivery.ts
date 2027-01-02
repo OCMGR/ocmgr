@@ -2042,7 +2042,16 @@ export async function deliverSink(
             erased || row.analyticsEvent?.workflow
               ? {}
               : {
-                  ...publicSinkFields(loaded.mapping, { ...previous, ...properties }),
+                  ...publicSinkFields(loaded.mapping, {
+                    ...previous,
+                    // A contact merged away is only told who has replaced it.
+                    // What else the old member says now was not sent. A record
+                    // of it here is dated after the merge, where an erasure of
+                    // somebody whose details passed through does not look.
+                    ...(row.action === 'merge' && !supportsWarehouseMergeMarker(loaded.mapping)
+                      ? {}
+                      : properties),
+                  }),
                   ...remembered,
                 },
           lastError: null,
