@@ -147,10 +147,11 @@ describe.skipIf(databaseUrl() === null)('batched selected sink sweep deliveries'
       'merge',
       'upsert',
     ]);
-    const cleared = measured.statements.find(
+    const cleared = measured.statements.filter(
       (s) => s.text.startsWith('update "sink_deliveries"') && s.text.includes('"sent_fields"'),
     );
-    expect(cleared?.rows).toBe(2); // the old copy and the preceding pending upsert
+    // No log of a merge holds anything; then the old copy and the preceding pending upsert.
+    expect(cleared.map((s) => s.rows)).toEqual([0, 2]);
     const first = await t.db.tenant(workspace, (tx) =>
       tx
         .select()
