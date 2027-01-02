@@ -1,5 +1,5 @@
 import type { PresenceChange } from '../../registry/test/awkward.js';
-import { type Case, collect, context, request } from '../../registry/test/awkward.js';
+import { type Case, collect, context, request, transport } from '../../registry/test/awkward.js';
 import { createDiscourseConnector, DiscourseConfig, POSTS_PAGE_SIZE } from '../src/index.js';
 import { BASE_URL, fakeDiscourse } from './fake-discourse.js';
 export default {
@@ -45,20 +45,20 @@ export default {
       topic_title: r.title,
       raw: r.text,
     }));
+    const list = transport((u) => {
+      // Discourse only sends a second request after 50 posts. Pad with the first post.
+      if (posts.length <= size) return Response.json({ latest_posts: posts });
+      const more = u.searchParams.has('before');
+      const latest_posts = more
+        ? posts.slice(size)
+        : [...Array(POSTS_PAGE_SIZE - size).fill(posts[0]), ...posts.slice(0, size)];
+      return Response.json({ latest_posts });
+    });
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const path = new URL(String(input)).pathname;
       if (path.endsWith('/active.json')) return Response.json(users);
       if (path === '/categories.json') return Response.json({ category_list: { categories: [] } });
-      if (path === '/posts.json') {
-        // Discourse advances only after 50 rows. Pad the first page at the
-        // front so its last post is still the first post of the next page.
-        if (posts.length <= size) return Response.json({ latest_posts: posts });
-        const more = new URL(String(input)).searchParams.has('before');
-        const latest_posts = more
-          ? posts.slice(size)
-          : [...Array(POSTS_PAGE_SIZE - size).fill(posts[0]), ...posts.slice(0, size)];
-        return Response.json({ latest_posts });
-      }
+      if (path === '/posts.json') return list(input, init);
       return fake.fetch(input, init);
     };
     const config = DiscourseConfig.parse({

@@ -31,6 +31,7 @@ import {
   connectionIdNamespace,
   connectorPollIntervalMs,
   connectorPollingEnabled,
+  StalledPageError,
 } from '@ocmgr/core';
 import {
   type GraphFenceMode,
@@ -715,6 +716,7 @@ export async function runBackfill(
           assertPieceGrant(tx, connectionId, connection.routingScopeGeneration),
         );
       let page: BackfillPage;
+      let stalled: Error | undefined;
       try {
         if (
           (connector.name === 'tightknit' || connector.name === 'slack-workflows') &&
@@ -722,20 +724,23 @@ export async function runBackfill(
         )
           throw new Error('Community workflow reporting is disabled.');
         page = await connector.backfill(ctx, cursor);
-        if (connector.durableState && page.pieceStore === undefined)
-          page.pieceStore = { ...ctx.pieceStore };
-        // The same cursor with the same state reads the same page forever.
-        if (
-          cursor !== null &&
-          isDeepStrictEqual(page.nextCursor, cursor) &&
-          isDeepStrictEqual(page.pieceStore ?? ctx.pieceStore, ctx.pieceStore)
-        )
-          throw new Error(
-            'The source returned the page it was already on, so the import stopped. Nothing was lost: the next run reads the page again.',
-          );
       } catch (err) {
-        throw new ConnectorError(connector.name, 'backfill', err);
+        if (!(err instanceof StalledPageError))
+          throw new ConnectorError(connector.name, 'backfill', err);
+        page = err.page;
+        // The error reported to the caller must not carry the page contents.
+        stalled = new Error(err.message);
       }
+      if (connector.durableState && page.pieceStore === undefined)
+        page.pieceStore = { ...ctx.pieceStore };
+      if (
+        cursor !== null &&
+        isDeepStrictEqual(page.nextCursor, cursor) &&
+        isDeepStrictEqual(page.pieceStore ?? ctx.pieceStore, ctx.pieceStore)
+      )
+        stalled = new Error(
+          'The source returned the page it was already on, so the import stopped.',
+        );
       const reservedTeamTags = (page.labels ?? []).filter(
         (label) => label.kind === 'tag' && isReservedTeamTag(label.key),
       ).length;
@@ -773,6 +778,8 @@ export async function runBackfill(
       if (!batches.length) throw new Error('Backfill page has no commit batch');
       for (const [index, rows] of batches.entries()) {
         const final = index === batches.length - 1;
+        // Save and dispatch even a stalled page. A success receipt would queue it again.
+        const complete = final && !stalled;
         const batch = final ? { ...page, ...rows } : rows;
         if (final && connector.name === 'tightknit')
           batch.activities = [
@@ -1011,9 +1018,8 @@ export async function runBackfill(
               committedAt,
             );
           }
-          if (!final && dispatchId) {
+          if (!complete && dispatchId) {
             // Recover just this committed batch if the worker dies before dispatch.
-            // The page cursor and whole-page receipt still belong to the final commit.
             await tx
               .update(schema.ingestRuns)
               .set({
@@ -1027,7 +1033,7 @@ export async function runBackfill(
               })
               .where(eq(schema.ingestRuns.id, runId));
           }
-          if (final && options.queuedPageId !== undefined) {
+          if (complete && options.queuedPageId !== undefined) {
             await tx
               .update(schema.ingestRuns)
               .set({
@@ -1086,7 +1092,7 @@ export async function runBackfill(
           };
         });
         if (!final) earlier.push(committed.result);
-        if (final && options.queuedPageId !== undefined) queuedPageCommitted = true;
+        if (complete && options.queuedPageId !== undefined) queuedPageCommitted = true;
         if (final && !dryRun) {
           expectedHealthClock = committed.committedAt.toISOString();
           seenCursorRunId = committed.savedCursorRunId;
@@ -1136,7 +1142,7 @@ export async function runBackfill(
           ];
           if (toMatch.length || (final && options.queuedPageId !== undefined))
             await options.onIdentities?.(toMatch);
-          if (!final && dispatchId && ingestRunId)
+          if (!complete && dispatchId && ingestRunId)
             await db.tenant(workspaceId, (tx) =>
               tx
                 .update(schema.ingestRuns)
@@ -1151,6 +1157,7 @@ export async function runBackfill(
           dispatchingQueuedBatch = false;
         }
       }
+      if (stalled) throw new ConnectorError(connector.name, 'backfill', stalled);
       if (pieceState && page.pieceStore) {
         if (!dryRun) pieceState.revision += 1;
         ctx.pieceStore = page.pieceStore;

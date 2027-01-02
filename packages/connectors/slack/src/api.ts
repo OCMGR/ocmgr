@@ -39,7 +39,12 @@ import type {
   WebhookRequest,
   WebhookResult,
 } from '@ocmgr/core';
-import { transientBody, verificationFailure, verificationGuidance } from '@ocmgr/core';
+import {
+  StalledPageError,
+  transientBody,
+  verificationFailure,
+  verificationGuidance,
+} from '@ocmgr/core';
 import { actorIds, SlackActors, UNCLASSIFIED_ACTORS_WARNING } from './actors.js';
 import {
   nextCursor,
@@ -1458,10 +1463,14 @@ export function createSlackApiConnector(
         const page = await usersPage(client, ctx, at.cursor, actors);
         const next =
           page.next !== null ? { ...at, cursor: page.next, channels: [...channels] } : step();
-        return {
+        const result = {
           ...(await done(page.fragments, page.activities, page.stats, next)),
           nonPersonAccounts: { ...page.evidence, observedAt: ctx.now() },
         };
+        // Refreshing the actor cache changes the store even when Slack sends the same cursor.
+        if (page.next && page.next === at.cursor)
+          throw new StalledPageError('Slack users.list cursor did not advance', result);
+        return result;
       }
 
       if (at.stream === 'history' && !ctx.config.history) return done();
@@ -1479,7 +1488,10 @@ export function createSlackApiConnector(
         }
         const next =
           page.next !== null ? { ...at, cursor: page.next, channels: [...channels] } : step();
-        return done([], page.activities, page.stats, next);
+        const result = await done([], page.activities, page.stats, next);
+        if (page.next && page.next === at.cursor && !result.stats.pendingActors)
+          throw new StalledPageError('Slack conversations.members cursor did not advance', result);
+        return result;
       }
 
       // A poll reads a channel from its high-water. One it has no mark for —

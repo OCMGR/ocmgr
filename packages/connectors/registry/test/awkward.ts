@@ -71,7 +71,7 @@ export interface Case {
   // Strict pages are an alternative contract of check 2, not a skip.
   stop?: { reason: string; error: RegExp; inputs: string[] };
   newest?: boolean;
-  /** Why the connector trusts the source to serve the page number it asked for. */
+  /** Why a repeated remote page is outside this connector’s contract. */
   trustsPage?: string;
   /**
    * A source that never serves a short or empty page before its last one
@@ -107,8 +107,13 @@ export function transport(route: (url: URL, body: string) => unknown): typeof fe
     const url = new URL(String(input));
     const body = String(init?.body);
     const query = Object.fromEntries(url.searchParams);
-    const asked = body.replace(/"(after|cursor)":("[^"]*"|\d+|null)/g, '');
-    const response = pages(url.pathname + asked, query, () => {
+    let path = url.pathname;
+    if (body.startsWith('{')) {
+      const graphql = JSON.parse(body);
+      path += graphql.query;
+      Object.assign(query, graphql.variables);
+    }
+    const response = pages(path, query, () => {
       const answer = route(url, body);
       return answer instanceof Response ? answer : Response.json(answer);
     });
@@ -116,20 +121,22 @@ export function transport(route: (url: URL, body: string) => unknown): typeof fe
   };
 }
 const PAGE_KEY =
-  /^(page|cursor|after|before|offset|page_?token|next_?page_?token|page\[.*|discussionID)$/i;
+  /^(page|pageIndex|cursor|starting_after|pagination_cursor|after|before|offset|page_?token|next_?page_?token|page\[.*|discussionID)$/i;
 /** Serves a list's first page again for every later one, while {@link walking} says so. */
 export function replay<T>() {
-  const pages = new Map<string, T>();
+  const pages = new Map<string, { position: string; answer: T }>();
   return (path: string, query: Record<string, unknown>, read: () => T): T => {
+    if (!walking.repeat?.test(path)) return read();
+    const position = JSON.stringify(Object.entries(query).filter(([key]) => PAGE_KEY.test(key)));
     const rest = Object.entries(query).filter(([key]) => !PAGE_KEY.test(key));
     const list = path + JSON.stringify(rest);
-    const first = walking.ignoresPage ? pages.get(list) : undefined;
-    if (first !== undefined) {
+    const first = pages.get(list);
+    if (first && first.position !== position) {
       walking.replayed = true;
-      return first;
+      return first.answer;
     }
     const answer = read();
-    pages.set(list, answer);
+    pages.set(list, { position, answer });
     return answer;
   };
 }
@@ -140,7 +147,7 @@ export function page<T>(rows: T[], size: number, n: number) {
   return rows.slice(size * (n - 1), size * n).filter((row) => !unlisted.test(JSON.stringify(row)));
 }
 /** How {@link collect} walks. Set for one suite, which runs its cases serially. */
-export const walking = { readTwice: false, ignoresPage: false, replayed: false };
+export const walking = { readTwice: false, repeat: null as RegExp | null, replayed: false };
 
 // Keep whole pages (including transient bodies, events and state) for the deep checks.
 // A rejected page still has a prefix of successfully emitted pages. Keep that too.

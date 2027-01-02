@@ -37,6 +37,12 @@ interface Group {
   memberships?: Page<Member | null>;
   events?: Page<Event>;
 }
+
+// Older workers require all three strings when resuming an RSVP page.
+function checkpointEvent({ id, title, dateTime, eventUrl }: MeetupCursor['events'][number]) {
+  return { id, title: title ?? '', dateTime: dateTime ?? '', eventUrl: eventUrl ?? '' };
+}
+
 type Ctx = ConnectorContext<MeetupConfig>;
 const memberFields = 'id name memberPhoto { id baseUrl }';
 const pageInfo = 'pageInfo { hasNextPage endCursor }';
@@ -244,6 +250,7 @@ export function createMeetupConnector(
         );
       const legacy = cursor !== null && cursor.scope === undefined;
       const c = { ...(legacy || cursor === null ? MeetupCursor.parse({}) : cursor), scope };
+      c.events = c.events.map(checkpointEvent);
       const legacyWarning = legacy
         ? ['Restarted an unscoped legacy Meetup checkpoint from the first member page.']
         : [];
@@ -334,7 +341,7 @@ export function createMeetupConnector(
                 after: null,
                 eventAfter,
                 moreEvents: !!eventAfter,
-                events: events.map(({ id }) => ({ id })),
+                events: events.map(checkpointEvent),
                 eventIndex: 0,
               }
             : eventAfter

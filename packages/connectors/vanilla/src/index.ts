@@ -181,6 +181,8 @@ function parseWebhook(body: string): unknown {
 const REACTIONS_UNAVAILABLE = new Set([403, 404, 501]);
 /** `page:i?` on `GET /{discussions,comments}/{id}/reactions` has `maximum: 100`. */
 const REACTION_PAGE_LIMIT = 100;
+// Allow long stretches of hidden rows, but bound a source that always promises more.
+const EMPTY_PAGE_LIMIT = 1_000;
 
 export class VanillaApiError extends Error {
   constructor(readonly status: number) {
@@ -853,7 +855,13 @@ export function createVanillaConnector(
         // A page that listed nothing leaves `after` where it was, so the one
         // behind it is asked for by number.
         delete next.page;
-        if (more && !ordered) next.page = (cursor.page ?? 1) + 1;
+        if (more && !ordered) {
+          if ((cursor.page ?? 1) >= EMPTY_PAGE_LIMIT)
+            throw new Error(
+              `Vanilla returned ${EMPTY_PAGE_LIMIT} ${cursor.stream} pages without advancing ${key}.`,
+            );
+          next.page = (cursor.page ?? 1) + 1;
+        }
         next.after = last;
         next.exhausted = !more;
       }

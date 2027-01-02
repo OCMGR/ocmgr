@@ -186,6 +186,29 @@ describe('Vanilla', () => {
       'pagination overlapped',
     );
   });
+  it('stops at 1,000 hidden pages unless the last one advances the ID', async () => {
+    const ctx = context();
+    let visible = false;
+    const connector = createVanillaConnector({
+      fetch: mock(() =>
+        Response.json(visible ? [{ userID: 8, name: 'Ada' }] : [], {
+          headers: { 'Paging-Next': '1001' },
+        }),
+      ),
+    });
+    const first = await connector.backfill(ctx, null);
+    const before = VanillaCursor.parse({ ...first.nextCursor, after: 7, page: 999 });
+    const last = await connector.backfill(ctx, before);
+    expect(last.nextCursor).toEqual({ ...before, page: 1000 });
+    expect(last.pieceStore).toBeUndefined();
+    await expect(connector.backfill(ctx, last.nextCursor)).rejects.toThrow(
+      '1000 users pages without advancing userID',
+    );
+    visible = true;
+    const resumed = await connector.backfill(ctx, last.nextCursor);
+    expect(resumed.nextCursor?.after).toBe(8);
+    expect(resumed.nextCursor?.page).toBeUndefined();
+  });
   it('reads on past a short or empty page while Vanilla says there is another', async () => {
     const ctx = context({ pageSize: 2, reactions: true });
     // Vanilla cuts each page first, then removes the rows the token may not see.

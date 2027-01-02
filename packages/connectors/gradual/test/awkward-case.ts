@@ -12,10 +12,6 @@ import {
 import { createGradualConnector, GradualConfig } from '../src/index.js';
 export default {
   kind: 'gradual',
-  gaps: {
-    refuses: /non-advancing change-feed page/,
-    reason: 'Gradual leaves out the next cursor on an empty page, so nothing says where to go on.',
-  },
   changes: [
     ...(['walk', 'hook'] as const).map(
       (source): PresenceChange => ({
@@ -83,7 +79,7 @@ export default {
         size: results.length,
         hasMore,
         serverTimestamp: now,
-        ...(hasMore && results.length ? { nextCursor: String(n + 1) } : {}),
+        ...(hasMore ? { nextCursor: String(n + 1) } : {}),
       };
     });
     return collect(

@@ -1,4 +1,11 @@
-import { type Case, collect, context, page, request } from '../../registry/test/awkward.js';
+import {
+  type Case,
+  collect,
+  context,
+  page,
+  request,
+  transport,
+} from '../../registry/test/awkward.js';
 import { createLumaConnector, LumaConfig } from '../src/index.js';
 import { calendarMetadata, eventRow, guestRow } from './fake-luma.js';
 export default {
@@ -23,8 +30,7 @@ export default {
         event_tickets: [],
       }),
     );
-    const fetch: typeof globalThis.fetch = async (input) => {
-      const u = new URL(String(input));
+    const fetch = transport((u) => {
       const start = Number(u.searchParams.get('pagination_cursor'));
       const list = u.pathname.endsWith('/guests/list') ? guests : [event];
       const more = start + size < list.length;
@@ -36,7 +42,7 @@ export default {
           ...(more ? { next_cursor: String(start + size) } : {}),
         })
       );
-    };
+    });
     return collect(
       createLumaConnector({ fetch, sleep: async () => {} }),
       context(LumaConfig.parse({ pageSize: size }), { apiKey: 'key' }),
