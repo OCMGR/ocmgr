@@ -64,7 +64,15 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { createDb, REDACTOR_ROLE, rebuildMemberCache, runMigrations, schema } from '@ocmgr/db';
+import {
+  createDb,
+  databaseClient,
+  databasePool,
+  REDACTOR_ROLE,
+  rebuildMemberCache,
+  runMigrations,
+  schema,
+} from '@ocmgr/db';
 import {
   followJourneyAccounts,
   HELD_UNTIL_ACTIVE,
@@ -75,7 +83,7 @@ import {
   sendLabelsHome,
 } from '@ocmgr/engine';
 import { sql } from 'drizzle-orm';
-import pg from 'pg';
+import type pg from 'pg';
 import { CliError } from '../errors.js';
 import { DECISION_TABLES, majorVersion, pgDumpConnection, toolVersion } from './backup.js';
 import type { DumpSource } from './restore.js';
@@ -1062,7 +1070,7 @@ async function stageErased(client: pg.ClientBase): Promise<void> {
  * columns of the archive are this release's, so the schema has to be too.
  */
 async function migrateFirst(targetUrl: string): Promise<void> {
-  const pool = new pg.Pool({
+  const pool = databasePool({
     connectionString: targetUrl,
     max: 1,
     connectionTimeoutMillis: 10_000,
@@ -1101,7 +1109,7 @@ export async function overlayDecisions(
   } = {},
 ): Promise<DecisionOverlayResult> {
   if (options.dryRun !== true) await migrateFirst(targetUrl);
-  const client = new pg.Client({ connectionString: targetUrl, connectionTimeoutMillis: 10_000 });
+  const client = databaseClient({ connectionString: targetUrl, connectionTimeoutMillis: 10_000 });
   // pg emits idle failures independently of query promises. The next query
   // rejects on the dead client; keep the event from terminating the process.
   client.on('error', () => {});
@@ -1413,7 +1421,7 @@ export async function overlayDecisions(
 
     const membership: MembershipReport[] = [];
     if (touched.size > 0) {
-      const pool = new pg.Pool({
+      const pool = databasePool({
         connectionString: targetUrl,
         max: 1,
         connectionTimeoutMillis: 5_000,

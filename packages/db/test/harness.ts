@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { inject } from 'vitest';
 import { type LinkMeta, link } from '../src/cluster.js';
+import { databasePool } from '../src/connection.js';
 import { createHostingWriter, type HostingState } from '../src/hosting.js';
 import { MIGRATIONS_FOLDER, runMigrations } from '../src/migrate.js';
 import * as schema from '../src/schema/index.js';
@@ -32,10 +33,11 @@ import {
   type FreshDatabaseOptions,
   MIGRATOR,
   MIGRATOR_PASSWORD,
+  UNUSUAL_SETTINGS,
   withDatabase,
 } from './fixture-database.js';
 
-export { type FreshDatabaseOptions, MIGRATOR, MIGRATOR_PASSWORD };
+export { type FreshDatabaseOptions, MIGRATOR, MIGRATOR_PASSWORD, UNUSUAL_SETTINGS };
 
 export interface TestDatabase {
   /** Superuser pool on the test database (bypasses RLS; for assertions only). */
@@ -62,7 +64,7 @@ export async function freshDatabase(options: FreshDatabaseOptions = {}): Promise
   if (url === null) throw new Error('no database; guard the suite with describe.skipIf');
   const name = await createFixtureDatabase(url, options, inject('cloneFixtures'));
   const ownerUrl = withDatabase(url, name, MIGRATOR, MIGRATOR_PASSWORD);
-  const pool = new pg.Pool({ connectionString: ownerUrl, max: 4 });
+  const pool = databasePool({ connectionString: ownerUrl, max: 4 });
   const superuser = new pg.Pool({ connectionString: withDatabase(url, name), max: 2 });
   return {
     superuser,

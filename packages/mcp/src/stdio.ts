@@ -13,10 +13,10 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
-import { createDb, isWorkspaceId, type TenantDb } from '@ocmgr/db';
+import { createDb, databasePool, isWorkspaceId, type TenantDb } from '@ocmgr/db';
 import { type AgentPrivacyMode, agentPrivacyMode } from '@ocmgr/engine';
 import type { EventsClient } from '@ocmgr/events';
-import pg from 'pg';
+import type pg from 'pg';
 import { directContext, type ToolContext } from './context.js';
 import { createMcpServer, type McpServerOptions } from './server.js';
 import { parseToolListMode } from './tool-list.js';
@@ -169,7 +169,7 @@ export async function startStdioServer(options: StdioOptions = {}): Promise<Runn
   // This pool bypasses the CLI context. Bound acquisition here too: a socket
   // that accepts TCP but never finishes PostgreSQL startup otherwise leaves
   // tool calls (and pool.end during client disconnect) pending indefinitely.
-  const pool = new pg.Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000 });
+  const pool = databasePool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000 });
   const db = createDb(pool);
   const relabelSink =
     options.createRelabel?.({ db, workspaceId, connectionString: url }) ?? undefined;
@@ -285,7 +285,7 @@ async function stdioPrivacyGuidance(
   connectionString: string,
   workspaceId: string,
 ): Promise<AgentPrivacyMode> {
-  const pool = new pg.Pool({
+  const pool = databasePool({
     connectionString,
     max: 1,
     connectionTimeoutMillis: 1500,

@@ -1,6 +1,6 @@
-import { APP_ROLE, SWEEPER_ROLE } from '@ocmgr/db';
+import { APP_ROLE, databaseClient, SWEEPER_ROLE } from '@ocmgr/db';
 import { ANALYTICS_VIEWS } from '@ocmgr/engine';
-import pg from 'pg';
+import type pg from 'pg';
 import { CliError } from '../cli-error.js';
 
 // Match the role checks in the member-search migration on a new restore cluster.
@@ -71,7 +71,7 @@ export async function verifyAnalyticsOwners(pool: pg.Pool): Promise<string[]> {
 /** Keep the selected target owner for ordinary objects. Restore the roles whose
  * privileges define how analytics and the indexed member-search function run. */
 export async function restoreAnalyticsOwners(url: string): Promise<void> {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 10_000 });
   await client.connect();
   try {
     await client.query('begin');

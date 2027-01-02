@@ -26,8 +26,9 @@
  * and the process writing it already holds exactly the credential the table's
  * owner uses.
  */
+
 import type { schema } from '@ocmgr/db';
-import pg from 'pg';
+import { databaseClient } from '@ocmgr/db';
 
 type BackupRunKind = (typeof schema.BACKUP_RUN_KINDS)[number];
 type BackupRunStatus = (typeof schema.BACKUP_RUN_STATUSES)[number];
@@ -57,7 +58,7 @@ export interface RecordOutcome {
 }
 
 export async function recordBackupRun(url: string, run: BackupRunRecord): Promise<RecordOutcome> {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 10_000 });
   // An ended session is an `error` event as well as a rejected query; unheard,
   // it would crash the worker this runs in. The query's rejection is the answer.
   client.on('error', () => undefined);

@@ -1,3 +1,4 @@
+import { databaseClient } from '@ocmgr/db';
 import pg from 'pg';
 import { CliError } from '../cli-error.js';
 import type { BackupManifest } from './backup-manifest.js';
@@ -121,7 +122,7 @@ export async function restoreOutpostOwners(
   manifest: BackupManifest | null,
   selectedRole?: string,
 ): Promise<void> {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 10_000 });
   await client.connect();
   try {
     await client.query('begin');

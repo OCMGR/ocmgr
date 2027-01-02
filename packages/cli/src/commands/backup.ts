@@ -47,10 +47,10 @@ import { createWriteStream } from 'node:fs';
 import { link, mkdir, open, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { BACKUP_ROLE, tolerateLostConnections } from '@ocmgr/db';
+import { BACKUP_ROLE, databaseClient, databasePool, tolerateLostConnections } from '@ocmgr/db';
 import { SAFE_BACKUP_ERROR } from '@ocmgr/engine';
 import type { Command } from 'commander';
-import pg from 'pg';
+import type pg from 'pg';
 import {
   type BackupManifest,
   backupSigningConfigured,
@@ -115,7 +115,7 @@ export interface BackupResult {
 
 /** The resolved host:port/database, without user credentials. */
 export function describeDatabase(url: string): string {
-  const connection = new pg.Client({ connectionString: url });
+  const connection = databaseClient({ connectionString: url });
   return `${connection.host}:${connection.port}/${connection.database}`;
 }
 
@@ -372,7 +372,7 @@ export function pgDumpConnection(url: string): {
   // restore destination. URL query overrides and PG* defaults can change the
   // target; reading only the URL authority could check one server and restore
   // into another. Constructing a Client parses settings without connecting.
-  const connection = new pg.Client({ connectionString: url });
+  const connection = databaseClient({ connectionString: url });
   // libpq interprets these --dbname values as a second connection string,
   // unlike node-postgres, which treats them as literal database names.
   if (
@@ -780,7 +780,7 @@ export async function runBackup(
    * dump fails like any other dump and the run is recorded as failed.
    */
   const pool = tolerateLostConnections(
-    new pg.Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000 }),
+    databasePool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000 }),
   );
   let serverVersion: string;
   let migrations = 0;
@@ -1092,7 +1092,7 @@ async function withDumpLock<T>(
   url: string,
   fn: () => Promise<T>,
 ): Promise<{ held: true; value: T } | { held: false }> {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5_000 });
+  const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 5_000 });
   // Held for the whole dump: a session ended under it must fail the dump's
   // bookkeeping, not crash the worker (see `runBackup`'s pool).
   client.on('error', () => undefined);

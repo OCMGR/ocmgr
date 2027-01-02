@@ -1,5 +1,5 @@
 import { CONNECTORS } from '@ocmgr/connectors';
-import { createDb, type TenantDb } from '@ocmgr/db';
+import { createDb, databaseClient, databasePool, type TenantDb } from '@ocmgr/db';
 import { dataPiecesDir, listPieces, pieceRoots } from '@ocmgr/pieces-host';
 import { statisticsPermission } from '@ocmgr/telemetry';
 import {
@@ -43,7 +43,7 @@ import {
   sweepDeliveryBoundary,
 } from '@ocmgr/events';
 import { createJev, instanceJudgment } from '@ocmgr/judgment';
-import pg from 'pg';
+import type pg from 'pg';
 import {
   BACKUP_ROLE,
   backupDir,
@@ -1164,7 +1164,7 @@ function backupConfigured(env: NodeJS.ProcessEnv): boolean {
  * 0040 and not a finding.
  */
 async function newestBackupRun(url: string, target: S3Target | null, dir: string) {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5_000 });
+  const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 5_000 });
   try {
     await client.connect();
     const { rows } = await client.query<{
@@ -1485,7 +1485,7 @@ export async function backupRoleCheck(
       'backup-role',
     );
   }
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5_000 });
+  const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 5_000 });
   try {
     await client.connect();
     const { rows } = await client.query<{
@@ -1601,7 +1601,7 @@ export async function restoreReadyCheck(
   }
   let createdb: boolean | null = null;
   if (url !== undefined) {
-    const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5_000 });
+    const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 5_000 });
     try {
       await client.connect();
       const { rows } = await client.query<{ can: boolean }>(
@@ -1732,7 +1732,7 @@ async function outpostRolePrivilege(
     if (roleName === '') return { note: '' };
   }
 
-  const client = new pg.Client({ connectionString: databaseUrl, connectionTimeoutMillis: 5_000 });
+  const client = databaseClient({ connectionString: databaseUrl, connectionTimeoutMillis: 5_000 });
   let row: { rolsuper: boolean; rolbypassrls: boolean; rolcanlogin: boolean } | undefined;
   try {
     await client.connect();
@@ -1806,7 +1806,7 @@ async function instanceBoundary(
 ): Promise<{ note: string } | { failure: CheckResult }> {
   const databaseUrl = env.DATABASE_URL;
   if (databaseUrl === undefined || databaseUrl === '') return { note: '' };
-  const pool = new pg.Pool({
+  const pool = databasePool({
     connectionString: databaseUrl,
     max: 2,
     connectionTimeoutMillis: 5_000,
@@ -2718,7 +2718,7 @@ export async function telemetryCheck(env: NodeJS.ProcessEnv): Promise<CheckResul
   }
   if (!env.DATABASE_URL) problems.push('DATABASE_URL is not set; statistics visibility is unknown');
   else {
-    const pool = new pg.Pool({
+    const pool = databasePool({
       connectionString: env.DATABASE_URL,
       max: 1,
       connectionTimeoutMillis: 2_000,

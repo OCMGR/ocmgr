@@ -8,8 +8,8 @@
  */
 
 import { serve } from '@hono/node-server';
-import { createDb } from '@ocmgr/db';
-import pg from 'pg';
+import { createDb, databasePool } from '@ocmgr/db';
+import type pg from 'pg';
 import { type AppOptions, createApp } from './app.js';
 import { apiPoolSize, RateLimiter } from './rate-limit.js';
 import type { ServerDeps } from './types.js';
@@ -45,7 +45,7 @@ const IDLE_CLOSE_INTERVAL_MS = 100;
 export async function startServer(options: ServeOptions): Promise<RunningServer> {
   const pool =
     options.db === undefined
-      ? new pg.Pool({
+      ? databasePool({
           connectionString: options.databaseUrl,
           max: apiPoolSize(),
           connectionTimeoutMillis: 5_000,
