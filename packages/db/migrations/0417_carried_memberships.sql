@@ -94,7 +94,7 @@ END $$;
 
 --> statement-breakpoint
 -- A queued refresh must not carry somebody into a different filter.
-CREATE FUNCTION public.end_segment_moves() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
+CREATE OR REPLACE FUNCTION public.end_segment_moves() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
 BEGIN
   UPDATE segment_memberships SET pending_for = NULL
     WHERE workspace_id = NEW.workspace_id AND segment_id = NEW.id AND pending_for IS NOT NULL;
@@ -102,7 +102,7 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
-CREATE TRIGGER end_segment_moves AFTER UPDATE OF definition_version, deleted_at ON segments
+CREATE OR REPLACE TRIGGER end_segment_moves AFTER UPDATE OF definition_version, deleted_at ON segments
   FOR EACH ROW WHEN (OLD.definition_version IS DISTINCT FROM NEW.definition_version
     OR (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL))
   EXECUTE FUNCTION public.end_segment_moves();
