@@ -687,7 +687,9 @@ function ReviewQueue({
                 </span>
               )}
             </span>
-            <span className="text-accent-text">›</span>
+            <span aria-hidden="true" className="text-accent-text">
+              ›
+            </span>
           </button>
         )}
       {phone && showPhoneBatch && (
