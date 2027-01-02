@@ -7,6 +7,7 @@ import { activeWorkspace, useSession, useWorkspaceMembers } from '../api/session
 import { mentionLabel, selectedMentionIds } from '../lib/mention-label.js';
 import { ago } from '../lib/since.js';
 import { useEditForm } from '../lib/use-edit-form.js';
+import { useNoteAnchor } from '../lib/use-note-anchor.js';
 import { Confirm } from '../ui/Confirm.js';
 import { EditConflicts } from '../ui/EditConflicts.js';
 import { Field, Select, Textarea } from '../ui/Field.js';
@@ -27,7 +28,7 @@ export function Notes({
   targetId: string;
   compact?: boolean;
   compose?: number;
-  allNotes?: React.ReactNode;
+  allNotes?: { open: boolean; show: () => void };
 }) {
   const [composing, setComposing] = useState(!compact);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -59,6 +60,7 @@ export function Notes({
       ),
     getNextPageParam: (page) => page.nextCursor,
   });
+  useNoteAnchor(notes, allNotes);
   /*
    * Who wrote a note, by name (ADR 0036, decision 10). The row already carries
    * its actor — `{type: 'user', id}` for a person signed in — and the people of
@@ -165,6 +167,7 @@ export function Notes({
           <NoteCard
             key={note.id}
             compact={compact}
+            anchorActive={!allNotes?.open}
             note={note}
             author={authorOf(note.createdBy)}
             own={
@@ -179,7 +182,15 @@ export function Notes({
         ))}
       {notes.hasNextPage &&
         (compact ? (
-          allNotes
+          allNotes && (
+            <button
+              type="button"
+              onClick={allNotes.show}
+              className="text-base font-semibold text-accent-text hover:underline"
+            >
+              All notes
+            </button>
+          )
         ) : (
           <Control disabled={notes.isFetchingNextPage} onClick={() => void notes.fetchNextPage()}>
             Older notes
@@ -249,6 +260,7 @@ function NoteCard({
   own,
   onChanged,
   compact = false,
+  anchorActive,
 }: {
   note: {
     id: string;
@@ -258,6 +270,7 @@ function NoteCard({
     createdBy: { type: string; id: string | null };
   };
   compact?: boolean;
+  anchorActive: boolean;
   author: string;
   own: boolean;
   onChanged: () => Promise<unknown>;
@@ -280,7 +293,10 @@ function NoteCard({
     },
   });
   return (
-    <article id={`note-${note.id}`} className="border-b border-rule pb-3">
+    <article
+      id={anchorActive ? `note-${note.id}` : undefined}
+      className="border-b border-rule pb-3"
+    >
       {editing ? (
         <form
           className="surface-enter flex flex-col gap-2"
