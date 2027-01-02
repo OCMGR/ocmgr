@@ -37,7 +37,8 @@ const EXPECTED: Record<string, readonly string[]> = {
 /** A stored export as data, and source lists without the rows they mark as internal. */
 function readable(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value), (key, entry: unknown) => {
-    if (key === 'bytes') return undefined;
+    // How large an answer was and how long it took are not about the member.
+    if (key === 'bytes' || key === 'duration_ms') return undefined;
     if (key === 'content' && typeof entry === 'string' && entry.startsWith('{'))
       return JSON.parse(entry);
     if (key === 'connections' && Array.isArray(entry))
