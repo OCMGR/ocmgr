@@ -143,6 +143,7 @@ describe.skipIf(databaseUrl() === null)('routing erasure fence', () => {
   });
 
   const label = 'Ada [K.] %_';
+  const generated = `GitHub activity → DM · ${label}`;
   async function colleague(connectionId = destination, externalId = 'U0ADA') {
     return t.db.tenant(ws, async (tx) => {
       const [staff] = await tx.insert(schema.members).values({}).returning();
@@ -170,7 +171,6 @@ describe.skipIf(databaseUrl() === null)('routing erasure fence', () => {
 
   it('replaces the literal picker suffix in a generated DM title only', async () => {
     const { input, erase } = await colleague();
-    const generated = `GitHub activity → DM · ${label}`;
     const typed = [
       `Watch ${label}`,
       `${generated} on weekdays`,
@@ -193,6 +193,67 @@ describe.skipIf(databaseUrl() === null)('routing erasure fence', () => {
       return result;
     });
     expect(names).toEqual(['GitHub activity → DM · Saved colleague', ...typed]);
+  });
+
+  it.each([
+    [{ destinationChannelId: 'CSUPPORT' }, 'GitHub activity'],
+    [
+      { destinationChannelId: 'CSUPPORT', destinationChannelName: 'support' },
+      'GitHub activity → #support',
+    ],
+  ] as const)('drops the old DM label before erasure on a move to %j', async (move, expected) => {
+    const { input, erase } = await colleague();
+    const moved = await t.db.tenant(ws, async (tx) => {
+      const { id } = await createRoutingRule(tx, { ...input, name: generated });
+      return updateRoutingRule(tx, { rule: id, ...move });
+    });
+    expect(moved.name).toBe(expected);
+    await erase();
+    const saved = await t.db.tenant(ws, (tx) => getRoutingRule(tx, moved.id));
+    expect(saved.name).toBe(expected);
+  });
+
+  it('keeps a relabelled DM title erasable', async () => {
+    const { input, erase } = await colleague();
+    const updated = await t.db.tenant(ws, async (tx) => {
+      const { id } = await createRoutingRule(tx, { ...input, name: generated });
+      return updateRoutingRule(tx, { rule: id, destinationUserName: 'Ada K.' });
+    });
+    expect(updated.name).toBe('GitHub activity → DM · Ada K.');
+    await erase();
+    const saved = await t.db.tenant(ws, (tx) => getRoutingRule(tx, updated.id));
+    expect(saved.name).toBe('GitHub activity → DM · Saved colleague');
+    expect(saved.destination).not.toHaveProperty('userName');
+  });
+
+  it('uses the picker fallback when moving to a colleague without a label', async () => {
+    const { input } = await colleague();
+    await colleague(destination, 'U0OTHER');
+    await t.db.tenant(ws, async (tx) => {
+      const { id } = await createRoutingRule(tx, { ...input, name: generated });
+      const moved = await updateRoutingRule(tx, { rule: id, destinationUserId: 'U0OTHER' });
+      expect(moved.name).toBe('GitHub activity → DM · Saved colleague');
+    });
+  });
+
+  it('preserves a typed title and honours an explicit rename when the label changes', async () => {
+    const { input } = await colleague();
+    const typed = `${generated} on weekdays`;
+    await t.db.tenant(ws, async (tx) => {
+      const custom = await createRoutingRule(tx, { ...input, name: typed });
+      const updated = await updateRoutingRule(tx, {
+        rule: custom.id,
+        destinationUserName: 'Ada K.',
+      });
+      expect(updated.name).toBe(typed);
+      const { id } = await createRoutingRule(tx, { ...input, name: generated });
+      const renamed = await updateRoutingRule(tx, {
+        rule: id,
+        destinationUserName: 'Ada K.',
+        name: 'Issues on call',
+      });
+      expect(renamed.name).toBe('Issues on call');
+    });
   });
 
   it('never writes the recipient of a generated title to the audit trail', async () => {

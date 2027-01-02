@@ -532,7 +532,7 @@ export async function updateRoutingRule(
   tx: TenantTx,
   input: UpdateRoutingRuleInput,
 ): Promise<RoutingRuleView> {
-  const name = input.name === undefined ? undefined : ruleName(input.name);
+  let name = input.name === undefined ? undefined : ruleName(input.name);
   await lockWorkspace(tx, 'exclusive', 'routing.rule.update');
   const row = await findRuleRow(tx, input.rule);
   if (row === undefined) throw new RoutingRuleNotFoundError(input.rule);
@@ -624,6 +624,26 @@ export async function updateRoutingRule(
       select 1 from identities i where i.connection_id = ${connectionId}::uuid
         and i.external_id = ${row.destination_user_id} and not ${notErasedIdentitySql(sql`i.id`)}`);
     if (erased.rows.length) userName = null;
+  }
+  // Erasure can only recognise the generated suffix while its label is still stored.
+  if (
+    name === undefined &&
+    row.destination_kind === 'user' &&
+    row.destination_user_name !== null &&
+    (moved !== undefined ||
+      connectionId !== row.destination_connection_id ||
+      (userName !== undefined && userName !== row.destination_user_name))
+  ) {
+    const suffix = ` → DM · ${row.destination_user_name}`;
+    if (row.name.endsWith(suffix)) {
+      const prefix = row.name.slice(0, -suffix.length);
+      name =
+        kind === 'user'
+          ? `${prefix} → DM · ${userName ?? 'Saved colleague'}`
+          : input.destinationChannelName
+            ? `${prefix} → #${input.destinationChannelName}`
+            : prefix;
+    }
   }
   const switchedOn = enabled && !row.enabled;
   if (enabled && (switchedOn || destinationMoved)) {
