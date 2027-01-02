@@ -65,6 +65,10 @@ async function beforeUpgrade(rows = 2503) {
   journal.entries = entries.filter((entry) => entry.idx <= expand.idx);
   await writeFile(journalPath, JSON.stringify(journal));
   await runMigrations(t.pool, folder);
+  // `workspaceOps` also reads what the later daily check saved.
+  const checks = entries.find((entry) => entry.tag.endsWith('_data_checks'));
+  if (!checks) throw new Error('Missing the data checks migration');
+  await t.superuser.query(await readFile(join(folder, `${checks.tag}.sql`), 'utf8'));
   return {
     t,
     ws,

@@ -749,12 +749,12 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
         await tx.insert(schema.organisationSetMemberships).values({
           setId: set.id,
           organisationId: organisation.id,
-          enteredAt: new Date(`2026-${month}-01T00:00:00Z`),
-          leftAt: new Date(`2026-${month}-20T00:00:00Z`),
+          enteredAt: new Date(`2024-${month}-01T00:00:00Z`),
+          leftAt: new Date(`2024-${month}-20T00:00:00Z`),
         });
       await deleteOrganisationSet(tx, set.id);
       expect((await getOrganisationSet(tx, { id: set.id, limit: 50 })).organisations).toMatchObject(
-        [{ enteredAt: '2026-03-01T00:00:00.000Z', leftAt: '2026-03-20T00:00:00.000Z' }],
+        [{ enteredAt: '2024-03-01T00:00:00.000Z', leftAt: '2024-03-20T00:00:00.000Z' }],
       );
     });
   });
