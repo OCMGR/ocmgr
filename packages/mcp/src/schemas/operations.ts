@@ -393,7 +393,7 @@ export const GetOpsStatusOutput = z.object({
       unfinished: z
         .array(z.string())
         .describe(
-          'Rules with no answer: they ran out of time, or matching keys were being rebuilt.',
+          'Rules without a result, including rules added after the last check, timeouts and pending key rebuilds.',
         ),
     })
     .nullable()

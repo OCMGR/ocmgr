@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { genericConnector } from '@ocmgr/connector-generic';
 import type { Connector, MessagePoster } from '@ocmgr/core';
 import { createDb, schema, type TenantDb } from '@ocmgr/db';
-import { createFakeJudgment } from '@ocmgr/judgment';
+import { createFakeJudgment, JudgmentError } from '@ocmgr/judgment';
 import { createVault } from '@ocmgr/vault';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
@@ -600,6 +600,85 @@ describe.skipIf(databaseUrl() === null)('thread tone after commit', () => {
     await deliver(t.db, ws, deliveryId, { connectionId: destination, poster });
     expect(posts).toBe(1);
   });
+  it('separates submitted questions, missing answers and source skips', async () => {
+    const { ws } = await page();
+    const { connection, labels } = await t.db.tenant(ws, async (tx) => {
+      const [first] = await tx.select().from(schema.activityEvents);
+      if (!first) throw new Error('missing test event');
+      const others = await tx
+        .insert(schema.activityEvents)
+        .values(
+          ['second', 'short', 'absent'].map((externalId) => ({
+            connectionId: first.connectionId,
+            identityId: first.identityId,
+            externalId,
+            type: 'message',
+            occurredAt: first.occurredAt,
+            payload: {},
+          })),
+        )
+        .returning();
+      return {
+        connection: first.connectionId,
+        labels: [first, ...others].map((e) => ({ event_id: e.id, label: 'neutral' as const })),
+      };
+    });
+    const connector = {
+      name: 'slack',
+      setup: { inputs: [] },
+      configSchema: z.object({}),
+      readActivityBodies: async (_ctx: unknown, selected: { externalId: string }[]) =>
+        new Map(
+          selected
+            .filter((e) => e.externalId !== 'absent')
+            .map((e) => [
+              e.externalId,
+              e.externalId === 'short' ? 'ok' : 'This is an ordinary message in the channel.',
+            ]),
+        ),
+    } as unknown as Connector;
+    const provider = fake();
+    const ask = provider.provider.ask.bind(provider.provider);
+    vi.spyOn(provider.provider, 'ask')
+      .mockImplementationOnce((state, questions) => ask(state, questions.slice(0, 1)))
+      .mockRejectedValueOnce(new JudgmentError('http', 503))
+      .mockImplementationOnce(async (state, questions) => ({
+        ...(await ask(state, questions)),
+        model: 'jev-latest',
+      }));
+    const evaluate = () =>
+      evaluateTone(
+        t.db,
+        ws,
+        { connection, labels },
+        {
+          connectorFor: () => connector,
+          provider,
+        },
+      );
+    const partial = await evaluate();
+    expect(partial).toMatchObject({ calls: 1, asked: 2, answered: 1, skipped: 3 });
+    expect(partial.skipReasons.map((r) => r.reason.split(':')[0])).toEqual([
+      'missing_answer',
+      'unsupported_state',
+      'body_unavailable',
+    ]);
+    const failed = await evaluate();
+    expect(failed).toMatchObject({ calls: 1, asked: 2, answered: 0, skipped: 4 });
+    expect(failed.skipReasons.map((r) => r.event_id)).toEqual(labels.map((l) => l.event_id));
+    expect(failed.skipReasons.map((r) => r.reason.split(':')[0])).toEqual([
+      'provider_failed',
+      'provider_failed',
+      'unsupported_state',
+      'body_unavailable',
+    ]);
+    const invalid = await evaluate();
+    expect(invalid).toMatchObject({ asked: 2, answered: 0, skipped: 4 });
+    expect(invalid.skipReasons.filter((r) => r.reason.startsWith('invalid_answer:'))).toHaveLength(
+      2,
+    );
+  });
+
   it('evaluates only labelled source events without storing answers, and dry-run contacts nobody', async () => {
     const { ws, events } = await page();
     const [activity] = await t.db.tenant(ws, (tx) => tx.select().from(schema.activityEvents));
