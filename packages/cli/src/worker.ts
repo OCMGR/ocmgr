@@ -128,6 +128,7 @@ import { eventsClientFromEnv, eventsJobsFromEnv } from './events.js';
 import { Output } from './output.js';
 import { withResources } from './resources.js';
 import { isHosted } from './runtime-env.js';
+import { STATISTICS_REFRESH_CRON, statisticsRefreshJob } from './statistics.js';
 import { USAGE_ROLLUP_CRON, usageRollupJob } from './usage.js';
 
 export interface JobHandles {
@@ -517,8 +518,10 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   });
   const outbox = outboxJob(() => eventsClientFromEnv(env));
   const usageRollup = usageRollupJob({ ...options, env });
+  const statisticsRefresh = statisticsRefreshJob(options);
   const catalogue: JobDefinition<never>[] = [
     usageRollup,
+    statisticsRefresh,
     oauthSweep,
     linkCompact,
     pieceBackfill,
@@ -622,6 +625,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     consume,
     schedules: [
       { job: usageRollup as unknown as JobDefinition<never>, cron: USAGE_ROLLUP_CRON },
+      { job: statisticsRefresh as unknown as JobDefinition<never>, cron: STATISTICS_REFRESH_CRON },
       { job: oauthSweep as unknown as JobDefinition<never>, cron: OAUTH_SWEEP_CRON },
       { job: linkCompact as unknown as JobDefinition<never>, cron: LINK_COMPACT_CRON },
       { job: presence.sweep as unknown as JobDefinition<never>, cron: '* * * * *' },
