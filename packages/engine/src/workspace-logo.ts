@@ -172,9 +172,12 @@ async function logoConnections(tx: TenantTx, runtime: WorkspaceLogoRuntime) {
   return { connections, version };
 }
 
-const claimable = (version: string, now: Date) => sql`(
-  workspace_logos.next_check_at <= ${now.toISOString()}::timestamptz
-  or workspace_logos.source_version is distinct from ${version})`;
+// A change to an empty source list still needs one cleanup pass. Retry an
+// interrupted cleanup if the old image remains, then wait for a new source.
+const claimable = (version: string, now: Date, hasSources: boolean) => sql`(
+  workspace_logos.source_version is distinct from ${version}
+  or ((${hasSources} or workspace_logos.image is not null)
+    and workspace_logos.next_check_at <= ${now.toISOString()}::timestamptz))`;
 
 /** Whether the sources should be asked: never asked, changed since, or a day old. */
 export async function workspaceLogoDue(
@@ -184,7 +187,7 @@ export async function workspaceLogoDue(
   const now = runtime.now?.() ?? new Date();
   const { connections, version } = await logoConnections(tx, runtime);
   const { rows } = await tx.execute<{ due: boolean }>(sql`
-    select ${claimable(version, now)} as due from workspace_logos where source = 'connection'`);
+    select ${claimable(version, now, connections.length > 0)} as due from workspace_logos where source = 'connection'`);
   if (!(rows[0]?.due ?? connections.length > 0)) return false;
   return !(await movementPaused(tx, runtime.hosted, now));
 }
@@ -257,21 +260,24 @@ export async function refreshWorkspaceLogo(
     const at = now();
     if (await movementPaused(tx, runtime.hosted, at)) return null;
     const { connections, version } = await logoConnections(tx, runtime);
-    const until = new Date(at.getTime() + LOGO_CLAIM_MS).toISOString();
+    let revision: string | null = null;
     if (!options.dryRun) {
-      const claimed = await tx.execute(sql`
+      const until = new Date(at.getTime() + LOGO_CLAIM_MS).toISOString();
+      const claimed = await tx.execute<{ revision: string }>(sql`
         insert into workspace_logos(source, source_version, next_check_at)
         values ('connection', ${version}, ${until}::timestamptz)
         on conflict (workspace_id, source) do update
           set source_version = excluded.source_version, next_check_at = excluded.next_check_at
-          where ${options.force === true} or ${claimable(version, at)}
-        returning source`);
-      if (claimed.rows.length === 0) return null;
+          where ${options.force === true} or ${claimable(version, at, connections.length > 0)}
+        returning xmin::text as revision`);
+      const [row] = claimed.rows;
+      if (!row) return null;
+      revision = row.revision;
     }
     const { rows } = await tx.execute<{ id: string }>(sql`
       select wl.connection_id as id from workspace_logos wl
       where wl.source = 'connection' and ${usable}`);
-    return { connections, version, until, current: rows[0]?.id ?? null };
+    return { connections, revision, current: rows[0]?.id ?? null };
   });
   if (claim === null) return { ...(await run(workspaceLogoView)), asked: 0, failed: [] };
 
@@ -334,9 +340,9 @@ export async function refreshWorkspaceLogo(
   }
   return run(async (tx) => {
     const next = new Date(now().getTime() + (failed.length ? LOGO_RETRY_MS : LOGO_REFRESH_MS));
-    // A source connected or a lookup started since then owns the row now.
-    const mine = sql`source = 'connection' and source_version = ${claim.version}
-      and next_check_at = ${claim.until}::timestamptz`;
+    // Forced lookups can share both the source fingerprint and the millisecond
+    // deadline. Only the lookup holding the latest row version may finish it.
+    const mine = sql`source = 'connection' and xmin::text = ${claim.revision}`;
     if (keep)
       await tx.execute(
         sql`update workspace_logos set next_check_at = ${next.toISOString()}::timestamptz where ${mine}`,

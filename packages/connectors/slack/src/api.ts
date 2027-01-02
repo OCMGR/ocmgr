@@ -908,10 +908,11 @@ export function createSlackApiConnector(
       if (ctx.config.teamId && data.team?.id !== ctx.config.teamId) return null;
       // `image_default` is Slack's own flag for "this workspace never set an icon".
       if (!icon || icon.image_default === true) return null;
-      const url = [icon.image_230, icon.image_132, icon.image_102, icon.image_88].find(
-        (value) => typeof value === 'string' && value !== '',
-      );
-      return typeof url === 'string' ? { url } : null;
+      for (const value of [icon.image_230, icon.image_132, icon.image_102, icon.image_88]) {
+        const url = typeof value === 'string' && value.trim();
+        if (url) return { url };
+      }
+      return null;
     },
     async verify(ctx): Promise<VerifyResult> {
       try {

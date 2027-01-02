@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Workspace } from '../api/auth.js';
-import { firstCharacter } from '../lib/characters.js';
+import { charactersOf, firstCharacter } from '../lib/characters.js';
 import { cx } from './primitives.js';
 
 /** One size for each place a workspace is named (DESIGN.md, "Workspace avatar"). */
@@ -13,13 +13,18 @@ const BOX = {
 
 /** "Lumen community" is LC. Brackets and quotes before a word are not its initial. */
 export function workspaceInitials(name: string, limit = 2): string {
-  return name
-    .split(/\s+/)
-    .map((word) => firstCharacter(word.replace(/^\p{P}+/u, '')))
-    .filter((initial) => initial !== '')
-    .slice(0, limit)
-    .join('')
-    .toUpperCase();
+  const initials: string[] = [];
+  for (const word of name.split(/\s+/)) {
+    if (initials.length >= limit) break;
+    for (const character of charactersOf(word)) {
+      // A keycap emoji can begin with punctuation. Only skip a whole mark.
+      if (/^\p{P}$/u.test(character)) continue;
+      // Uppercasing can expand one letter into several, e.g. ß becomes SS.
+      initials.push(firstCharacter(character.toUpperCase()));
+      break;
+    }
+  }
+  return initials.join('');
 }
 
 /** Only this instance's own logo route may receive an image request. */
@@ -30,23 +35,27 @@ const OWN_LOGO = /^\/auth\/workspace-logo\/[a-z0-9-]+(?:\?v=[a-f0-9]+)?$/i;
  * load. It always sits beside the workspace's name, so it says nothing to a
  * screen reader. A tile under 20px has room for one initial.
  */
-export function WorkspaceAvatar({
-  workspace,
-  size,
-}: {
+export function WorkspaceAvatar(props: AvatarProps) {
+  // Retry a previously failed address on a return visit, never in a render loop.
+  return <AvatarContent key={props.workspace?.logo} {...props} />;
+}
+
+interface AvatarProps {
   workspace: Pick<Workspace, 'name' | 'logo'> | undefined;
   size: keyof typeof BOX;
-}) {
-  const [failed, setFailed] = useState<string | null>(null);
+}
+
+function AvatarContent({ workspace, size }: AvatarProps) {
+  const [failed, setFailed] = useState(false);
   const logo = workspace?.logo;
-  if (logo && OWN_LOGO.test(logo) && failed !== logo)
+  if (logo && OWN_LOGO.test(logo) && !failed)
     return (
       <img
         src={logo}
         alt=""
         width={size}
         height={size}
-        onError={() => setFailed(logo)}
+        onError={() => setFailed(true)}
         className={cx('shrink-0 bg-wash object-cover', BOX[size])}
       />
     );
