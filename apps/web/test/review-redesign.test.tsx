@@ -432,8 +432,9 @@ it('offers per-member splits to writers and hides batch Undo', async () => {
   expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull();
 });
 
-it('loads the rest of the checked lane and chunks over 500 into independently undoable groups', async () => {
+it('loads the rest of the checked lane and sends it in groups, with one Undo for them all', async () => {
   const batches: string[][] = [];
+  const undone: string[] = [];
   const all = Array.from({ length: 501 }, (_, index) => ({
     ...ITEMS[0],
     id: `batch-${index}`,
@@ -462,6 +463,14 @@ it('loads the rest of the checked lane and chunks over 500 into independently un
         profilesRebuilt: 0,
       });
     }),
+    http.post('/v1/audit-groups/:id/undo', ({ params }) => {
+      undone.push(String(params.id));
+      return HttpResponse.json({
+        removed: batches[undone.length - 1]?.length,
+        skipped: [],
+        unchanged: false,
+      });
+    }),
   );
   const { user } = mountAt('/review');
   expect(await screen.findByRole('button', { name: 'Merge selected (0)' })).toBeDisabled();
@@ -469,9 +478,14 @@ it('loads the rest of the checked lane and chunks over 500 into independently un
   expect(screen.getByRole('button', { name: 'Show the other 495' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Merge selected (501)' }));
   await user.click(screen.getByRole('button', { name: 'Merge 501' }));
-  await waitFor(() => expect(batches.map((ids) => ids.length)).toEqual([500, 1]));
-  expect(await screen.findByRole('button', { name: 'Undo batch 1' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Undo batch 2' })).toBeVisible();
+  await waitFor(() =>
+    expect(batches.map((ids) => ids.length)).toEqual([100, 100, 100, 100, 100, 1]),
+  );
+  expect(await screen.findByRole('button', { name: 'Undo batch 6' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(undone).toEqual([6, 5, 4, 3, 2, 1].map((n) => `group-${n}`)));
+  expect(await screen.findAllByRole('button', { name: 'Undone' })).toHaveLength(6);
+  expect(screen.getByText('Batch merge undone.')).toBeVisible();
 }, 15000);
 
 it('keeps status fixed during a batch and restores decisions with its receipt', async () => {

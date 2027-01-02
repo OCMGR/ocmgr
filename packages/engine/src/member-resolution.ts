@@ -58,9 +58,10 @@ export async function resolveMemberIds(
         ).rows.length > 0;
     }
     // Only trust a cached alias when its losing merge proves the account moved.
-    // Read those holders together, leaving legacy and rebuilt anchors to memberAnchor.
+    // Read those holders together, leaving legacy and rebuilt anchors to memberAnchor,
+    // which reads every merge on file for each alias it is asked about.
     const anchored = new Map<string, string>();
-    if (divided && aliases.length) {
+    if (divided !== false && aliases.length) {
       const accounts = await tx.execute<{ id: string; account: string; member_id: string }>(sql`
         select m.id, i.id as account, i.member_id from members m
         join identities i on i.id = m.anchor_identity_id

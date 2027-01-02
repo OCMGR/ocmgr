@@ -15,6 +15,13 @@ import { Tooltip } from '../ui/Tooltip.js';
 import { pairTitle } from './presentation.js';
 import { QueueRow, QueueSkeleton, ROW_HEIGHT } from './QueueList.js';
 
+/**
+ * Each merge updates the person, their company, labels, segments and events, so
+ * a few hundred in one request can outlast a proxy's wait for an answer. The
+ * page would then say nothing was merged when it was.
+ */
+const MERGES_PER_REQUEST = 100;
+
 export interface BatchLaneProps {
   items: ReviewItem[];
   total: number | undefined;
@@ -69,22 +76,34 @@ export function BatchLane(props: BatchLaneProps) {
     if (checkbox.current)
       checkbox.current.indeterminate = selected.length > 0 && selected.length < items.length;
   }, [selected.length, items.length]);
-  const undoGroup = async (id: string) => {
+  const undoGroups = async (ids: readonly string[]) => {
+    let removed = 0;
+    let skipped = 0;
     try {
-      const result = await undo.mutateAsync(id);
-      const { label, message } = result.unchanged
-        ? { label: 'No changes', message: 'No merges were undone.' }
-        : result.skipped.length
-          ? {
-              label: 'Partly undone',
-              message: `Undid ${counted(result.removed, 'merge')}. Skipped ${result.skipped.length}.`,
-            }
-          : { label: 'Undone', message: 'Batch merge undone.' };
-      setUndoLabels((current) => new Map(current).set(id, label));
-      toast({ message });
+      // The newest first: an earlier merge can be one a later merge builds on.
+      for (const id of [...ids].reverse()) {
+        const result = await undo.mutateAsync(id);
+        removed += result.removed;
+        skipped += result.skipped.length;
+        const label = result.unchanged
+          ? 'No changes'
+          : result.skipped.length
+            ? 'Partly undone'
+            : 'Undone';
+        setUndoLabels((current) => new Map(current).set(id, label));
+      }
+      toast({
+        message: !removed
+          ? 'No merges were undone.'
+          : skipped
+            ? `Undid ${counted(removed, 'merge')}. Skipped ${skipped}.`
+            : 'Batch merge undone.',
+      });
     } catch (error) {
       toast({
-        message: 'That undo did not go through — the merges still stand.',
+        message: removed
+          ? `Undid ${counted(removed, 'merge')}. The rest still stand.`
+          : 'That undo did not go through — the merges still stand.',
         detail: error instanceof Error ? error.message : String(error),
         tone: 'error',
       });
@@ -99,9 +118,9 @@ export function BatchLane(props: BatchLaneProps) {
     const results: BatchDecision[] = [];
     try {
       if (customReason && selected.length) props.onReasonUsed();
-      for (let offset = 0; offset < selected.length; offset += 500) {
+      for (let offset = 0; offset < selected.length; offset += MERGES_PER_REQUEST) {
         if (!alive.current) return;
-        const items = selected.slice(offset, offset + 500);
+        const items = selected.slice(offset, offset + MERGES_PER_REQUEST);
         const result = await batch.mutateAsync({ items, reason });
         // Resizing can replace the lane while its parent still owns the selection.
         const refusedIds = new Set(result.refused.map((row) => row.id));
@@ -112,11 +131,11 @@ export function BatchLane(props: BatchLaneProps) {
       }
       const count = results.reduce((sum, result) => sum + result.decided.length, 0);
       const refused = results.reduce((sum, result) => sum + result.refused.length, 0);
-      const group = results.length === 1 ? results[0]?.groupId : undefined;
+      const groups = results.flatMap((result) => result.groupId ?? []);
       toast({
         message: `Merged ${counted(count, 'pair')}${refused ? ` · ${refused} could not be merged` : ''}`,
-        ...(group && props.admin
-          ? { action: { label: 'Undo', run: () => undoGroup(group) } }
+        ...(groups.length && props.admin
+          ? { action: { label: 'Undo', run: () => undoGroups(groups) } }
           : refused
             ? { action: { label: 'Show', run: () => setShowRefused(true) } }
             : {}),
@@ -290,7 +309,7 @@ export function BatchLane(props: BatchLaneProps) {
                   type="button"
                   className="text-accent-text"
                   disabled={undo.isPending || undoLabels.has(receipt.groupId)}
-                  onClick={() => void undoGroup(receipt.groupId as string)}
+                  onClick={() => void undoGroups([receipt.groupId as string])}
                 >
                   {undoLabels.get(receipt.groupId) ?? `Undo batch ${index + 1}`}
                 </button>
