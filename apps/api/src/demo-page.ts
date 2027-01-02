@@ -52,7 +52,7 @@ export function demoPage(
     </a>
     <nav class="nav" aria-label="Site">
       <a class="homeLink" href="https://ocmgr.com/">← ocmgr.com</a>
-      <a class="docsLink" href="https://ocmgr.com/docs">Docs ↗</a>
+      <a class="docsLink" href="https://ocmgr.com/docs">Docs</a>
     </nav>
   </aside>
   <main class="main">
@@ -73,7 +73,7 @@ export function demoPage(
     <footer class="footer">
       <span class="mark">OCMGR</span>
       <nav aria-label="Footer">
-        <a href="https://ocmgr.com/docs">Docs ↗&#xFE0E;</a>
+        <a href="https://ocmgr.com/docs">Docs</a>
         <a href="https://ocmgr.com/privacy">Privacy</a>
         <a href="https://ocmgr.com/terms">Terms</a>
         <span>Apache-2.0</span>

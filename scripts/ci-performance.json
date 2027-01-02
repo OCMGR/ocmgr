@@ -33,6 +33,7 @@
     "organisation-orphan-sweep.test.ts",
     "organisation-erasure-hold-upgrade.test.ts",
     "segment-membership.test.ts",
+    "segment-movement.test.ts",
     "default-reports.test.ts",
     "digest.test.ts",
     "queue-failing.test.ts",

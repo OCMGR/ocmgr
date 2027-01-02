@@ -300,8 +300,20 @@ export const SinkField = z.strictObject({
    * so.
    */
   redact_value: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
+  /**
+   * Cut a time to whole milliseconds, for a far side whose time format has no
+   * more digits. Salesforce documents three, and refuses a whole record for one
+   * value it cannot read.
+   */
+  precision: z.literal('millisecond').optional(),
 });
 export type SinkField = z.infer<typeof SinkField>;
+
+/** A time as this field sends it, cut rather than rounded so it is never in the future. */
+export const sinkFieldTime = <T>(field: Pick<SinkField, 'precision'>, value: T): T | string =>
+  field.precision === 'millisecond' && typeof value === 'string'
+    ? value.replace(/(\.\d{3})\d+Z$/, '$1Z')
+    : value;
 
 /**
  * One request the sink makes of the piece.
@@ -1087,6 +1099,7 @@ export function applySinkFields(
       continue;
     }
     let value = Array.isArray(raw) && field.join !== undefined ? raw.join(field.join) : raw;
+    value = sinkFieldTime(field, value);
     if (empty(value)) {
       if (field.when !== 'always' && options.clearEmpty !== true) continue;
       // The one thing `always` is for: clearing a property whose value has gone

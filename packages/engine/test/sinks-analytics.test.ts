@@ -39,6 +39,7 @@ import {
   recoverSinkDeliveries,
   retrySinkDelivery,
   type SinkRuntime,
+  sendToSink,
   sinkCounts,
   sweepSinkEvents,
   sweepSinkEventsPage,
@@ -454,6 +455,72 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, event.deliveryId)),
     );
     expect(stored[0]).toMatchObject({ memberId: f.memberId, status: 'skipped' });
+  });
+
+  it('matches backfill eligibility for staff, missing analytics keys and member ID fallback', async () => {
+    const f = await fixture();
+    const staff = await member(f.ws, f.connection.id);
+    const actor = { type: 'user' as const, id: 'tester' };
+    const input = {
+      sink: f.sink.id,
+      member_ids: [staff.memberId, f.memberId.toUpperCase(), f.memberId],
+    };
+    await t.db.tenant(f.ws, async (tx) => {
+      await tagMember(tx, { memberId: staff.memberId, tag: 'team', actor });
+      await setEventsIncludePersonalData(tx, true);
+      for (const missing_key of ['skip', 'member_id']) {
+        await tx
+          .update(schema.sinks)
+          .set({ config: { user_key: 'verified_email', missing_key } })
+          .where(eq(schema.sinks.id, f.sink.id));
+        const expected = missing_key === 'skip' ? [] : [f.memberId];
+        expect((await previewSinkBackfill(tx, f.sink.id)).users).toBe(expected.length);
+        const dry = await sendToSink(tx, { ...input, dry_run: true }, actor);
+        expect(dry.plan?.ids).toEqual(expected);
+        expect(dry.skipped[0]?.reason).toContain('community');
+        if (missing_key === 'skip') expect(dry.skipped[1]?.reason).toContain('destination ID');
+        expect(dry.skipped.map((r) => r.id)).toEqual(
+          missing_key === 'skip'
+            ? [staff.memberId, f.memberId, f.memberId]
+            : [staff.memberId, f.memberId],
+        );
+        expect(await tx.select().from(schema.sinkDeliveries)).toHaveLength(0);
+        const send = await sendToSink(tx, { ...input, confirm: true }, actor);
+        expect(send.queued).toBe(expected.length);
+        expect(send.skipped).toEqual(dry.skipped);
+      }
+      expect(
+        await tx.select({ id: schema.sinkDeliveries.memberId }).from(schema.sinkDeliveries),
+      ).toEqual([{ id: f.memberId }]);
+    });
+  });
+
+  it('keeps previously assigned analytics IDs when a verified email is now missing', async () => {
+    const f = await fixture();
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, true);
+      await tx
+        .update(schema.sinks)
+        .set({ config: { user_key: 'verified_email' } })
+        .where(eq(schema.sinks.id, f.sink.id));
+      await tx.insert(schema.sinkDeliveries).values({
+        sinkId: f.sink.id,
+        memberId: f.memberId,
+        eventId: randomUUID(),
+        subjectKind: 'member',
+        action: 'upsert',
+        status: 'sent',
+        sentAt: new Date(),
+        farId: 'retained@example.com',
+      });
+      const dry = await sendToSink(
+        tx,
+        { sink: f.sink.id, member_ids: [f.memberId], dry_run: true },
+        { type: 'user', id: 'tester' },
+      );
+      expect(dry.plan?.ids).toEqual([f.memberId]);
+      expect(JSON.stringify(dry)).not.toContain('retained@example.com');
+    });
   });
 
   it('refuses email keys and titles without the personal-data switch on create/update/enable', async () => {
@@ -1819,6 +1886,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
         memberCount: 1,
       });
       await tx.insert(schema.organisationMembers).values({ organisationId, memberId: f.memberId });
+      expect((await previewSinkBackfill(tx, f.sink.id)).groups).toBe(0);
       // A one-person organisation's name is personal data (ADR 0031's second
       // amendment), so its group is only sent with this on.
       await setEventsIncludePersonalData(tx, true);
@@ -1840,6 +1908,12 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     }
     expect(done).toBe(true);
     expect(f.calls.map((c) => c.path)).toEqual(['/identify', '/groupidentify', '/batch']);
+    // Switching off personal data still requires a clearing update for the prior copy.
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, false);
+      expect((await previewSinkBackfill(tx, f.sink.id)).groups).toBe(1);
+      await setEventsIncludePersonalData(tx, true);
+    });
     expect(f.calls[1]?.body.identification).toMatchObject([
       {
         group_type: 'ocmgr_organisation',

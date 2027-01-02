@@ -135,8 +135,10 @@ fields:
     to: OCMGR_Activity_90d__c
   - from: /first_seen
     to: OCMGR_First_Seen__c
+    precision: millisecond
   - from: /last_seen
     to: OCMGR_Last_Seen__c
+    precision: millisecond
   - from: /tags
     to: OCMGR_Tags__c
     join: ';'
@@ -156,7 +158,7 @@ samples:
       employees: 400
       activity_90d: 320
       first_seen: '2025-02-01T09:00:00.000Z'
-      last_seen: '2026-09-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000999Z'
       tags: [customer, champion]
     expect:
       properties:

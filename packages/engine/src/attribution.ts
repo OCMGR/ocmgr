@@ -1183,7 +1183,8 @@ export async function getAttributionReport(
           and l.reported_campaign is not distinct from u.reported_campaign
         group by 3, 4, 5, 6, 7`);
     // Read both sides of a compaction in the same snapshot. Only daily totals
-    // survive for anonymous clicks older than 13 months.
+    // survive for anonymous clicks older than 13 months. A day with only
+    // automated traffic retains its bot count but contributes no report group.
     const clicks = await tx.execute<{
       key: string | null;
       clicks: number;
@@ -1205,9 +1206,9 @@ export async function getAttributionReport(
         ) c group by key
         union all
         select ${key}, sum(d.clicks)::int, sum(d.unique_visitors)::int,
-          ${since ? sql`bool_or(d.clicks > 0 and d.day::timestamp < ${cutoffUtc})` : sql`false`}
+          ${since ? sql`bool_or(d.day::timestamp < ${cutoffUtc})` : sql`false`}
         from link_click_days d join tracked_links l on l.id = d.link_id
-        where ${linkFilter}
+        where d.clicks > 0 and ${linkFilter}
           ${since ? sql`and d.day >= ${cutoffUtc}::date` : sql``}
         group by 1`);
     return { conversions, clicks };

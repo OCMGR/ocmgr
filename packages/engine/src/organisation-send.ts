@@ -177,6 +177,22 @@ export async function communityAtMostAmong(
   return new Set([...members].filter(([, sample]) => sample.length <= k).map(([id]) => id));
 }
 
+// The outer organisation is o. Stop as soon as the sample proves the threshold.
+function communityMembersSql(settings: WorkspaceSettingsView) {
+  return sql`select om.member_id from organisation_members om
+        join members m on m.id = om.member_id and m.status = 'active'
+        where om.organisation_id = o.id and ${organisationReadySql(sql`o.id`)}
+          and not ${isOutsideCommunitySetSql(settings, sql`om.member_id`)}
+          and ${memberNotErasedSql(sql`om.member_id`)}`;
+}
+
+/** Apply the renderer's community size rule without loading every organisation into memory. */
+export function organisationExportableSql(settings: WorkspaceSettingsView) {
+  return settings.eventsIncludePersonalData
+    ? sql`true`
+    : sql`exists (${communityMembersSql(settings)} offset ${ORGANISATION_NAME_PERSONAL_AT_MOST})`;
+}
+
 /** Bound each membership probe. A singleton identifies the subject of a personal event. */
 export async function organisationCommunitySample(
   tx: TenantTx,
@@ -188,11 +204,7 @@ export async function organisationCommunitySample(
   for (const slice of chunk([...new Set(organisationIds)])) {
     const rows = await tx.execute<{ id: string; members: string[] }>(sql`
       select o.id, array(
-        select om.member_id from organisation_members om
-        join members m on m.id = om.member_id and m.status = 'active'
-        where om.organisation_id = o.id and ${organisationReadySql(sql`o.id`)}
-          and not ${isOutsideCommunitySetSql(settings, sql`om.member_id`)}
-          and ${memberNotErasedSql(sql`om.member_id`)}
+        ${communityMembersSql(settings)}
         limit ${limit}
       ) as members from (values ${sql.join(
         slice.map((id) => sql`(${id}::uuid)`),

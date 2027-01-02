@@ -29,6 +29,7 @@ export {
   ErasedEventRetryError,
   ensureInstanceEventsDeliverySince,
   eventsDeliverySince,
+  eventsDeliverySinceIso,
   instanceEventsDeliverySince,
   markBeforeDeliveryUnpublished,
   prepareEventsDelivery,
