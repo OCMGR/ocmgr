@@ -4,8 +4,8 @@ import {
   CalendarDay,
   compareInstants,
   ImportedPresenceSignal,
-  instantMillis,
   maskEmailsIn,
+  microsecondBound,
   PresenceSignal,
 } from '@ocmgr/core';
 import {
@@ -23,6 +23,7 @@ import { storedConnectorSettings } from './connector-config.js';
 import { erasedGuard, erasedSourceIdentities, notErasedActivitySql } from './erasedGuard.js';
 import { PresenceError } from './errors.js';
 import { IdentityMembershipChanged, lockIdentityMembers } from './ingest-member-locks.js';
+import { displayInstant } from './instant.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { resolveMemberId } from './member-resolution.js';
 import { evaluateSegmentsFor } from './segment-membership.js';
@@ -67,6 +68,7 @@ export const PushPresenceInput = z.strictObject({
 });
 export const PushPresenceOutput = z.strictObject({
   received: z.number(),
+  /** Distinct account/day/basis rows inserted or extended by this request. */
   changed: z.number(),
   unknown: z.number(),
   erased: z.number(),
@@ -265,6 +267,12 @@ export async function configurePresence(
   if (!saved) throw new Error('Presence source insert returned no row');
   return sourceView(saved);
 }
+
+// Keep the observed UTC day even when a finer fraction would round into tomorrow.
+function visitTimestamp(at: string | null) {
+  return at === null ? null : sql`${microsecondBound(at, 'floor')}::timestamptz`;
+}
+
 /** Known account IDs only. No observations, account creation, routing or enrichment. */
 export async function recordPresence(
   tx: TenantTx,
@@ -337,6 +345,8 @@ export async function recordPresence(
   if (!connection) throw new PresenceError('NOT_FOUND', 'Presence connection no longer exists.');
   const totals = { received: parsed.length, changed: 0, unknown: 0, erased: 0 };
   const affected = new Set<string>();
+  // An interval inserted in one batch can be extended in another.
+  const changedIds = new Set<string>();
   const prefixes = genericIdPrefixes(connection);
   for (let offset = 0; offset < parsed.length; offset += 500) {
     const pushed = parsed.slice(offset, offset + 500);
@@ -373,7 +383,13 @@ export async function recordPresence(
     // Fold repeated rows in memory, bounded by the page; avoid PostgreSQL duplicate conflict targets.
     const folded = new Map<
       string,
-      { identityId: string; day: string; basis: string; firstAt: Date | null; lastAt: Date | null }
+      {
+        identityId: string;
+        day: string;
+        basis: string;
+        firstAt: string | null;
+        lastAt: string | null;
+      }
     >();
     for (const r of batch) {
       const identity = known.get(r.externalId);
@@ -387,26 +403,31 @@ export async function recordPresence(
         continue;
       }
       affected.add(identity.memberId);
-      const key = `${identity.id}:${r.day}:${r.basis}`,
-        old = folded.get(key);
-      const first = r.firstAt ? new Date(instantMillis(r.firstAt)) : null,
-        last = r.lastAt ? new Date(instantMillis(r.lastAt)) : null;
-      folded.set(key, {
+      const key = `${identity.id}:${r.day}:${r.basis}`;
+      const row = folded.get(key) ?? {
         identityId: identity.id,
         day: r.day,
         basis: r.basis,
-        firstAt:
-          old?.firstAt && first
-            ? new Date(Math.min(+old.firstAt, +first))
-            : (old?.firstAt ?? first),
-        lastAt:
-          old?.lastAt && last ? new Date(Math.max(+old.lastAt, +last)) : (old?.lastAt ?? last),
-      });
+        firstAt: null,
+        lastAt: null,
+      };
+      if (r.firstAt && (!row.firstAt || compareInstants(r.firstAt, row.firstAt) < 0))
+        row.firstAt = r.firstAt;
+      if (r.lastAt && (!row.lastAt || compareInstants(r.lastAt, row.lastAt) > 0))
+        row.lastAt = r.lastAt;
+      folded.set(key, row);
     }
     if (!folded.size) continue;
     const rows = await tx
       .insert(schema.presenceDays)
-      .values([...folded.values()].map((r) => ({ ...r, connectionId })))
+      .values(
+        [...folded.values()].map((r) => ({
+          ...r,
+          connectionId,
+          firstAt: visitTimestamp(r.firstAt),
+          lastAt: visitTimestamp(r.lastAt),
+        })),
+      )
       .onConflictDoUpdate({
         target: [
           schema.presenceDays.workspaceId,
@@ -422,7 +443,7 @@ export async function recordPresence(
         setWhere: sql`presence_days.redacted_at is null and (least(presence_days.first_at,excluded.first_at) is distinct from presence_days.first_at or greatest(presence_days.last_at,excluded.last_at) is distinct from presence_days.last_at)`,
       })
       .returning({ id: schema.presenceDays.id });
-    totals.changed += rows.length;
+    for (const row of rows) changedIds.add(row.id);
     const redactedRows = await tx
       .select({
         identityId: schema.presenceDays.identityId,
@@ -451,6 +472,7 @@ export async function recordPresence(
         erasedKeys.has(`${known.get(r.externalId)?.id}:${r.day}:${r.basis}`),
     ).length;
   }
+  totals.changed = changedIds.size;
   await tx
     .update(schema.presenceSources)
     .set({
@@ -812,7 +834,9 @@ export async function listPresence(tx: TenantTx, raw: z.input<typeof ListPresenc
       )
       -- Names are display-only. Hydrate at most the validated 100-row page plus
       -- lookahead, retaining rows without a profile and the page's exact order.
-      select s.*,p.attrs->>'name' name ${presenceChart(filters, !cursor)} from picked s
+      select s.day, s.connection_id, s.member_id, s.bases, s.days_visited, s.contributions,
+        ${displayInstant(sql`s.first_at`)} first_at, ${displayInstant(sql`s.last_at`)} last_at,
+        p.attrs->>'name' name ${presenceChart(filters, !cursor)} from picked s
       left join lateral (
         select p.attrs from member_profiles p
         where p.workspace_id=s.workspace_id and p.member_id=s.member_id offset 0
@@ -824,8 +848,8 @@ export async function listPresence(tx: TenantTx, raw: z.input<typeof ListPresenc
     day: string;
     connection_id: string;
     member_id: string;
-    first_at: Date | string | null;
-    last_at: Date | string | null;
+    first_at: string | null;
+    last_at: string | null;
     bases: string[];
     days_visited: number;
     contributions: number;
@@ -836,8 +860,8 @@ export async function listPresence(tx: TenantTx, raw: z.input<typeof ListPresenc
     connectionId: r.connection_id,
     memberId: r.member_id,
     name: r.name === null ? null : maskEmailsIn(r.name),
-    firstAt: r.first_at ? new Date(r.first_at).toISOString() : null,
-    lastAt: r.last_at ? new Date(r.last_at).toISOString() : null,
+    firstAt: r.first_at,
+    lastAt: r.last_at,
     bases: r.bases,
     daysVisited: r.days_visited,
     contributions: r.contributions,

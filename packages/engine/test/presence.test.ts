@@ -15,7 +15,7 @@ import {
 } from '../../db/test/harness.js';
 import { ingest } from '../src/ingest.js';
 import { mergeMembers } from '../src/merge-members.js';
-import { configurePresence, listPresence, pushPresence } from '../src/presence.js';
+import { configurePresence, listPresence, pushPresence, recordPresence } from '../src/presence.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { redactMember } from '../src/redact.js';
 import { segmentPredicate } from '../src/segment-filter.js';
@@ -43,7 +43,7 @@ describe.skipIf(databaseUrl() === null)('community presence', () => {
     });
     return { ws, ...data };
   }
-  it('checks the entire visit interval before storing millisecond times', async () => {
+  it('validates the full interval and retains microseconds on write and read', async () => {
     const { ws, connectionId } = await setup();
     await t.db.tenant(ws, async (tx) => {
       const visit = (start: string, end: string) =>
@@ -61,11 +61,80 @@ describe.skipIf(databaseUrl() === null)('community presence', () => {
         });
       await expect(visit('123002', '123001')).rejects.toThrow('firstAt must precede lastAt');
       await visit('06405700000', '09001000000');
-      expect(await listPresence(tx, { from: day, to: day })).toMatchObject({
-        days: [{ firstAt: `${day}T10:00:00.064Z`, lastAt: `${day}T10:00:00.090Z` }],
-      });
+      expect((await listPresence(tx, { from: day, to: day })).days).toMatchObject([
+        { firstAt: `${day}T10:00:00.064057Z`, lastAt: `${day}T10:00:00.090010Z` },
+      ]);
+      expect((await visit('0640569', '0900119')).changed).toBe(1);
+      expect((await visit('064056', '090011')).changed).toBe(0);
+      const start = `${day}T10:00:00.064056Z`;
+      const end = `${day}T10:00:00.090011Z`;
+      const stored = await tx.execute(sql`select
+        first_at = ${start}::timestamptz as earliest,
+        last_at = ${end}::timestamptz as latest from presence_days`);
+      expect(stored.rows).toEqual([{ earliest: true, latest: true }]);
     });
   });
+  it('keeps both precise bounds when folding timed and date-only snapshots in either order', async () => {
+    const { ws, connectionId } = await setup();
+    await t.db.tenant(ws, async (tx) => {
+      const snapshot = { externalId: 'known', day, basis: 'last_seen' } as const;
+      const early = `${day}T10:00:00.123001Z`;
+      const late = `${day}T10:00:00.123002Z`;
+      const observations = [
+        snapshot,
+        { ...snapshot, firstAt: late, lastAt: late },
+        { ...snapshot, firstAt: early, lastAt: early },
+      ];
+      const record = (rows: typeof observations) =>
+        recordPresence(tx, connectionId, rows, { dateOnlySnapshots: true });
+      expect((await record(observations)).changed).toBe(1);
+      expect((await listPresence(tx, { from: day, to: day })).days).toMatchObject([
+        { firstAt: early, lastAt: late },
+      ]);
+      expect((await record([...observations].reverse())).changed).toBe(0);
+    });
+  });
+  it('reads precise visit times independently of the push path', async () => {
+    const { ws, connectionId, identity } = await setup();
+    await t.db.tenant(ws, async (tx) => {
+      const start = `${day}T10:30:00.543099Z`;
+      const end = `${day}T10:30:00.543106Z`;
+      await tx.insert(schema.presenceDays).values({
+        connectionId,
+        identityId: identity.id,
+        day,
+        basis: 'last_seen',
+        firstAt: sql`${start}::timestamptz`,
+        lastAt: sql`${end}::timestamptz`,
+      });
+      expect((await listPresence(tx, { from: day, to: day })).days).toMatchObject([
+        { firstAt: start, lastAt: end },
+      ]);
+    });
+  });
+  it.each([499, 500])(
+    'counts a changed presence row once with the later visit at index %i',
+    async (index) => {
+      const { ws, connectionId } = await setup();
+      await t.db.tenant(ws, async (tx) => {
+        const visit = (at: string) => ({
+          externalId: 'known',
+          day,
+          basis: 'event' as const,
+          firstAt: at,
+          lastAt: at,
+        });
+        const end = `${day}T23:59:59.9999999Z`;
+        const records = Array.from({ length: 501 }, (_, i) => visit(i === index ? end : firstAt));
+        const send = () => pushPresence(tx, { connectionId, records });
+        expect(await send()).toMatchObject({ received: 501, changed: 1 });
+        expect((await send()).changed).toBe(0);
+        expect((await listPresence(tx, { from: day, to: day })).days).toMatchObject([
+          { firstAt, lastAt: `${day}T23:59:59.999999Z` },
+        ]);
+      });
+    },
+  );
   it('folds repeated views without creating identities, contributions or outbound events', async () => {
     const { ws, connectionId, identity } = await setup();
     await t.db.tenant(ws, async (tx) => {
