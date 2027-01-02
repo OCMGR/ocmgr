@@ -34,8 +34,8 @@ describe.skipIf(databaseUrl() === null)('explicit delivery recovery boundary', (
             data: { member_id: randomUUID(), sources: ['github'], profile: { name: 'Ada' } },
           }),
         );
-        const recover = async (dry_run: boolean) => {
-          const input = { event_id: event.id, dry_run };
+        const recover = async (dry_run: boolean, named = true) => {
+          const input = named ? { event_id: event.id, dry_run } : { dry_run };
           if (surface === 'REST') {
             return h.json('/v1/events/publish', {
               method: 'POST',
@@ -55,6 +55,11 @@ describe.skipIf(databaseUrl() === null)('explicit delivery recovery boundary', (
           );
         };
         expect(await recover(true)).toMatchObject({ matched: 1, published: 0, dryRun: true });
+        expect(await recover(true, false)).toMatchObject({
+          matched: 1,
+          matchedTotal: 1,
+          dryRun: true,
+        });
         expect(health).not.toHaveBeenCalled();
         expect(await h.t.db.tenant(h.workspaceId, eventsDeliverySince)).toBeNull();
         expect(await recover(false)).toMatchObject({ matched: 1, published: 1, unpublished: 0 });

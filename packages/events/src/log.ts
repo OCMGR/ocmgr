@@ -20,6 +20,7 @@ import {
   segmentDefinitionTree,
 } from '@ocmgr/core';
 import {
+  displayInstant,
   inSet,
   instantKey,
   schema,
@@ -45,7 +46,7 @@ import {
 } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordingActor } from './actor.js';
-import { automaticDeliveryEligible, eventsDeliverySince } from './availability.js';
+import { automaticDeliveryEligible, eventsDeliverySinceIso } from './availability.js';
 import { ORGANISATION_IDENTITY_TOPICS, parsePayload, SPEC_VERSION, TOPICS } from './catalogue.js';
 import { eventCutoff } from './event-cutoff.js';
 import { nextEventId } from './event-id.js';
@@ -566,7 +567,7 @@ export async function listEvents(
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {
-    eventsDeliverySince: (await eventsDeliverySince(tx))?.toISOString() ?? null,
+    eventsDeliverySince: await eventsDeliverySinceIso(tx),
     events: page.map((row) => ({
       id: row.id,
       topic: row.topic,
@@ -614,11 +615,19 @@ function toEventRow(r: Record<string, unknown>): EventRow {
   } as EventRow;
 }
 
+interface EventReadOptions {
+  lockForDelivery?: boolean;
+  throughSeq?: string;
+  /** Named recovery without an explicit history cutoff. */
+  defaultRecovery?: boolean;
+  previewSince?: string | undefined;
+}
+
 /** One event, or `undefined`. The publish job's read. */
 export async function getEvent(
   tx: TenantTx,
   id: string,
-  options: { lockForDelivery?: boolean; throughSeq?: string } = {},
+  options: EventReadOptions = {},
 ): Promise<
   | {
       id: string;
@@ -642,15 +651,14 @@ export async function getEvent(
   // it is Postgres's `22P02`, which reads as `DATABASE` ("Postgres is
   // unreachable") for `events publish --id <typo>` on every surface.
   if (!z.guid().safeParse(id).success) return undefined;
-  return (await getEventRows(tx, [id], options.lockForDelivery, options.throughSeq))[0];
+  return (await getEventRows(tx, [id], options))[0];
 }
 
 /** Read a bounded set of ledger rows with a single ordered lock acquisition. */
 export async function getEventRows(
   tx: TenantTx,
   ids: string[],
-  lockForDelivery = false,
-  throughSeq?: string,
+  { lockForDelivery, throughSeq, defaultRecovery, previewSince }: EventReadOptions = {},
 ) {
   if (!ids.length) return [];
   // Lock first, then read in a fresh READ COMMITTED statement: the joined
@@ -666,6 +674,13 @@ export async function getEventRows(
     .where(
       and(
         inArray(outboundEvents.id, ids),
+        // A named request also reports events that were already published.
+        defaultRecovery
+          ? or(
+              isNotNull(outboundPublications.publishedAt),
+              automaticDeliveryEligible(tx, 'range', previewSince),
+            )
+          : undefined,
         throughSeq === undefined
           ? undefined
           : sql`coalesce((select seq from event_commits c where c.id = ${outboundEvents.commitId}), 0) <= ${throughSeq}::bigint`,
@@ -711,11 +726,16 @@ export async function pendingEventIds(
   tx: TenantTx,
   limit = 500,
   since?: string,
-  options: { erasuresFirst?: boolean; throughSeq?: string } = {},
+  options: { erasuresFirst?: boolean; throughSeq?: string; previewSince?: string | undefined } = {},
 ): Promise<string[]> {
   const select = async (n: number, topic?: SQL) =>
     (
-      await tx.execute<{ id: string }>(pendingReplayQuery(tx, since, options.throughSeq, n, topic))
+      await tx.execute<{ id: string }>(
+        pendingReplayQuery(tx, since, options.throughSeq, n, {
+          topic,
+          previewSince: options.previewSince,
+        }),
+      )
     ).rows.map((row) => row.id);
   if (!options.erasuresFirst) return select(limit);
   const erasures = await select(limit, eq(outboundPublications.topic, 'member.redacted'));
@@ -736,8 +756,11 @@ export async function countPendingEvents(
   tx: TenantTx,
   since?: string,
   throughSeq?: string,
+  previewSince?: string,
 ): Promise<number> {
-  const { rows } = await tx.execute<{ n: number }>(pendingReplayQuery(tx, since, throughSeq));
+  const { rows } = await tx.execute<{ n: number }>(
+    pendingReplayQuery(tx, since, throughSeq, undefined, { previewSince }),
+  );
   return rows[0]?.n ?? 0;
 }
 
@@ -748,12 +771,12 @@ export function pendingReplayQuery(
   since?: string,
   throughSeq?: string,
   limit?: number,
-  topic?: SQL,
+  { topic, previewSince }: { topic?: SQL | undefined; previewSince?: string | undefined } = {},
 ) {
   const pending = and(
     isNull(outboundPublications.publishedAt),
     since === undefined
-      ? automaticDeliveryEligible(tx)
+      ? automaticDeliveryEligible(tx, 'range', previewSince)
       : sql`${outboundPublications.occurredAt} >= ${eventCutoff(since, 'ceil')}::timestamptz`,
     // With since, either pending or deliberately unpublished rows qualify.
     // Spell out both partial-index predicates for a bitmap OR over a sparse tail.
@@ -1566,9 +1589,9 @@ export async function eventCounts(tx: TenantTx): Promise<EventCounts> {
     .select({
       total: sql<number>`count(*)::int`,
       unpublished: sql<number>`count(*) filter (where published_at is null and unpublished_at is not null)::int`,
-      oldestWaitingOccurredAt: sql<
-        string | null
-      >`min(occurred_at) filter (where published_at is null)`,
+      oldestWaitingOccurredAt: displayInstant(
+        sql`min(occurred_at) filter (where published_at is null)`,
+      ),
       oldestWaiting: sql<
         number | null
       >`extract(epoch from (now() - min(created_at) filter (where published_at is null)))::int`,
@@ -1583,9 +1606,7 @@ export async function eventCounts(tx: TenantTx): Promise<EventCounts> {
     total: row?.total ?? 0,
     unpublished: row?.unpublished ?? 0,
     oldestWaitingSeconds: row?.oldestWaiting ?? null,
-    oldestWaitingOccurredAt: row?.oldestWaitingOccurredAt
-      ? new Date(row.oldestWaitingOccurredAt).toISOString()
-      : null,
+    oldestWaitingOccurredAt: row?.oldestWaitingOccurredAt ?? null,
     pending: row?.pending ?? 0,
     failed: row?.failed ?? 0,
     oldestPendingSeconds: row?.oldest ?? null,
