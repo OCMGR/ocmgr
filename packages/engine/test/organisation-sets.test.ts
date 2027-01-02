@@ -37,6 +37,9 @@ import { halfErased } from './helpers/erasure.js';
 import { schedulerClock } from './scheduler-clock.js';
 
 const filter = { field: 'organisation.members', op: 'gte', value: 2 };
+/** Recent, and in the past by the database's clock too, which can be behind this one. */
+const minuteAgo = () => new Date(Date.now() - 60_000);
+
 describe.skipIf(databaseUrl() === null)('organisation sets', () => {
   let db: TestDatabase;
   beforeAll(async () => {
@@ -291,7 +294,7 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
       const set = await createOrganisationSet(tx, { name: 'Active company', filter: rolling });
       await tx
         .insert(schema.activityEvents)
-        .values({ ...activity, externalId: 'recent', occurredAt: new Date() });
+        .values({ ...activity, externalId: 'recent', occurredAt: minuteAgo() });
       expect(await refreshOrganisationSet(tx, set.id)).toMatchObject({ entered: 1, left: 0 });
       await tagMember(tx, { memberId: person.memberId, tag: 'team' });
       expect((await getOrganisationSet(tx, { id: set.id, limit: 50 })).set.organisationCount).toBe(
@@ -733,7 +736,7 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
           name: 'Clock',
           domain: 'clock.dev',
           memberCount: 1,
-          lastSeen: new Date(),
+          lastSeen: minuteAgo(),
         })
         .returning();
       if (!org) throw new Error('missing company');
