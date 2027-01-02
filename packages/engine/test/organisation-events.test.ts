@@ -241,7 +241,7 @@ describe.skipIf(databaseUrl() === null)('organisation life-cycle events', () => 
         await t.db.tenant(ws, refreshDerivedProfiles);
         const queued = await t.db.tenant(ws, (tx) =>
           tx.execute<{ id: string }>(sql`
-            select id from segments where evaluated_at is null and refresh_queued_at is not null order by id
+            select id from segments where refresh_queued_at is not null order by id
           `),
         );
         expect(queued.rows.map((row) => row.id)).toEqual(segments);

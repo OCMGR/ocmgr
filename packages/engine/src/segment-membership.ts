@@ -106,7 +106,7 @@ const { memberProfiles, members, segmentMemberships, segments } = schema;
  * thousand uuids inside somebody's ingest transaction is a different kind of
  * operation from the same statement over two hundred.
  *
- * Above the bound the segment is marked stale (`evaluated_at = null`) and left
+ * Above the bound the segment is marked stale and left
  * for `segment.refresh`, which does the same work chunked and outside anybody's
  * critical path. Marking rather than enqueuing is deliberate: the mark commits
  * with the change that caused it, so a crash between the two cannot lose the
@@ -134,8 +134,7 @@ export interface EvaluateSegmentsResult {
   segments: number;
   /**
    * Segments left for `segment.refresh` because the member set was too large to
-   * re-check inline, or an earlier clearing still owes announcements. Their
-   * `evaluated_at` is null.
+   * re-check inline, or an earlier clearing still owes announcements.
    */
   deferred: string[];
 }
@@ -393,7 +392,7 @@ async function liveSegments(
 /**
  * Hand a set of segments to `segment.refresh` instead of doing them here.
  *
- * `evaluated_at = null` is the durable half and is the one that matters: it
+ * The stale evaluation time is the durable half of the request. It
  * commits with the change that caused it, so a process that dies before the
  * queue accepts anything still leaves the request written down. The optional
  * `enqueueRefresh` is only what makes it prompt.
@@ -408,7 +407,7 @@ async function defer(
   await tx
     .update(segments)
     .set({
-      evaluatedAt: null,
+      evaluatedAt: deferredEvaluation,
       refreshCursor: null,
       refreshPagesDone: 0,
       refreshQueuedAt: sql`now()`,
@@ -458,6 +457,15 @@ export async function markSegmentsStale(
  * Until then a refresh answers with the compiler's refusal and leaves it.
  */
 export const BROKEN_FILTER_AT = new Date('9999-01-01T00:00:00.000Z');
+
+// The sweeper sees evaluated_at but not refresh_queued_at. Make data-only
+// work due while retaining proof that this filter had a whole walk. Always
+// queue in the same write so readers hide the marker. A new, edited or
+// just-recovered filter has no such proof and must stay null until completion.
+export const DEFERRED_FILTER_AT = new Date(0);
+export const deferredEvaluation = sql`case
+  when ${segments.evaluatedAt} <> ${BROKEN_FILTER_AT.toISOString()}::timestamptz
+  then ${DEFERRED_FILTER_AT.toISOString()}::timestamptz end`;
 
 export function isBrokenFilterAt(value: Date | string | null | undefined): boolean {
   return value != null && new Date(value).getTime() === BROKEN_FILTER_AT.getTime();
@@ -569,7 +577,7 @@ export async function deferDerivedSegments(
     await tx
       .update(segments)
       .set({
-        evaluatedAt: null,
+        evaluatedAt: deferredEvaluation,
         refreshCursor: null,
         refreshPagesDone: 0,
         refreshQueuedAt: sql`coalesce(${segments.refreshQueuedAt}, now())`,
@@ -685,9 +693,9 @@ async function diff(
       departed as (
         update ${segmentMemberships} sm
         set left_at = ${now}::timestamptz, left_reason = ${JSON.stringify(leftReason)}::jsonb || ${
-          carried.leaving.length === 0
+          carried.leaving.size === 0
             ? sql`'{}'::jsonb`
-            : sql`case when sm.member_id = any(${sql.param(carried.leaving)}::uuid[])
+            : sql`case when sm.member_id = any(${sql.param([...carried.leaving])}::uuid[])
                 then '{"moved": true}'::jsonb else '{}' end`
         }
         -- Materialize at most REFRESH_CHUNK departure ids once. An IN subquery
@@ -1123,7 +1131,7 @@ export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
     .where(eq(segments.id, segmentId));
   const now = await clockNow(tx);
   // A duplicate continuation after completion must not start another walk.
-  // Real invalidations clear evaluatedAt; the next scheduled tick is due again.
+  // Invalidations queue a walk even if the last page completed this hour.
   if (
     state?.evaluatedAt &&
     !state.queuedAt &&
@@ -1327,7 +1335,7 @@ export async function refreshSegment(
   for (;;) {
     const moved = await refreshPage(tx, live, after, now, by);
     for (const id of moved.entered) if (id in moved.carried.entering) carried.add(id);
-    for (const id of moved.left) if (moved.carried.leaving.includes(id)) carried.add(id);
+    for (const id of moved.left) if (moved.carried.leaving.has(id)) carried.add(id);
     for (const memberId of moved.entered) result.entered.push({ segmentId, memberId });
     for (const memberId of moved.left) result.left.push({ segmentId, memberId });
     if (moved.scanned > 0) pagesDone++;
@@ -1460,8 +1468,7 @@ async function stamp(tx: TenantTx, segmentId: string, now: Date): Promise<number
  * — and a segment nobody has touched is one full member scan an hour, which is
  * the cheapest query in this file.
  *
- * `evaluated_at is null` is in the same list, which is how a definition change
- * and a deferred hook (see `INLINE_MEMBER_LIMIT`) both reach the sweep.
+ * Queued walks and definitions without a completed walk are due immediately.
  */
 export async function staleSegments(
   tx: TenantTx,
@@ -1500,8 +1507,8 @@ async function dueSegments(
 
 /**
  * Segments a write in this workspace has deferred and nobody has walked since:
- * `evaluated_at` null (a save or a hook past `INLINE_MEMBER_LIMIT`, a team
- * change) or a clearing whose departures are still owed. Not the ones that are
+ * a queued walk, a definition without a completed walk, or a clearing
+ * whose departures are still owed. Not the ones that are
  * merely due the next hourly tick.
  *
  * What a served write reads *after it commits*, so the process holding a queue

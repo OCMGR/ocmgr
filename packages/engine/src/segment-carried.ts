@@ -46,12 +46,12 @@ export interface CarriedMoves {
   /** Member to the marks for the row that an evaluation opens for it now. */
   entering: Record<string, { since: string; from: string }>;
   /** Those of them that an undone merge made, so an undo is what moved them. */
-  undone: string[];
+  undone: Set<string>;
   /** Members whose open row goes with the accounts that were taken from them. */
-  leaving: string[];
+  leaving: Set<string>;
   pending: { id: string; holder: string; dirty: boolean }[];
 }
-const NONE: CarriedMoves = { entering: {}, undone: [], leaving: [], pending: [] };
+const NONE: CarriedMoves = { entering: {}, undone: new Set(), leaving: new Set(), pending: [] };
 export const carriedIn = (
   carried: ReadonlyMap<string, CarriedMoves>,
   segmentId: string,
@@ -62,9 +62,9 @@ export function carriedBy(
   moves: CarriedMoves,
   { direction, member_id }: { direction: 'entered' | 'left'; member_id: string },
 ): 'merged' | 'unmerged' | undefined {
-  if (direction === 'left') return moves.leaving.includes(member_id) ? 'unmerged' : undefined;
+  if (direction === 'left') return moves.leaving.has(member_id) ? 'unmerged' : undefined;
   if (!(member_id in moves.entering)) return undefined;
-  return moves.undone.includes(member_id) ? 'unmerged' : 'merged';
+  return moves.undone.has(member_id) ? 'unmerged' : 'merged';
 }
 
 /**
@@ -88,12 +88,14 @@ export async function splitMemberships(tx: TenantTx, source: ReadonlyMap<string,
       join identities i on i.member_id = split.holder
       join members t on t.anchor_identity_id = i.id and t.status = 'tombstone'
       join lateral (
-        select id, segment_id, kind, entered_reason, left_reason, left_at from segment_memberships
+        -- Keep the cast below OFFSET 0 so RLS can use the members key.
+        select id, segment_id, kind, (entered_reason->>'from')::uuid as origin_id, left_reason, left_at
+        from segment_memberships
         where member_id = t.id and left_reason->>'by' = 'merged' offset 0
       ) p on true
-      left join members origin on origin.id = (p.entered_reason->>'from')::uuid
+      left join members origin on origin.id = p.origin_id
       join segments g on g.id = p.segment_id and g.deleted_at is null
-      where p.entered_reason->>'from' is null or origin.anchor_identity_id = i.id
+      where p.origin_id is null or origin.anchor_identity_id = i.id
       order by i.id, p.segment_id, p.left_at desc, p.id
     ), moves as (
       select s.id, s.holder, q.id as open_id, s.survivor,
@@ -103,9 +105,12 @@ export async function splitMemberships(tx: TenantTx, source: ReadonlyMap<string,
           (s.destination = s.survivor and q.entered_at <= s.left_at
             and original.member_id <> s.survivor) as borrowed
       from stays s
-      left join segment_memberships q on q.member_id = s.survivor
-        and q.segment_id = s.segment_id and q.left_at is null
-      left join members origin on origin.id = (q.entered_reason->>'from')::uuid
+      left join lateral (
+        select id, entered_at, (entered_reason->>'from')::uuid as origin_id
+        from segment_memberships where member_id = s.survivor
+          and segment_id = s.segment_id and left_at is null offset 0
+      ) q on true
+      left join members origin on origin.id = q.origin_id
       left join identities original on original.id = origin.anchor_identity_id
       where s.eligible
     )
@@ -140,6 +145,7 @@ export async function carriedMoves(
         (p.left_reason->>'into')::uuid as destination,
         ${enteredSinceSql('p')} as since,
         coalesce(p.entered_reason->>'from',p.member_id::text) as source,
+        coalesce((p.entered_reason->>'from')::uuid,p.member_id) as source_id,
         -- An older worker can leave an unversioned incoming filter mark.
         -- Keep it in the locked set for cleanup, never as proof of a stay.
         (p.left_reason ? 'definition_version' or (p.kind <> 'filter' and exists (
@@ -154,7 +160,7 @@ export async function carriedMoves(
     ), returning_accounts as materialized (
       select p.*, m.anchor_identity_id::text as account
       from pending p
-      join lateral (select anchor_identity_id from members where id = p.source::uuid offset 0) m on true
+      join lateral (select anchor_identity_id from members where id = p.source_id offset 0) m on true
       where p.eligible and p.split_at >= p.left_at and p.destination <> p.holder
     ), changes as materialized (
       -- A redirect is permanent, even if the account left before the
@@ -238,15 +244,15 @@ export async function carriedMoves(
   for (const row of rows) {
     const moves: CarriedMoves = out.get(row.segment_id) ?? {
       entering: {},
-      undone: [],
-      leaving: [],
+      undone: new Set(),
+      leaving: new Set(),
       pending: [],
     };
     moves.pending.push(row);
-    if (row.leaving) moves.leaving.push(row.holder);
+    if (row.leaving) moves.leaving.add(row.holder);
     else if (row.continuous && row.since !== null) {
       moves.entering[row.holder] = { since: row.since, from: row.source };
-      if (row.undone) moves.undone.push(row.holder);
+      if (row.undone) moves.undone.add(row.holder);
     }
     out.set(row.segment_id, moves);
   }

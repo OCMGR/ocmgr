@@ -1,5 +1,5 @@
 import { schema } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
@@ -11,7 +11,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { classifyError } from '../src/errors.js';
-import { refreshSegment } from '../src/segment-membership.js';
+import { DEFERRED_FILTER_AT, refreshSegment } from '../src/segment-membership.js';
 import { createSegment } from '../src/segments.js';
 import { setWorkspaceSettings } from '../src/team.js';
 import { listAudit } from '../src/unmerge.js';
@@ -67,20 +67,17 @@ describe.skipIf(databaseUrl() === null)('workspace settings invalidate segments'
         definition: { filter: { field: 'contact.is_team', op: 'is', value: false } },
       });
       const evaluatedAt = async () =>
-        (
-          await tx.execute<{ evaluated_at: Date | null }>(sql`
-            select evaluated_at from segments where id = ${segment.id}::uuid
-          `)
-        ).rows[0]?.evaluated_at;
+        (await tx.query.segments.findFirst({ where: eq(schema.segments.id, segment.id) }))
+          ?.evaluatedAt;
       expect(await evaluatedAt()).not.toBeNull();
       await setWorkspaceSettings(tx, { teamDomains: ['ours.example'] });
-      expect(await evaluatedAt()).toBeNull();
+      expect(await evaluatedAt()).toEqual(DEFERRED_FILTER_AT);
       expect((await refreshSegment(tx, segment.id)).memberCount).toBe(0);
       const settled = await evaluatedAt();
       await setWorkspaceSettings(tx, { teamDomains: ['@OURS.EXAMPLE'] });
       expect(await evaluatedAt()).toEqual(settled);
       await setWorkspaceSettings(tx, { teamDomains: [] });
-      expect(await evaluatedAt()).toBeNull();
+      expect(await evaluatedAt()).toEqual(DEFERRED_FILTER_AT);
       expect((await refreshSegment(tx, segment.id)).memberCount).toBe(1);
     });
   });
@@ -107,10 +104,10 @@ describe.skipIf(databaseUrl() === null)('workspace settings invalidate segments'
       });
       expect((await refreshSegment(tx, segment.id)).memberCount).toBe(1);
       await setWorkspaceSettings(tx, { replySlaHours: 12 });
-      const state = await tx.execute<{ evaluated_at: Date | null }>(sql`
-        select evaluated_at from segments where id = ${segment.id}::uuid
-      `);
-      expect(state.rows[0]?.evaluated_at).toBeNull();
+      const state = await tx.query.segments.findFirst({
+        where: eq(schema.segments.id, segment.id),
+      });
+      expect(state?.evaluatedAt).toEqual(DEFERRED_FILTER_AT);
       expect((await refreshSegment(tx, segment.id)).memberCount).toBe(0);
     });
   });

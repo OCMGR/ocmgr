@@ -1244,11 +1244,9 @@ export const segments = pgTable(
     /**
      * When `refreshSegment` last walked the whole community for this segment.
      *
-     * `null` means "never, or stale on purpose": a definition that has just
-     * changed, or a hook that found more members to re-check than it was
-     * willing to do inline and left the segment for `segment.refresh`. The
-     * sweep looks for exactly that, so nulling this is how anything asks for a
-     * full re-evaluation without holding a queue handle.
+     * Null until the current filter has had a whole walk. The Unix epoch
+     * marks queued data changes after such a walk, and year 9999 marks a
+     * broken filter. The sweeper can see this column but not the queue time.
      */
     evaluatedAt: timestamptz('evaluated_at'),
     /** Durable refresh backlog and committed keyset progress; no member data is exposed. */

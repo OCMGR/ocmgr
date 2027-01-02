@@ -23,6 +23,7 @@ import {
   createTag,
   deleteTag,
   getSegmentMemberStatus,
+  listSegments,
   mergeMembers,
   recomputeProfiles,
   redactMember,
@@ -53,11 +54,15 @@ import { splitMemberships } from '../src/segment-carried.js';
 import {
   BROKEN_FILTER_AT,
   communityMoveCounts,
+  deferDerivedSegments,
+  deferredSegments,
   evaluateMatchedFollowUps,
   evaluateSegmentsFor,
+  INLINE_MEMBER_LIMIT,
   recoverBrokenSegments,
   refreshSegment,
   refreshSegmentPage,
+  staleSegments,
 } from '../src/segment-membership.js';
 import { mergeFollowUps } from '../src/segment-statuses.js';
 
@@ -720,6 +725,119 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       await undo(tx, first);
       await checkEntry(tx, id, await memberOf(tx, a.id));
     }));
+
+  const unrelatedMembers = async (tx: TenantTx) =>
+    (
+      await tx.execute<{ id: string }>(sql`insert into members
+      select from generate_series(1, ${INLINE_MEMBER_LIMIT + 1}) returning id`)
+    ).rows.map((r) => r.id);
+
+  it.each(['bulk', 'organisation', 'status', 'status reference'])(
+    'keeps a merge and its undo silent across a deferred %s refresh',
+    (how) =>
+      scenario(async (tx) => {
+        const { a, b, c } = await people(tx);
+        const sized = { field: 'organisation.member_count', op: 'gte', value: 2 } as const;
+        const { id } = await createSegment(tx, {
+          name: 'Red',
+          definition:
+            how === 'organisation'
+              ? { filter: { any: [anyTag('red'), sized] } }
+              : { filter: anyTag('red') },
+        });
+        await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+        const since = await status(tx, id, a.memberId);
+        expect(since).toBeDefined();
+        const seen = { key: 'seen', label: 'Seen', tone: 'healthy' } as const;
+        if (how === 'organisation')
+          await deferDerivedSegments(tx, new Set([c.memberId]), false, false);
+        else if (how === 'status reference') {
+          const source = await createSegment(tx, {
+            name: 'Source',
+            definition: { filter: anyTag('blue') },
+          });
+          await updateSegment(tx, {
+            segment: id,
+            statuses: [
+              {
+                ...seen,
+                filter: { field: 'contact.segments', op: 'any_of', value: [source.id] },
+              },
+            ],
+          });
+          await updateSegment(tx, {
+            segment: source.id,
+            definition: { filter: anyTag('blocked') },
+          });
+        } else {
+          const others = await unrelatedMembers(tx);
+          if (how === 'bulk') await evaluateSegmentsFor(tx, others);
+          else await updateSegment(tx, { segment: id, statuses: [seen] });
+        }
+        expect(await deferredSegments(tx)).toContain(id);
+        expect(await staleSegments(tx)).toContain(id);
+        const listed = (await listSegments(tx)).segments.find((s) => s.id === id);
+        for (const view of [listed, await segmentStatus(tx, id)]) {
+          expect(view?.refresh.inProgress).toBe(true);
+          expect(view).not.toHaveProperty('evaluatedAt');
+        }
+        await watch(tx, id);
+        const first =
+          how === 'bulk'
+            ? (await link(tx, a.id, b.id, linkMeta())).linkId
+            : await join(tx, a.memberId, b.memberId);
+        expect(await refreshSegment(tx, id)).toMatchObject({
+          entered: [],
+          left: [],
+          memberCount: 1,
+        });
+        const silent = async (holder: string) => {
+          expect(await status(tx, id, holder)).toBe(since);
+          expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 1, left: 0 });
+          expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+          expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
+        };
+        await silent(b.memberId);
+        await undo(tx, first);
+        await silent(await memberOf(tx, a.id));
+      }),
+  );
+
+  it.each(['edit', 'inlined edit', 'recovery'])(
+    'a bulk deferral after %s cannot certify the previous stay',
+    (how) =>
+      scenario(async (tx) => {
+        const { a, b } = await people(tx);
+        const source = await createSegment(tx, {
+          name: 'Red',
+          definition: { filter: anyTag('red') },
+        });
+        const { id } =
+          how === 'inlined edit'
+            ? await createSegment(tx, {
+                name: 'Dependent',
+                definition: {
+                  filter: { field: 'contact.segments', op: 'any_of', value: [source.id] },
+                },
+              })
+            : source;
+        await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+        const since = await status(tx, id, a.memberId);
+        const others = await unrelatedMembers(tx);
+        if (how === 'recovery') {
+          await tx.execute(
+            sql`update segments set evaluated_at=${BROKEN_FILTER_AT} where id=${id}`,
+          );
+          expect(await recoverBrokenSegments(tx)).toContain(id);
+        } else await updateSegment(tx, { segment: source.id, definition: active });
+        expect((await evaluateSegmentsFor(tx, others)).deferred).toContain(id);
+        await watch(tx, id);
+        await join(tx, a.memberId, b.memberId);
+        await refreshSegment(tx, id);
+        await checkEntry(tx, id, b.memberId);
+        expect(await status(tx, id, b.memberId)).not.toBe(since);
+      }),
+  );
 
   it.each(['plain', 'queued', 'chain', 'retained', 'hourly'])(
     'preserves the first entry across a %s merge and undo',

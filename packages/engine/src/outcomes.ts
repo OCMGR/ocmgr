@@ -719,10 +719,11 @@ async function evidenceSql(
    select h.id from identities i join members h on h.id=i.member_id
      where i.id=entrant.anchor_identity_id and h.anchor_identity_id=i.id
  ) own
+ cross join lateral (select (c.definition->>'goalSegment')::uuid as id offset 0) goal_segment
  cross join lateral (
    select id,segment_id,entered_at,entered_reason,kind,xmin from segment_memberships
    where workspace_id=c.workspace_id and member_id=own.id
-     and segment_id=(c.definition->>'goalSegment')::uuid offset 0
+     and segment_id=goal_segment.id offset 0
  ) m join segments s on s.id=m.segment_id
  where c.goal='segment' and entrant.id=c.entrant and not ${carriedSql.entered('m')}
  and s.deleted_at is null and s.definition_version=(c.definition->>'segmentVersion')::int

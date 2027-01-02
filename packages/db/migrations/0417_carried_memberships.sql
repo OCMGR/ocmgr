@@ -84,14 +84,18 @@ BEGIN
   END LOOP;
  END IF;
  FOR p IN select * from outcome_plans where state='active' and definition->>'start'='segment' LOOP
-  FOR e IN select * from batch where topic='segment.member_entered' and payload->>'segment_id'=p.definition->>'startSegment'
-   AND (outsiders IS NULL OR (payload->>'member_id')::uuid<>ALL(outsiders))
+  FOR e IN select * from (
+   select id, occurred_at, (payload->>'member_id')::uuid as member_id, (payload->>'segment_id')::uuid as segment_id
+   from batch where topic='segment.member_entered' and payload->>'segment_id'=p.definition->>'startSegment'
+   offset 0
+  ) entry
+   WHERE (outsiders IS NULL OR entry.member_id<>ALL(outsiders))
    -- Only suppress a known transfer. A real entry can share its timestamp.
    AND (select bool_and(coalesce(m.entered_reason->>'by' in ('merged','unmerged'),false)
                         or coalesce(m.entered_reason ? 'since',false))
-        from segment_memberships m where m.segment_id=(batch.payload->>'segment_id')::uuid
-          and m.member_id=(batch.payload->>'member_id')::uuid and m.entered_at=batch.occurred_at) IS NOT TRUE LOOP
-   PERFORM enrol_outcome(p,(e.payload->>'member_id')::uuid,e.id,null,null,e.occurred_at);
+        from segment_memberships m where m.segment_id=entry.segment_id
+          and m.member_id=entry.member_id and m.entered_at=entry.occurred_at) IS NOT TRUE LOOP
+   PERFORM enrol_outcome(p,e.member_id,e.id,null,null,e.occurred_at);
   END LOOP;
  END LOOP;
  RETURN NULL;
