@@ -748,6 +748,12 @@ it.each([1, 50])(
           reactions: [{ name: 'heart', users: ['U1'] }],
         },
         { user: 'U1', ts: '1767225605.100000', text: 'Original precision' },
+        {
+          user: 'U1',
+          ts: '1767225606.100000',
+          subtype: 'channel_join',
+          text: '<@U1> has joined the channel',
+        },
       ],
     };
     const connector = createSlackExportConnector({
@@ -774,12 +780,10 @@ it.each([1, 50])(
       'reaction:C1:1767225603.100000:wave:U1',
       'reaction:C1:1767225604.100000:heart:U1',
       'msg:C1:1767225605.100000',
+      'join:C1:1767225606.100000',
     ]);
     expect(activities.every((e) => e.identityExternalId === 'U1')).toBe(true);
-    const bodies = await connector.readActivityBodies?.(
-      ctx,
-      activities.filter((e) => e.type === 'message'),
-    );
+    const bodies = await connector.readActivityBodies?.(ctx, activities);
     expect([...(bodies ?? [])]).toEqual([
       ['msg:C1:1767225600.123456', 'App note'],
       ['msg:C1:1767225605.100000', 'Original precision'],

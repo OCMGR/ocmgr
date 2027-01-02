@@ -10,6 +10,7 @@ import {
   JudgmentError,
   noTruncation,
   StateTruncationReport,
+  type UnansweredReason,
 } from '@ocmgr/judgment';
 import { parse } from 'csv-parse/sync';
 import { eq, sql } from 'drizzle-orm';
@@ -116,6 +117,16 @@ export function parseToneLabels(csv: string): z.infer<typeof ToneLabels> {
     );
   }
 }
+
+const unansweredReasons: Record<UnansweredReason, string> = {
+  state_too_large: 'state_too_large: event exceeds the provider state limit',
+  call_limit: 'call_limit: evaluation reached its call limit',
+  budget_unavailable: 'budget_unavailable: could not reserve a provider call',
+  missing_answer: 'missing_answer: provider returned no answer for this event',
+  provider_failed: 'provider_failed: provider call failed',
+  breaker_open: 'breaker_open: evaluation stopped after repeated provider failures',
+};
+
 export interface ToneEvalRuntime {
   connectorFor(row: { kind: string; config: Record<string, unknown> }): Connector | undefined;
   credentialsFor?(connector: Connector): Record<string, string>;
@@ -168,6 +179,7 @@ export async function evaluateTone(
     `);
     return { connection, rows: rows.rows };
   });
+  const eligible = new Set(snapshot.rows.map((e) => e.id));
   const report: z.infer<typeof EvaluateToneOutput> = {
     dryRun: input.dryRun,
     labelled: input.labels.length,
@@ -178,7 +190,7 @@ export async function evaluateTone(
     skipped: input.labels.length,
     skipReasons: input.labels.map((r) => ({
       event_id: r.event_id,
-      reason: !snapshot.rows.some((e) => e.id === r.event_id)
+      reason: !eligible.has(r.event_id)
         ? 'not_eligible: absent from this connection, staff, or erased'
         : !['slack', 'slack-export', 'discourse', 'github'].includes(
               String(snapshot.connection.config.connector ?? snapshot.connection.kind),
@@ -186,7 +198,7 @@ export async function evaluateTone(
           ? 'unsupported_source: body re-reading requires Slack, Slack export, Discourse or GitHub'
           : input.dryRun
             ? 'dry_run: no source text re-read and no provider call'
-            : 'not_evaluated',
+            : 'budget_unavailable: no provider calls available',
     })),
     agreement: null,
     models: [],
@@ -203,7 +215,7 @@ export async function evaluateTone(
       count: 0,
       agreement: null,
     })),
-    events: input.labels.filter((r) => snapshot.rows.some((e) => e.id === r.event_id)),
+    events: input.labels.filter((r) => eligible.has(r.event_id)),
     truncation: { ...noTruncation(), bodyLimit: TONE_BODY_CHARS, bodiesAtLimit: 0 },
   };
   // No connector resolution, credentials, filesystem, DNS or provider in a dry run.
@@ -277,9 +289,14 @@ export async function evaluateTone(
     );
   }
   const expected = new Map(input.labels.map((r) => [r.event_id, r.label]));
+  // Keep the label order and the original reasons for ineligible events.
+  const skipped = new Map(report.skipReasons.map((r) => [r.event_id, r.reason]));
   const subjects = snapshot.rows.flatMap((e, n) => {
     const body = bodies.get(e.external_id);
-    if (!body) return [];
+    if (!body) {
+      skipped.set(e.id, 'body_unavailable: source returned no body for this event');
+      return [];
+    }
     const subject = toneState({
       eventId: e.id,
       threadRef: e.thread_ref,
@@ -289,18 +306,20 @@ export async function evaluateTone(
       ...(typeof e.payload.title === 'string' ? { title: e.payload.title } : {}),
       body,
     });
+    if (!subject) {
+      skipped.set(e.id, 'unsupported_state: event cannot be evaluated for tone');
+      return [];
+    }
     const id = `tone_${n}`;
-    return subject
-      ? [
-          {
-            id,
-            eventId: e.id,
-            subject,
-            question: toneQuestion(id),
-            expected: expected.get(e.id) as z.infer<typeof ToneLabel>,
-          },
-        ]
-      : [];
+    return [
+      {
+        id,
+        eventId: e.id,
+        subject,
+        question: toneQuestion(id),
+        expected: expected.get(e.id) as z.infer<typeof ToneLabel>,
+      },
+    ];
   });
   report.truncation.bodiesAtLimit = subjects.filter(
     (s) => s.subject.body.length >= TONE_BODY_CHARS - 1,
@@ -333,8 +352,13 @@ export async function evaluateTone(
   );
   report.calls = answers.calls;
   report.truncation = { ...report.truncation, ...answers.truncation };
-  report.asked = subjects.length - answers.unasked;
+  report.asked = answers.asked;
   const rows = subjects.flatMap((s) => {
+    const reason = answers.unanswered.get(s.id);
+    if (reason) {
+      skipped.set(s.eventId, unansweredReasons[reason]);
+      return [];
+    }
     const answer = JudgmentAnswer.safeParse(answers.answers.get(s.id));
     const model = answers.models.get(s.id);
     if (
@@ -343,8 +367,11 @@ export async function evaluateTone(
       !ToneLabel.safeParse(answer.data.choice).success ||
       !model ||
       isModelAlias(model)
-    )
+    ) {
+      skipped.set(s.eventId, 'invalid_answer: provider returned an unusable tone answer');
       return [];
+    }
+    skipped.delete(s.eventId);
     return [
       {
         event_id: s.eventId,
@@ -356,17 +383,8 @@ export async function evaluateTone(
     ];
   });
   report.answered = rows.length;
-  report.skipped = input.labels.length - rows.length;
-  const evaluated = new Set(rows.map((r) => r.event_id));
-  report.skipReasons = report.skipReasons
-    .filter((r) => !evaluated.has(r.event_id))
-    .map((r) => ({
-      ...r,
-      reason:
-        r.reason === 'not_evaluated'
-          ? 'no_result: source body unavailable, unsupported event state, or call budget exhausted'
-          : r.reason,
-    }));
+  report.skipped = skipped.size;
+  report.skipReasons = Array.from(skipped, ([event_id, reason]) => ({ event_id, reason }));
   report.models = [...new Set(rows.map((r) => r.model))].sort();
   report.agreement = rows.length
     ? rows.filter((r) => r.label === r.expected).length / rows.length
