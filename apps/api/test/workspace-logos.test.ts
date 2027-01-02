@@ -234,11 +234,15 @@ describe.skipIf(databaseUrl() === null)('workspace logos', () => {
       ).workspaces.filter((w) => w.logo !== null).length;
     await vi.waitFor(async () => expect(await logos()).toBe(5), { timeout: 10_000 });
     expect(forum.peak()).toBe(2);
-    const read = vi.spyOn(h.t.db, 'tenant');
-    expect(await logos()).toBe(5);
-    const reads = new Set(read.mock.calls.map(([id]) => id));
-    read.mockRestore();
-    expect(spaces.filter((id) => reads.has(id)).length).toBeLessThanOrEqual(1);
+    // Once the last lookup has ended, only the open workspace is read again.
+    await vi.waitFor(async () => {
+      const read = vi.spyOn(h.t.db, 'tenant');
+      const shown = await logos();
+      const reads = new Set(read.mock.calls.map(([id]) => id));
+      read.mockRestore();
+      expect(shown).toBe(5);
+      expect(spaces.filter((id) => reads.has(id)).length).toBeLessThanOrEqual(1);
+    });
   });
 
   it('answers with initials when a logo cannot be read', async () => {

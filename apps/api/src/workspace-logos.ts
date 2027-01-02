@@ -50,24 +50,29 @@ function lookUp(db: TenantDb, workspaceId: string, runtime: WorkspaceLogoRuntime
     } finally {
       lookups.delete(workspaceId);
       answers.delete(workspaceId);
+      finished.set(workspaceId, (finished.get(workspaceId) ?? 0) + 1);
     }
   });
   void runLookups();
 }
 
 const answers = new Map<string, { digest: string | null; until: number }>();
+/** Lookups finished for a workspace, so a read from before one is not kept. */
+const finished = new Map<string, number>();
 
 async function digestOf(
   db: TenantDb,
   workspaceId: string,
   runtime: WorkspaceLogoRuntime | undefined,
 ): Promise<string | null> {
+  const before = finished.get(workspaceId);
   try {
     const { digest, due } = await db.tenant(workspaceId, async (tx) => ({
       digest: (await workspaceLogo(tx)).digest,
       due: runtime !== undefined && (await workspaceLogoDue(tx, runtime)),
     }));
-    answers.set(workspaceId, { digest, until: Date.now() + ANSWER_MS });
+    if (finished.get(workspaceId) === before)
+      answers.set(workspaceId, { digest, until: Date.now() + ANSWER_MS });
     if (due && runtime) lookUp(db, workspaceId, runtime);
     return digest;
   } catch {

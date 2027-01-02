@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { type Actor, type CommunityLogo, type Connector, RequestRefusedError } from '@ocmgr/core';
 import { movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { egressFetch, ResponseBodyLimitError, readBytesBounded } from '@ocmgr/egress';
-import { asc, ne, sql } from 'drizzle-orm';
+import { asc, eq, ne, sql } from 'drizzle-orm';
 import { isProvenanceConnection } from './carriers.js';
 import { STOPPED_STATUSES } from './connection-status.js';
 import { storedConnectorSettings } from './connector-config.js';
@@ -191,10 +191,15 @@ export async function workspaceLogoDue(
 
 async function fetchLogo(logo: CommunityLogo, runtime: WorkspaceLogoRuntime, signal: AbortSignal) {
   if ('bytes' in logo) return workspaceLogoThumbnail(logo.bytes);
-  const image = await fetchPicture(logo.url, logo.maybeIdenticon === true, runtime, signal);
-  return image === null && logo.fallbackUrl !== undefined
-    ? fetchPicture(logo.fallbackUrl, false, runtime, signal)
-    : image;
+  const { url, fallbackUrl } = logo;
+  const first = fetchPicture(url, logo.maybeIdenticon === true, runtime, signal);
+  if (fallbackUrl === undefined) return first;
+  // Without a second picture either, the first one's failure is the answer.
+  return (
+    (await first.catch(() => null)) ??
+    (await fetchPicture(fallbackUrl, false, runtime, signal)) ??
+    first
+  );
 }
 
 /**
@@ -276,9 +281,17 @@ export async function refreshWorkspaceLogo(
   let keep = false;
   const deadline = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
   for (const row of claim.connections) {
-    // A paused source is not asked, and the logo it gave before stays.
-    if (row.stopped) {
-      if (row.id !== claim.current) continue;
+    // Read again: somebody can pause a source while an earlier one answers. A
+    // paused source is not asked, and the logo it gave before stays.
+    const status = await run(async (tx) => {
+      const [now] = await tx
+        .select({ status: schema.connections.status })
+        .from(schema.connections)
+        .where(eq(schema.connections.id, row.id));
+      return now?.status ?? 'disconnected';
+    });
+    if (STOPPED_STATUSES.includes(status)) {
+      if (row.id !== claim.current || status === 'disconnected') continue;
       keep = true;
       break;
     }

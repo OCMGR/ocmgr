@@ -333,6 +333,17 @@ describe.skipIf(databaseUrl() === null)('a workspace logo', () => {
     },
   );
 
+  it('does not ask a source that is paused while an earlier one answers', async () => {
+    const first = await connect('discourse', null);
+    const second = await connect('slack', await red());
+    logos.set(first, async () => {
+      await setStatus(second, 'paused');
+      return null;
+    });
+    expect(await refresh()).toMatchObject({ source: null, asked: 1 });
+    expect(asked).toEqual([first]);
+  });
+
   it('asks again when a connection is given another credential', async () => {
     const slack = await connect('slack', await red());
     await refresh();
@@ -355,8 +366,16 @@ describe.skipIf(databaseUrl() === null)('a workspace logo', () => {
     const touch = await green();
     pictures.set(`${url}/touch`, () => new Response(new Uint8Array(touch)));
     expect(await refresh()).toMatchObject({ foundFrom: 'discourse' });
-    pictures.delete(url);
-    expect(await refresh({ force: true })).toMatchObject({ foundFrom: 'discourse', failed: [] });
+    for (const status of [404, 403]) {
+      pictures.set(url, () => new Response(null, { status }));
+      expect(await refresh({ force: true })).toMatchObject({ foundFrom: 'discourse', failed: [] });
+    }
+    // Refused, with nothing behind it: the logo on file stays.
+    pictures.delete(`${url}/touch`);
+    expect(await refresh({ force: true })).toMatchObject({
+      foundFrom: 'discourse',
+      failed: ['discourse'],
+    });
   });
 
   it('moves on when a source removes its logo', async () => {
