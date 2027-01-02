@@ -1,5 +1,12 @@
 import type { Actor } from '@ocmgr/core';
-import { accountPaths, followUpOfExplicit, lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import {
+  accountPaths,
+  clockNow,
+  followUpOfExplicit,
+  lockWorkspace,
+  schema,
+  type TenantTx,
+} from '@ocmgr/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
@@ -124,7 +131,7 @@ export async function addToSegment(
    * `segment_memberships` mirrors it as rows of kind `explicit`, written here
    * so the two cannot be out of step by more than a transaction.
    */
-  const now = new Date();
+  const now = await clockNow(tx);
   await openExplicitMemberships(tx, row.id, changed, now, 'segment.added');
   await auditSegmentMembers(tx, 'segment.member_added', row, changed, input.actor, now);
   /*
@@ -227,7 +234,7 @@ export async function removeFromSegment(
   const resolved = await resolveMemberIds(tx, input.memberIds);
   // Preserve the hand-held status before removing its explicit reason, and whose
   // it is: the row can have come with another person.
-  const removedAt = new Date();
+  const now = await clockNow(tx);
   const requestedIds = [...new Set(resolved.values())];
   for (const slice of chunk(requestedIds)) {
     if (!slice.length) continue;
@@ -242,7 +249,7 @@ export async function removeFromSegment(
     );
     await tx.execute(sql`update segment_memberships sm set status = em.status,
       set_by_type = em.set_by_type, set_by_id = em.set_by_id, snoozed_until = em.snoozed_until,
-      follow_up = ${followUpOfExplicit('em', removedAt, paths)}
+      follow_up = ${followUpOfExplicit('em', now, paths)}
       from segment_members em where em.segment_id = ${row.id}::uuid
         and sm.segment_id = em.segment_id and sm.member_id = em.member_id and sm.left_at is null
         and ${inArray(sql`em.member_id`, slice)}`);
@@ -258,7 +265,6 @@ export async function removeFromSegment(
     removed += rows.length;
     for (const r of rows) removedIds.push(r.memberId);
   }
-  const now = new Date();
   const predicate = await segmentPredicate(tx, row.definition ?? {});
   const retained =
     predicate === null || !removedIds.length

@@ -25,6 +25,7 @@ export async function recordFinalSplits(
   tx: TenantTx,
   before: ReadonlyMap<string, string>,
   assertedNotSame: boolean,
+  now: Date,
 ) {
   const splits = new Map<string, { members: Set<string>; identities: string[] }>();
   for (const ids of chunk([...before.keys()])) {
@@ -51,5 +52,6 @@ export async function recordFinalSplits(
       newMemberIds: [...split.members].sort(),
       identityIds: split.identities.sort(),
       assertedNotSame,
+      now,
     });
 }

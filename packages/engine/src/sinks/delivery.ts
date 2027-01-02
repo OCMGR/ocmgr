@@ -2047,7 +2047,8 @@ export async function deliverSink(
                 },
           lastError: null,
           leasedUntil: null,
-          sentAt: now(),
+          // An erasure compares it with merges, which use the database's clock.
+          sentAt: runtime.now ? now() : sql`clock_timestamp()`,
           updatedAt: now(),
         })
         .where(ownsSinkAttempt(row));

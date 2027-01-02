@@ -38,6 +38,7 @@ import {
   persistDelta,
   writeAudit,
 } from './cluster-persist.js';
+import { clockNow } from './instant.js';
 import { adoptMemberLabels, type MergedSegmentChange, type MergedTagChange } from './labels.js';
 import { identities, links, members, negativeAssertions, reviewItems } from './schema/index.js';
 import type { TenantTx } from './tenant.js';
@@ -213,7 +214,7 @@ export async function link(
       .where(and(eq(members.id, account.memberId), withoutAnchor));
   }
   const state = await loadMembers(tx, [ia.memberId, ib.memberId]);
-  const now = meta.now ?? new Date();
+  const now = meta.now ?? (await clockNow(tx));
   const linkId = meta.linkId ?? randomUUID();
   const delta = ClusterIndex.from(state).link(
     {
@@ -268,7 +269,7 @@ export async function unlink(
   if (row.removedAt !== null) return { events: [], audit: [], auditIds: [] };
   const owner = await requireIdentityRow(tx, row.aIdentityId);
   const state = await loadMembers(tx, [owner.memberId]);
-  const now = meta.now ?? new Date();
+  const now = meta.now ?? (await clockNow(tx));
   const delta = ClusterIndex.from(state).unlink(row.id, meta.by, {
     now: now.toISOString(),
     ids: idsOption(),
@@ -323,7 +324,7 @@ export async function splitIdentity(
   await lockWorkspace(tx, 'exclusive', 'cluster.split');
   const identity = await requireIdentityRow(tx, identityId);
   const state = await loadMembers(tx, [identity.memberId]);
-  const now = meta.now ?? new Date();
+  const now = meta.now ?? (await clockNow(tx));
   /*
    * A group id is minted only when there is someone to assert apart from. An
    * account already on its own has no former siblings, so `withNegatives`
@@ -416,7 +417,7 @@ export async function rebuildMemberCache(
   };
   if (diffs.length === 0 || options.apply !== true) return result;
 
-  const now = options.now ?? new Date();
+  const now = options.now ?? (await clockNow(tx));
   const badIdentities = new Set(diffs.map((d) => d.identityId));
   const comps = components(badIdentities, state.links).filter((c) => c.length > 0);
   const activityOf = (ids: readonly string[]) =>

@@ -56,6 +56,7 @@ import {
   attributedLabels,
   type CarriedMove,
   clearMemberLabels,
+  clockNow,
   closeScopeAt,
   closeWindowsAt,
   type ErasureScope,
@@ -609,7 +610,6 @@ export async function redactMember(
   input: RedactMemberInput,
 ): Promise<RedactMemberResult> {
   const actor: Actor = input.actor ?? { type: 'user' };
-  const now = input.now ?? new Date();
   // The activity-ref surrogate's key: this erasure's alone, never stored.
   const refKey = randomBytes(32);
   const rawAccounts = new Map<string, readonly string[]>();
@@ -619,6 +619,7 @@ export async function redactMember(
     // Vault fence exclusive: erases all personal data in the workspace (ADR 0053).
     await lockWorkspace(tx, 'exclusive', 'redact');
     await lockGraph(tx, 'exclusive', 'redact');
+    const now = input.now ?? (await clockNow(tx));
     // Resolve under the same graph fence as merges and profile rebuilds.
     // Resolving before this transaction can erase an empty tombstone after
     // a concurrent merge has moved the person's identities to its survivor.
@@ -1238,7 +1239,7 @@ export async function redactMember(
           where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,
     );
 
-    const decidedAt = new Date();
+    const decidedAt = await clockNow(tx);
     // The audit row records the erasure; it carries counts, never values.
     const [audit] = await tx
       .insert(auditEvents)
@@ -1321,6 +1322,7 @@ export async function redactMember(
     const twinMembers = [...new Set([...twins.map((t) => t.memberId), ...factHolders])];
     return {
       result,
+      now,
       identityIds,
       scope,
       labels,
@@ -1361,6 +1363,7 @@ export async function redactMember(
   // they belong to the workspace, not to this member.
   const finish = async (tx: TenantTx, result: Redacted) => {
     const ids = result.identityIds;
+    const { now } = result;
     const memberId = result.result.memberId;
     const erasedIds = [memberId, ...result.tombstoned.map((h) => h.memberId)];
     const erasedList = sql`select unnest(${sql.param(erasedIds)}::uuid[])`;
@@ -1387,7 +1390,7 @@ export async function redactMember(
      * that merge's window would survive an erasure of the merged-in person.
      * `now` stays the erasure's own time.
      */
-    const restoredAt = new Date();
+    const restoredAt = await clockNow(tx);
     // Before the counts: what goes back to somebody else is not removed.
     // The redactor has already cleared the journal. Do not reconstruct a
     // legacy tag interval while deleting the corresponding live label.

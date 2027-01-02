@@ -30,6 +30,7 @@ import {
 } from '@ocmgr/core';
 import {
   anyEstimateDisproved,
+  clockNow,
   identityWindows,
   lockSegmentRows,
   lockWorkspace,
@@ -740,7 +741,7 @@ export async function deleteTag(
     };
   }
   await pinLegacyFilterReferences(tx);
-  const now = input.now ?? new Date();
+  const now = input.now ?? (await clockNow(tx));
   const removed = await tx
     .delete(memberTags)
     .where(eq(memberTags.tagId, row.id))
@@ -897,7 +898,7 @@ export async function tagMembers(tx: TenantTx, input: TagMembersInput): Promise<
     throw new BulkLimitError(input.memberIds.length, BULK_MEMBER_LIMIT, 'tag_members');
   }
   await lockWorkspace(tx, 'exclusive', 'labels.tags');
-  const now = input.now ?? new Date();
+  const now = input.now ?? (await clockNow(tx));
   const actor: Actor = input.actor ?? { type: 'user' };
   const resolved = await resolveMemberIds(tx, input.memberIds);
   const unique = [...new Set(input.memberIds.map((id) => resolved.get(id) as string))];
@@ -1835,15 +1836,15 @@ export async function applyLabelAssertions(
   // Tag/custom-only pages also write rows a merge adopts before evaluating.
   if (options.deferDerived) await requireGraphFence(tx, 'labels.apply');
   else await lockWorkspace(tx, 'exclusive', 'labels.apply');
-  const now = options.now ?? new Date();
   /*
-   * When this page writes, read under the lock. `now` is the source's time — a
+   * When this page writes, read under the lock. `options.now` is the source's time — a
    * push's request, read before its transaction began and before it queued
    * behind whatever held the lock — and a merge that committed in between is
    * stamped later than it. The memberships and statuses the evaluation below
    * opens are dated by the erasure (ADR 0016), so they take this clock.
    */
-  const writtenAt = new Date();
+  const writtenAt = await clockNow(tx);
+  const now = options.now ?? writtenAt;
 
   // Resolve each identity to its member once, however many labels it carries.
   const identityIds = new Set<string>();
@@ -2042,8 +2043,7 @@ export async function applyLabelAssertions(
   // One evaluation for the complete page: intermediate custom values must
   // not announce segment transitions that the final value would undo.
   if (!options.historical) {
-    if (changed.size)
-      await evaluateSegmentsFor(tx, [...changed.keys()], { now: writtenAt, by: 'ingest.labels' });
+    if (changed.size) await evaluateSegmentsFor(tx, [...changed.keys()], { by: 'ingest.labels' });
     if (options.deferDerived)
       await markDerivedDirty(
         tx,

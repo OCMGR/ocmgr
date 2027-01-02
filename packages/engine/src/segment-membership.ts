@@ -37,6 +37,7 @@ import {
   SegmentFilterError,
 } from '@ocmgr/core';
 import {
+  clockNow,
   isWorkspaceId,
   lockSegmentRows,
   lockWorkspace,
@@ -67,7 +68,7 @@ import {
   carriedSql,
   enteredSinceSql,
 } from './segment-carried.js';
-import { recordClearingDepartures } from './segment-clearing-events.js';
+import { clearedSql, recordClearingDepartures } from './segment-clearing-events.js';
 import { segmentPredicate } from './segment-filter.js';
 import { type SegmentRefreshState, segmentRefreshState } from './segment-refresh-state.js';
 import {
@@ -867,7 +868,7 @@ export async function evaluateCoworkers(
   tx: TenantTx,
   coworkers: ReadonlySet<string>,
   renamed: ReadonlySet<string>,
-  options: Pick<EvaluateSegmentsOptions, 'by' | 'groupId'>,
+  options: Pick<EvaluateSegmentsOptions, 'by' | 'groupId' | 'now'>,
 ) {
   if (renamed.size) {
     await evaluateSegmentsFor(tx, [...renamed], { ...options, organisationOnly: 'own' });
@@ -911,7 +912,8 @@ async function evaluateSegments(
     result.deferred = unevaluable;
     return result;
   }
-  const now = options.now ?? (await databaseNow(tx));
+  // After the locks: this change comes after the merge that it waited for.
+  const now = options.now ?? (await clockNow(tx));
   const by = options.by ?? 'evaluate';
 
   if (ids.length > INLINE_MEMBER_LIMIT) {
@@ -1011,12 +1013,13 @@ async function announceClearing(tx: TenantTx, segmentId: string): Promise<number
   for (;;) {
     const page = (
       await tx.execute<{ id: string; member_id: string }>(sql`
-        select sm.id, sm.member_id from ${segmentMemberships} sm
-        where sm.segment_id = ${segmentId}::uuid
-          and sm.left_at = ${at}::timestamptz
-          and sm.kind = 'filter'
-          and sm.id > ${after}::uuid
-        order by sm.id
+        select id, member_id from ${segmentMemberships}
+        where segment_id = ${segmentId}::uuid
+          and left_at = ${at}::timestamptz
+          and kind = 'filter'
+          and ${clearedSql(segmentId, at)}
+          and id > ${after}::uuid
+        order by id
         limit ${ANNOUNCE_CHUNK}
       `)
     ).rows;
@@ -1090,7 +1093,7 @@ export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
     })
     .from(segments)
     .where(eq(segments.id, segmentId));
-  const now = await databaseNow(tx);
+  const now = await clockNow(tx);
   // A duplicate continuation after completion must not start another walk.
   // Real invalidations clear evaluatedAt; the next scheduled tick is due again.
   if (
@@ -1153,7 +1156,7 @@ export async function refreshSegment(
   options: EvaluateSegmentsOptions = {},
 ): Promise<RefreshSegmentResult> {
   const [live] = await liveSegments(tx, [segmentId]);
-  const now = options.now ?? (await databaseNow(tx));
+  const now = options.now ?? (await clockNow(tx));
   const by = options.by ?? 'refresh';
   /*
    * Anything a previous clearing left owed, first — this is the call that owes

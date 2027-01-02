@@ -35,6 +35,7 @@ import {
   databaseUrl,
   freshDatabase,
   seedConnection,
+  seedIdentity,
   seedIngestRun,
   seedWorkspace,
   type TestDatabase,
@@ -1234,6 +1235,33 @@ describe.skipIf(databaseUrl() === null)('materialised segment membership', () =>
         .update(schema.segments)
         .set({ deletedAt: new Date() })
         .where(eq(schema.segments.id, created));
+    });
+  });
+
+  it('announces somebody once who left at the same instant that the filter was cleared', async () => {
+    const own = await seedWorkspace(t.system);
+    await t.db.tenant(own, async (tx) => {
+      const connection = await seedConnection(tx);
+      await createTag(tx, { name: 'same-instant' });
+      const people = [];
+      for (let i = 0; i < 3; i++) {
+        const { memberId } = await seedIdentity(tx, connection);
+        await tagMember(tx, { memberId, tag: 'same-instant' });
+        people.push(memberId);
+      }
+      const { id } = await createSegment(tx, {
+        name: 'Same instant',
+        definition: { filter: { field: 'contact.tags', op: 'any_of', value: ['same-instant'] } },
+      });
+      const now = new Date(Date.now() + 1_000);
+      await tx.delete(schema.memberTags).where(eq(schema.memberTags.memberId, people[0] as string));
+      expect((await evaluateSegmentsFor(tx, people, { now })).left).toHaveLength(1);
+      await tx
+        .update(schema.segments)
+        .set({ definition: {}, definitionVersion: sql`definition_version + 1` })
+        .where(eq(schema.segments.id, id));
+      await refreshSegment(tx, id, { by: 'segment.updated', announceInline: 1, now });
+      expect((await refreshSegment(tx, id)).announced).toBe(2);
     });
   });
 

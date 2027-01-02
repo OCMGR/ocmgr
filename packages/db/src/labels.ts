@@ -44,7 +44,7 @@ import {
 } from './erasure-subjects.js';
 import { clearFollowUps, followUpWritten, waitingFollowUp } from './follow-ups.js';
 import { inSet } from './in-set.js';
-import { instantKey } from './instant.js';
+import { clockNow, instantKey } from './instant.js';
 import {
   type Kind,
   keepDuplicates,
@@ -615,7 +615,7 @@ async function quotedStatuses(
       and s.member_id = any(${sql.param(reached)}::uuid[])`);
   if (rows.length === 0) return [];
   const { quotes } = await statusHistory(tx, scope, moves);
-  const now = new Date();
+  const now = await clockNow(tx);
   const windows = await identityWindows(tx, [
     ...new Set(rows.flatMap((r) => (r.guests ?? []).map((g) => g.account))),
   ]);
@@ -725,7 +725,7 @@ export async function clearMemberLabels(
       tx,
       kind,
       covering.rows.map((r) => ({ memberId: r.member_id, key: r.label_id })),
-      new Date(),
+      await clockNow(tx),
     );
     // Another value shows; a tag that waited is the same tag.
     if (kind === 'customFields')
