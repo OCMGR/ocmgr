@@ -18,6 +18,7 @@ import {
   outcomeClashes,
   outcomeForecast,
   outcomeGroups,
+  outcomeMilliseconds,
   outcomeStart,
   outcomeStarts,
   outcomeTest,
@@ -947,7 +948,7 @@ export async function outcomeSummary(
     asof: number;
     awaiting: number;
     overdue: number;
-    lastPending: Date | string | null;
+    lastPending: string | null;
   };
   const { rows } = await tx.execute<Bucket>(sql`with cohort as (
  select *, ${recent} as current_period from outcome_cases
@@ -960,7 +961,7 @@ export async function outcomeSummary(
  -- evaluator runs every minute, so only a longer wait counts as overdue.
  count(*) filter(where state='incomplete' and next_check<=deadline+interval '1 day')::int awaiting,
  count(*) filter(where state='pending' and deadline<now()-interval '5 minutes')::int overdue,
- max(deadline) filter(where state='pending') as "lastPending",
+ ${outcomeMilliseconds(sql`max(deadline) filter(where state='pending')`)} as "lastPending",
  ${totals},
  count(*) filter(where state='met' and observed_at>action_at)::int "afterReport",
  count(*) filter(where state='met' and observed_at<action_at)::int "beforeReport",
@@ -987,11 +988,7 @@ export async function outcomeSummary(
     return result;
   };
   const trend = buildTrend(
-    rows.map((row) => ({
-      ...row,
-      offset: row.bucket,
-      lastPending: row.lastPending && new Date(row.lastPending).toISOString(),
-    })),
+    rows.map((row) => ({ ...row, offset: row.bucket })),
     rows[0]?.asof ?? 0,
     step * 1000,
     d.once === true && d.start !== 'question',

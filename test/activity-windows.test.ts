@@ -7,12 +7,34 @@ import { ROOT, read } from './workspace.js';
 const exceptions = new Map([['packages/engine/src/outcomes.ts', 2]]);
 const cutoff =
   /\b(?:occurred_at"?|occurredAt\s*\})\s*(?:[<>]=?|between)\s*\(?\s*(?:now|statement_timestamp|clock_timestamp)\(\)\s*-\s*(?:interval\b|make_interval\(|\$\{)/gi;
+// A column on the right can have a table alias. Attribution passes it as
+// ${time}, so also check the comparison with its ${since} parameter.
+const left = /\b(?:occurred_at"?|occurredAt\s*\})\s*/.source;
+const right = /\s*(?:(?:"?\w+"?\.)?"?occurred_at\b|\$\{[\w.]*occurredAt\s*\})/.source;
+const start = new RegExp(String.raw`${left}>=?|<=?${right}|\$\{since\}\s*<=?\s*\$\{time\}`, 'gi');
+const end = new RegExp(`${left}(?:<=?|between)|>=?${right}`, 'i');
+
 /** A start with no end counts activity dated after now. */
-const start = /\b(?:occurred_at"?|occurredAt\s*\})\s*>=?/gi;
-const end = /\b(?:occurred_at"?|occurredAt\s*\})\s*(?:<=?|between)/i;
+function openBounds(source: string) {
+  // The end is written beside its start, in the same few lines.
+  return [...source.matchAll(start)].filter(
+    ({ index }) => !end.test(source.slice(Math.max(0, index - 200), index + 300)),
+  );
+}
+
+it('spots an open activity window with the lower bound on either side', () => {
+  expect(openBounds('a.occurred_at >= $1')).toHaveLength(1);
+  expect(openBounds(`\${since} <= a.occurred_at`)).toHaveLength(1);
+  expect(openBounds(`\${since} < \${time}`)).toHaveLength(1);
+  expect(openBounds('$1 <= a.occurred_at and now() >= a.occurred_at')).toHaveLength(0);
+});
+
 // Each of these has no end on purpose, or has it in another clause.
 const openStarts = new Map<string, [number, string]>([
-  ['packages/engine/src/attribution.ts', [1, 'a rebuild rewrites every stored answer from a date']],
+  [
+    'packages/engine/src/attribution.ts',
+    [2, 'a rebuild from a date and a click before a conversion'],
+  ],
   ['packages/engine/src/community-actions.ts', [1, 'a list from the date the reader chose']],
   ['packages/engine/src/migration/cutover-evidence.ts', [1, 'any event after the cutover']],
   ['packages/engine/src/outcomes.ts', [1, 'the outer query ends it, on at_time']],
@@ -22,8 +44,7 @@ const openStarts = new Map<string, [number, string]>([
   ['packages/engine/src/routing/reply-rules.ts', [2, 'needsReplySql asks for a minimum age']],
   ['packages/engine/src/routing/segment-rules.ts', [2, 'the event log, which Datum dates']],
   ['packages/engine/src/sinks/activity-refresh.ts', [2, 'the query below it has the end']],
-  ['packages/events/src/log.ts', [3, 'the event log, which Datum dates']],
-  ['packages/events/src/mcp-catalogue.ts', [1, 'the event log, which Datum dates']],
+  ['packages/events/src/log.ts', [3, 'events since the date the reader chose']],
 ]);
 // Catch both orders of scaling and division, including a named delta. A
 // share or a change in percentage points doesn't divide a delta by a base.
@@ -57,10 +78,7 @@ it('keeps trailing activity bounds and percent changes in their shared helpers',
     const matches = source.match(cutoff);
     if (matches) found.set(file, matches.length);
     if (file.endsWith('.ts') && file !== 'packages/engine/src/default-report-versions.ts') {
-      // The end is written beside its start, in the same few lines.
-      const starts = [...source.matchAll(start)].filter(
-        ({ index }) => !end.test(source.slice(Math.max(0, index - 200), index + 300)),
-      );
+      const starts = openBounds(source);
       if (starts.length) open.set(file, starts.length);
     }
     // Immutable report versions include a retention share and cohort date arithmetic.
