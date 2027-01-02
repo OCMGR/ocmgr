@@ -40,6 +40,7 @@ import {
 import {
   type EventsClient,
   ensureInstanceEventsDeliverySince,
+  instanceEventsDeliverySince,
   withEventActor,
 } from '@ocmgr/events';
 import type { z } from 'zod';
@@ -301,6 +302,8 @@ export interface ToolContext extends ApiKeyCapabilities {
   eventsClient?(): EventsClient | null;
   /** Register/read instance availability after a successful probe; exposes only a timestamp. */
   eventsAvailableSince?(): Promise<Date | string | undefined>;
+  /** A preview may read an existing registration but must never create one. */
+  readEventsAvailableSince?(): Promise<string | undefined>;
   /**
    * A hosted instance, whose subscription can stop writes. `workspace_stats.hosting`
    * reports it. Injected because `packages/mcp` reads no environment.
@@ -556,5 +559,6 @@ export function directContext(options: DirectContextOptions): ToolContext {
     ...(options.queueOps !== undefined ? { queueOps: options.queueOps } : {}),
     ...(options.eventsClient !== undefined ? { eventsClient: options.eventsClient } : {}),
     eventsAvailableSince: () => ensureInstanceEventsDeliverySince(options.db),
+    readEventsAvailableSince: () => instanceEventsDeliverySince(options.db),
   };
 }

@@ -233,13 +233,25 @@ export const MCP_TOPICS = [
   `mcp.${ORGANISATION_SENT_EVENT}`,
 ];
 
+// PostgreSQL returns UUIDs in lowercase. Apply the same spelling to stored
+// subscriptions as well as new arguments, without folding names or labels.
+export const UUID_FILTERS = ['segment_id', 'tag_id', 'organisation_set_id'] as const;
+export function canonicalMcpArguments<T>(args: Record<string, T>): Record<string, T | string> {
+  const result: Record<string, T | string> = { ...args };
+  for (const key of UUID_FILTERS) {
+    const value = result[key];
+    if (typeof value === 'string') result[key] = value.toLowerCase();
+  }
+  return result;
+}
+
 export function mcpArgumentsFilter(
   name: string,
   args: Record<string, string | boolean>,
   principal?: string,
 ) {
   const fields: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(args)) {
+  for (const [key, value] of Object.entries(canonicalMcpArguments(args))) {
     if (key === 'purpose' || key === 'skip_self' || key === 'once_per_member') continue;
     if (key === 'tag' && name === 'member.updated') {
       const tag = typeof value === 'string' ? eventIdentifier(value, 'tag') : value;
@@ -348,7 +360,13 @@ export async function mcpEventEnvelope(
     summary: row.topic,
     actor: mcpEventActor(row.actorType ?? 'system', row.actorId, row.actorClient),
   };
-  for (const key of ID_FIELDS) if (uuid.safeParse(p[key]).success) data[key] = p[key];
+  for (const key of ID_FIELDS) {
+    const parsed = uuid.safeParse(p[key]);
+    if (parsed.success)
+      data[key] = UUID_FILTERS.some((field) => field === key)
+        ? parsed.data.toLowerCase()
+        : parsed.data;
+  }
   for (const key of IDS_FIELDS) if (z.array(uuid).safeParse(p[key]).success) data[key] = p[key];
   if (typeof data.member_id === 'string' && pseudonymous) {
     data.member_ref = memberRef(data.member_id);
@@ -408,6 +426,7 @@ export async function mcpEventEnvelope(
   }
   // Large changes remain bounded pointers. Preserve a requested membership
   // inside the summary so the authoritative Outpost filter still matches it.
+  const filters = (Array.isArray(args) ? args : [args]).map(canonicalMcpArguments);
   const counts: Record<string, number> = {};
   for (const key of [
     ...IDS_FIELDS,
@@ -420,7 +439,7 @@ export async function mcpEventEnvelope(
     if (!Array.isArray(values)) continue;
     counts[key] = values.length;
     const wanted = new Set(
-      (Array.isArray(args) ? args : [args])
+      filters
         .map((filter) =>
           key === 'tags_added' || key === 'tags_removed'
             ? filter.tag

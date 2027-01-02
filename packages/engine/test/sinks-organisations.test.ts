@@ -191,6 +191,19 @@ describe.skipIf(databaseUrl() === null)('organisation sinks', () => {
 
   // -------------------------------------------------------------------------
 
+  it('preserves microseconds in organisation observation times', async () => {
+    const { ws } = await fixture();
+    const id = await organisation(ws);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`update organisations set first_seen = '2025-01-01T00:00:00.012003Z',
+        last_seen = '2025-01-01T00:00:00.012004Z' where id = ${id}::uuid`);
+      expect((await renderOrganisationSubjects(tx, [id])).get(id)).toMatchObject({
+        first_seen: '2025-01-01T00:00:00.012003Z',
+        last_seen: '2025-01-01T00:00:00.012004Z',
+      });
+    });
+  });
+
   it('renders exactly the organisation vocabulary, and keys on the id', async () => {
     const { ws, sink } = await fixture();
     const id = await organisation(ws, {

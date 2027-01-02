@@ -49,7 +49,10 @@ function threadReplies(facts: Facts, from: number, to: number) {
     if (!opened || opened.at < from || opened.at >= to) return [];
     const answer = posts.find(
       (a) =>
-        facts.team.has(a.member) && a.type !== 'thread_created' && a.at > opened.at && a.at < to,
+        facts.answering.has(a.member) &&
+        a.type !== 'thread_created' &&
+        a.at > opened.at &&
+        a.at < to,
     );
     return [{ at: opened.at, seconds: answer ? (answer.at - opened.at) / 1e6 : null }];
   });

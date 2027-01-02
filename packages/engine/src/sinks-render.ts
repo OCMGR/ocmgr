@@ -23,7 +23,7 @@
  * holding our *member* count would be worse than no field).
  */
 import { normaliseEmail } from '@ocmgr/core';
-import { schema, type TenantTx } from '@ocmgr/db';
+import { displayInstant, schema, type TenantTx } from '@ocmgr/db';
 import { eventProfile, eventsIncludePersonalData } from '@ocmgr/events';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { activityWindow } from './activity-window.js';
@@ -105,13 +105,13 @@ export async function memberActivityFields(
    */
   const activity = await tx.execute<{
     member_id: string;
-    first_at: Date | null;
-    last_at: Date | null;
+    first_at: string | null;
+    last_at: string | null;
     recent: number;
   }>(sql`
       select i.member_id,
-             min(a.occurred_at) as first_at,
-             max(a.occurred_at) as last_at,
+             ${displayInstant(sql`min(a.occurred_at)`)} as first_at,
+             ${displayInstant(sql`max(a.occurred_at)`)} as last_at,
              count(*) filter (
                where ${sinkActivityWindow.includes(sql`a.occurred_at`)}
              )::int as recent
@@ -126,8 +126,8 @@ export async function memberActivityFields(
   for (const row of activity.rows) {
     const subject = out.get(row.member_id);
     if (subject === undefined) continue;
-    if (row.first_at !== null) subject.first_seen = new Date(row.first_at).toISOString();
-    if (row.last_at !== null) subject.last_seen = new Date(row.last_at).toISOString();
+    if (row.first_at !== null) subject.first_seen = row.first_at;
+    if (row.last_at !== null) subject.last_seen = row.last_at;
     subject.activity_90d = row.recent;
   }
 
@@ -413,11 +413,13 @@ export async function renderOrganisationSubjects(
       employees: number | null;
       member_count: number;
       activity_90d: number;
-      first_seen: Date | string | null;
-      last_seen: Date | string | null;
+      first_seen: string | null;
+      last_seen: string | null;
     }>(sql`
       select o.id, o.key, o.kind, o.name, o.domain, o.github_login, o.employees,
-             o.member_count, o.activity_90d, o.first_seen, o.last_seen
+             o.member_count, o.activity_90d,
+             ${displayInstant(sql`o.first_seen`)} as first_seen,
+             ${displayInstant(sql`o.last_seen`)} as last_seen
       from ${await communityOrganisationsRelation(tx, settings, slice)} o
       where ${organisationReadySql(sql`o.id`)} and not exists (select 1 from organisation_aliases a where a.alias_key = o.key and a.removed_at is null) and o.id in (${sql.join(
         slice.map((id) => sql`${id}::uuid`),
@@ -437,8 +439,8 @@ export async function renderOrganisationSubjects(
       if (row.domain !== null) subject.domain = row.domain;
       if (row.github_login !== null) subject.github_login = row.github_login;
       if (row.employees !== null) subject.employees = row.employees;
-      if (row.first_seen !== null) subject.first_seen = new Date(row.first_seen).toISOString();
-      if (row.last_seen !== null) subject.last_seen = new Date(row.last_seen).toISOString();
+      if (row.first_seen !== null) subject.first_seen = row.first_seen;
+      if (row.last_seen !== null) subject.last_seen = row.last_seen;
       out.set(row.id, subject);
     }
     if (!settings.eventsIncludePersonalData) {

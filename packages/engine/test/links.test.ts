@@ -423,6 +423,79 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
     expect(all.links.map((l) => l.id)).toContain(link.id);
   });
 
+  it('searches UTM labels separately from the item label and treats wildcards literally', async () => {
+    const ws = await seedWorkspace(t.system);
+    const link = await createTrackedLink(
+      t.db,
+      ws,
+      {
+        target_url: 'https://example.com',
+        channel: 'email',
+        content: 'cover',
+        utm_medium: 'weekly-edition',
+        utm_content: 'placement',
+        utm_term: 'flyer_%sale',
+      },
+      user,
+      on,
+    );
+    await t.db.tenant(ws, async (tx) => {
+      for (const query of ['cover', 'EDITION', 'PlaceMent', 'flyer_%sale']) {
+        const result = await listTrackedLinks(tx, { query }, on);
+        expect(
+          result.links.map((l) => l.id),
+          query,
+        ).toEqual([link.id]);
+      }
+      expect((await listTrackedLinks(tx, { query: 'flyer%Sale' }, on)).links).toEqual([]);
+    });
+  });
+
+  it('preserves precise link and slug times on detail and directory reads', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const id = randomUUID();
+      const host = 'goto.community';
+      const slug = 'weekly-issue';
+      const createdAt = '2025-01-01T12:00:00.321729Z';
+      const updatedAt = '2025-01-01T12:00:00.321739Z';
+      const first = sql`${createdAt}::timestamptz`;
+      const second = sql`${updatedAt}::timestamptz`;
+      await tx.insert(schema.trackedLinks).values({
+        id,
+        host,
+        slug,
+        targetUrl: 'https://example.com',
+        channel: 'email',
+        source: 'email',
+        utmSource: 'email',
+        utmMedium: 'email',
+        utmContent: 'abcdefg',
+        createdByType: 'user',
+        createdAt: first,
+        updatedAt: second,
+      });
+      const common = { host, linkId: id, createdByType: 'user' } as const;
+      await tx.insert(schema.linkSlugs).values([
+        { ...common, kind: 'random', slug: 'abcdefg', createdAt: first, retiredAt: second },
+        { ...common, kind: 'custom', slug, createdAt: second },
+      ]);
+      const expected = {
+        createdAt,
+        updatedAt,
+        slugs: [
+          { current: false, createdAt },
+          { current: true, createdAt: updatedAt },
+        ],
+      };
+      expect(await getTrackedLink(tx, { id }, on)).toMatchObject(expected);
+      expect((await listTrackedLinks(tx, {}, on)).links).toMatchObject([expected]);
+      await tx.execute(sql`update tracked_links set updated_at = created_at - interval '1 microsecond'
+        where id = ${id}::uuid`);
+      expect((await getTrackedLink(tx, { id }, on)).updatedAt).toBe(createdAt);
+    });
+  });
+
   it('renders the QR code for the /q form of the current slug', async () => {
     const link = await createTrackedLink(
       t.db,
@@ -1144,9 +1217,17 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
             cause: { code: '55P03' },
           });
         });
-        const archived = await archiveTrackedLink(t.db, ws, { id: link.id }, user, on);
-        await takedownTrackedLink(t.db, ws, input, user, on);
-        // Historical archive and takedown calls can share the same millisecond.
+        await archiveTrackedLink(t.db, ws, { id: link.id }, user, on);
+        // Taking down an already archived link must leave the original instant intact.
+        const archivedAt = '2025-03-01T10:00:00.123456Z';
+        await t.db.tenant(ws, (tx) =>
+          tx.execute(
+            sql`update tracked_links set archived_at = ${archivedAt} where id = ${link.id}::uuid`,
+          ),
+        );
+        const held = await takedownTrackedLink(t.db, ws, input, user, on);
+        expect(held.archivedAt).toBe(archivedAt);
+        // Historical archive and takedown calls can share the same timestamp.
         await t.db.tenant(ws, (tx) =>
           tx.execute(
             sql`update tracked_links set taken_down_at = archived_at where id = ${link.id}::uuid`,
@@ -1161,7 +1242,7 @@ describe.skipIf(databaseUrl() === null)('tracked links', () => {
           { operator: true },
         );
         expect(restored.takenDownAt).toBeNull();
-        expect(restored.archivedAt).toBe(archived.archivedAt);
+        expect(restored.archivedAt).toBe(archivedAt);
       });
 
       it('holds the link, leaves its neighbours, and audits who and why', async () => {

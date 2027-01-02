@@ -383,6 +383,46 @@ describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active 
     ).toHaveLength(1);
   });
 
+  it('erasing A clears what the log of a later merge says of a member A’s correction passed through', async () => {
+    const f = await scenario({ pre: true, post: true });
+    const holder = await splitCorrection(f);
+    const merged = await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, {
+        memberId: holder,
+        otherMemberId: f.bea,
+        reason: 'moved on to the right person',
+        actor: by,
+      }),
+    );
+    expect(merged.memberId).toBe(f.bea);
+    await tick();
+    await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    // As versions up to 0.11 wrote it: the title, though only the survivor was sent.
+    const [log] = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .insert(schema.sinkDeliveries)
+        .values({
+          sinkId: f.sink.id,
+          eventId: crypto.randomUUID(),
+          memberId: holder,
+          action: 'merge',
+          status: 'sent',
+          sentAt: new Date(),
+          sentFields: { jobtitle: 'typed for A' },
+        })
+        .returning({ id: schema.sinkDeliveries.id }),
+    );
+    // Nothing was sent of A under that member, so its record is left alone.
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).not.toContain(holder);
+    const [after] = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .select({ sent: schema.sinkDeliveries.sentFields })
+        .from(schema.sinkDeliveries)
+        .where(eq(schema.sinkDeliveries.id, log?.id as string)),
+    );
+    expect(after?.sent).toEqual({});
+  });
+
   it('leaves the record of that member alone when it was first sent after the erasure decided', async () => {
     const f = await scenario({ pre: true, post: true });
     const holder = await splitCorrection(f);
