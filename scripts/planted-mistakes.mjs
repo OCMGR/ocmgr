@@ -110,7 +110,7 @@ let runs = 0;
 function fails(file, mistake, run) {
   const report = join(reports, `${++runs}.json`);
   return new Promise((done, stop) => {
-    const reporter = ['--reporter=json', `--outputFile=${report}`];
+    const reporter = ['--reporter=default', '--reporter=json', `--outputFile.json=${report}`];
     const child = spawn('pnpm', ['exec', 'vitest', 'run', '--bail', '1', ...reporter, ...run], {
       cwd: ROOT,
       env: {
@@ -139,11 +139,10 @@ function fails(file, mistake, run) {
       }
       if (!failed) return stop(new Error(`The tests did not run:\n${output.slice(-2000)}`));
       const test = failed.assertionResults.find((result) => result.status === 'failed');
-      const message = [failed.message, ...(test?.failureMessages ?? [])].join('\n');
       done({
         file: relative(ROOT, failed.name),
         test: `${relative(ROOT, failed.name)} > ${test?.fullName ?? 'the file does not load'}`,
-        invalid: INVALID.test(message),
+        invalid: INVALID.test(output),
       });
     });
   });
