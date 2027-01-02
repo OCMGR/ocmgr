@@ -3,6 +3,12 @@ const graphemes =
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : undefined;
 
+/** Iterate whole graphemes, falling back to code points on older browsers. */
+export function* charactersOf(text: string): Generator<string> {
+  for (const part of graphemes?.segment(text) ?? text)
+    yield typeof part === 'string' ? part : part.segment;
+}
+
 /**
  * The first `limit` characters of a name as a person sees them. Cutting a
  * string by length splits an emoji or a rarer Han character into a broken half.
@@ -10,8 +16,8 @@ const graphemes =
  */
 export function firstCharacters(text: string, limit: number): string[] {
   const characters: string[] = [];
-  for (const part of graphemes?.segment(text) ?? text) {
-    characters.push(typeof part === 'string' ? part : part.segment);
+  for (const character of charactersOf(text)) {
+    characters.push(character);
     if (characters.length === limit) break;
   }
   return characters;

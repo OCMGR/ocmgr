@@ -309,10 +309,33 @@ describe.skipIf(databaseUrl() === null)('a workspace logo', () => {
     expect(await refresh({ force: true })).toMatchObject({ foundFrom: 'github', failed: [] });
   });
 
-  const setStatus = (id: string, status: 'active' | 'paused' | 'needs_reauth') =>
+  const setStatus = (id: string, status: 'active' | 'paused' | 'needs_reauth' | 'disconnected') =>
     tenant((tx) =>
       tx.update(schema.connections).set({ status }).where(eq(schema.connections.id, id)),
     );
+
+  it('cleans up once after the last source disconnects and waits for a new source', async () => {
+    const slack = await connect('slack', await red());
+    const due = () => tenant((tx) => workspaceLogoDue(tx, runtime));
+    await refresh();
+    await setStatus(slack, 'disconnected');
+    expect(await due()).toBe(true);
+    expect(await refresh()).toMatchObject({ source: null, asked: 0 });
+    const schedule = () =>
+      tenant((tx) =>
+        tx.select({ next: schema.workspaceLogos.nextCheckAt }).from(schema.workspaceLogos),
+      );
+    const cleaned = await schedule();
+    clock += 25 * 3_600_000;
+    expect(await due()).toBe(false);
+    await refresh();
+    expect(await schedule()).toEqual(cleaned);
+    await setStatus(slack, 'active');
+    expect(await shown()).toBeNull();
+    expect(await due()).toBe(true);
+    expect(await refresh()).toMatchObject({ foundFrom: 'slack', asked: 1 });
+  });
+
   it.each(['paused', 'needs_reauth'] as const)(
     'does not ask a %s source, and keeps the logo it gave',
     async (status) => {
@@ -405,6 +428,25 @@ describe.skipIf(databaseUrl() === null)('a workspace logo', () => {
     await connect('slack', await red());
     const both = await Promise.all([refresh(), refresh()]);
     expect(both.map((r) => r.asked).sort()).toEqual([0, 1]);
+  });
+
+  it('lets a forced refresh supersede a lookup started in the same millisecond', async () => {
+    const slack = await connect('slack');
+    const releases: ((logo: CommunityLogo) => void)[] = [];
+    logos.set(slack, () => new Promise<CommunityLogo>((resolve) => releases.push(resolve)));
+    const first = refresh();
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    const second = refresh({ force: true });
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+
+    releases[0]?.({ bytes: await red() });
+    await first;
+    const interim = await shown();
+    const latest = await green();
+    releases[1]?.({ bytes: latest });
+    await second;
+    expect(interim).toBeNull();
+    expect(await shown()).toEqual(await preparedLogo(latest));
   });
 
   it('does not write over a lookup that a newly connected source started', async () => {
