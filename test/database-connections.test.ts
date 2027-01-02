@@ -22,7 +22,7 @@ it('opens every database connection through @ocmgr/db', () => {
   });
   expect(files).toContain(HOME);
   const direct =
-    /\bnew\s+pg\.(?:Pool|Client)\b|^import \{[^}]*\b(?:Pool|Client)\b[^}]*\} from 'pg'/m;
+    /\bnew\s+pg\.(?:Pool|Client)\b|^import \{(?:[^}]*,)?\s*(?:Pool|Client)\b[^}]*\} from 'pg'/m;
   expect(
     files.filter((file) => file !== HOME && direct.test(read(file))),
     'use databasePool or databaseClient from @ocmgr/db',
