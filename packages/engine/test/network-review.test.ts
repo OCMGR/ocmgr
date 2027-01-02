@@ -45,8 +45,8 @@ describe.skipIf(databaseUrl() === null)('network review regressions', () => {
     ) => {
       await t.db.tenant(ws, (tx) =>
         ingest(tx, {
-          connectionId,
-          ingestRunId: run,
+          connectionId: extra.connectionId ?? connectionId,
+          ingestRunId: extra.ingestRunId ?? run,
           fragments: [],
           activities: [
             {
@@ -290,5 +290,84 @@ describe.skipIf(databaseUrl() === null)('network review regressions', () => {
       expect(row.context.targetIdentityHash).toBeNull();
       expect(row.context.targetRedactedAt).toBeInstanceOf(Date);
     }
+  });
+
+  /** The same GitHub, read by a second connection: one account stored twice. */
+  async function again(f: Awaited<ReturnType<typeof fixture>>) {
+    return t.db.tenant(f.ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'github');
+      return { connectionId, ingestRunId: await seedIngestRun(tx, connectionId) };
+    });
+  }
+  it('counts a reply to somebody whose account two connections read', async () => {
+    const f = await fixture();
+    await f.add('root', 'B');
+    const second = await again(f);
+    await f.add('there', 'B', undefined, { ...second, externalId: 'there' });
+    await t.db.tenant(f.ws, async (tx) => {
+      const accounts = await tx
+        .select()
+        .from(schema.identities)
+        .where(eq(schema.identities.externalId, 'B'));
+      expect(accounts).toHaveLength(2);
+      await tx
+        .update(schema.identities)
+        .set({ memberId: accounts[0]?.memberId as string })
+        .where(eq(schema.identities.externalId, 'B'));
+    });
+    await f.add('reply', 'A', undefined, {
+      context: {
+        version: 1,
+        contentKey: 'reply',
+        response: { kind: 'reply', targetIdentityExternalId: 'B' },
+      },
+    });
+    expect(await f.graph()).toMatchObject({
+      totalEdges: 1,
+      coverage: { resolved: 1, unresolved: 0 },
+    });
+  });
+  it('leaves out a reply whose two copies name different people', async () => {
+    const f = await fixture();
+    await f.add('root', 'B');
+    await f.add('other', 'C');
+    await f.add('reply', 'A', 'root');
+    expect((await f.graph()).totalEdges).toBe(1);
+    const second = await again(f);
+    // The same author, and both targets there, on the second connection too.
+    await f.add('there', 'C', undefined, { ...second, externalId: 'there' });
+    const context = (response: object) => ({
+      version: 1 as const,
+      contentKey: 'reply',
+      response: { kind: 'reply' as const, ...response },
+    });
+    await f.add('copy', 'A', undefined, {
+      ...second,
+      externalId: 'copy',
+      context: context({ targetIdentityExternalId: 'C' }),
+    });
+    await t.db.tenant(f.ws, async (tx) => {
+      for (const id of ['A', 'C']) {
+        const accounts = await tx
+          .select()
+          .from(schema.identities)
+          .where(eq(schema.identities.externalId, id));
+        expect(accounts).toHaveLength(2);
+        await tx
+          .update(schema.identities)
+          .set({ memberId: accounts[0]?.memberId as string })
+          .where(eq(schema.identities.externalId, id));
+      }
+    });
+    expect((await f.graph()).totalEdges).toBe(0);
+  });
+  it('calls a connection reciprocal only when both people replied', async () => {
+    const f = await fixture();
+    await f.add('root', 'B');
+    await f.add('reply', 'A', 'root');
+    const reciprocal = async () => (await f.graph()).nodes.map((n) => n.reciprocal);
+    expect(await reciprocal()).toEqual([0, 0]);
+    await f.add('back', 'B', 'reply');
+    expect(await reciprocal()).toEqual([1, 1]);
   });
 });

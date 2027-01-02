@@ -5,6 +5,7 @@
 export * from './api-keys.js';
 export * from './cluster.js';
 export { afterTransactionCommit } from './commit-hooks.js';
+export { DatabaseClient, databaseClient, databasePool } from './connection.js';
 export {
   DatabaseDeadlineError,
   withDatabaseDeadline,

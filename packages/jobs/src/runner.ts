@@ -32,6 +32,7 @@
  */
 import { setMaxListeners } from 'node:events';
 import {
+  DatabaseClient,
   installPoolFailoverRecovery,
   nameHotStatementsOnPool,
   reconcileJobIndexes,
@@ -389,6 +390,8 @@ export function createWorker(options: WorkerOptions): Worker {
         connectionString: options.connectionString,
         ...(options.schema !== undefined ? { schema: options.schema } : {}),
         application_name: 'ocmgr-jobs',
+        // pg-boss hands its options to the pool it opens.
+        ...{ Client: DatabaseClient },
         onNotify: (queue) => notifier.request(queue),
         onNotifyDrain: () => notifier.drain(),
         // Maintenance and cron belong to whoever is actually working the queues.

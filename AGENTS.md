@@ -150,6 +150,17 @@ separately from the bare rows) run a few fixed seeds on each change.
 that test again with `CONCURRENCY_SEEDS=<seed>` or `NUMBERS_SEEDS=<seed>`. When
 a definition behind a number changes, change `packages/mcp/test/numbers` too.
 
+`node scripts/planted-mistakes.mjs --files <engine file>` asks whether the tests
+would notice a mistake in a read: it plants small ones in that file's SQL, one at
+a time, and lists those no test fails on. Run it on a read you add or rewrite. It
+changes no file and gates nothing; some of what it lists makes no visible
+difference, so read each one.
+
+Open Postgres connections only with `databasePool` or `databaseClient`
+(`packages/db/src/connection.ts`). They ask for dates in the one form the driver
+can read. On a server set to another form, a plain `pg` connection reads every
+date as null (`test/database-connections.test.ts`).
+
 - `pnpm install`, `pnpm test`, `pnpm typecheck`, `pnpm lint` (Biome).
 - Engine, database and repository `unit` projects run without Docker or a CLI build: `OCMGR_REQUIRE_DOCKER=1 pnpm exec vitest run --project '* (unit)'`. Database-backed projects retain their own global setup. Follow [the tenant-table checklist](docs/tenant-table-checklist.md) when adding a table.
 - Run the matcher harness (`pnpm test:matcher`) after touching the matcher — `packages/core/src/{score,blocking,cluster,compare}.ts` and `packages/core/src/normalise/`, whose tests live in `packages/core/test/matcher/`; it gates precision and recall on the synthetic fixture, and ratchets the wrong-merge counts against `fixtures/baseline.json` — `impureClusters` and `humansWronglyMerged` may not rise at any noise level. Raising one is allowed and is an edit to that file **in the same commit**, with the reason in the message. Regenerate it with `pnpm test:matcher:baseline`.
@@ -285,6 +296,7 @@ docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json
   | `sync.retry` | `sync.sweep`, or a person | recover pending sink deliveries, respecting persisted backoff |
   | `statistics.refresh` | cron, every minute, core partition | refresh planner statistics (ANALYZE, paced like autovacuum) for each workspace table with 2,000 or more rows changed since the last refresh, so a large import into a shared database does not leave reads of it slow |
   | `usage.rollup` | 00:40 and 12:40 UTC | recompute three UTC days of movement (ADR 0034), backfill counted separately, and reconcile outgoing totals across the seven-day destination scan |
+  | `data_check.sweep` / `data_check.run` | daily at 04:37 UTC, core partition, one job per workspace | read-only check that what is stored still adds up (`packages/engine/src/data-check.ts`: accounts on live members, records that match their accounts, lists that match their filters). Broken rows are looked at again two hours later, so work in progress is not reported; only what both passes found is saved, as counts in the workspace's one `data_checks` row, logged, and shown as `dataCheck` in `ocmgr jobs status`. A broken rule is a fault in Datum: it repairs nothing. `ocmgr db check` runs it now, with the ids. Skipped while a hosted subscription is paused |
   | `organisation_set.sweep` / `organisation_set.refresh` | hourly at minute 11, or inline relevant changes | materialise saved organisation-only filters with team excluded; emit set entries and departures |
   | `links.compact` | hourly at minute 41, core partition | ADR 0046 retention: through `db.sweeper()`, fold each closed UTC day of anonymous tracked-link clicks older than 13 months into one `link_click_days` row per link and delete those clicks, at most twenty batches of 200 links per invocation; personal clicks are never touched. Oldest day first, and a day that fails is logged and skipped for the run, which is then marked failed, so it cannot stop the days after it. Scheduled whatever `OCMGR_LINKS` says, because retention is owed to rows already stored |
   | `attribution.sweep` | cron, every five minutes, only while `OCMGR_LINKS=on` | find the workspaces holding a tracked link, then per workspace resolve conversions ingested in the last week that have no stored answer and refresh up to 500 older-model answers per page regardless of age, 20 pages a job (ADR 0046, hand-off 30); merges and splits re-resolve inside their own recompute, and an ordinary delivery or backfill page does not |
@@ -505,6 +517,7 @@ The `ocmgr` binary lives in `packages/cli` and runs against any Postgres 17.
    ocmgr activity [--member <id>] [--source slack] [--since 2026-08-01]
    ocmgr export --format csv --out members.csv
    ocmgr apikey create --scopes read,write --name "zapier"          # the REST credential; the secret is printed once
+   ocmgr db check                                                   # does what is stored still add up? Every rule, read only
    ocmgr usage                                                      # what moved in and out, this month and last
    ocmgr connection discover <connectionId>                          # the channels a rule can post to, with their ids
    ocmgr routing rule create "New issues → #support" --source github --connection <id> --channel C0123456

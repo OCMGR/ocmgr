@@ -44,10 +44,18 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { APP_ROLE, AUTH_ROLE, KEY_RESOLVER_ROLE, REDACTOR_ROLE, SWEEPER_ROLE } from '@ocmgr/db';
+import {
+  APP_ROLE,
+  AUTH_ROLE,
+  databaseClient,
+  databasePool,
+  KEY_RESOLVER_ROLE,
+  REDACTOR_ROLE,
+  SWEEPER_ROLE,
+} from '@ocmgr/db';
 import { RestoreHistoryMetadata, SAFE_BACKUP_ERROR, safeRestoreDetails } from '@ocmgr/engine';
 import type { Command } from 'commander';
-import pg from 'pg';
+import type pg from 'pg';
 import { databaseUrl } from '../context.js';
 import { rlsCheck, vaultCheck } from '../doctor/checks.js';
 import { CliError } from '../errors.js';
@@ -442,7 +450,7 @@ async function withRestoreReader<T>(
 }
 
 async function withVerifyPool<T>(url: string, verify: (pool: pg.Pool) => Promise<T>): Promise<T> {
-  const pool = new pg.Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 10_000 });
+  const pool = databasePool({ connectionString: url, max: 2, connectionTimeoutMillis: 10_000 });
   /*
    * The caller drops this database `with (force)` the moment this returns, and
    * `pool.end()` below only *sends* each client's Terminate: a backend that is
@@ -723,7 +731,7 @@ async function testResolvedDump(
   const started = Date.now();
   // Several containers can start in the same millisecond under the same PID.
   const scratch = `ocmgr_restore_test_${randomUUID().replaceAll('-', '')}_${process.pid}`;
-  const admin = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  const admin = databaseClient({ connectionString: url, connectionTimeoutMillis: 10_000 });
   // This connection is idle while pg_restore uses its own socket. A server
   // restart or idle-session timeout must not become an unhandled error event
   // that skips cleanup of the decrypted scratch database.
@@ -748,7 +756,7 @@ async function testResolvedDump(
     // connection one more chance without repeating the restore.
     for (const wait of [0, 2_000]) {
       if (wait) await delay(wait);
-      const recovery = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+      const recovery = databaseClient({ connectionString: url, connectionTimeoutMillis: 10_000 });
       recovery.on('error', () => undefined);
       try {
         await recovery.connect();
@@ -903,7 +911,7 @@ export async function requireRestoreRoles(
   identity: string | null,
 ): Promise<void> {
   const needed = [APP_ROLE, REDACTOR_ROLE, KEY_RESOLVER_ROLE, SWEEPER_ROLE, AUTH_ROLE];
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 10_000 });
   await client.connect();
   try {
     const { rows } = await client.query<{ rolname: string; usable: boolean }>(
@@ -1256,7 +1264,7 @@ async function refuseDecisionsArchive(source: DumpSource): Promise<void> {
 /** A restore over a database that already holds a community is not a restore. */
 async function refuseNonEmpty(url: string, force: boolean): Promise<void> {
   if (force) return;
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  const client = databaseClient({ connectionString: url, connectionTimeoutMillis: 10_000 });
   await client.connect().catch((err: unknown) => {
     throw new CliError(
       'DATABASE',

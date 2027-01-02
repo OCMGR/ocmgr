@@ -27603,6 +27603,17 @@ export interface operations {
             usage: {
               lastRollupAt: string | null;
             };
+            /** @description The last daily check that what this workspace stores still adds up: accounts on live members, records that match their accounts, lists that match their filters. Null before the first one. */
+            dataCheck: {
+              /** Format: date-time */
+              checkedAt: string;
+              /** @description Rules the stored data breaks, each with how many rows break it. Empty, with `unfinished` empty too, is the good answer. Anything else is a fault in Datum, not in a source: run `ocmgr db check` for the ids and report it. */
+              broken: {
+                [key: string]: number;
+              };
+              /** @description Rules with no answer: they ran out of time, or matching keys were being rebuilt. */
+              unfinished: string[];
+            } | null;
             /** @description The instance’s queue. Null on hosted surfaces and when this process has no queue handle. */
             queue: {
               /** @description False when pg-boss has never run against this database — an instance that has never started a worker, which is a supported way to run this rather than a fault. */

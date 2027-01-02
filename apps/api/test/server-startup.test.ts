@@ -6,6 +6,7 @@ import { startServer } from '../src/server.js';
 const mocks = vi.hoisted(() => ({ poolEnd: vi.fn(), appCreate: vi.fn() }));
 vi.mock('pg', () => ({
   default: {
+    Client: class {},
     Pool: class {
       end = mocks.poolEnd;
     },

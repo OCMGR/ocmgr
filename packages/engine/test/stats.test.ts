@@ -6,9 +6,11 @@ import {
   seedConnection,
   seedIdentity,
   seedWorkspace,
+  seedWorkspaceWithPersonalData,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
-import { listOrganisations, redactMember, stats, tagMember } from '../src/index.js';
+import { listOrganisations, mergeMembers, redactMember, stats, tagMember } from '../src/index.js';
 
 describe.skipIf(databaseUrl() === null)('workspace organisation headline', () => {
   let t: TestDatabase;
@@ -122,5 +124,31 @@ describe.skipIf(databaseUrl() === null)('workspace organisation headline', () =>
       expect([0, 1], `after statement ${after}`).toContain(counted.members.active);
     }
     expect(statements).toBeGreaterThan(3);
+  });
+
+  it('leaves out what an erased person’s other account did, on a member who stays', async () => {
+    const ws = await seedWorkspaceWithPersonalData(t.system);
+    const { erased, twin } = await t.db.tenant(ws, async (tx) => {
+      const [first, second, slack] = [
+        await seedConnection(tx),
+        await seedConnection(tx),
+        await seedConnection(tx, 'slack'),
+      ];
+      const erased = await seedIdentity(tx, first, { externalId: 'X', activity: 1 });
+      const twin = await seedIdentity(tx, second, { externalId: 'X', activity: 3 });
+      const own = await seedIdentity(tx, slack, { externalId: 'U1', activity: 2 });
+      await mergeMembers(tx, {
+        memberId: twin.memberId,
+        otherMemberId: own.memberId,
+        reason: 'wrongly joined',
+        actor: userActor,
+      });
+      return { erased, twin };
+    });
+    const activity = () => t.db.tenant(ws, async (tx) => (await stats(tx)).activityEvents);
+    expect(await activity()).toBe(6);
+    const { twins } = await redactMember(t.db, ws, { memberId: erased.memberId, reason: 'Erase' });
+    expect(twins.map((other) => other.identityId)).toEqual([twin.id]);
+    expect(await activity()).toBe(2);
   });
 });

@@ -33,6 +33,7 @@ import { sso } from '@better-auth/sso';
 import { CreateWorkspaceInput, RequestRefusedError } from '@ocmgr/core';
 import {
   AUTH_ROLE,
+  databasePool,
   HOSTING_HINT,
   type HostingAccess,
   isWorkspaceId,
@@ -53,7 +54,7 @@ import { defaultAc, memberAc, ownerAc } from 'better-auth/plugins/organization/a
 import type { BetterAuthPlugin } from 'better-auth/types';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import pg from 'pg';
+import type pg from 'pg';
 import { fetchClientMetadataResource } from './cimd-transport.js';
 import {
   bindAuthorizationCode,
@@ -286,7 +287,7 @@ export type OcmgrAuth = ReturnType<typeof createAuth>;
 export function createAuthPool(databaseUrl: string): pg.Pool {
   // It lives as long as the server: a database restart must not end that.
   return tolerateLostConnections(
-    new pg.Pool({
+    databasePool({
       connectionString: databaseUrl,
       max: 5,
       // Refuse a stalled startup handshake instead of occupying an auth slot forever.

@@ -1,6 +1,5 @@
-import { refreshStatistics, tolerateLostConnections } from '@ocmgr/db';
+import { databasePool, refreshStatistics, tolerateLostConnections } from '@ocmgr/db';
 import { defineSystemJob } from '@ocmgr/jobs';
-import pg from 'pg';
 import { z } from 'zod';
 
 export const STATISTICS_REFRESH_CRON = '* * * * *';
@@ -18,7 +17,7 @@ export function statisticsRefreshJob(options: { connectionString: string }) {
     work: { localConcurrency: 1 },
     run: async (_payload, ctx) => {
       const pool = tolerateLostConnections(
-        new pg.Pool({
+        databasePool({
           connectionString: options.connectionString,
           max: 1,
           connectionTimeoutMillis: 5_000,

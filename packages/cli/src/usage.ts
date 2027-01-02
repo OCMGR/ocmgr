@@ -1,5 +1,6 @@
 import {
   createUsageWriter,
+  databasePool,
   schema,
   type TenantDb,
   USAGE_ATTEMPT_WINDOW_DAYS,
@@ -7,7 +8,6 @@ import {
 } from '@ocmgr/db';
 import { type EventsClient, heldOriginalId, mcpTenantId } from '@ocmgr/events';
 import { defineSystemJob } from '@ocmgr/jobs';
-import pg from 'pg';
 import { z } from 'zod';
 import { eventsClientFromEnv } from './events.js';
 
@@ -74,7 +74,7 @@ export function usageRollupJob(options: {
     queue: { policy: 'singleton', retryLimit: 2, retryDelay: 300, expireInSeconds: 3600 },
     work: { localConcurrency: 1 },
     run: async (_payload, ctx) => {
-      const pool = new pg.Pool({
+      const pool = databasePool({
         connectionString: options.connectionString,
         max: 2,
         connectionTimeoutMillis: 5_000,

@@ -57,6 +57,67 @@ async function activeMembers(tx: TenantTx, scope: readonly string[] | 'all'): Pr
   return out;
 }
 
+/** What each member's record is when built from the accounts now, and what in it differs from the stored one. */
+export async function buildProfiles(tx: TenantTx, slice: readonly string[]) {
+  const identityRows = await tx
+    .select({ id: identities.id })
+    .from(identities)
+    .where(inSet(identities.memberId, slice, 'uuid'));
+  const loaded = await loadProfileIdentities(
+    tx,
+    identityRows.map((i) => i.id),
+  );
+  // Here, not in `loadIdentities`: the matcher reads that too and keeps its
+  // evidence. A clear changes what is current, never what was observed.
+  const retractions = await loadCrmRetractions(
+    tx,
+    identityRows.map((i) => i.id),
+  );
+  const byMember = new Map<string, Identity[]>();
+  for (const i of loaded) {
+    const key = i.memberId ?? '';
+    const list = byMember.get(key);
+    if (list === undefined) byMember.set(key, [i]);
+    else list.push(i);
+  }
+  const overrideRows = await tx
+    .select()
+    .from(profileOverrides)
+    .where(
+      and(inSet(profileOverrides.memberId, slice, 'uuid'), isNull(profileOverrides.removedAt)),
+    );
+  const overrides: ProfileOverride[] = overrideRows.map((o) => ({
+    memberId: o.memberId,
+    field: o.field,
+    value: o.value,
+    actor: o.actorId === null ? { type: o.actorType } : { type: o.actorType, id: o.actorId },
+    createdAt: o.createdAt.toISOString(),
+  }));
+  const versions = new Map(
+    (
+      await tx
+        .select({
+          memberId: memberProfiles.memberId,
+          version: memberProfiles.version,
+          attrs: memberProfiles.attrs,
+        })
+        .from(memberProfiles)
+        .where(inSet(memberProfiles.memberId, slice, 'uuid'))
+    ).map((r) => [r.memberId, r]),
+  );
+  return slice.map((memberId) => {
+    const profile = buildProfile({
+      memberId,
+      identities: byMember.get(memberId) ?? [],
+      overrides: overrides.filter((o) => o.memberId === memberId),
+      version: (versions.get(memberId)?.version ?? 0) + 1,
+      retractions,
+    });
+    const fields = changedProfileFields(versions.get(memberId)?.attrs ?? {}, profile.attrs);
+    return { memberId, profile, fields };
+  });
+}
+
 export async function recomputeProfiles(
   tx: TenantTx,
   scope: readonly string[] | 'all',
@@ -99,64 +160,11 @@ export async function recomputeProfiles(
   const renamedCoworkers = new Set<string>();
   let written = 0;
   for (const slice of chunk(memberIds, 100)) {
-    const identityRows = await tx
-      .select({ id: identities.id })
-      .from(identities)
-      .where(inSet(identities.memberId, slice, 'uuid'));
-    const loaded = await loadProfileIdentities(
-      tx,
-      identityRows.map((i) => i.id),
-    );
-    // Here, not in `loadIdentities`: the matcher reads that too and keeps its
-    // evidence. A clear changes what is current, never what was observed.
-    const retractions = await loadCrmRetractions(
-      tx,
-      identityRows.map((i) => i.id),
-    );
-    const byMember = new Map<string, Identity[]>();
-    for (const i of loaded) {
-      const key = i.memberId ?? '';
-      const list = byMember.get(key);
-      if (list === undefined) byMember.set(key, [i]);
-      else list.push(i);
-    }
-    const overrideRows = await tx
-      .select()
-      .from(profileOverrides)
-      .where(
-        and(inSet(profileOverrides.memberId, slice, 'uuid'), isNull(profileOverrides.removedAt)),
-      );
-    const overrides: ProfileOverride[] = overrideRows.map((o) => ({
-      memberId: o.memberId,
-      field: o.field,
-      value: o.value,
-      actor: o.actorId === null ? { type: o.actorType } : { type: o.actorType, id: o.actorId },
-      createdAt: o.createdAt.toISOString(),
-    }));
-    const versions = new Map(
-      (
-        await tx
-          .select({
-            memberId: memberProfiles.memberId,
-            version: memberProfiles.version,
-            attrs: memberProfiles.attrs,
-          })
-          .from(memberProfiles)
-          .where(inSet(memberProfiles.memberId, slice, 'uuid'))
-      ).map((r) => [r.memberId, r]),
-    );
+    const built = await buildProfiles(tx, slice);
     const changed: string[] = [];
     const deltas = new Map<string, MemberUpdateDeltas>();
     const profileRows: (typeof memberProfiles.$inferInsert)[] = [];
-    for (const memberId of slice) {
-      const profile = buildProfile({
-        memberId,
-        identities: byMember.get(memberId) ?? [],
-        overrides: overrides.filter((o) => o.memberId === memberId),
-        version: (versions.get(memberId)?.version ?? 0) + 1,
-        retractions,
-      });
-      const fields = changedProfileFields(versions.get(memberId)?.attrs ?? {}, profile.attrs);
+    for (const { memberId, profile, fields } of built) {
       if (fields.length) {
         changed.push(memberId);
         deltas.set(memberId, { profile_fields: fields });

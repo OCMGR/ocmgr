@@ -171,6 +171,10 @@ describe.skipIf(databaseUrl() === null)('network member lifecycle', () => {
     expect((await f.graph()).totalEdges).toBe(0);
     await f.add('direct-conflict', 'C', 'a', { direct: 'B' });
     expect((await f.graph()).totalEdges).toBe(0);
+    // Somebody here in one copy, somebody never seen in the other.
+    await f.add('known', 'C', undefined, { key: 'two-people', direct: 'A' });
+    await f.add('unknown', 'C', undefined, { key: 'two-people', direct: 'nobody' });
+    expect((await f.graph()).totalEdges).toBe(0);
     await f.add('duplicate1', 'C', 'a', { key: 'valid-contribution' });
     await f.add('duplicate2', 'C', 'a', { key: 'valid-contribution' });
     expect((await f.graph()).edges[0]?.interactions).toBe(1);

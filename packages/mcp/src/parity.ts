@@ -156,6 +156,11 @@ export const CLI_WITHOUT_TOOL: AllowlistEntry[] = [
       'Running the queue is an operator action against a database URL, not a workspace capability — the same argument as `ocmgr serve` and `ocmgr migrate`. What an agent needs from the queue is its *state*, and that is `get_ops_status`, which exists.',
   },
   {
+    cli: 'ocmgr db check',
+    reason:
+      'It reads whole tables and can take minutes, which a tool call cannot. The worker runs it every day, and `get_ops_status` has the last result as `dataCheck`; this is the same check now, with the ids, for whoever is finding the fault.',
+  },
+  {
     cli: 'ocmgr jobs ls',
     reason:
       'Individual job rows are the instance’s, not a workspace’s: pg-boss’s table has no tenant column, and a workspace-scoped tool cannot honestly page through jobs that belong to every workspace at once. `get_ops_status` is the aggregate an agent can be given — depth, ages, dead-letter count — and this is the row-level view for whoever holds the database URL.',
