@@ -15,6 +15,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { CATALOGUE } from '../src/catalogue.js';
+import { routineVolume } from '../src/claude-routine.js';
 import {
   cancelMcpSubscription,
   createCallbackVerifier,
@@ -1291,6 +1292,21 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
     );
     expect(JSON.stringify(paused.rows)).toContain('outbound_events_topic_idx');
     expect(JSON.stringify(paused.rows)).not.toContain('Seq Scan');
+  });
+  it('counts activity through now in both seven-day volume previews', async () => {
+    const s = await setup();
+    await s.run(async (tx) => {
+      // activity.created keeps the time the source supplied.
+      await tx.execute(sql`insert into outbound_events (topic, payload, occurred_at) values
+        ('activity.created', '{}', now() - interval '8 days'),
+        ('activity.created', '{}', now()),
+        ('activity.created', '{}', now() + interval '1 microsecond')`);
+      const { rows } = await tx.execute(mcpWorkspaceVolumesQuery());
+      expect(rows.find((r) => r.topic === 'activity.created')?.total).toBe('1');
+      expect(await routineVolume(tx, { topics: ['activity.created'] })).toMatchObject({
+        eventsLast7Days: 1,
+      });
+    });
   });
   it('matches grouped seven-day counts for catalogue topics, excluding legacy topics', async () => {
     const s = await setup();

@@ -1,6 +1,6 @@
 /** Disabled-destination accounting. No payload is copied into this ledger. */
 import type { Actor } from '@ocmgr/core';
-import { movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { instantKey, movementPaused, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, eq, gt, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { assertEventRetryable } from './availability.js';
@@ -20,7 +20,7 @@ import {
   releasePublicationSlots,
   type TenantRunner,
 } from './publish.js';
-import { publicationTimestamp } from './publish-stamp.js';
+
 import { redactedEventPayload } from './redaction.js';
 
 export const HELD_HOURS = 72;
@@ -502,7 +502,7 @@ async function enableHeld(
       .where(eq(holds.id, hold.id));
     return (
       await tx
-        .select({ at: publicationTimestamp(holds.decidedAt) })
+        .select({ at: instantKey(holds.decidedAt) })
         .from(holds)
         .where(eq(holds.id, hold.id))
     )[0]?.at;
@@ -513,7 +513,7 @@ async function enableHeld(
   const ownedFences = await run(async (tx) =>
     (
       await tx
-        .select({ at: publicationTimestamp(holds.decidedAt) })
+        .select({ at: instantKey(holds.decidedAt) })
         .from(holds)
         .where(
           and(

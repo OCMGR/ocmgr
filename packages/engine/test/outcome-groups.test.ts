@@ -25,7 +25,7 @@ import { automationCallback } from '../src/automation-callback.js';
 import { recordMergedSegmentChanges } from '../src/events-hooks.js';
 import { mergeMembers } from '../src/merge-members.js';
 import type { OperationsAccess } from '../src/operations-access.js';
-import { outcomeStarts } from '../src/outcome-groups.js';
+import { outcomeMilliseconds, outcomeStarts } from '../src/outcome-groups.js';
 import {
   enrolActivities,
   evaluateOutcomes,
@@ -409,6 +409,32 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         waiting: 3,
         expected: new Date(rows[0]?.recheck ?? 0).toISOString(),
       });
+    });
+  });
+
+  it('keeps a five-digit deadline in the list, report and forecast', async () => {
+    await t.db.tenant(await workspace(), async (tx) => {
+      const { id } = await save(tx, definition([{}, { workflow: await routine(tx) }]));
+      await results(tx, id, [[20, 39]]);
+      // One more person fills the sample, but the source dated their post in 9999.
+      await tx.execute(sql`with person as (insert into members default values returning id)
+        select enrol_outcome_for_holder(p,m.id,gen_random_uuid(),null,null,
+          '9999-12-31 00:00:00.123987+00'::timestamptz,m.id)
+        from outcome_plans p,person m where p.id=${id}`);
+      const expected = '10000-01-01T00:00:00.123Z';
+      expect((await listOutcomePlans(tx, true)).tests[0]?.expected).toBe(expected);
+      const { test, trend } = await report(tx, id);
+      expect(test?.expected).toBe(expected);
+      expect(trend.end).toBe(expected);
+    });
+  });
+
+  it('keeps PostgreSQL’s null for an infinite pending deadline', async () => {
+    await t.db.tenant(await workspace(), async (tx) => {
+      const { rows } = await tx.execute(sql`select
+        ${outcomeMilliseconds(sql`max(deadline)`)} as "lastPending"
+        from (values (now()), ('infinity'::timestamptz)) pending(deadline)`);
+      expect(rows).toEqual([{ lastPending: null }]);
     });
   });
 

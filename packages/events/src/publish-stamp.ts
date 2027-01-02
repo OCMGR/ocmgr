@@ -1,10 +1,5 @@
 import type { Outpost } from '@hookdeck/outpost-sdk';
-import { type SQLWrapper, sql } from 'drizzle-orm';
 import type { PublishInput } from './outpost.js';
-
-/** Read text before the driver can truncate PostgreSQL's microseconds to a Date. */
-export const publicationTimestamp = (column: SQLWrapper) =>
-  sql<string>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /** Fixed-width UTC strings compare in exactly the same order as their instants. */
 export function fixedPublicationTimestamp(value: string): string {

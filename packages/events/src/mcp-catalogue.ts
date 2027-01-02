@@ -474,7 +474,7 @@ export function mcpWorkspaceVolumesQuery(since = new Date(Date.now() - 7 * 86400
   return sql`
     select topics.topic, (
       select count(*) from outbound_events e
-      where e.topic = topics.topic and e.occurred_at >= ${since}
+      where e.topic = topics.topic and e.occurred_at between ${since} and now()
     ) as total
     from unnest(array[${sql.join(
       CATALOGUE.map((entry) => sql`${entry.topic}`),

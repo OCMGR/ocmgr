@@ -1,6 +1,7 @@
 import { membershipRecord, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { erasedGuard } from './erasedGuard.js';
+import { instantKey } from './instant.js';
 import { memberAliasIds, resolveMemberIds } from './member-resolution.js';
 
 /**
@@ -87,7 +88,7 @@ export async function swappedReferences(
   const rows = (
     await tx.execute<{ action: string; subjects: unknown; at: string }>(sql`
       select action, subjects,
-        to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at
+        ${instantKey(sql`created_at`)} as at
       from audit_events
       where action = 'cache.rebuilt' or (action in ('member.split', 'identity.split')
         and lower(subjects->>'from') = any(${sql.param([...sources])}::text[]))
@@ -154,7 +155,7 @@ export async function swappedReferences(
     b_member: string | null;
   }>(sql`
     select lower(e.subjects->>'survivor') as survivor, e.subjects->'moved' as moved,
-      to_char(e.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
+      ${instantKey(sql`e.created_at`)} as at,
       ia.id as a, ib.id as b, ia.member_id as a_member, ib.member_id as b_member
     from audit_events e
     left join links l on l.id = case when pg_input_is_valid(e.subjects->>'linkId', 'uuid')

@@ -16,6 +16,7 @@
  * because an anonymous click has no member. Clicks are not contributions, so
  * none of this ever enters the activity feed (the ADR 0044 rule).
  */
+
 import {
   type AttributionBasis,
   type FirstCameVia,
@@ -32,12 +33,11 @@ import { type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { conversionSql } from './attribution.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
+import { displayInstantText, instantKey } from './instant.js';
 import {
   attributionPlanRecovery,
   conversionSource,
-  cursorInstant,
   decodeLinkCursor,
-  displayLinkInstant,
   encodeLinkCursor,
   type ReportedColumns,
   reportedColumns,
@@ -132,7 +132,7 @@ export async function memberFirstCameVia(
         | { [K in keyof ViaRow]: null }
       )
   >(sql`
-    select ${cursorInstant(sql`a.occurred_at`)} as occurred_at, ${conversionSource} as on_source,
+    select ${instantKey(sql`a.occurred_at`)} as occurred_at, ${conversionSource} as on_source,
       ${reportedColumns}, ca.link_id, l.host, l.slug, l.channel, l.source, l.campaign, l.content, ca.basis
     from identities i
     join activity_events a on a.identity_id = i.id
@@ -148,7 +148,7 @@ export async function memberFirstCameVia(
   if (!row) return undefined;
   const reported = row.link_id === null ? reportedOf(row) : undefined;
   return {
-    occurredAt: displayLinkInstant(row.occurred_at),
+    occurredAt: displayInstantText(row.occurred_at),
     source: row.on_source,
     ...(row.link_id === null ? {} : { link: viaOf(settings, row) }),
     ...(reported ? { reported } : {}),
@@ -183,7 +183,7 @@ export async function listMemberLinkClicks(
     campaign: string | null;
     content: string | null;
   }>(sql`
-    select c.id, ${cursorInstant(sql`c.clicked_at`)} as clicked_cursor, c.via,
+    select c.id, ${instantKey(sql`c.clicked_at`)} as clicked_cursor, c.via,
       c.referrer_host, c.link_id, l.host, l.slug, l.channel,
       l.source, l.campaign, l.content
     from identities i
@@ -199,7 +199,7 @@ export async function listMemberLinkClicks(
   return {
     clicks: page.map((r) => ({
       id: r.id,
-      clickedAt: displayLinkInstant(r.clicked_cursor),
+      clickedAt: displayInstantText(r.clicked_cursor),
       via: r.via,
       referrerHost: r.referrer_host,
       linkId: r.link_id,

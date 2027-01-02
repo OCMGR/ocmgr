@@ -3,21 +3,9 @@
  */
 import type { AdNetwork, ReportedSource } from '@ocmgr/core';
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
-import { type SQL, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { RequestRefusedError } from './errors.js';
-
-/**
- * A timestamp as a keyset cursor must carry it: every microsecond, in UTC. Through
- * a JavaScript `Date` a row keeps only its millisecond, so a cursor taken from one
- * sits before or after its neighbours in that millisecond and a page skips them or
- * repeats them.
- */
-export const cursorInstant = (column: SQL): SQL =>
-  sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-
-/** Preserve sub-millisecond ordering, keeping the familiar .sssZ on exact milliseconds. */
-export const displayLinkInstant = (at: string) => at.replace(/000Z$/, 'Z');
 
 type Order = 'newest' | 'oldest';
 
