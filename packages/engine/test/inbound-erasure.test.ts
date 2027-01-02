@@ -1004,11 +1004,21 @@ describe.skipIf(databaseUrl() === null)('inbound erasure fence', () => {
           .set({ status: 'failed', error: 'mapping error', dispatchedAt: observedAt })
           .where(eq(schema.inboundEvents.id, id)),
       );
+    const prefix = 'profile-swept'.padEnd(512, 'x');
+    const unrelated = await run(async (tx) => {
+      const receipt = await recordInbound(tx, {
+        connectionId,
+        providerEventId: `${prefix}-other`,
+        raw: Buffer.from('{"users":[{"id":"other"}]}'),
+        verified: true,
+      });
+      return replayInbound(tx, receipt.inbound_event_id);
+    });
     const original = (
       await run((tx) =>
         recordInbound(tx, {
           connectionId,
-          providerEventId: 'profile-swept',
+          providerEventId: `${prefix}-original`,
           raw: Buffer.from(
             JSON.stringify({ users: [{ id: 'erased', name: 'Erased', email: 'e@example.test' }] }),
           ),
@@ -1037,6 +1047,10 @@ describe.skipIf(databaseUrl() === null)('inbound erasure fence', () => {
     const rows = await run((tx) => tx.select().from(schema.inboundEvents));
     for (const id of [replay, failedSibling])
       expect(rows.find((r) => r.id === id)).toMatchObject({ payload: null, redactedAt: erasedAt });
+    expect(rows.find((r) => r.id === unrelated.inbound_event_id)).toMatchObject({
+      payload: { users: [{ id: 'other' }] },
+      redactedAt: null,
+    });
   });
 
   /**
