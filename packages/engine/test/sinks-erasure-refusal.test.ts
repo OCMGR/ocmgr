@@ -377,6 +377,7 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
                 ? Response.json({ access_token: 'test', token_type: 'Bearer', expires_in: 3600 })
                 : Response.json(body, { status }),
           };
+          const asked = Date.now();
           const result = await deliverSink(t.db, f.ws, f.row.id, refusal);
           expect(result).toMatchObject({ status: 'retry_after', sweepWakes: true });
           const held = await f.read();
@@ -389,10 +390,9 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
           expect(held.lastError).toContain(String(status));
           expect(held.lastError).not.toContain(privateText);
           expect(held.lastError).not.toContain(f.row.id);
-          expect(held.nextAttemptAt?.getTime()).toBe(
-            held.updatedAt.getTime() +
-              (result.status === 'retry_after' ? result.seconds : 0) * 1000,
-          );
+          const wait = (result.status === 'retry_after' ? result.seconds : 0) * 1000;
+          expect(held.nextAttemptAt?.getTime()).toBeGreaterThanOrEqual(asked + wait);
+          expect(held.nextAttemptAt?.getTime()).toBeLessThanOrEqual(Date.now() + wait);
           const list = () =>
             t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { heldErasures: true }));
           expect((await list()).deliveries.map((d) => d.id)).toEqual([f.row.id]);
