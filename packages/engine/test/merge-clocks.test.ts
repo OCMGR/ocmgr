@@ -21,12 +21,14 @@ import {
   createTag,
   getSegmentMemberStatus,
   listAudit,
+  listSegments,
   mergeMembers,
   recomputeProfiles,
   redactMember,
   removeFromSegment,
   resolveReviewItem,
   resolveReviewItems,
+  segmentStatus,
   sendLabelsHome,
   setCustomField,
   setSegmentMemberStatus,
@@ -709,5 +711,59 @@ describe.skipIf(databaseUrl() === null)('merges and undos when the clocks differ
     await merging;
     expect((await removing).removed).toBe(true);
     await p.inOrder(p.a.memberId);
+  });
+
+  it('dates a status after the membership that it created', async () => {
+    const p = await pair();
+    await p.run((tx) => createSegment(tx, { name: 'Beta' }));
+    await p.setStatus(p.a.memberId, 'new');
+    const [membership] = await p.open(p.a.memberId);
+    const [edit] = await p.run((tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'segment.member_status_changed')),
+    );
+    expect(edit?.createdAt.getTime()).toBeGreaterThanOrEqual(
+      membership?.enteredAt.getTime() as number,
+    );
+  });
+
+  it.each([-3_000, 3_000])(
+    'keeps the last value when a push and an import each send one (%i ms)',
+    async (off) => {
+      clock(off);
+      const p = await pair();
+      const send = (value: string, receivedAt?: Date) =>
+        p.run((tx) =>
+          applyLabelAssertions(
+            tx,
+            [{ kind: 'custom', externalId: 'a', key: 'city', value }],
+            new Map([['a', p.a.id]]),
+            receivedAt ? { receivedAt } : {},
+          ),
+        );
+      const value = async () =>
+        (await p.run((tx) => tx.select().from(schema.memberCustomValues))).map((r) => r.value);
+      await send('Paris', new Date());
+      await pause(5);
+      await send('Rome');
+      expect(await value()).toEqual(['Rome']);
+      await pause(5);
+      await send('Oslo', new Date());
+      expect(await value()).toEqual(['Oslo']);
+    },
+  );
+
+  it('counts the last seven days by the clock that dated the moves', async () => {
+    const p = await pair();
+    await filter(p);
+    await p.tag(p.a.memberId);
+    await p.tag(p.b.memberId);
+    await p.run((tx) => untagMember(tx, { memberId: p.b.memberId, tag: 'attended' }));
+    clock(7 * 86_400_000 + 60_000);
+    const counts = { enteredLast7d: 2, leftLast7d: 1 };
+    expect(await p.run((tx) => segmentStatus(tx, 'Beta'))).toMatchObject(counts);
+    expect((await p.run((tx) => listSegments(tx))).segments).toMatchObject([counts]);
   });
 });

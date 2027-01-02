@@ -1239,7 +1239,7 @@ export async function redactMember(
           where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,
     );
 
-    const decidedAt = await clockNow(tx);
+    const decidedAt = input.now ?? (await clockNow(tx));
     // The audit row records the erasure; it carries counts, never values.
     const [audit] = await tx
       .insert(auditEvents)
@@ -1384,11 +1384,11 @@ export async function redactMember(
     `);
     /*
      * The restoration is a write onto the member it gives rows back to, and
-     * is dated like one: by a clock read here, under the graph lock, not by
-     * `now`, read before this erasure queued for its locks. A merge onto that
-     * member can commit while it waits, and a carry or a status dated before
-     * that merge's window would survive an erasure of the merged-in person.
-     * `now` stays the erasure's own time.
+     * is dated like one: by a clock read here, under the graph lock, and not
+     * by a `now` that a caller read before this erasure queued for its locks. A
+     * merge onto that member can commit while it waits, and a carry or a status
+     * dated before that merge's window would survive an erasure of the
+     * merged-in person. `now` stays the erasure's own time.
      */
     const restoredAt = await clockNow(tx);
     // Before the counts: what goes back to somebody else is not removed.

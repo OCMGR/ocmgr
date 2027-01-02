@@ -22,7 +22,7 @@ import {
   filterReferences,
   pinLegacyFilterReferences,
 } from './segment-filter-references.js';
-import { isBrokenFilterAt, segmentMoveSql } from './segment-membership.js';
+import { isBrokenFilterAt, segmentMoveSql, weekBefore } from './segment-membership.js';
 import { addSegmentOwners, type SegmentOwner } from './segment-owner.js';
 import {
   readSegmentDetails,
@@ -319,7 +319,7 @@ export async function listSegments(
 ): Promise<SegmentPageWithoutDetails> {
   const limit = clampLimit(options.limit);
   const offset = decodeCursor(options.cursor);
-  const since = new Date((options.now ?? new Date()).getTime() - 7 * 24 * 60 * 60 * 1000);
+  const since = weekBefore(options.now);
   const settings = await getWorkspaceSettings(tx);
   const community = notInStaffSetsSql(settings, sql`m.member_id`);
   // Written as a negation so it stays a hashed subplan: a bare IN in a WHERE becomes a

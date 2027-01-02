@@ -263,7 +263,9 @@ export async function claimSinkAttempt(
     .set({
       attempts: expectedAttempts + 1,
       leasedUntil: new Date(now.getTime() + leaseSeconds * 1000),
-      updatedAt: now,
+      // For an attempt that never says how it ended, an erasure reads this as
+      // the time of the send.
+      updatedAt: sql`clock_timestamp()`,
       ...(requestProtocol !== undefined ? { requestProtocol } : {}),
     })
     .where(
@@ -2048,7 +2050,7 @@ export async function deliverSink(
           lastError: null,
           leasedUntil: null,
           // An erasure compares it with merges, which use the database's clock.
-          sentAt: runtime.now ? now() : sql`clock_timestamp()`,
+          sentAt: sql`clock_timestamp()`,
           updatedAt: now(),
         })
         .where(ownsSinkAttempt(row));
