@@ -4,10 +4,20 @@
  * nothing has.
  */
 import { randomBytes } from 'node:crypto';
+import { BLOCKING_KEY_VERSION } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import type { JobContext } from '@ocmgr/jobs';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedIdentity,
+  seedIngestRun,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
 import { STOPPED_DELIVERY } from '../src/constants.js';
 import { checkData, DATA_CHECK_LIMIT, DATA_CHECK_RULES } from '../src/data-check.js';
@@ -17,6 +27,8 @@ import {
   lastDataCheck,
   saveDataCheck,
 } from '../src/data-check-jobs.js';
+import { addToSegment, createSegment } from '../src/labels.js';
+import { recomputeProfiles } from '../src/profiles.js';
 import { World } from './concurrency-world.js';
 
 /** A live member with an account, and a live member with two. */
@@ -178,12 +190,186 @@ describe.skipIf(databaseUrl() === null)('the daily check of stored data', () => 
     expect(broken(await checkData(t.db, ws))).toEqual(['changes_reach_lists']);
   });
 
-  it('names the kind of a wrong key count, and nothing made from its value', async () => {
-    const ws = await community();
-    await breakIt(ws, BREAKS.key_counts_add_up as string);
-    const found = (await checkData(t.db, ws)).find((f) => f.rule === 'key_counts_add_up');
-    expect(found?.ids.length).toBeGreaterThan(0);
-    for (const id of found?.ids ?? []) expect(id).toMatch(/^[a-z_]+$/);
+  it('checks manual membership in both directions without a saved filter', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { segment, missing, extra } = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const missing = (await seedIdentity(tx, connection)).memberId;
+      const extra = (await seedIdentity(tx, connection)).memberId;
+      const segment = (await createSegment(tx, { name: 'Invited' })).id;
+      await addToSegment(tx, { segment, memberIds: [missing] });
+      return { segment, missing, extra };
+    });
+    expect(broken(await checkData(t.db, ws))).toEqual([]);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`update segment_memberships set left_at=clock_timestamp() where segment_id=${segment} and left_at is null`,
+      );
+      await tx
+        .insert(schema.segmentMemberships)
+        .values({ segmentId: segment, memberId: extra, kind: 'explicit' });
+    });
+    const { run, sent } = worker();
+    await run({ workspaceId: ws } as never);
+    expect(sent[0]?.payload).toMatchObject({
+      first: {
+        found: {
+          segments_match_their_filters: [
+            expect.stringContaining(`${segment}:extra:${extra}:`),
+            expect.stringContaining(`${segment}:missing:${missing}:`),
+          ],
+        },
+      },
+    });
+    await run(sent[0]?.payload as never);
+    expect((await t.db.tenant(ws, lastDataCheck))?.broken).toEqual({
+      segments_match_their_filters: 2,
+    });
+  });
+
+  it('ignores links through another member even when both members are loaded', async () => {
+    const ws = await seedWorkspace(t.system);
+    const target = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const a = await seedIdentity(tx, connectionId);
+      const b = await seedIdentity(tx, connectionId);
+      const [a2, b2] = await tx
+        .insert(schema.identities)
+        .values(
+          [a, b].map(({ memberId }) => ({
+            connectionId,
+            memberId,
+            sourceKind: 'generic' as const,
+            externalId: memberId,
+          })),
+        )
+        .returning();
+      if (!a2 || !b2) throw new Error('Missing fixture accounts');
+      for (const [x, y] of [
+        [a.id, b.id],
+        [a2.id, b.id],
+        [b.id, b2.id],
+      ] as const) {
+        await tx.insert(schema.links).values({
+          aIdentityId: x < y ? x : y,
+          bIdentityId: x < y ? y : x,
+          confidence: 1,
+          method: 'manual',
+          createdByType: 'system',
+        });
+      }
+      return a.memberId;
+    });
+    const rule = 'members_are_held_together_by_links';
+    const first = await checkData(t.db, ws);
+    expect(first.find((f) => f.rule === 'links_stay_inside_a_member')?.broken).toBe(2);
+    expect(first.find((f) => f.rule === rule)?.ids).toEqual([target]);
+    const second = await checkData(t.db, ws, { [rule]: [target] });
+    expect(second.find((f) => f.rule === rule)?.ids).toEqual([target]);
+  });
+
+  it('detects a lost explanation with unchanged values until the profile is rebuilt', async () => {
+    const ws = await seedWorkspace(t.system);
+    const id = await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx);
+      const p = await seedIdentity(tx, c);
+      const ingestRunId = await seedIngestRun(tx, c);
+      await tx.insert(schema.observations).values({
+        identityId: p.id,
+        ingestRunId,
+        field: 'name',
+        value: 'Ada',
+        valueNorm: 'ada',
+        observedAt: new Date(),
+      });
+      await recomputeProfiles(tx, [p.memberId]);
+      await tx
+        .update(schema.memberProfiles)
+        .set({ why: {} })
+        .where(eq(schema.memberProfiles.memberId, p.memberId));
+      return p.memberId;
+    });
+    const rule = 'records_match_accounts';
+    expect((await checkData(t.db, ws)).find((f) => f.rule === rule)?.ids).toEqual([id]);
+    await t.db.tenant(ws, (tx) => recomputeProfiles(tx, [id]));
+    expect(broken(await checkData(t.db, ws, { [rule]: [id] }))).toEqual([]);
+  });
+
+  it('counts individual key discrepancies and only confirms the same rows without retaining values', async () => {
+    const ws = await seedWorkspace(t.system);
+    const rule = 'key_counts_add_up';
+    await t.db.tenant(ws, async (tx) => {
+      const p = await seedIdentity(tx, await seedConnection(tx));
+      await tx.insert(schema.identityKeys).values({
+        identityId: p.id,
+        kind: 'email',
+        value: 'missing@example.test',
+        keyVersion: BLOCKING_KEY_VERSION,
+      });
+      await tx.insert(schema.identityKeyCounts).values([
+        { kind: 'email', value: 'first@example.test', n: 1 },
+        { kind: 'email', value: 'second@example.test', n: 1 },
+      ]);
+    });
+    const { run, sent, logged } = worker();
+    await run({ workspaceId: ws } as never);
+    const first = sent[0]?.payload as { first: { found: Record<string, string[]> } };
+    const ids = first.first.found[rule] ?? [];
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(3);
+    for (const id of ids) expect(id).toMatch(/^email:(count|key):[0-9]+:\([0-9]+,[0-9]+\)$/);
+    await t.db.tenant(ws, async (tx) => {
+      await tx
+        .update(schema.identityKeyCounts)
+        .set({ n: 0 })
+        .where(eq(schema.identityKeyCounts.value, 'first@example.test'));
+      await tx
+        .insert(schema.identityKeyCounts)
+        .values({ kind: 'email', value: 'new@example.test', n: 1 });
+    });
+    await run(first as never);
+    expect((await t.db.tenant(ws, lastDataCheck))?.broken).toEqual({ [rule]: 2 });
+    expect(JSON.stringify({ sent, logged })).not.toContain('example.test');
+    // A retry queued before row-specific rechecks cannot establish persistence.
+    expect(
+      (await checkData(t.db, ws, { [rule]: ['email'] })).find((f) => f.rule === rule)?.broken,
+    ).toBeNull();
+  });
+
+  it('reports rules absent from an earlier version as unfinished and ignores retired ones', async () => {
+    const ws = await seedWorkspace(t.system);
+    const findings = await checkData(t.db, ws);
+    const missing = 'organisation_counts_add_up';
+    await t.db.tenant(ws, (tx) =>
+      saveDataCheck(
+        tx,
+        [
+          ...findings.filter((f) => f.rule !== missing),
+          { rule: 'retired', says: '', ids: [], broken: 1 },
+        ],
+        NOW,
+      ),
+    );
+    expect(await t.db.tenant(ws, lastDataCheck)).toMatchObject({
+      broken: {},
+      unfinished: [missing],
+    });
+  });
+
+  it('does not credit a queued recheck with a rule added since the first pass', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, (tx) => tx.insert(schema.members).values({}));
+    const { run, sent } = worker();
+    await run({ workspaceId: ws } as never);
+    const job = sent[0]?.payload as { first: { rules: string[] } };
+    expect(job.first.rules).toEqual(DATA_CHECK_RULES);
+    const added = 'records_match_accounts';
+    job.first.rules = job.first.rules.filter((rule) => rule !== added);
+    await run(job as never);
+    expect(await t.db.tenant(ws, lastDataCheck)).toMatchObject({
+      broken: { members_have_accounts: 1 },
+      unfinished: [added],
+    });
   });
 
   it('tells missing from a segment and extra in it apart', async () => {
