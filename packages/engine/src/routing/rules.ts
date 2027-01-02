@@ -5,10 +5,11 @@ import {
   type Expected,
   SourceKind,
 } from '@ocmgr/core';
-import { clockNow, lockWorkspace, type TenantTx } from '@ocmgr/db';
+import { clockNow, lockWorkspace, requireGraphFence, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { auditDecision } from '../decision-audit.js';
 import { deliveryStats } from '../delivery-stats.js';
+import { notErasedIdentitySql } from '../erasedGuard.js';
 import { RequestRefusedError, RoutingRuleNotFoundError, RoutingTriggerError } from '../errors.js';
 import { memberAliasIds, resolveMemberId, resolveMemberIds } from '../member-resolution.js';
 import { clampLimit, decodeCursor, encodeCursor } from '../query-helpers.js';
@@ -96,6 +97,15 @@ function readinessSummary(
     reason: 'No Slack or Microsoft Teams connection can post yet.',
     hint: 'Use verify_connection to check chat:write for Slack or ChannelMessage.Send for Microsoft Teams.',
   };
+}
+
+/**
+ * A rule's title as the audit trail keeps it. The web names an untitled rule
+ * after its recipient, and an erasure may not change what an audit row says it
+ * was about, so the recipient is left out from the start.
+ */
+function auditedRuleName(name: string): string {
+  return name.replace(/ → DM · .*$/s, ' → DM');
 }
 
 /** Keep the saved watch id but label it with the account's current holder. */
@@ -446,6 +456,12 @@ export async function createRoutingRule(
       destination.kind,
     );
   }
+  if (destination.kind === 'user') {
+    // Erasure could have committed during the provider call. An existing
+    // shared graph fence already excludes it and must not be upgraded.
+    await requireGraphFence(tx, 'routing.rule.save');
+    await assertDmDestinationIsTeam(tx, input.destinationConnectionId, destination.userId);
+  }
   /*
    * The database's clock unless a caller supplies one: the tag routing gate
    * compares this with a tag's `created_at`, which is the database's clock
@@ -480,7 +496,12 @@ export async function createRoutingRule(
     })
     .returning({ id: routingRules.id });
   if (row === undefined) throw new Error('routing rule insert returned no row');
-  await auditDecision(tx, 'routing_rule.created', { ruleId: row.id, name }, { actor });
+  await auditDecision(
+    tx,
+    'routing_rule.created',
+    { ruleId: row.id, name: auditedRuleName(name) },
+    { actor },
+  );
   return getRoutingRule(tx, row.id);
 }
 
@@ -511,7 +532,7 @@ export async function updateRoutingRule(
   tx: TenantTx,
   input: UpdateRoutingRuleInput,
 ): Promise<RoutingRuleView> {
-  const name = input.name === undefined ? undefined : ruleName(input.name);
+  let name = input.name === undefined ? undefined : ruleName(input.name);
   await lockWorkspace(tx, 'exclusive', 'routing.rule.update');
   const row = await findRuleRow(tx, input.rule);
   if (row === undefined) throw new RoutingRuleNotFoundError(input.rule);
@@ -591,6 +612,39 @@ export async function updateRoutingRule(
     const userId = moved?.kind === 'user' ? moved.userId : (row.destination_user_id ?? '');
     await assertDmDestinationIsTeam(tx, connectionId, userId);
   }
+  // The recipient did not move. A former teammate can still have a label,
+  // but an erased account must not get one back on an otherwise valid edit.
+  let userName: string | null | undefined = input.destinationUserName;
+  if (
+    kind === 'user' &&
+    !destinationMoved &&
+    (userName !== undefined || row.destination_user_name !== null)
+  ) {
+    const erased = await tx.execute(sql`
+      select 1 from identities i where i.connection_id = ${connectionId}::uuid
+        and i.external_id = ${row.destination_user_id} and not ${notErasedIdentitySql(sql`i.id`)}`);
+    if (erased.rows.length) userName = null;
+  }
+  // Erasure can only recognise the generated suffix while its label is still stored.
+  if (
+    name === undefined &&
+    row.destination_kind === 'user' &&
+    row.destination_user_name !== null &&
+    (moved !== undefined ||
+      connectionId !== row.destination_connection_id ||
+      (userName !== undefined && userName !== row.destination_user_name))
+  ) {
+    const suffix = ` → DM · ${row.destination_user_name}`;
+    if (row.name.endsWith(suffix)) {
+      const prefix = row.name.slice(0, -suffix.length);
+      name =
+        kind === 'user'
+          ? `${prefix} → DM · ${userName ?? 'Saved colleague'}`
+          : input.destinationChannelName
+            ? `${prefix} → #${input.destinationChannelName}`
+            : prefix;
+    }
+  }
   const switchedOn = enabled && !row.enabled;
   if (enabled && (switchedOn || destinationMoved)) {
     await assertCanPost(tx, connectionId, input.checkDestination, kind);
@@ -667,9 +721,7 @@ export async function updateRoutingRule(
             ...(input.destinationChannelName !== undefined
               ? { destinationChannelName: input.destinationChannelName }
               : {}),
-            ...(input.destinationUserName !== undefined
-              ? { destinationUserName: input.destinationUserName }
-              : {}),
+            ...(userName !== undefined ? { destinationUserName: userName } : {}),
           }),
       ...(input.template !== undefined ? { template: input.template } : {}),
       ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
@@ -686,7 +738,7 @@ export async function updateRoutingRule(
   await auditDecision(
     tx,
     'routing_rule.updated',
-    { ruleId: row.id, name: input.name?.trim() ?? row.name },
+    { ruleId: row.id, name: auditedRuleName(input.name?.trim() ?? row.name) },
     input.actor !== undefined ? { actor: input.actor } : {},
   );
   return getRoutingRule(tx, row.id);
@@ -731,7 +783,7 @@ export async function deleteRoutingRule(
   await auditDecision(
     tx,
     'routing_rule.deleted',
-    { ruleId: row.id, name: row.name },
+    { ruleId: row.id, name: auditedRuleName(row.name) },
     input.actor !== undefined ? { actor: input.actor } : {},
   );
   return {

@@ -1,10 +1,11 @@
 import { schema, type TenantTx } from '@ocmgr/db';
-import { eventsIncludePersonalData } from '@ocmgr/events';
 import { AnalyticsSinkConfig, analyticsAdapter, sinkMappingById } from '@ocmgr/pieces-host';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { notErasedActivitySql } from '../erasedGuard.js';
 import { organisationReadySql } from '../organisation-erasure.js';
+import { organisationExportableSql } from '../organisation-send.js';
 import { renderSinkSubjects } from '../sinks-render.js';
+import { getWorkspaceSettings } from '../team-state.js';
 import { audience, rearmableActivityDelivery, rearmDeliveries } from './activity-backfill.js';
 import { analyticsUserKey } from './analytics-render.js';
 import { testEntries, testEvents } from './analytics-tests.js';
@@ -16,10 +17,80 @@ import {
   sinkRow,
   validateAnalyticsConfig,
 } from './configuration.js';
-import { memberBackfillPredicate } from './copy-evidence.js';
+import { memberBackfillPredicate, possibleSinkCopy } from './copy-evidence.js';
 import { insertSinkDeliveries, type PendingSinkDelivery } from './queue.js';
 import { backfillEventId, deterministicId, SinkFilter, type SinkRow } from './shared.js';
 import { previewWorkflowEvents, workflowPage } from './workflow-events.js';
+
+/** Resolve a bounded page without reserving destination IDs or sending any records. */
+export async function analyticsMembersWithKey(
+  tx: TenantTx,
+  sink: SinkRow,
+  ids: string[],
+  config: AnalyticsSinkConfig,
+  personal: boolean,
+): Promise<string[]> {
+  if (!ids.length || (!personal && config.user_key === 'verified_email')) return [];
+  const adapter = analyticsAdapter(sinkMappingById(sink.mapping).sink.adapter);
+  const subjects =
+    config.user_key === 'verified_email'
+      ? await renderSinkSubjects(tx, ids, { includePersonalData: personal })
+      : undefined;
+  const stickyRows = (
+    await tx.execute<{ member_id: string; far_id: string }>(sql`
+      select distinct on (member_id) member_id, far_id from sink_deliveries
+      where sink_id = ${sink.id}::uuid and member_id = any(${sql.param(ids)}::uuid[]) and far_id is not null
+      order by member_id, sequence`)
+  ).rows;
+  const stickyIds = new Map(stickyRows.map((r) => [r.member_id, r.far_id]));
+  const customRows = config.user_key.startsWith('custom_field:')
+    ? await tx
+        .select({
+          member_id: schema.memberCustomValues.memberId,
+          value: schema.memberCustomValues.value,
+        })
+        .from(schema.memberCustomValues)
+        .innerJoin(
+          schema.customFields,
+          eq(schema.customFields.id, schema.memberCustomValues.fieldId),
+        )
+        .where(
+          and(
+            inArray(schema.memberCustomValues.memberId, ids),
+            eq(schema.customFields.key, config.user_key.slice(13)),
+            isNull(schema.customFields.archivedAt),
+          ),
+        )
+    : [];
+  const customValues = new Map(customRows.map((r) => [r.member_id, r.value]));
+  const candidates = ids.flatMap((id) => {
+    const subject = subjects?.get(id) ?? { member_id: id };
+    const sticky = stickyIds.get(id);
+    const userId = analyticsUserKey(
+      config,
+      subject,
+      adapter,
+      personal,
+      customValues.get(id) ?? undefined,
+      sticky,
+    );
+    return userId ? [{ id, userId }] : [];
+  });
+  const keys = candidates.map((c) => c.userId);
+  const blocked = keys.length
+    ? new Set(
+        (
+          await tx.execute<{ far_id: string }>(sql`
+      select distinct d.far_id from sink_deliveries d where d.sink_id = ${sink.id}::uuid
+      and d.far_id = any(${sql.param(keys)}::text[])
+      and (d.action = 'redact' or exists (
+        select 1 from sink_deliveries r where r.sink_id = d.sink_id
+        and r.member_id = d.member_id and r.action = 'redact'))`)
+        ).rows.map((r) => r.far_id),
+      )
+    : new Set<string>();
+  return candidates.filter((c) => !blocked.has(c.userId)).map((c) => c.id);
+}
 
 export interface SinkBackfillPreview {
   scopeVersion: string;
@@ -35,10 +106,11 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
   const result = { scopeVersion, users: 0, events: 0, groups: 0 };
   if (sink.subject === 'organisation') {
     const predicate = await organisationSinkPredicate(tx, SinkFilter.parse(sink.filter));
+    const exportable = organisationExportableSql(await getWorkspaceSettings(tx));
     result.groups = Number(
       (
         await tx.execute<{ n: string }>(
-          sql`select count(*) as n from organisations o where ${predicate} and ${organisationReadySql(sql`o.id`)}`,
+          sql`select count(*) as n from organisations o where ${predicate} and ${organisationReadySql(sql`o.id`)} and ${exportable}`,
         )
       ).rows[0]?.n ?? 0,
     );
@@ -70,10 +142,11 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
   }
   const predicate = await audience(tx, sink);
   const activityEligible = (await notErasedActivitySql(tx)) ?? sql`true`;
-  const personal = await eventsIncludePersonalData(tx);
+  const settings = await getWorkspaceSettings(tx);
   const config = AnalyticsSinkConfig.parse(sink.config);
   await validateAnalyticsConfig(tx, sinkMappingById(sink.mapping), sink.config);
   let cursor: string | undefined;
+  const orgPredicate = config.groups ? await organisationSinkPredicate(tx, {}) : undefined;
   const groups = new Set<string>();
   const sending = new Set<string>();
   for (;;) {
@@ -84,81 +157,23 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
       where ${predicate} ${cursor ? sql`and m.id > ${cursor}::uuid` : sql``} order by m.id limit 500`)
     ).rows;
     if (!page.length) break;
-    const subjects = await renderSinkSubjects(
+    const ids = page.map((member) => member.id);
+    const selected = await analyticsMembersWithKey(
       tx,
-      page.map((m) => m.id),
-      { includePersonalData: personal },
+      sink,
+      ids,
+      config,
+      settings.eventsIncludePersonalData,
     );
-    const pageIds = sql.join(
-      page.map((m) => sql`${m.id}::uuid`),
-      sql`, `,
-    );
-    const stickyRows = (
-      await tx.execute<{ member_id: string; far_id: string }>(sql`
-      select distinct on (member_id) member_id, far_id from sink_deliveries
-      where sink_id = ${sink.id}::uuid and member_id in (${pageIds}) and far_id is not null
-      order by member_id, sequence`)
-    ).rows;
-    const stickyIds = new Map(stickyRows.map((r) => [r.member_id, r.far_id]));
-    const customRows = config.user_key.startsWith('custom_field:')
-      ? await tx
-          .select({
-            member_id: schema.memberCustomValues.memberId,
-            value: schema.memberCustomValues.value,
-          })
-          .from(schema.memberCustomValues)
-          .innerJoin(
-            schema.customFields,
-            eq(schema.customFields.id, schema.memberCustomValues.fieldId),
-          )
-          .where(
-            and(
-              inArray(
-                schema.memberCustomValues.memberId,
-                page.map((m) => m.id),
-              ),
-              eq(schema.customFields.key, config.user_key.slice(13)),
-              isNull(schema.customFields.archivedAt),
-            ),
-          )
-      : [];
-    const customValues = new Map(customRows.map((r) => [r.member_id, r.value]));
-    const candidates = page.flatMap((member) => {
-      const subject = subjects.get(member.id);
-      const sticky = stickyIds.get(member.id);
-      const userId = subject
-        ? analyticsUserKey(
-            config,
-            subject,
-            analyticsAdapter(sinkMappingById(sink.mapping).sink.adapter),
-            personal,
-            customValues.get(member.id) ?? undefined,
-            sticky,
-          )
-        : undefined;
-      return userId ? [{ id: member.id, userId }] : [];
-    });
-    const keys = candidates.map((c) => c.userId);
-    const blocked = keys.length
-      ? new Set(
-          (
-            await tx.execute<{ far_id: string }>(sql`
-      select distinct d.far_id from sink_deliveries d where d.sink_id = ${sink.id}::uuid
-      and d.far_id in (${sql.join(
-        keys.map((key) => sql`${key}`),
-        sql`, `,
-      )})
-      and exists (select 1 from sink_deliveries r where r.sink_id = d.sink_id and r.member_id = d.member_id and r.action = 'redact')`)
-          ).rows.map((r) => r.far_id),
-        )
-      : new Set<string>();
-    const selected = candidates.filter((c) => !blocked.has(c.userId)).map((c) => c.id);
-    if (config.groups) {
-      const orgPredicate = await organisationSinkPredicate(tx, {});
+    if (orgPredicate) {
+      // A previously sent group may still receive a clearing update.
       for (const org of (
         await tx.execute<{ id: string }>(sql`
         select o.id from organisations o where ${orgPredicate} and ${organisationReadySql(sql`o.id`)}
-        and exists (select 1 from organisation_members om where om.organisation_id = o.id and om.member_id in (${pageIds}))`)
+        and exists (select 1 from organisation_members om where om.organisation_id = o.id and om.member_id = any(${sql.param(ids)}::uuid[]))
+        and (${organisationExportableSql(settings)} or exists (
+          select 1 from sink_deliveries d where d.sink_id = ${sink.id}::uuid
+          and d.organisation_id = o.id and ${possibleSinkCopy('d')}))`)
       ).rows)
         groups.add(org.id);
     }

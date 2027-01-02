@@ -1655,6 +1655,47 @@ describe.skipIf(databaseUrl() === null)('attribution resolver', () => {
       expect(all.totals).toMatchObject({ conversions: 3, utm_link: 2, unattributed: 1 });
     });
 
+    it('keeps conversion-only groups and omits bot-only groups across compaction', async () => {
+      const { ws, connectionId, identityId } = await fixture();
+      const makeLink = (campaign: string) =>
+        createTrackedLink(
+          t.db,
+          ws,
+          { target_url: 'https://example.com', channel: 'email', campaign },
+          user,
+          on,
+        );
+      const bots = await makeLink('bots');
+      const credited = await makeLink('credited');
+      const day = '2020-01-10';
+      await t.db.tenant(ws, async (tx) => {
+        await tx.insert(schema.linkClicks).values({
+          linkId: bots.id,
+          via: 'link',
+          uaClass: 'preview',
+          clickedAt: new Date(`${day}T12:00:00Z`),
+        });
+        await conversion(tx, connectionId, identityId, {
+          at: new Date(),
+          reported: utmsOf(credited.finalUrl),
+        });
+      });
+      await sweep(ws);
+      const report = () =>
+        t.db.tenant(ws, (tx) =>
+          getAttributionReport(tx, { since: `${day}T00:00:00Z`, by: 'campaign' }, on.settings),
+        );
+      const before = await report();
+      expect(before.rows.filter((r) => r.attributed)).toMatchObject([
+        { key: 'credited', clicks: 0, conversions: { utm_link: 1 } },
+      ]);
+      await t.db.sweeper((tx) => compactLinkClicks(tx, day));
+      expect(await t.db.tenant(ws, (tx) => tx.select().from(schema.linkClickDays))).toMatchObject([
+        { linkId: bots.id, clicks: 0, bots: 1 },
+      ]);
+      expect((await report()).rows).toEqual(before.rows);
+    });
+
     it('preserves mixed-browser unique clicks across compaction and recipient erasure', async () => {
       const { ws, identityId, memberId } = await fixture();
       const link = await createTrackedLink(
