@@ -27611,7 +27611,7 @@ export interface operations {
               broken: {
                 [key: string]: number;
               };
-              /** @description Rules with no answer: they ran out of time, or matching keys were being rebuilt. */
+              /** @description Rules without a result, including rules added after the last check, timeouts and pending key rebuilds. */
               unfinished: string[];
             } | null;
             /** @description The instance’s queue. Null on hosted surfaces and when this process has no queue handle. */

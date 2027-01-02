@@ -31,6 +31,8 @@ const DataCheckPayload = z.object({
   first: z
     .object({
       at: z.iso.datetime(),
+      /** Includes clean rules. Older queued jobs only carried the open findings. */
+      rules: z.array(z.string()).optional(),
       /** Null: the rule did not finish. */
       found: z.record(z.string(), z.array(z.string()).nullable()),
     })
@@ -69,7 +71,8 @@ export async function lastDataCheck(
     broken: Object.fromEntries(
       rules.filter((entry): entry is [string, number] => entry[1] !== null && entry[1] > 0),
     ),
-    unfinished: rules.filter(([, broken]) => broken === null).map(([rule]) => rule),
+    // A check saved by an older version may not have run every current rule.
+    unfinished: DATA_CHECK_RULES.filter((rule) => row.broken[rule] == null),
   };
 }
 
@@ -93,7 +96,12 @@ export function dataCheckJobs(db: TenantDb, hosted = false) {
       // Deliveries and segments stand still while a subscription is paused.
       if (await workspacePaused(ctx, workspaceId, hosted)) return;
       const at = first?.at ?? ctx.now().toISOString();
-      const findings = await checkData(db, workspaceId, first?.found);
+      // A rule introduced between passes has no first result to confirm.
+      // Leave it absent so lastDataCheck reports it as unfinished.
+      const checked = first?.rules;
+      const findings = (await checkData(db, workspaceId, first?.found)).filter(
+        (finding) => !checked || checked.includes(finding.rule),
+      );
       const open = findings.filter((f) => f.broken !== 0);
       if (!first && open.length) {
         const found = Object.fromEntries(
@@ -101,7 +109,7 @@ export function dataCheckJobs(db: TenantDb, hosted = false) {
         );
         await ctx.enqueue(
           run,
-          { workspaceId, first: { at, found } },
+          { workspaceId, first: { at, found, rules: findings.map((f) => f.rule) } },
           { startAfter: DATA_CHECK_AGAIN_SECONDS },
         );
         return;
