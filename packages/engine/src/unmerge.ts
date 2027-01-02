@@ -511,12 +511,14 @@ export async function unmergeLink(
         ...(negativeGroupId === undefined ? {} : { negativeGroupId }),
       },
     );
-  const returned = await returnLabels(tx, splitBefore);
+  const now = new Date();
+  const returned = await returnLabels(tx, splitBefore, { now });
   if (separated)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       accountChange: { before: accountCounts, cause: 'unmerge' },
       mergeFollowUps: returned.followUps,
+      now,
     });
 
   /*
@@ -730,12 +732,14 @@ export async function splitMemberIdentity(
     ...new Set(result.events.flatMap((event) => (event.type === 'member.split' ? event.to : []))),
   ];
   const members = [identity.memberId, ...newMemberIds];
-  const returned = await returnLabels(tx, splitBefore);
+  const now = new Date();
+  const returned = await returnLabels(tx, splitBefore, { now });
   if (newMemberIds.length > 0)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       accountChange: { before: accountCounts, cause: 'split' },
       mergeFollowUps: returned.followUps,
+      now,
     });
   await recordFinalSplits(tx, splitBefore, result.negativeGroupId !== undefined);
   await returned.announce();

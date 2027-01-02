@@ -15,7 +15,7 @@ import {
   unlink,
 } from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -1962,26 +1962,46 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
     expect(stood.size).toBe(2);
   });
 
-  it('gives back the status and the snooze when only the snooze was changed between two merges', async () => {
-    // Which of the two the new member stands for is chance: several times.
-    for (const first of [0, 0, 0, 0, 0, 0, 1, 1]) {
-      const p = await matched(3);
-      await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
-      await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
-      const theirs = await seen(p, 2);
-      const inner = await mergeNow(p, 1, 2);
-      const snooze_until = new Date(Date.now() + 9 * 86_400_000).toISOString();
-      await p.run((tx) =>
-        setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(1), snooze_until }, by),
+  // The app and the database are two machines, and their clocks are never equal.
+  it.each([0, -3_000, 3_000])(
+    'gives back the status and the snooze when only the snooze was changed between two merges (app clock %i ms off)',
+    async (off) => {
+      const RealDate = Date;
+      vi.stubGlobal(
+        'Date',
+        class extends RealDate {
+          constructor(...args: unknown[]) {
+            super(...((args.length ? args : [RealDate.now() + off]) as [number]));
+          }
+          static override now() {
+            return RealDate.now() + off;
+          }
+        },
       );
-      const outer = await mergeNow(p, 0, 1);
-      await undoPinned(p, first ? inner : outer);
-      if (!first)
-        expect(await seen(p, 1)).toMatchObject({ status: 'person 2', snoozedUntil: snooze_until });
-      await undoPinned(p, first ? outer : inner);
-      expect(await seen(p, 2), `first ${first}`).toEqual(theirs);
-    }
-  });
+      onTestFinished(() => void vi.unstubAllGlobals());
+      // Which of the two the new member stands for is chance: several times.
+      for (const first of [0, 0, 0, 0, 0, 0, 1, 1]) {
+        const p = await matched(3);
+        await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
+        await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
+        const theirs = await seen(p, 2);
+        const inner = await mergeNow(p, 1, 2);
+        const snooze_until = new Date(Date.now() + 9 * 86_400_000).toISOString();
+        await p.run((tx) =>
+          setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(1), snooze_until }, by),
+        );
+        const outer = await mergeNow(p, 0, 1);
+        await undoPinned(p, first ? inner : outer);
+        if (!first)
+          expect(await seen(p, 1)).toMatchObject({
+            status: 'person 2',
+            snoozedUntil: snooze_until,
+          });
+        await undoPinned(p, first ? outer : inner);
+        expect(await seen(p, 2), `first ${first}`).toEqual(theirs);
+      }
+    },
+  );
 
   /** As `people`, where the filter matches everybody. */
   async function everyoneIn(count: number) {

@@ -132,6 +132,9 @@ export async function recomputeProfiles(
     accountChange?: AccountCountChange;
     mergeFollowUps?: MergeFollowUps;
     groupId?: string;
+    /** When the merge or the undo that asks for this happened: the members that
+     * it changes enter and leave segments at that time. */
+    now?: Date;
     /** Accounts moved between members in this transaction, so attribution may have moved too. */
     membershipChanged?: boolean;
     /** Members with a kind of source they did not have, even when nothing else changed. */
@@ -244,6 +247,7 @@ export async function recomputeProfiles(
     if (memberIds.length)
       await evaluateSegmentsFor(tx, memberIds, {
         by: 'profile.recompute',
+        ...(options.now ? { now: options.now } : {}),
         ...(options.mergeFollowUps ? { mergeFollowUps: options.mergeFollowUps } : {}),
         ...(options.accountChange ? { accountChange: options.accountChange } : {}),
         ...(options.groupId === undefined ? {} : { groupId: options.groupId }),

@@ -319,6 +319,7 @@ export async function writeMergeLink(
     membershipChanged: true,
     accountChange: { before: accountCounts, cause: 'link' },
     ...(followUps ? { mergeFollowUps: followUps } : {}),
+    now: input.now,
     ...(input.groupId === undefined ? {} : { groupId: input.groupId }),
   });
   if (input.a.memberId !== input.b.memberId) {

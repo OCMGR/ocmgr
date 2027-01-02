@@ -104,6 +104,16 @@ export const INLINE_MEMBER_LIMIT = 2_000;
 /** Members one `refreshSegment` statement covers. */
 export const REFRESH_CHUNK = 2_000;
 
+/**
+ * When a membership opens or closes, read under the locks of the evaluation.
+ *
+ * By the clock of this process, as a merge, an undo and an edit are, because an
+ * undone merge and an erasure compare those times with this one. The database's
+ * clock can be ahead: a membership that a merge opened would then start after
+ * the merge itself. `evaluated_at` is on the database's, for the hourly sweep.
+ */
+const movedAt = (): Date => new Date();
+
 async function segmentStaleCutoff(tx: Tx): Promise<Date> {
   return hourlySweepCutoff(await databaseNow(tx), SEGMENT_SWEEP_MINUTE);
 }
@@ -890,7 +900,7 @@ async function evaluateSegments(
     result.deferred = unevaluable;
     return result;
   }
-  const now = options.now ?? (await databaseNow(tx));
+  const now = options.now ?? movedAt();
   const by = options.by ?? 'evaluate';
 
   if (ids.length > INLINE_MEMBER_LIMIT) {
@@ -1083,13 +1093,14 @@ export async function refreshSegmentPage(tx: TenantTx, segmentId: string) {
   const currentWindow =
     state?.queuedAt != null && state.queuedAt >= hourlySweepCutoff(now, SEGMENT_SWEEP_MINUTE);
   const after = currentWindow ? (state?.after ?? null) : null;
-  const page = await refreshPage(tx, live, after, now, 'segment.refresh');
+  const at = movedAt();
+  const page = await refreshPage(tx, live, after, at, 'segment.refresh');
   await announce(
     tx,
     new Map([[live.id, live.name]]),
     page.entered.map((memberId) => ({ segmentId, memberId })),
     page.left.map((memberId) => ({ segmentId, memberId })),
-    now,
+    at,
   );
   const pagesDone = (after ? (state?.pagesDone ?? 0) : 0) + (page.scanned > 0 ? 1 : 0);
   await tx
@@ -1129,6 +1140,7 @@ export async function refreshSegment(
 ): Promise<RefreshSegmentResult> {
   const [live] = await liveSegments(tx, [segmentId]);
   const now = options.now ?? (await databaseNow(tx));
+  const at = options.now ?? movedAt();
   const by = options.by ?? 'refresh';
   /*
    * Anything a previous clearing left owed, first — this is the call that owes
@@ -1187,7 +1199,7 @@ export async function refreshSegment(
     if ((open?.n ?? 0) > inline) {
       await tx.execute(sql`
         update ${segmentMemberships} sm
-        set left_at = ${now}::timestamptz, left_reason = ${leftReason}::jsonb
+        set left_at = ${at}::timestamptz, left_reason = ${leftReason}::jsonb
         where sm.segment_id = ${segmentId}::uuid
           and sm.left_at is null
           and sm.kind = 'filter'
@@ -1202,11 +1214,11 @@ export async function refreshSegment(
         undefined,
         sql`
         select id, member_id, 'left'::text, null::jsonb from ${segmentMemberships}
-        where segment_id = ${segmentId}::uuid and left_at = ${now}::timestamptz
+        where segment_id = ${segmentId}::uuid and left_at = ${at}::timestamptz
           and kind = 'filter' and left_size_after is null
       `,
       );
-      await tx.update(segments).set({ announceLeftAt: now }).where(eq(segments.id, segmentId));
+      await tx.update(segments).set({ announceLeftAt: at }).where(eq(segments.id, segmentId));
       await options.enqueueRefresh?.(segmentId);
       const count = await stamp(tx, segmentId, now);
       return {
@@ -1224,7 +1236,7 @@ export async function refreshSegment(
     const departed = (
       await tx.execute<{ id: string; member_id: string }>(sql`
         update ${segmentMemberships} sm
-        set left_at = ${now}::timestamptz,
+        set left_at = ${at}::timestamptz,
             left_reason = ${leftReason}::jsonb
         where sm.segment_id = ${segmentId}::uuid
           and sm.left_at is null
@@ -1240,7 +1252,7 @@ export async function refreshSegment(
       'filter',
     );
     const left = departed.map((r) => ({ segmentId, memberId: r.member_id }));
-    await announce(tx, new Map([[segmentId, row.name]]), [], left, now);
+    await announce(tx, new Map([[segmentId, row.name]]), [], left, at);
     const count = await stamp(tx, segmentId, now);
     return {
       segmentId,
@@ -1267,7 +1279,7 @@ export async function refreshSegment(
   let after: string | null = null;
   let pagesDone = 0;
   for (;;) {
-    const moved = await refreshPage(tx, live, after, now, by);
+    const moved = await refreshPage(tx, live, after, at, by);
     for (const memberId of moved.entered) result.entered.push({ segmentId, memberId });
     for (const memberId of moved.left) result.left.push({ segmentId, memberId });
     if (moved.scanned > 0) pagesDone++;
@@ -1275,7 +1287,7 @@ export async function refreshSegment(
     after = moved.next;
   }
   await tx.update(segments).set({ refreshPagesDone: pagesDone }).where(eq(segments.id, segmentId));
-  await announce(tx, new Map([[live.id, live.name]]), result.entered, result.left, now);
+  await announce(tx, new Map([[live.id, live.name]]), result.entered, result.left, at);
   result.memberCount = await stamp(tx, segmentId, now);
   return result;
 }

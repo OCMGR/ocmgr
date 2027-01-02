@@ -427,6 +427,7 @@ export async function bulkUnmerge(
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       mergeFollowUps: returned.followUps,
+      now,
     });
   await returned.announce();
   return {
@@ -871,6 +872,7 @@ export async function undoGroup(
     await recomputeProfiles(tx, [...touched], {
       membershipChanged: true,
       mergeFollowUps: joinFollowUps(returned.followUps, mergeFollowUps(segmentChanges, merged)),
+      now,
     });
   await returned.announce();
   await recordMembersMerged(tx, merged, now);
