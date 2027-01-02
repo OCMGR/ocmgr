@@ -47,6 +47,8 @@ export interface Workspace {
   name: string;
   slug: string;
   role: WorkspaceRole;
+  /** A same-origin `/auth/workspace-logo` URL, or nothing for initials. */
+  logo?: string | null;
 }
 
 export interface WorkspaceMember {

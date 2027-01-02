@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { mountAt } from './render.js';
 import { recorded, server, setAuth } from './server.js';
 
@@ -282,4 +282,68 @@ it('does not request a teammate roster or photo for a viewer', async () => {
   expect(recorded.filter((r) => r.path === '/auth/organization/list-members')).toHaveLength(0);
   expect(screen.queryByRole('button', { name: '+ Segment' })).toBeNull();
   expect(screen.queryByRole('button', { name: '+ Tag' })).toBeNull();
+});
+
+const anchorId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+function notePages(total: number) {
+  const pages: number[] = [];
+  const notes = Array.from({ length: total }, (_, i) => ({
+    ...noteBy('writer'),
+    id: anchorId(i + 1),
+    body: `Entry ${i + 1}`,
+  }));
+  server.use(
+    http.get('/v1/notes', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      const start = notes.findIndex((note) => note.id === query.get('cursor')) + 1;
+      const limit = Number(query.get('limit'));
+      const page = notes.slice(start, start + limit);
+      pages.push(start);
+      return HttpResponse.json({
+        notes: page,
+        total,
+        ...(start + limit < total ? { nextCursor: page.at(-1)?.id } : {}),
+      });
+    }),
+  );
+  return pages;
+}
+
+it.each(['/members/mem-1', '/segments?open=seg-1&tab=notes'])(
+  'follows a mention across pages at %s and stops on the target page',
+  async (path) => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const pages = notePages(89);
+    mountAt(`${path}#note-${anchorId(51)}`);
+    const entry = await screen.findByText('Entry 51');
+    expect(entry).toBeVisible();
+    await waitFor(() => expect(scroll.mock.contexts).toContain(entry.closest('article')));
+    expect([...new Set(pages)]).toEqual([0, 25, 50]);
+    expect(screen.queryByText('Entry 76')).toBeNull();
+  },
+);
+
+it.each([true, false])(
+  'keeps organisation anchors in the active list and restores them on close (mention link %s)',
+  async (linked) => {
+    notePages(42);
+    const { user } = mountAt(`/organisations/org-1${linked ? `#note-${anchorId(28)}` : ''}`);
+    if (!linked) await user.click(await screen.findByRole('button', { name: 'All notes' }));
+    const dialog = await screen.findByRole('dialog', { name: 'All notes' });
+    expect(await within(dialog).findByText(linked ? 'Entry 28' : 'Entry 4')).toBeVisible();
+    const anchor = `note-${anchorId(1)}`;
+    expect(document.querySelectorAll(`#${anchor}`)).toHaveLength(1);
+    expect(dialog).toContainElement(document.getElementById(anchor));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'All notes' })).toBeNull());
+    expect(document.getElementById(anchor)).toBeVisible();
+  },
+);
+
+it('stops at the end for a deleted mention target', async () => {
+  const pages = notePages(29);
+  mountAt(`/members/mem-1#note-${anchorId(32)}`);
+  expect(await screen.findByText('Entry 29')).toBeVisible();
+  expect(pages).toEqual([0, 25]);
 });

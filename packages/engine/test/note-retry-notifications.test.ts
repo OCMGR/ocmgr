@@ -9,7 +9,14 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { addNote, addNoteWithMentions, redactMember } from '../src/index.js';
+import {
+  addNote,
+  addNoteWithMentions,
+  listNotes,
+  redactMember,
+  updateNote,
+  updateNoteWithMentions,
+} from '../src/index.js';
 
 describe.skipIf(databaseUrl() === null)('note notification retry recovery', () => {
   let t: TestDatabase;
@@ -127,6 +134,98 @@ describe.skipIf(databaseUrl() === null)('note notification retry recovery', () =
     expect(attempted).toEqual(['alice', 'bob', 'carol']);
   });
 
+  it('resumes unclaimed edit recipients without repeating a claim or overwriting a later edit', async () => {
+    const { run, member } = await fixture();
+    const actor = { type: 'user' as const, id: 'writer' };
+    const attempts: string[] = [];
+    const service = {
+      detect: async (body: string) => ['Ada', 'Ben', 'Cy'].filter((id) => body.includes(`@${id}`)),
+      validate: async () => true,
+      notify: async ({ userId }: { userId: string }) => {
+        attempts.push(userId);
+        if (userId === 'Ben') throw new Error('interrupted');
+      },
+    };
+    const input = {
+      targetType: 'member' as const,
+      targetId: member.memberId,
+      body: 'Ask @Ada',
+      requestId: 'edit',
+    };
+    const first = await addNoteWithMentions(run, input, actor, service);
+    const edit = { note_id: first.id, body: 'Ask @Ada @Ben @Cy', expected: { body: input.body } };
+    await expect(updateNoteWithMentions(run, edit, actor, service)).rejects.toThrow('interrupted');
+    expect(attempts).toEqual(['Ada', 'Ben']);
+    await expect(
+      updateNoteWithMentions(run, { ...edit, expected: { body: 'Unrelated' } }, actor, service),
+    ).rejects.toMatchObject({ name: 'ExpectedConflictError' });
+    await updateNoteWithMentions(run, { ...edit, dry_run: true }, actor, service);
+    expect(attempts).toEqual(['Ada', 'Ben']);
+    await updateNoteWithMentions(run, edit, actor, service);
+    await updateNoteWithMentions(run, edit, actor, service);
+    expect(attempts).toEqual(['Ada', 'Ben', 'Cy']);
+    expect(await run((tx) => tx.select().from(schema.noteRevisions))).toHaveLength(1);
+    await run((tx) => updateNote(tx, { note_id: first.id, body: 'Later revision' }, actor));
+    await expect(updateNoteWithMentions(run, edit, actor, service)).rejects.toMatchObject({
+      name: 'ExpectedConflictError',
+    });
+    expect(attempts).toEqual(['Ada', 'Ben', 'Cy']);
+  });
+
+  it.each(['manual', 'keyed'] as const)(
+    'replays the original %s creation after edits without notifying removed recipients',
+    async (mode) => {
+      const { run, member } = await fixture();
+      const actor = { type: 'user' as const, id: 'writer' };
+      const target = { targetType: 'member' as const, targetId: member.memberId };
+      const input = {
+        ...target,
+        body: 'Ask @Ada',
+        mentions: ['Ada'],
+        ...(mode === 'manual' ? { requestId: 'one' } : { idempotency_key: 'one' }),
+      };
+      const attempts: string[] = [];
+      const service = {
+        validate: async () => true,
+        notify: async ({ userId }: { userId: string }) => {
+          attempts.push(userId);
+        },
+      };
+      // Creation committed, before its first notification claim.
+      const original = await run((tx) => addNote(tx, input, actor));
+      for (const body of ['Revised once', 'Final version']) {
+        await run((tx) => updateNote(tx, { note_id: original.id, body }, actor));
+      }
+      const retry = await addNoteWithMentions(run, input, actor, service);
+      expect(retry).toMatchObject({
+        id: original.id,
+        body: input.body,
+        mentions: ['Ada'],
+        editedAt: null,
+      });
+      expect(attempts).toEqual([]);
+      const changed = { ...input, body: 'Final version', mentions: [] };
+      if (mode === 'manual') {
+        await expect(addNoteWithMentions(run, changed, actor, service)).rejects.toThrow(
+          /different content/,
+        );
+      } else {
+        expect(await addNoteWithMentions(run, changed, actor, service)).toMatchObject({
+          replayed: true,
+          input_differed: true,
+          body: input.body,
+        });
+        expect(
+          JSON.stringify(await run((tx) => tx.select().from(schema.toolIdempotency))),
+        ).not.toContain(input.body);
+      }
+      expect((await run((tx) => listNotes(tx, target))).notes).toMatchObject([
+        { id: original.id, body: 'Final version', mentions: [] },
+      ]);
+      expect(attempts).toEqual([]);
+    },
+  );
+
   it.each(['deletedAt', 'redactedAt'] as const)(
     'does not resume notifications for a stored note with %s',
     async (field) => {
@@ -141,6 +240,9 @@ describe.skipIf(databaseUrl() === null)('note notification retry recovery', () =
         idempotency_key: 'unavailable',
       };
       const note = await run((tx) => addNote(tx, input, actor));
+      await run((tx) =>
+        updateNote(tx, { note_id: note.id, body: 'New version' }, actor, ['alice']),
+      );
       if (field === 'redactedAt') {
         await redactMember(t.db, ws, { memberId: member.memberId, reason: 'test erasure' });
       } else {
@@ -152,13 +254,14 @@ describe.skipIf(databaseUrl() === null)('note notification retry recovery', () =
         );
       }
       let calls = 0;
-      await addNoteWithMentions(run, input, actor, {
+      const replay = await addNoteWithMentions(run, input, actor, {
         validate: async () => true,
         notify: async () => {
           calls++;
         },
       });
       expect(calls).toBe(0);
+      if (field === 'redactedAt') expect(replay.body).toBeNull();
     },
   );
 });

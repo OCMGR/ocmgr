@@ -261,6 +261,9 @@ function registerAuthPaths(registry: OpenAPIHono['openAPIRegistry']): void {
                     name: z.string(),
                     slug: z.string(),
                     role: WorkspaceRole,
+                    logo: z.string().nullable().meta({
+                      description: 'Same-origin /auth/workspace-logo URL, or null for initials.',
+                    }),
                   }),
                 )
                 .optional(),

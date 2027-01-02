@@ -527,6 +527,13 @@ export function createFlarumConnector(
           'Check the authenticated actor, exposed server version, source URL and user-list access; report private email visibility.',
       },
     },
+    async logo(ctx) {
+      const doc = await request(ctx, '');
+      if (Array.isArray(doc.data)) return null;
+      // The square favicon; `logoUrl` is the wide header wordmark.
+      const url = text(doc.data.attributes.faviconUrl);
+      return url ? { url } : null;
+    },
     async verify(ctx) {
       try {
         const forum = await request(ctx, '', { include: 'actor' });

@@ -547,11 +547,7 @@ function OrganisationPage() {
                   compose={compose}
                   targetType="organisation"
                   targetId={o.id}
-                  allNotes={
-                    <button type="button" onClick={() => setAllNotes(true)} className={actionLink}>
-                      All notes
-                    </button>
-                  }
+                  allNotes={{ open: allNotes, show: () => setAllNotes(true) }}
                 />
                 <section className="space-y-3 border-b border-rule px-6 py-5">
                   <h3 className={sectionLabel}>About</h3>

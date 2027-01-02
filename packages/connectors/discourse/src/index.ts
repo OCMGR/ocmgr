@@ -949,6 +949,22 @@ export function createDiscourseConnector(
       }
       return bodies;
     },
+    async logo(ctx) {
+      const client = clientFor(ctx);
+      const { data } = await client.get<Record<string, unknown>>('/site/basic-info.json', {});
+      // The square ones only: `logo_url` is the wide header wordmark. Discourse
+      // serves its own sketch for a forum that never uploaded one, under its name
+      // or, resized, under the `_` digest it gives the pictures it ships with.
+      const urls = [data.logo_small_url, data.apple_touch_icon_url].flatMap((value) => {
+        const url =
+          typeof value === 'string' && value !== '' ? URL.parse(value, client.baseUrl) : null;
+        return !url || url.pathname === '/' || /logo-sketch|\/_[0-9a-f]{39}/.test(url.pathname)
+          ? []
+          : [url.href];
+      });
+      const [url, fallbackUrl] = urls;
+      return url === undefined ? null : { url, ...(fallbackUrl ? { fallbackUrl } : {}) };
+    },
     async verify(ctx): Promise<VerifyResult> {
       try {
         const client = clientFor(ctx);

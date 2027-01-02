@@ -4,6 +4,7 @@ import { useSwitchWorkspace } from '../api/session.js';
 import { usePageTitle } from '../lib/page-title.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
+import { WorkspaceAvatar } from '../ui/WorkspaceAvatar.js';
 
 /** Select on the server before any workspace queries are allowed to mount. */
 export function WorkspacePicker({ workspaces }: { workspaces: Workspace[] }) {
@@ -30,8 +31,11 @@ export function WorkspacePicker({ workspaces }: { workspaces: Workspace[] }) {
             className="h-row w-full justify-between"
             onClick={() => mutate(workspace.id)}
           >
-            <span className="truncate text-row font-medium" title={workspace.name}>
-              {workspace.name}
+            <span className="flex min-w-0 items-center gap-2.5">
+              <WorkspaceAvatar workspace={workspace} size={26} />
+              <span className="truncate text-row font-medium" title={workspace.name}>
+                {workspace.name}
+              </span>
             </span>{' '}
             <span className="text-fine text-muted">{workspace.role}</span>
           </Control>

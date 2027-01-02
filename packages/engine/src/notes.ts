@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type Actor, CalendarDay, checkExpected, expectedFields, instantMillis } from '@ocmgr/core';
 import { type FollowUpPart, lockWorkspace, ownMemberships, schema, type TenantTx } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { BULK_MEMBER_LIMIT } from './constants.js';
 import { erasedGuard } from './erasedGuard.js';
@@ -187,6 +187,29 @@ function subjectColumns(targetType: NoteTargetType, id: string) {
     organisationId: targetType === 'organisation' ? id : null,
   };
 }
+
+async function noteRevision(tx: TenantTx, noteId: string, which: 'first' | 'last') {
+  const revisions = schema.noteRevisions;
+  const order = which === 'first' ? asc : desc;
+  const [revision] = await tx
+    .select({ body: revisions.body, mentionUserIds: revisions.mentionUserIds })
+    .from(revisions)
+    .where(eq(revisions.noteId, noteId))
+    .orderBy(order(revisions.replacedAt), order(revisions.id))
+    .limit(1);
+  return revision;
+}
+
+// Keep receipts free of note text. The first edit saved the creation body and
+// recipients together, and erasure clears that revision along with the note.
+async function creationVersion(tx: TenantTx, row: typeof schema.notes.$inferSelect) {
+  if (!row.editedAt || row.redactedAt) return row;
+  const original = await noteRevision(tx, row.id, 'first');
+  if (!original || original.body === null)
+    throw new NoteConflictError('The original note is no longer available.');
+  return { ...row, ...original, editedAt: null };
+}
+
 export async function addNote(
   tx: TenantTx,
   raw: z.input<typeof AddNoteInput>,
@@ -220,7 +243,7 @@ export async function addNote(
           .from(schema.notes)
           .where(eq(schema.notes.id, String(receipt.id)));
         if (!row) throw new NoteConflictError('The recorded note is no longer available.');
-        return view(row);
+        return view(await creationVersion(tx, row));
       },
     },
   );
@@ -240,12 +263,13 @@ async function addNoteOnce(
   await lockWorkspace(tx, 'exclusive', 'notes.add');
   const id = await resolveTarget(tx, input);
   if (input.targetType === 'member') await erasedGuard(tx, [id]);
-  const [previous] = await tx
+  const [existing] = await tx
     .select()
     .from(schema.notes)
     .where(eq(schema.notes.requestId, requestId));
   const subject = subjectColumns(input.targetType, id);
-  if (previous) {
+  if (existing) {
+    const previous = await creationVersion(tx, existing);
     if (
       previous.memberId !== subject.memberId ||
       previous.segmentId !== subject.segmentId ||
@@ -660,6 +684,8 @@ async function notifyNoteMentions(
             eq(schema.notes.id, note.id),
             isNull(schema.notes.redactedAt),
             isNull(schema.notes.deletedAt),
+            // A replay can describe an earlier revision. Never notify a removed mention.
+            sql`${userId} = any(${schema.notes.mentionUserIds})`,
             sql`not (${userId} = any(${schema.notes.notifiedUserIds}))`,
           ),
         )
@@ -726,10 +752,20 @@ export async function updateNote(
   await lockWorkspace(tx, 'exclusive', 'notes.update');
   const before = await authoredNote(tx, input.note_id, actor);
   if (before.deletedAt) throw new NoteConflictError('A deleted note cannot be edited.');
-  checkExpected(input.expected, before);
   const ids = [...new Set(mentions)].sort();
-  if (before.body === input.body && JSON.stringify(before.mentionUserIds) === JSON.stringify(ids))
-    return view(before);
+  const unchanged =
+    before.body === input.body && JSON.stringify(before.mentionUserIds) === JSON.stringify(ids);
+  // An exact retry may still expect the version this edit just replaced.
+  // Never allow an older expectation to authorize a new change.
+  const prior =
+    unchanged &&
+    before.editedAt &&
+    input.expected?.body !== undefined &&
+    input.expected.body !== before.body
+      ? await noteRevision(tx, before.id, 'last')
+      : undefined;
+  checkExpected(input.expected, prior ?? before);
+  if (unchanged) return view(before);
   await tx
     .insert(schema.noteRevisions)
     .values({ noteId: before.id, body: before.body, mentionUserIds: before.mentionUserIds });
@@ -822,11 +858,11 @@ export async function updateNoteWithMentions(
     })) ?? [];
   await validateNoteMentions(mentions, service);
   const note = await mutateNote(run, input.dry_run, (tx) => updateNote(tx, input, actor, mentions));
-  if (!input.dry_run)
-    await notifyNoteMentions(
-      run,
-      { ...note, mentions: note.mentions.filter((id) => !previous.mentionUserIds.includes(id)) },
-      service,
-    );
+  // On retry the edited list is already stored. The durable claims tell us
+  // which attempts are outstanding even if the first call stopped mid-list.
+  if (!input.dry_run) {
+    const pending = note.mentions.filter((id) => !previous.notifiedUserIds.includes(id));
+    await notifyNoteMentions(run, { ...note, mentions: pending }, service);
+  }
   return { ...note, dryRun: input.dry_run };
 }

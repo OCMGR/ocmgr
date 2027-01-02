@@ -61,12 +61,15 @@ import {
   getWorkspaceSettings,
   linkHostChoices,
   listAudit,
+  preparedLogo,
   RequestRefusedError,
   setupStatus,
+  setWorkspaceLogo,
   setWorkspaceSettings,
   sinkCounts,
   stats,
   TEAM_TAG,
+  workspaceLogoView,
   workspaceOps,
 } from '@ocmgr/engine';
 
@@ -405,6 +408,7 @@ export const get_workspace_settings = // ---------------------------------------
       ctx.run(async (tx) => {
         return {
           ...(await getWorkspaceSettings(tx)),
+          logo: await workspaceLogoView(tx),
           ...(await getWorkspaceIdentity(tx, ctx.publicUrl)),
           ...(await readWorkspaceFacts(
             tx,
@@ -421,7 +425,7 @@ export const set_workspace_settings = defineTool({
   privacy: TOOL_PRIVACY.set_workspace_settings,
   title: 'Change the workspace settings',
   description:
-    'Set the workspace’s own email domains, and the reply window. `team_domains` **replaces** the list rather than adding to it, so send every domain you want kept — an add-only setter is one where removing a domain is impossible. Domains are bare: acme.io, never @acme.io and never an address. Somebody who does not have a work address on one of them — a contractor, a founder whose GitHub is personal — is made team with the reserved "team" tag instead.',
+    'Set the workspace’s own email domains, the reply window and the logo. `team_domains` **replaces** the list rather than adding to it, so send every domain you want kept — an add-only setter is one where removing a domain is impossible. Domains are bare: acme.io, never @acme.io and never an address. Somebody who does not have a work address on one of them — a contractor, a founder whose GitHub is personal — is made team with the reserved "team" tag instead.',
   input: SetWorkspaceSettingsInput,
   output: SetWorkspaceSettingsOutput,
   annotations: WRITE('Change the workspace settings', true),
@@ -457,6 +461,11 @@ export const set_workspace_settings = defineTool({
       input.events_include_personal_data !== undefined
         ? input.events_include_personal_data
         : input.eventsIncludePersonalData;
+    // Decoding is slow; no transaction waits for it.
+    const logo =
+      typeof input.logo === 'string'
+        ? await preparedLogo(Buffer.from(input.logo, 'base64'))
+        : input.logo;
     const saved = await ctx.run(async (tx) => ({
       ...(await setWorkspaceSettings(tx, {
         expected: input.expected,
@@ -478,6 +487,10 @@ export const set_workspace_settings = defineTool({
         agentChannel: ctx.agentChannel === true,
         ...(input.agent_privacy === undefined ? {} : { agentPrivacy: input.agent_privacy }),
       })),
+      logo: await (async () => {
+        if (logo !== undefined) await setWorkspaceLogo(tx, logo, ctx.actor);
+        return workspaceLogoView(tx);
+      })(),
       teamTag: TEAM_TAG,
     }));
     // Team and needs_reply filters both depend on workspace settings.

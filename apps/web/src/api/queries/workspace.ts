@@ -8,6 +8,7 @@ import {
   type WorkspaceSettings,
 } from '../client.js';
 import { unwrapEdit } from '../edit.js';
+import { useSessionScope } from '../screen-request.js';
 import { SESSION_KEY } from '../session-cache.js';
 import { SEGMENT_PREDICATE_TOUCHES, TEAM_DERIVED_TOUCHES } from './keys.js';
 import { invalidate } from './shared.js';
@@ -140,6 +141,41 @@ export function useSetWorkspaceSettings() {
         invalidate(client, [['report-run'], ['inbound-event']]);
       if (input.teamDomains !== undefined || input.replySlaHours !== undefined)
         invalidate(client, [['busy-threads'], ...SEGMENT_PREDICATE_TOUCHES]);
+    },
+  });
+}
+
+/** The largest logo the server reads, before it makes its own small copy. */
+const MAX_LOGO_BYTES = 8 * 1024 * 1024;
+
+const base64Of = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,/, ''));
+    reader.onerror = () => reject(new Error('That file could not be read. Choose it again.'));
+    reader.readAsDataURL(file);
+  });
+
+/**
+ * Upload a logo, or remove the uploaded one with null. Nothing but the logo
+ * depends on it, so no count is read again. The session carries the logo's
+ * address, and the sidebar, the picker and the settings page all draw from it.
+ */
+export function useSetWorkspaceLogo() {
+  const client = useQueryClient();
+  const currentSession = useSessionScope();
+  return useMutation<void, Error, File | null>({
+    mutationFn: async (file) => {
+      if (file !== null && file.size > MAX_LOGO_BYTES)
+        throw new Error('That image is over 8 MB. Choose a smaller one.');
+      const logo = file === null ? null : await base64Of(file);
+      // The workspace can change while the file is read.
+      if (!currentSession()) return;
+      unwrap(await api.PATCH('/v1/settings', { body: { logo } }));
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['workspace-settings'] }),
+        client.refetchQueries({ queryKey: SESSION_KEY }),
+      ]);
     },
   });
 }

@@ -1118,6 +1118,17 @@ export const DiscoveryOptions = z.strictObject({
 });
 export type DiscoveryOptions = z.infer<typeof DiscoveryOptions>;
 
+/** A public image address, or the bytes where only the credential can read them. */
+export type CommunityLogo =
+  | {
+      url: string;
+      /** A second picture to use when the first is missing or is an SVG. */
+      fallbackUrl?: string;
+      /** The source draws an identicon when no logo is set and does not say which this is. */
+      maybeIdenticon?: boolean;
+    }
+  | { bytes: Uint8Array };
+
 export interface Connector<
   Config = Record<string, unknown>,
   Cursor = unknown,
@@ -1188,6 +1199,12 @@ export interface Connector<
   verify(ctx: ConnectorContext<Config>): Promise<VerifyResult>;
   /** What the source exposes: repos, channels, categories. */
   discover(ctx: ConnectorContext<Config>, options?: DiscoveryOptions): Promise<Discovery>;
+  /**
+   * The logo the source itself shows for this community, or null when nobody has
+   * set one. A vendor's stand-in (a default icon, a sketch) is null too. Throws
+   * when the source could not be asked, which is not the same as having none.
+   */
+  logo?(ctx: ConnectorContext<Config>): Promise<CommunityLogo | null>;
   /** One bounded page; `null` cursor starts from the beginning. */
   backfill(ctx: ConnectorContext<Config>, cursor: Cursor | null): Promise<BackfillPage<Cursor>>;
   /** Explicit evaluation only: re-read the named events, without advancing ingest state. */

@@ -157,6 +157,7 @@ export const ACTION_WORDS: Record<string, string> = {
   'settings.enrichment_caps': 'changed the enrichment limits',
   'settings.events_include_personal_data': 'changed whether events carry personal data',
   'settings.judgment': 'changed AI matching judgments',
+  'settings.logo': 'changed the workspace logo',
   'settings.reply_sla_updated': 'changed the reply target',
   'settings.require_two_factor': 'changed whether two-factor sign-in is required',
   'settings.sso_default_role': 'changed the role single sign-on gives new people',
