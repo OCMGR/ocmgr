@@ -40,7 +40,7 @@ import {
   UpdateTrackedLinkInput,
 } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantDb, type TenantTx, withPlanRecovery } from '@ocmgr/db';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { reresolveLinkEvent } from './attribution.js';
 import { chunk } from './chunk.js';
@@ -48,7 +48,7 @@ import { csvCell } from './csv.js';
 import { auditEmailReveal, type RevealSurface } from './email-reveal-audit.js';
 import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { PartialRecipientMintError, RequestRefusedError } from './errors.js';
-import { displayInstantText, instantKey } from './instant.js';
+import { displayInstant, displayInstantText, instantKey } from './instant.js';
 import { linkIconHost, linkIconHosts } from './link-icons.js';
 import { renderQr } from './link-qr.js';
 import {
@@ -60,8 +60,6 @@ import {
 import { finalUrl, linkBase } from './link-url.js';
 import { findSegmentRow } from './segment-store.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from './team-state.js';
-
-type LinkRow = typeof schema.trackedLinks.$inferSelect;
 
 /** Who holds a slug on a host, across every workspace. */
 export type LinkSlugHolders = (
@@ -343,8 +341,6 @@ export async function audit(
   });
 }
 
-const iso = (value: Date | string) => new Date(value).toISOString();
-
 interface Counts {
   clicks: number;
   uniqueClicks: number;
@@ -421,6 +417,17 @@ async function linkCounts(
 
 const NO_COUNTS: Counts = { clicks: 0, uniqueClicks: 0, scans: 0, conversions: 0 };
 
+const links = schema.trackedLinks;
+const linkColumns = {
+  ...getTableColumns(links),
+  createdAt: displayInstant(links.createdAt),
+  // Older links can have the transaction start as their initial update.
+  updatedAt: displayInstant(sql`greatest(${links.createdAt}, ${links.updatedAt})`),
+  archivedAt: displayInstant(links.archivedAt) as SQL<string | null>,
+  takenDownAt: displayInstant(links.takenDownAt) as SQL<string | null>,
+};
+type LinkRow = Awaited<ReturnType<typeof loadLink>>;
+
 async function views(
   tx: TenantTx,
   settings: LinkSettings,
@@ -431,7 +438,12 @@ async function views(
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
   const slugs = await tx
-    .select()
+    .select({
+      linkId: schema.linkSlugs.linkId,
+      slug: schema.linkSlugs.slug,
+      kind: schema.linkSlugs.kind,
+      createdAt: displayInstant(schema.linkSlugs.createdAt),
+    })
     .from(schema.linkSlugs)
     .where(inArray(schema.linkSlugs.linkId, ids))
     .orderBy(schema.linkSlugs.createdAt);
@@ -476,21 +488,20 @@ async function views(
           slug: slug.slug,
           kind: slug.kind,
           current: slug.slug === row.slug,
-          createdAt: iso(slug.createdAt),
+          createdAt: slug.createdAt,
         })),
       counts: counts.get(row.id) ?? NO_COUNTS,
-      createdAt: iso(row.createdAt),
-      // Older links can have the transaction start as their initial update.
-      updatedAt: iso(row.updatedAt < row.createdAt ? row.createdAt : row.updatedAt),
-      archivedAt: row.archivedAt === null ? null : iso(row.archivedAt),
-      takenDownAt: row.takenDownAt === null ? null : iso(row.takenDownAt),
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      archivedAt: row.archivedAt,
+      takenDownAt: row.takenDownAt,
       takenDownReason: row.takenDownReason,
     };
   });
 }
 
-async function loadLink(tx: TenantTx, id: string): Promise<LinkRow> {
-  const [row] = await tx.select().from(schema.trackedLinks).where(eq(schema.trackedLinks.id, id));
+async function loadLink(tx: TenantTx, id: string) {
+  const [row] = await tx.select(linkColumns).from(links).where(eq(links.id, id));
   if (!row) throw notFound(id);
   return row;
 }
@@ -936,8 +947,7 @@ export async function takedownTrackedLink(
     const link = await loadLink(tx, input.id);
     if (input.restore === true) {
       if (link.takenDownAt === null) return link.id;
-      const archivedByTakedown =
-        link.archivedAt !== null && link.archivedAt.getTime() === link.takenDownAt.getTime();
+      const archivedByTakedown = link.archivedAt === link.takenDownAt;
       await tx
         .update(schema.trackedLinks)
         .set({
@@ -973,7 +983,7 @@ export async function takedownTrackedLink(
       .set({
         takenDownAt: now,
         takenDownReason: input.reason,
-        archivedAt: link.archivedAt ?? now,
+        ...(link.archivedAt === null ? { archivedAt: now } : {}),
         updatedAt: now,
       })
       .where(eq(schema.trackedLinks.id, link.id));
@@ -1064,6 +1074,7 @@ export async function listTrackedLinks(
         like
           ? sql`and (l.note ilike ${like} or l.source ilike ${like} or l.campaign ilike ${like}
             or l.content ilike ${like} or l.target_url ilike ${like}
+            or l.utm_medium ilike ${like} or l.utm_content ilike ${like} or l.utm_term ilike ${like}
             or exists (select 1 from link_slugs s where s.link_id = l.id and s.slug ilike ${like}))`
           : sql``
       }
@@ -1072,7 +1083,7 @@ export async function listTrackedLinks(
     limit ${limit + 1}`);
   const ids = page.rows.slice(0, limit).map((row) => row.id);
   const rows = ids.length
-    ? await tx.select().from(schema.trackedLinks).where(inArray(schema.trackedLinks.id, ids))
+    ? await tx.select(linkColumns).from(links).where(inArray(links.id, ids))
     : [];
   const byId = new Map(rows.map((row) => [row.id, row]));
   const ordered = ids.flatMap((id) => {
