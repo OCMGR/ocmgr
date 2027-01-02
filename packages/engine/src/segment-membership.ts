@@ -1051,8 +1051,7 @@ async function announceClearing(tx: TenantTx, segmentId: string): Promise<number
       where segment_id = ${segmentId}::uuid
         and left_at = ${at}::timestamptz
         and kind = 'filter'
-        and ${clearedSql(clearing.version)}
-      order by id`);
+        and ${clearedSql(clearing.version)}`);
     for (;;) {
       const page = (
         await tx.execute<{ id: string; member_id: string }>(
