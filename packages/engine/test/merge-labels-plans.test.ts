@@ -153,7 +153,8 @@ it.skipIf(databaseUrl() === null)(
                     ),
                   );
                   entry.labelStatements = labels.length;
-                  expect(labels).toHaveLength(count * (mode === 'empty' ? 1 : 14));
+                  // One of them per merge looks for a membership still being moved.
+                  expect(labels).toHaveLength(count * (mode === 'empty' ? 2 : 15));
                 }
                 const ids = f.pairs.flatMap((p) => [p.a.member_id, p.b.member_id]);
                 const owners = (
