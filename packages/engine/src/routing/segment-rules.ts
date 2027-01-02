@@ -202,15 +202,8 @@ export async function sweepSegmentRoutes(
               -- clock a few seconds behind cannot hide the first arrival.
               and not exists (select 1 from ${deliveries} dx
                                where dx.rule_id = ${rule.id}::uuid and dx.event_id = oe.id)
-              -- A real transition can share a transfer's timestamp. Only
-              -- suppress the event if every matching end is a transfer.
-              and (select bool_and(case when oe.topic = 'segment.member_left'
-                       then ${carriedSql.left('sm')} else ${carriedSql.entered('sm')} end)
-                from ${schema.segmentMemberships} sm
-                where sm.segment_id = ${segmentId}::uuid
-                  and sm.member_id = (oe.payload->>'member_id')::uuid
-                  and case when oe.topic = 'segment.member_left'
-                    then sm.left_at else sm.entered_at end = oe.occurred_at) is not true
+            -- Resolve the UUID before the indexed lookups under row security.
+            offset 0
           ) e
           -- Still somebody: a transition up to a day old can name a
           -- member merged away since, whose card would name a tombstone, or one
@@ -222,6 +215,14 @@ export async function sweepSegmentRoutes(
           where not exists (select 1 from ${schema.auditEvents} ra
                             where ra.action = 'member.redacted'
                               and ra.subjects->>'memberId' = e.member_id::text)
+            -- A real transition can share a transfer's timestamp. Only
+            -- suppress the event if every matching end is a transfer.
+            and (select bool_and(case when e.topic = 'segment.member_left'
+                     then ${carriedSql.left('sm')} else ${carriedSql.entered('sm')} end)
+              from ${schema.segmentMemberships} sm
+              where sm.segment_id = ${segmentId}::uuid and sm.member_id = e.member_id
+                and case when e.topic = 'segment.member_left'
+                  then sm.left_at else sm.entered_at end = e.occurred_at) is not true
           ${person.length > 0 ? sql`and ${sql.join(person, sql` and `)}` : sql``}
           order by e.occurred_at, e.id
           limit ${limit}

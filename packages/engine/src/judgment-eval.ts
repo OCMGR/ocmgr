@@ -131,7 +131,8 @@ async function labelledDecisions(
             join audit_events merged on merged.created_at = revoked.created_at
               and merged.action = 'members.merged'
               and merged.subjects->'memberIds' = revoked.subjects->'memberIds'
-            join links l on l.id = (merged.subjects->>'linkId')::uuid
+            cross join lateral (select (merged.subjects->>'linkId')::uuid as id offset 0) manual
+            join links l on l.id = manual.id
               and l.removed_at is null and l.pinned and l.method = 'manual'
             join identities rep on rep.id = l.a_identity_id and rep.member_id = a.member_id
             where n.a_identity_id = ${schema.reviewItems.aIdentityId}

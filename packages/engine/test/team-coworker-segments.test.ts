@@ -84,7 +84,7 @@ describe.skipIf(databaseUrl() === null)('team changes refresh coworkers', () => 
         expect(
           (
             await tx.execute(
-              sql`select 1 from segments where id = ${nested.id}::uuid and evaluated_at is null`,
+              sql`select 1 from segments where id = ${nested.id}::uuid and refresh_queued_at is not null`,
             )
           ).rows,
         ).toHaveLength(1);
@@ -124,7 +124,9 @@ describe.skipIf(databaseUrl() === null)('team changes refresh coworkers', () => 
       await refreshSegment(tx, contact.id);
       await tagMember(tx, { memberId: a.memberId, tag: 'team' });
       const stale = (
-        await tx.execute<{ id: string }>(sql`select id from segments where evaluated_at is null`)
+        await tx.execute<{ id: string }>(
+          sql`select id from segments where refresh_queued_at is not null`,
+        )
       ).rows.map((r) => r.id);
       expect(stale).toEqual([sized.id]);
     });

@@ -46,6 +46,7 @@ import {
   addToSegment,
   createSegment,
   createTag,
+  DEFERRED_FILTER_AT,
   evaluateSegmentsFor,
   getMember,
   getSegmentMemberStatus,
@@ -832,7 +833,7 @@ describe.skipIf(databaseUrl() === null)('materialised segment membership', () =>
     expect(result.entered).toEqual([]);
     expect(result.deferred.sort()).toEqual([acmeId, championsId].sort());
     expect(asked.sort()).toEqual([acmeId, championsId].sort());
-    // The durable half: `evaluated_at` is null whether or not the queue ever
+    // The durable half: `evaluated_at` is stale whether or not the queue ever
     // heard, so a process that died between the two still left the request
     // written down for the hourly sweep to find.
     const rows = await t.db.tenant(ws, (tx) =>
@@ -842,7 +843,7 @@ describe.skipIf(databaseUrl() === null)('materialised segment membership', () =>
         .where(isNull(schema.segments.deletedAt)),
     );
     for (const row of rows.filter((r) => r.id === acmeId || r.id === championsId)) {
-      expect(row.evaluatedAt).toBeNull();
+      expect(row.evaluatedAt).toEqual(DEFERRED_FILTER_AT);
     }
   });
 

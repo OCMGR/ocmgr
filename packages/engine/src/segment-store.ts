@@ -22,7 +22,12 @@ import {
   filterReferences,
   pinLegacyFilterReferences,
 } from './segment-filter-references.js';
-import { isBrokenFilterAt, segmentMoveSql, weekBefore } from './segment-membership.js';
+import {
+  deferredEvaluation,
+  isBrokenFilterAt,
+  segmentMoveSql,
+  weekBefore,
+} from './segment-membership.js';
 import { addSegmentOwners, type SegmentOwner } from './segment-owner.js';
 import {
   readSegmentDetails,
@@ -665,18 +670,10 @@ export async function storeSegmentUpdate(
       ...(input.name !== undefined ? { name: input.name.trim() } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       definition: definition as Record<string, unknown>,
-      ...(changedStatuses
+      ...(changedDefinition ? { definitionVersion: sql`${segments.definitionVersion} + 1` } : {}),
+      ...(changedDefinition || changedStatuses
         ? {
-            evaluatedAt: null,
-            refreshCursor: null,
-            refreshPagesDone: 0,
-            refreshQueuedAt: sql`now()`,
-          }
-        : {}),
-      ...(changedDefinition
-        ? {
-            definitionVersion: sql`${segments.definitionVersion} + 1`,
-            evaluatedAt: null,
+            evaluatedAt: changedDefinition ? null : deferredEvaluation,
             refreshCursor: null,
             refreshPagesDone: 0,
             refreshQueuedAt: sql`now()`,
@@ -831,7 +828,8 @@ async function invalidateSegmentReferrers(tx: TenantTx, segmentId: string): Prom
   await tx
     .update(segments)
     .set({
-      evaluatedAt: null,
+      evaluatedAt: sql`case when ${segments.id} = any(${sql.param([...affected])}::uuid[])
+        then null else ${deferredEvaluation} end`,
       refreshCursor: null,
       refreshPagesDone: 0,
       refreshQueuedAt: sql`now()`,
