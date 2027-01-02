@@ -34,8 +34,9 @@ const { members } = schema;
  * run after a later merge has changed what the erased id holds.
  *
  * `own` is that. `all` adds the members that only ever carried a fact somebody
- * typed about the person, which the erasure emptied: their record quotes the
- * person, and nothing else over there is about them.
+ * typed about the person, which the erasure emptied, or a tag or a segment that
+ * it took: their record quotes the person, and nothing else over there is about
+ * them.
  */
 export interface MemberCopies {
   own: ErasureScope;
@@ -55,8 +56,9 @@ export async function memberCopyIds(
   // facts are nothing to do with this one: once that one was announced, the
   // copies it named were cleared, and what is there now is the holder's own.
   const erasures = await tx.execute<{ windows: StoredFactWindow[] }>(sql`
-    select e.after->'factWindows' as windows from ${schema.auditEvents} e
-    where e.action = 'member.redacted' and jsonb_typeof(e.after->'factWindows') = 'array'
+    select w.windows from ${schema.auditEvents} e
+    cross join lateral (values (e.after->'factWindows'), (e.after->'labelWindows')) w(windows)
+    where e.action = 'member.redacted' and jsonb_typeof(w.windows) = 'array'
       and e.subjects->>'memberId' in (select jsonb_array_elements_text(${JSON.stringify([...ids])}::jsonb))
       and not exists (
         select 1 from outbound_events this join outbound_events earlier

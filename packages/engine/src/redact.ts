@@ -63,6 +63,7 @@ import {
   type ErasureWindow,
   earlierHolders,
   emptiedFactWindows,
+  erasedLabelWindows,
   erasureSubjects,
   type LabelRestoration,
   labelRestorations,
@@ -1240,6 +1241,7 @@ export async function redactMember(
     );
 
     const decidedAt = input.now ?? (await clockNow(tx));
+    const labelWindows = erasedLabelWindows(labels, erasedIds);
     // The audit row records the erasure; it carries counts, never values.
     const [audit] = await tx
       .insert(auditEvents)
@@ -1274,6 +1276,9 @@ export async function redactMember(
           // This run's alone: whoever reads them reads every row of the erasure.
           ...(newFactWindows.length > 0
             ? { factWindows: storedFactWindows(closeWindowsAt(newFactWindows, decidedAt)) }
+            : {}),
+          ...(labelWindows.length > 0
+            ? { labelWindows: storedFactWindows(closeWindowsAt(labelWindows, decidedAt)) }
             : {}),
           notes: erasedNotes.length,
           observations: result.observations,

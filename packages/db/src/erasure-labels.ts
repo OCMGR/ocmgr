@@ -45,6 +45,7 @@ import { sql } from 'drizzle-orm';
 import {
   accountsHeldAtMany,
   type ErasureScope,
+  type ErasureWindow,
   identityWindows,
   SKEW_MS,
   scopeCovers,
@@ -1012,4 +1013,46 @@ export function withoutRestored(
     segments: labels.segments.filter((r) => !segments.has(`${r.memberId}|${r.segmentId}`)),
     customValues: labels.customValues.filter((r) => !values.has(`${r.memberId}|${r.fieldId}`)),
   };
+}
+
+/**
+ * The spans in which a live member showed a tag or a segment that this erasure
+ * takes: on the member that has it now, and on each one it was moved from. A
+ * CRM or warehouse row sent in that time names it, whether or not the member
+ * held the person's accounts then. Nothing else about that member is a copy, so
+ * these spans never join the scope's. No mapping sends custom values.
+ */
+export function erasedLabelWindows(
+  labels: Pick<AttributedLabels, 'tags' | 'segments' | 'moves'>,
+  erased: readonly string[],
+): ErasureWindow[] {
+  const out = new Map<string, ErasureWindow>();
+  const add = (memberId: string, from: number, to: number | null) => {
+    if (erased.includes(memberId)) return;
+    const start = from - SKEW_MS;
+    const end = to === null ? null : to + SKEW_MS;
+    const seen = out.get(memberId);
+    out.set(memberId, {
+      memberId,
+      from: new Date(Math.min(start, seen?.from?.getTime() ?? start)),
+      to:
+        end === null || seen?.to === null
+          ? null
+          : new Date(Math.max(end, seen?.to?.getTime() ?? end)),
+    });
+  };
+  const rows = [
+    ...labels.tags.map((r) => ({ ...r, kind: 'tags' as const, key: r.tagId })),
+    ...labels.segments.map((r) => ({ ...r, kind: 'segments' as const, key: r.segmentId })),
+  ];
+  for (const row of rows) {
+    const written = Number(row.stamp) / 1000;
+    add(row.memberId, written, null);
+    for (const move of labels.moves)
+      if (move.at >= written && move.ids[row.kind]?.has(row.key)) {
+        add(move.from, written, move.at);
+        add(move.to, move.at, null);
+      }
+  }
+  return [...out.values()];
 }
