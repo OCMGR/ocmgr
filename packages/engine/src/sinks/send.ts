@@ -2,7 +2,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
-import { assertPieceEgress, sinkMappingById } from '@ocmgr/pieces-host';
+import { eventsIncludePersonalData } from '@ocmgr/events';
+import { AnalyticsSinkConfig, assertPieceEgress, sinkMappingById } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { bindContactDelivery } from '../community-actions.js';
@@ -17,6 +18,10 @@ import {
 import { operationsAccess } from '../operations-access.js';
 import { organisationReadySql } from '../organisation-erasure.js';
 import { organisationKeyOf } from '../organisation-key.js';
+import { organisationExportableSql } from '../organisation-send.js';
+import { getWorkspaceSettings } from '../team-state.js';
+import { audience } from './activity-backfill.js';
+import { analyticsMembersWithKey } from './analytics-backfill.js';
 import {
   assertConnectionCarriesPiece,
   organisationSinkPredicate,
@@ -125,7 +130,6 @@ export async function sendToSink(
     assertPieceEgress(piece.piece);
     const refs = input.organisation_ids ?? (input.member_ids as string[]);
     const uniqueRefs = [...new Set(refs.map((ref) => (organisation ? ref : ref.toLowerCase())))];
-    // Bounded references only; no profiles or contact properties are rendered for this plan.
     const resolved = organisation
       ? (
           await tx.execute<{ ref: string; id: string | null }>(sql`
@@ -164,27 +168,40 @@ export async function sendToSink(
     const ids = [...new Set(resolved.map((row) => row.id as string))];
     const filter = SinkFilter.parse(sink.filter);
     const predicate = organisation
-      ? await organisationSinkPredicate(tx, filter, ids)
-      : await sinkPredicate(tx, filter);
+      ? sql`${await organisationSinkPredicate(tx, filter, ids)} and ${organisationExportableSql(await getWorkspaceSettings(tx))}`
+      : sink.kind === 'analytics'
+        ? await audience(tx, sink)
+        : sql`m.status = 'active'
+            and not exists (select 1 from audit_events a where a.action = 'member.redacted'
+              and a.subjects->>'memberId' = m.id::text)
+            and ${(await sinkPredicate(tx, filter)) ?? sql`true`}`;
     const targets = sql.join(
       ids.map((id) => sql`${id}::uuid`),
       sql`, `,
     );
-    const eligible = new Set(
-      (
-        await tx.execute<{ id: string }>(
-          organisation
-            ? sql`select o.id from organisations o where o.id in (${targets}) and ${predicate}`
-            : sql`select m.id from members m
+    const matches = (
+      await tx.execute<{ id: string }>(
+        organisation
+          ? sql`select o.id from organisations o where o.id in (${targets}) and ${predicate}`
+          : sql`select m.id from members m
           left join lateral (select p.* from member_profiles p
             where p.workspace_id = m.workspace_id and p.member_id = m.id offset 0) p on true
-          where m.id in (${targets}) and m.status = 'active'
-            and not exists (select 1 from audit_events a where a.action = 'member.redacted'
-              and a.subjects->>'memberId' = m.id::text)
-            and ${predicate ?? sql`true`}`,
-        )
-      ).rows.map((row) => row.id),
-    );
+          where m.id in (${targets}) and ${predicate}`,
+      )
+    ).rows.map((row) => row.id);
+    const eligible = new Set(matches);
+    const keyed =
+      sink.kind === 'analytics'
+        ? new Set(
+            await analyticsMembersWithKey(
+              tx,
+              sink,
+              matches,
+              AnalyticsSinkConfig.parse(sink.config),
+              await eventsIncludePersonalData(tx),
+            ),
+          )
+        : undefined;
     const skipped: { id: string; reason: string }[] = [];
     const chosen: string[] = [];
     const seen = new Set<string>();
@@ -194,8 +211,12 @@ export async function sendToSink(
       else if (!eligible.has(id))
         skipped.push({
           id,
-          reason: 'subject is not eligible under the sink filter and community or erasure rules',
+          reason: organisation
+            ? 'organisation is outside the sink filter or withheld by community or personal-data rules'
+            : 'subject is not eligible under the sink filter and community or erasure rules',
         });
+      else if (keyed && !keyed.has(id))
+        skipped.push({ id, reason: 'no usable analytics destination ID' });
       else chosen.push(id);
       seen.add(id);
     }

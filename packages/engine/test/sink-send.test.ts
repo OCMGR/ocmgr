@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { schema, type TenantTx } from '@ocmgr/db';
-import { recordEvent } from '@ocmgr/events';
+import { recordEvent, setEventsIncludePersonalData } from '@ocmgr/events';
 import { createPieceConnector, pieceMapping, sinkMappingById } from '@ocmgr/pieces-host';
 import { eq, type SQLWrapper, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -16,6 +16,7 @@ import { tagMember } from '../src/labels.js';
 import { aliasOrganisation } from '../src/organisation-aliases.js';
 import {
   createSink,
+  previewSinkBackfill,
   recoverSinkDeliveries,
   SendToSinkInput,
   sendToSink,
@@ -57,6 +58,8 @@ describe.skipIf(databaseUrl() === null)('selected sink sends', () => {
         .values([{}, {}])
         .returning({ id: schema.members.id });
       if (!organisation) return people.map((row) => row.id);
+      // The reference-resolution fixtures intentionally send one-person companies.
+      await setEventsIncludePersonalData(tx, true);
       const orgs = await tx
         .insert(schema.organisations)
         .values([
@@ -252,6 +255,29 @@ describe.skipIf(databaseUrl() === null)('selected sink sends', () => {
         .where(eq(schema.sinks.id, sink.id)),
     );
     expect((await t.db.tenant(ws, (tx) => sendToSink(tx, input, actor))).queued).toBe(0);
+  });
+  it('counts and queues only organisations the personal-data setting permits', async () => {
+    const { ws, ids, sink, input } = await fixture(true);
+    await t.db.tenant(ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, false);
+      const [peer] = await tx.insert(schema.members).values({}).returning();
+      if (!peer || !ids[0]) throw new Error('Missing fixture member or company');
+      await tx
+        .insert(schema.organisationMembers)
+        .values({ organisationId: ids[0], memberId: peer.id });
+      // The materialised headcount still says one. The renderer checks live membership.
+      expect((await previewSinkBackfill(tx, sink.id)).groups).toBe(1);
+      const dry = await sendToSink(tx, { ...input, dry_run: true }, actor);
+      expect(dry.plan).toMatchObject({ count: 1, ids: [ids[0]] });
+      expect(dry.skipped.map((r) => r.id)).toEqual([ids[1]]);
+      const result = await sendToSink(tx, input, actor);
+      expect(result.queued).toBe(1);
+      expect(result.skipped).toEqual(dry.skipped);
+      await tagMember(tx, { memberId: peer.id, tag: 'team', actor });
+      expect((await previewSinkBackfill(tx, sink.id)).groups).toBe(0);
+      await setEventsIncludePersonalData(tx, true);
+      expect((await previewSinkBackfill(tx, sink.id)).groups).toBe(2);
+    });
   });
   it('skips a company whose only member is staff', async () => {
     const { ws, ids, input } = await fixture(true);

@@ -235,9 +235,11 @@ fields:
     join: ';'
   - from: /first_seen
     to: OCMGR_First_Seen__c
+    precision: millisecond
     redact_value: null
   - from: /last_seen
     to: OCMGR_Last_Seen__c
+    precision: millisecond
     redact_value: null
   - from: /activity_90d
     to: OCMGR_Activity_90d__c
@@ -271,7 +273,7 @@ samples:
       segments: [ Champions ]
       sources: [ github, slack ]
       first_seen: '2025-02-01T09:00:00.000Z'
-      last_seen: '2026-09-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000999Z'
       activity_90d: 42
       organisation_name: Acme
       organisation_domain: acme.io
