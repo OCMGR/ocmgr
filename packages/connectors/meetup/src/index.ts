@@ -213,6 +213,19 @@ export function createMeetupConnector(
     configSchema: MeetupConfig,
     cursorSchema: MeetupCursor,
     discover,
+    async logo(ctx) {
+      const { groupByUrlname: group } = await query<{
+        groupByUrlname: { keyGroupPhoto?: { id: string; baseUrl: string } | null } | null;
+      }>(
+        ctx,
+        'query($urlname: String!) { groupByUrlname(urlname: $urlname) { keyGroupPhoto { id baseUrl } } }',
+        { urlname: ctx.config.urlname },
+      );
+      const photo = group?.keyGroupPhoto;
+      return photo?.id && photo.baseUrl
+        ? { url: `${photo.baseUrl.replace(/\/?$/, '/')}${photo.id}/676x380.jpg` }
+        : null;
+    },
     async verify(ctx) {
       try {
         const self = await query<{ self: Member | null }>(ctx, 'query { self { id name } }', {});

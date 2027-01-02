@@ -192,7 +192,11 @@ export function v1Router(
       // whose input is all path (`body ?? {}`) accept `curl -X POST`. A write
       // whose binding reads no body is refused by `queryInput` if it has one.
       const body =
-        route.method === 'GET' ? undefined : await readJson(c, maxBody, { emptyIsAbsent: true });
+        route.method === 'GET'
+          ? undefined
+          : await readJson(c, Math.max(maxBody, route.maxBodyBytes ?? 0), {
+              emptyIsAbsent: true,
+            });
       // A tag filter's comma is a list separator unless the whole value is a
       // tag's name; only that question needs the database, and only when a
       // value has a comma in it to ask about.

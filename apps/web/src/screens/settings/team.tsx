@@ -7,6 +7,7 @@ import { Control } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { SettingsSection } from '../../ui/SettingsSection.js';
+import { WorkspaceLogo } from './logo.js';
 import { message } from './shared.js';
 import { MAX_REPLY_SLA_HOURS, useTeamSettings } from './use-team.js';
 
@@ -47,7 +48,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
       <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <SettingsHeading
         title="Workspace"
-        description="Define your team and how you measure community activity."
+        description="Set your logo, define your team and choose how you measure community activity."
       />
       {settings.isPending && <p className="text-base text-muted">Reading…</p>}
       {settings.isError && (
@@ -57,6 +58,7 @@ export function Team({ isOwner }: { isOwner: boolean }) {
           onRetry={() => void settings.refetch()}
         />
       )}
+      <WorkspaceLogo logo={settings.data?.logo} isOwner={isOwner} />
       <SettingsSection
         title="Your team"
         description="Keep your own staff out of community counts and default activity filters."

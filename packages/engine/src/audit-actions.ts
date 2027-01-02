@@ -92,6 +92,7 @@ export const AUDIT_ACTIONS = [
   'settings.events_include_personal_data',
   'settings.agent_privacy',
   'settings.judgment',
+  'settings.logo',
   'settings.reply_sla_updated',
   'settings.team_updated',
   'settings.usage_limit',

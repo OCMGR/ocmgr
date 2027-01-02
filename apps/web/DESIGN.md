@@ -375,6 +375,7 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | A part still loading | `Skeleton` (`ui/Skeleton.tsx`), one per line it stands for | `animate-pulse` in a screen |
 | A status | `ResultDot` in a line or cell, `DotPill` beside a name, `StatusDot` alone (`ui/StatusDot.tsx`) | Coloured words, a dot drawn by hand |
 | A share of a whole beside its number | `Meter` (`ui/Meter.tsx`) | A bar drawn by hand |
+| A workspace | `WorkspaceAvatar` (`ui/WorkspaceAvatar.tsx`): its logo, or up to two initials on clay | A plain clay square, a vendor's image address |
 | A thing with no photo | `Tile` (`ui/Tile.tsx`) | A letter in a box of its own size |
 | Copy something | `CopyButton`, `CopyField`, `useCopy` (`ui/Copy.tsx`) | `navigator.clipboard`, a button that turns into "Copied" |
 | A secret shown one time | `SecretOnce` (`ui/SecretOnce.tsx`) | A key in a plain paragraph |
@@ -482,6 +483,8 @@ wraps, and goes above the buttons on a phone.
 (`SettingsHeading`) is 16px. Each section has a 13px semibold heading in a
 220px lane on the left, with 40px before the controls. The lanes stack below
 900px. Leave 28px (`gap-7`) between sections, with no rules.
+The workspace's logo is the first section of General. It saves as soon as a file
+is chosen, apart from the form under it.
 A section that holds a table is `wide`: the heading goes above it, with its one
 outline button on the right, and the table has the whole width.
 A connection leads with what a person recognises (its name, when it was

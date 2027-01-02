@@ -37,6 +37,7 @@ import {
 } from '@ocmgr/auth';
 import { stripTrailingCharacters } from '@ocmgr/core';
 import { needsWorkspaceFactor, type TenantDb } from '@ocmgr/db';
+import type { WorkspaceLogoRuntime } from '@ocmgr/engine';
 import { GrantTargets as GrantTargetsBody, ResetTwoFactorInput } from '@ocmgr/mcp';
 import type { Context, Hono } from 'hono';
 import { DEFAULT_MAX_BODY_BYTES, readBodyBytes, readJson } from './body.js';
@@ -65,6 +66,7 @@ import {
 import { scimAnonymousThrottle } from './scim-rate-limit.js';
 import { clientIp } from './trusted-proxy.js';
 import { contextPhoto, mountUserPhotos, type PhotoDeps } from './user-photos.js';
+import { mountWorkspaceLogos, withLogos } from './workspace-logos.js';
 import { requireExpectedSession } from './workspace-precondition.js';
 
 /**
@@ -128,7 +130,14 @@ export interface AuthContextBody {
     /** Where the photo came from, for the label on Account. */
     imageSource: 'upload' | 'github' | 'slack' | 'google' | 'gravatar' | 'initials' | null;
   };
-  workspaces?: { id: string; name: string; slug: string; role: string }[];
+  workspaces?: {
+    id: string;
+    name: string;
+    slug: string;
+    role: string;
+    /** Same-origin `/auth/workspace-logo/…` URL, or null to draw initials. */
+    logo: string | null;
+  }[];
   activeWorkspaceId?: string | null;
   twoFactorRequired?: boolean;
   twoFactorEnabled?: boolean;
@@ -148,6 +157,8 @@ export interface AuthMountOptions {
   cellCookieDomain?: string;
   /** Photo lookups; absent means none (tests), `{}` means the egress fetch. */
   photos?: PhotoDeps;
+  /** Asks connected sources for a workspace logo; absent means none is looked up. */
+  logos?: WorkspaceLogoRuntime;
   /** Sign-in emails per normalised recipient; defaults to `SIGN_IN_EMAIL_RATE_LIMIT`. */
   signInEmailRateLimit?: RateLimitPolicy;
 }
@@ -329,7 +340,8 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
         '/auth/oauth/connectors/revoke',
         '/auth/avatar',
       ].includes(c.req.path) ||
-      c.req.path.startsWith('/auth/avatar/')
+      c.req.path.startsWith('/auth/avatar/') ||
+      c.req.path.startsWith('/auth/workspace-logo/')
     ) {
       const verdict = limiter.take(`session:${anonymousBucket(clientIp(c))}`);
       for (const [key, value] of Object.entries(rateLimitHeaders(verdict))) c.header(key, value);
@@ -428,7 +440,9 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
     const remember = cellCookie(options.publicUrl, options.cellCookieDomain);
     if (remember !== null) c.header('Set-Cookie', remember);
     const [workspaces, photo] = await Promise.all([
-      listMemberships(auth, session.userId),
+      listMemberships(auth, session.userId).then((memberships) =>
+        withLogos(options.db, memberships, session.workspaceId, options.logos),
+      ),
       contextPhoto(auth, session, options.photos),
     ]);
     return c.json({
@@ -440,6 +454,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
         name: w.name,
         slug: w.slug,
         role: w.role,
+        logo: w.logo,
       })),
       // A session that names a workspace the person has since been removed from
       // reports the id anyway: the picker then shows it as unavailable rather
@@ -566,6 +581,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
   });
 
   mountUserPhotos(app, auth, options.db, options.photos);
+  mountWorkspaceLogos(app, auth, options.db);
 
   app.post('/auth/two-factor/reset', async (c) => {
     if (c.req.header('authorization')) throw forbidden('A human owner session is required.');

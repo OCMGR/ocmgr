@@ -8,13 +8,13 @@ import {
   viewBackupCodes,
 } from '../api/auth.js';
 import { activeWorkspace, useSession, useSignOut, useSwitchWorkspace } from '../api/session.js';
-import { firstCharacter } from '../lib/characters.js';
 import { Confirm } from '../ui/Confirm.js';
 import { ErrorLine } from '../ui/FormMessage.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, ScrollPage } from '../ui/Shell.js';
+import { WorkspaceAvatar } from '../ui/WorkspaceAvatar.js';
 import { Profile } from './account/Profile.js';
 import { BackupCodes, FactorError } from './two-factor/fields.js';
 import { Passkeys } from './two-factor/passkeys.js';
@@ -89,12 +89,7 @@ export function Account() {
                   }}
                   className="flex min-h-admin-row-m w-full items-center gap-3 border-b border-rule px-3.5 py-3 text-left last:border-b-0 disabled:opacity-45"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="flex size-workspace-m shrink-0 items-center justify-center rounded-control bg-solid text-base font-semibold text-solid-ink"
-                  >
-                    {firstCharacter(item.name).toUpperCase()}
-                  </span>
+                  <WorkspaceAvatar workspace={item} size={26} />
                   <span className="min-w-0 grow break-words text-admin-row-m">{item.name}</span>
                   {item.id === workspace?.id && (
                     <span aria-hidden="true" className="text-accent-text">

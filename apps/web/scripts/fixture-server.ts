@@ -572,6 +572,7 @@ const LINKS = [
 const signedIn = process.env.SIGNED_OUT !== '1';
 // Screenshot modes: FIXTURE_WORKSPACES=0|1|3 starts with no active workspace;
 // FIXTURE_SSO=none|auth0|oidc (default okta) selects the Security card;
+// FIXTURE_LOGO=none|found|upload starts Settings > General in that logo state (default found);
 // FIXTURE_SECURITY=empty shows Security with no domains, SCIM, providers or clients.
 // Extra-workspace shots: FIXTURE_ACTIVE_WORKSPACE=ws-1|ws-2 chooses a page directly;
 // FIXTURE_HOSTING=active|past_due|canceled, FIXTURE_WORKSPACE_LIMIT=3 (unset = unlimited),
@@ -581,6 +582,19 @@ const instanceWorkspaces = EXTRA_WORKSPACES.slice(0, Number(process.env.FIXTURE_
 const workspaceFixtures = instanceWorkspaces
   .filter((workspace) => process.env.FIXTURE_PARENT_MEMBER !== '0' || workspace.id !== 'ws-1')
   .map((workspace) => ({ ...workspace, role: process.env.FIXTURE_ROLE ?? workspace.role }));
+let logoSource: 'upload' | 'connection' | null =
+  process.env.FIXTURE_LOGO === 'none'
+    ? null
+    : process.env.FIXTURE_LOGO === 'upload'
+      ? 'upload'
+      : 'connection';
+const logoFoundFrom = process.env.FIXTURE_LOGO === 'none' ? null : 'slack';
+const LOGOS = {
+  connection:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" fill="#1f4d3a"/><circle cx="100" cy="128" r="52" fill="#f4d35e"/><circle cx="156" cy="128" r="52" fill="#ee964b" fill-opacity=".85"/></svg>',
+  upload:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" fill="#2b2d6e"/><path d="M128 52 204 184H52Z" fill="#fff"/></svg>',
+};
 let activeWorkspaceId: string | null =
   process.env.FIXTURE_ACTIVE_WORKSPACE ?? (process.env.FIXTURE_WORKSPACES ? null : 'ws-1');
 const fixtureHosting = process.env.FIXTURE_HOSTING;
@@ -1027,7 +1041,13 @@ const ROUTES: Record<string, (url: URL) => unknown> = {
           twoFactorRequired: FACTOR_REQUIRED,
           methods: { magicLink: true, github: SOCIAL, slack: SOCIAL },
           user: { id: 'user-1', email: 'ada@lattice.com', name: 'Ada Lovelace' },
-          workspaces: workspaceFixtures,
+          workspaces: workspaceFixtures.map((workspace) => ({
+            ...workspace,
+            logo:
+              workspace.id === 'ws-1' && logoSource !== null
+                ? `/auth/workspace-logo/ws-1?v=${logoSource === 'upload' ? 'b2' : 'a1'}`
+                : null,
+          })),
           activeWorkspaceId,
         }
       : { signedIn: false, methods: { magicLink: true, github: SOCIAL, slack: SOCIAL } },
@@ -1595,6 +1615,7 @@ const ROUTES: Record<string, (url: URL) => unknown> = {
   },
   '/v1/usage': () => usageFixture(),
   '/v1/settings': () => ({
+    logo: { source: logoSource, foundFrom: logoFoundFrom },
     workspaceLimit: workspaceLimit(),
     requireTwoFactor: FACTOR_REQUIRED,
     ssoDefaultRole: 'member',
@@ -1974,6 +1995,18 @@ createServer(async (req, res) => {
     res.writeHead(201, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ...workspace, billingWorkspaceId: 'ws-1' }));
     return;
+  }
+  if (url.pathname === '/auth/workspace-logo/ws-1' && logoSource !== null) {
+    res.writeHead(200, { 'content-type': 'image/svg+xml' });
+    res.end(LOGOS[logoSource]);
+    return;
+  }
+  if (url.pathname === '/v1/settings' && req.method === 'PATCH') {
+    let data = '';
+    for await (const chunk of req) data += chunk;
+    const { logo } = JSON.parse(data) as { logo?: string | null };
+    if (logo !== undefined)
+      logoSource = logo !== null ? 'upload' : logoFoundFrom === null ? null : 'connection';
   }
   if (url.pathname === '/auth/organization/set-active' && req.method === 'POST') {
     let data = '';

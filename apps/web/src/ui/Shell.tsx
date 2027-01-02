@@ -57,6 +57,7 @@ import { StatusDot } from './StatusDot.js';
 import { Tooltip } from './Tooltip.js';
 import { UserAvatar } from './UserAvatar.js';
 import { usePopover } from './usePopover.js';
+import { WorkspaceAvatar } from './WorkspaceAvatar.js';
 
 /** Every path that opens Members' sub-links in the sidebar. */
 const MEMBERS_SECTION = ['/members', '/import', '/review', '/merges', '/network'];
@@ -610,7 +611,7 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
     >
       <span
         className={cx(
-          'flex size-5 shrink-0 items-center justify-center rounded-chip ring-1 ring-inset text-muted',
+          'flex size-[22px] shrink-0 items-center justify-center rounded-chip ring-1 ring-inset text-muted',
           atCap ? 'ring-rule' : 'ring-faint',
         )}
         aria-hidden="true"
@@ -637,13 +638,7 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
   );
   const name = (
     <>
-      <span
-        className={cx(
-          'inline-block shrink-0 bg-clay',
-          compact ? 'size-workspace-m rounded-control' : 'size-[22px] rounded-chip',
-        )}
-        aria-hidden="true"
-      />
+      <WorkspaceAvatar workspace={current} size={compact ? 26 : 22} />
       <span
         className={cx('grow truncate font-semibold text-ink', compact ? 'text-title' : 'text-nav')}
       >
@@ -701,10 +696,7 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
                 }}
                 className="flex h-thead items-center gap-2.5 rounded-control px-2 text-left text-base text-ink hover:bg-wash"
               >
-                <span
-                  className="inline-block size-5 shrink-0 rounded-chip bg-clay"
-                  aria-hidden="true"
-                />
+                <WorkspaceAvatar workspace={w} size={22} />
                 <span
                   className={cx('grow truncate', w.id === current?.id && 'font-semibold')}
                   title={w.name}

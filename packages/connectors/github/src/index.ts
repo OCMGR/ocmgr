@@ -558,6 +558,13 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
       }
       return bodies;
     },
+    async logo(ctx) {
+      const client = await clientFor(ctx);
+      const org = await client.request<{ avatar_url?: string }>('GET /orgs/{org}', {
+        org: ctx.config.org,
+      });
+      return org.data.avatar_url ? { url: org.data.avatar_url, maybeIdenticon: true } : null;
+    },
     async verify(ctx): Promise<VerifyResult> {
       try {
         if (

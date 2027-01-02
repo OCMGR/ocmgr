@@ -43,6 +43,8 @@ export interface RouteBinding {
   method: Method;
   /** Hono path, e.g. `/members/:id`. `path()` renders the OpenAPI form. */
   path: string;
+  /** For a body that may pass the ordinary limit, such as an encoded image. */
+  maxBodyBytes?: number;
   /**
    * What to register with Hono, when `path` is a shape its router cannot parse.
    *
