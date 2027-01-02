@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { link, schema, type TenantTx } from '@ocmgr/db';
+import { clockNow, link, schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -44,6 +44,7 @@ import { getMetric } from '../src/metrics/index.js';
 import { METRIC_RECIPES } from '../src/metrics/recipes.js';
 import { rebuildOrganisations } from '../src/organisations.js';
 import {
+  enrolActivities,
   evaluateOutcomes,
   outcomeDefinition,
   previewOutcome,
@@ -678,6 +679,53 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       await checkEntry(tx, id, await memberOf(tx, a.id));
     }));
 
+  const firstPage = async (tx: TenantTx, id: string) => {
+    expect((await refreshSegmentPage(tx, id)).complete).toBe(false);
+    await tx.execute(
+      sql`update segments set refresh_queued_at=now()-interval '2 hours' where id=${id}`,
+    );
+  };
+  // Put the filler after every generated v4 member ID.
+  const fillLastPage = (tx: TenantTx) =>
+    tx.execute(sql`insert into members(id)
+      select ('ffffffff-ffff-ffff-ffff-' || left(md5(random()::text),12))::uuid from generate_series(1,2001)`);
+
+  it('a committed first page carries the snooze even when the next page must restart', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { a, b, id, since } = await t.db.tenant(ws, async (tx) => {
+      const { a, b } = await people(tx);
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      await fillLastPage(tx);
+      const { id } = await createSegment(tx, { name: 'Active', definition: active });
+      await firstPage(tx, id);
+      const since = await status(tx, id, a.memberId);
+      expect(since).toBeTruthy();
+      await setSegmentMemberStatus(
+        tx,
+        { memberId: a.memberId, segment: id, snooze_until: '2040-02-03' },
+        userActor,
+      );
+      return { a, b, id, since };
+    });
+    await t.db.tenant(ws, async (tx) => {
+      await watch(tx, id);
+      const merged = await link(tx, a.id, b.id, linkMeta());
+      const followUps = mergeFollowUps(merged.segmentChanges ?? []);
+      expect(followUps.has(id)).toBe(true);
+      await evaluateMatchedFollowUps(tx, followUps, await clockNow(tx));
+      expect(await refreshSegmentPage(tx, id)).toMatchObject({ complete: false, pagesDone: 1 });
+      expect(await getSegmentMemberStatus(tx, { segment: id, memberId: b.memberId })).toMatchObject(
+        {
+          enteredAt: since,
+          snoozedUntil: '2040-02-03T00:00:00.000Z',
+        },
+      );
+      expect((await segmentHistoryFor(tx, id)).totals.entered).toBe(1);
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+      expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
+    });
+  });
+
   it('matcher follow-up after a deferred edit cannot transfer the previous filter result', () =>
     scenario(async (tx) => {
       const { a, b } = await people(tx);
@@ -692,7 +740,11 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
         { memberId: a.memberId, segment: id, snooze_until: '2040-02-03' },
         userActor,
       );
-      await tx.execute(sql`insert into members select from generate_series(1,2001)`);
+      await fillLastPage(tx);
+      await tx.execute(
+        sql`update segments set evaluated_at=now()-interval '2 hours' where id=${id}`,
+      );
+      await firstPage(tx, id);
       await updateSegment(tx, { segment: id, definition: { filter: anyTag('blue') } });
       await watch(tx, id);
       const merged = await link(tx, a.id, b.id, linkMeta());
@@ -1115,6 +1167,52 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       ).toEqual([]);
     }));
 
+  const entryCause = async (tx: TenantTx, member: string) =>
+    (
+      await tx.execute(sql`select change->>'cause' as cause from segment_memberships
+      where member_id=${member} and left_at is null`)
+    ).rows[0]?.cause;
+
+  it.each([
+    ['older', false],
+    ['newer', false],
+    ['older', true],
+    ['newer', true],
+  ] as const)('a return forwarded to a %s holder checks for a departure (%s)', (age, departed) =>
+    scenario(async (tx) => {
+      const { a, b, c } = await people(tx);
+      const { id } = await createSegment(tx, {
+        name: 'Active',
+        definition: { filter: { all: [anyTag('red', 'blue'), { not: anyTag('blocked') }] } },
+      });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      const first = await status(tx, id, a.memberId);
+      const merged = await join(tx, a.memberId, b.memberId);
+      if (departed) await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      const target =
+        age === 'older'
+          ? c
+          : await seedIdentity(tx, a.connectionId, { memberCreatedAt: await clockNow(tx) });
+      await watch(tx, id);
+      // Pause the filter across the undo and the second link.
+      await deleteTag(tx, { tag: 'blue' });
+      await undo(tx, merged);
+      await link(tx, a.id, target.id, linkMeta());
+      expect(await pendingFor(tx, target.memberId)).toHaveLength(1);
+      await createTag(tx, { name: 'blue' });
+      if (departed) {
+        await checkEntry(tx, id, target.memberId);
+        expect(await status(tx, id, target.memberId)).not.toBe(first);
+      } else {
+        expect(await status(tx, id, target.memberId)).toBe(first);
+        expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 1, left: 0 });
+        expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+        expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
+        expect(await entryCause(tx, target.memberId)).toBe('unmerge');
+      }
+    }),
+  );
+
   it('follows two links made before either profile job runs', async () =>
     scenario(async (tx) => {
       const { a, b, c } = await people(tx);
@@ -1124,13 +1222,53 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       });
       await tagMember(tx, { memberId: a.memberId, tag: 'red' });
       const first = await status(tx, id, a.memberId);
+      await watch(tx, id);
       await link(tx, a.id, b.id, linkMeta());
       await link(tx, b.id, c.id, linkMeta());
       expect(await memberOf(tx, a.id)).toBe(c.memberId);
       await recomputeProfiles(tx, [c.memberId], { membershipChanged: true });
       expect(await status(tx, id, c.memberId)).toEqual(first);
+      expect(await entryCause(tx, c.memberId)).toBe('link');
       expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 1, left: 0 });
+      expect(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
+      expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
     }));
+
+  it('analytics bridges a delayed rebuild only while the entrant stays with the holder', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { a, b, linkId, first, opened } = await t.db.tenant(ws, async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, {
+        name: 'Either',
+        definition: { filter: anyTag('red', 'blue') },
+      });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      const first = await status(tx, id, a.memberId);
+      const { linkId } = await link(tx, a.id, b.id, linkMeta());
+      await tx.execute(sql`select pg_sleep(0.005)`);
+      await recomputeProfiles(tx, [b.memberId], { membershipChanged: true });
+      const [row] = await tx
+        .select()
+        .from(schema.segmentMemberships)
+        .where(eq(schema.segmentMemberships.memberId, b.memberId));
+      if (!row) throw new Error('Expected the delayed entry');
+      return { a, b, linkId, first, opened: row.enteredAt };
+    });
+    const [combined, ...rest] = await rowsOf(ws);
+    expect(rest).toHaveLength(0);
+    expect(combined?.member_id).toBe(b.memberId);
+    expect(Date.parse(String(combined?.entered_at))).toBe(Date.parse(String(first)));
+    // B now qualifies independently. Undo leaves B's physical row open.
+    const returned = await t.db.tenant(ws, async (tx) => {
+      await tagMember(tx, { memberId: b.memberId, tag: 'blue' });
+      await undo(tx, linkId);
+      return memberOf(tx, a.id);
+    });
+    const rows = await rowsOf(ws);
+    expect(rows.map((r) => r.member_id)).toEqual([returned, b.memberId]);
+    expect(Date.parse(String(rows[0]?.entered_at))).toBe(Date.parse(String(first)));
+    expect(Date.parse(String(rows[1]?.entered_at))).toBe(opened.getTime());
+  });
 
   it('does not turn a delayed rebuild into a second enrolment', async () =>
     scenario(async (tx) => {
@@ -1453,6 +1591,76 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
       expect((await segmentHistoryFor(tx, id)).totals).toEqual({ entered: 1, left: 0 });
     }));
 
+  it.each(['before undo', 'other alias', 'retired alias', 'activity holder'])(
+    'an activity case credits a real segment goal only on the relevant member (%s)',
+    async (who) => {
+      const ws = await seedWorkspace(t.system);
+      const { a, b, c, goal, merged } = await t.db.tenant(ws, async (tx) => {
+        const { a, b, c } = await people(tx);
+        const merged = await join(tx, a.memberId, b.memberId);
+        const { id: goal } = await createSegment(tx, { name: 'Goal' });
+        await saveOutcome(
+          tx,
+          saveOutcomeInput.parse({
+            name: 'Activity goal',
+            request_key: 'activity-goal-377',
+            state: 'active',
+            definition: {
+              start: 'activity',
+              startActivity: 'post',
+              goal: 'segment',
+              goalSegment: goal,
+              manual: true,
+              hours: 24,
+            },
+          }),
+        );
+        const [event] = (
+          await tx.execute<{ id: string }>(sql`with a as (
+          insert into activity_events(identity_id,connection_id,type,occurred_at,external_id)
+          values(${a.id},${a.connectionId},'post',clock_timestamp(),'post') returning id,occurred_at)
+          insert into outbound_events(topic,occurred_at,payload,activity_id)
+          select 'activity.created',occurred_at,jsonb_build_object('activity_id',id),id from a
+          returning activity_id as id`)
+        ).rows;
+        if (!event) throw new Error('Expected activity');
+        await enrolActivities(tx, [event.id]);
+        expect(await tx.select().from(schema.outcomeCases)).toMatchObject([
+          { memberId: b.memberId },
+        ]);
+        return { a, b, c, goal, merged };
+      });
+      // The goal and the activity must have different transaction IDs.
+      await t.db.tenant(ws, async (tx) => {
+        const enter = (memberId: string) =>
+          addToSegment(tx, { segment: goal, memberIds: [memberId] });
+        if (who === 'before undo') await enter(b.memberId);
+        await undo(tx, merged);
+        if (who === 'activity holder') await enter(await memberOf(tx, a.id));
+        if (who === 'other alias' || who === 'retired alias') {
+          await undo(tx, await join(tx, b.memberId, c.memberId));
+          const alias = await memberOf(tx, b.id);
+          await enter(alias);
+          if (who === 'retired alias') {
+            const other = await seedIdentity(tx, b.connectionId, {
+              memberCreatedAt: new Date('2019-01-01'),
+            });
+            await join(tx, alias, other.memberId);
+          }
+        }
+        const end = await clockNow(tx);
+        await tx.execute(sql`update outcome_cases set deadline=${end},next_check=${end}`);
+      });
+      await t.db.tenant(ws, async (tx) => {
+        await refreshSegment(tx, goal);
+        expect(await evaluateOutcomes(tx)).toBe(1);
+        expect(await tx.select().from(schema.outcomeCases)).toMatchObject([
+          { state: who.endsWith('alias') ? 'missed' : 'met' },
+        ]);
+      });
+    },
+  );
+
   it.each(['entrant', 'survivor', 'after merge', 'carried'])(
     'only credits real goal entries across changes of member ID (%s)',
     async (who) => {
@@ -1605,6 +1813,28 @@ describe.skipIf(databaseUrl() === null)('segment movement and retained history',
         expect.soft(await sweepSegmentRoutes(tx, {})).toHaveLength(0);
         expect(await tx.select().from(schema.outcomeCases)).toHaveLength(0);
       }),
+  );
+
+  it.each(['match', 'miss', 'snapshot'])('an imported explicit add before rebuild (%s)', (how) =>
+    scenario(async (tx) => {
+      const { a, b } = await people(tx);
+      const { id } = await createSegment(tx, { name: 'Active', definition: active });
+      await tagMember(tx, { memberId: a.memberId, tag: 'red' });
+      if (how !== 'match') await tagMember(tx, { memberId: b.memberId, tag: 'blocked' });
+      const first = await status(tx, id, a.memberId);
+      await link(tx, a.id, b.id, linkMeta());
+      await applyLabelAssertions(
+        tx,
+        [{ kind: 'segment', key: 'Active', externalId: 'b' }],
+        new Map([['b', b.id]]),
+        { historical: how === 'snapshot' },
+      );
+      expect(await pendingFor(tx, b.memberId)).toEqual([]);
+      expect((await segmentHistoryFor(tx, id)).totals.entered).toBe(how === 'miss' ? 2 : 1);
+      const entered = await status(tx, id, b.memberId);
+      if (how === 'miss') expect(entered).not.toBe(first);
+      else expect(entered).toBe(first);
+    }),
   );
 
   it('a historical label import can use a pending move', async () =>

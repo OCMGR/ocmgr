@@ -705,9 +705,11 @@ async function evidenceSql(
   );
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
   return sql`select * from (
- -- A real entry can belong to the current holder even with a different
- -- anchor. Keep earlier ids of the entrant too, probing each id only once.
+ -- A goal on the entrant can predate a split. It records the member,
+ -- not which account earned it. Only extend an activity case to other
+ -- aliases while the entrant's anchor still follows the activity.
  select m.id ref,m.entered_at at_time from members entrant
+ left join identities i on i.id=entrant.anchor_identity_id
  cross join lateral (
    select entrant.id
    union
@@ -716,8 +718,7 @@ async function evidenceSql(
    select t.id from members t where t.status='tombstone'
      and t.anchor_identity_id=entrant.anchor_identity_id
    union
-   select h.id from identities i join members h on h.id=i.member_id
-     where i.id=entrant.anchor_identity_id and h.anchor_identity_id=i.id
+   select h.id from members h where h.id=i.member_id and h.anchor_identity_id=i.id
  ) own
  cross join lateral (select (c.definition->>'goalSegment')::uuid as id offset 0) goal_segment
  cross join lateral (
@@ -726,6 +727,7 @@ async function evidenceSql(
      and segment_id=goal_segment.id offset 0
  ) m join segments s on s.id=m.segment_id
  where c.goal='segment' and entrant.id=c.entrant and not ${carriedSql.entered('m')}
+ and (c.activity_id is null or own.id in (entrant.id,c.member_id) or i.member_id=c.member_id)
  and s.deleted_at is null and s.definition_version=(c.definition->>'segmentVersion')::int
  and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and m.entered_at>c.started_at and m.entered_at<=least(c.deadline,now())
  and (m.kind='filter' and coalesce(m.entered_reason->>'by','') not like 'segment.%' or m.kind='explicit' and (c.definition->>'manual')::boolean)
