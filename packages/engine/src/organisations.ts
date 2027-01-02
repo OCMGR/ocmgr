@@ -420,6 +420,10 @@ export interface RebuildOrganisationsOptions {
   coworkers?: Set<string>;
   /** The subset whose employer was renamed, so searches can change too. */
   renamedCoworkers?: Set<string>;
+  /** Alias decisions precede the snapshots, so the attribute diff cannot see them. */
+  aliasChangedKeys?: readonly string[];
+  /** Collect the lifecycle topics written inside a preview savepoint. */
+  eventTopics?: Set<string> | undefined;
   /** Historical imports derive organizations without announcing old facts. */
   historical?: boolean;
 }
@@ -877,7 +881,8 @@ export async function rebuildOrganisations(
     if (liveAliasKeys.has(now.key)) continue;
     const was = before.get(id);
     if (was === undefined) continue;
-    const changed = ORGANISATION_TRACKED.filter((field) => was[field] !== now[field]);
+    const changed: string[] = ORGANISATION_TRACKED.filter((field) => was[field] !== now[field]);
+    if (options.aliasChangedKeys?.includes(now.key)) changed.push('aliases');
     if (changed.length === 0) continue;
     lifecycle.push({
       topic: 'organisation.updated',
@@ -888,15 +893,22 @@ export async function rebuildOrganisations(
         name: now.name,
         domain: now.domain,
         github_login: now.github_login,
-        changed: [...changed],
+        changed,
         members: now.members,
         employees: now.employees,
       },
     });
   }
 
-  if (!options.historical)
-    await recordOrganisationEvents(tx, [...created, ...lifecycle], eventSettings, beforeRemoval);
+  if (!options.historical) {
+    const recorded = await recordOrganisationEvents(
+      tx,
+      [...created, ...lifecycle],
+      eventSettings,
+      beforeRemoval,
+    );
+    if (options.eventTopics) for (const event of recorded) options.eventTopics.add(event.topic);
+  }
 
   /*
    * An organisation is a thing a filter can name ("works at a company with more

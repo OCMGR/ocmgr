@@ -2,6 +2,7 @@ import type { TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { organisationKeyOf } from './organisation-key.js';
+import { reviewSavepoint } from './review-decide.js';
 import { possibleSinkCopy } from './sinks/copy-evidence.js';
 
 export const OrganisationChangeEffects = z.object({
@@ -12,10 +13,34 @@ export const OrganisationChangeEffects = z.object({
   eventTopics: z.array(z.string()),
 });
 
+/** Run the real decision, collecting only its own events, even in a larger transaction. */
+export function previewOrganisationChange<T extends object>(
+  tx: TenantTx,
+  keyOrId: string,
+  apply: (nested: TenantTx, topics: Set<string>) => Promise<T>,
+) {
+  return reviewSavepoint(tx, true, async (nested) => {
+    const topics = new Set<string>();
+    const result = await apply(nested, topics);
+    const effects = await organisationChangeEffects(nested, keyOrId, topics);
+    return { ...result, dryRun: true, effects };
+  });
+}
+
 /** Includes disabled and archived copy holders, which list_sinks deliberately omits.
  * Match sinksHoldingOrganisationCopies: an attempted delivery may have reached the CRM.
  */
-export async function organisationChangeEffects(tx: TenantTx, keyOrId: string, alias = false) {
+async function organisationChangeEffects(
+  tx: TenantTx,
+  keyOrId: string,
+  topics: ReadonlySet<string>,
+) {
+  if (!topics.size)
+    return {
+      summary: 'The alias already exists. No changes will be made.',
+      sinks: [],
+      eventTopics: [],
+    };
   keyOrId = organisationKeyOf(keyOrId);
   const sinks = await tx.execute<{
     id: string;
@@ -32,12 +57,10 @@ export async function organisationChangeEffects(tx: TenantTx, keyOrId: string, a
   return {
     summary:
       'Existing CRM and warehouse copies will have their Datum key cleared and headcount set to 0, including copies at disabled and archived destinations. Connected event subscribers will be notified.' +
-      (alias
-        ? ' The canonical company’s records will be updated at subscribed, enabled destinations.'
+      (topics.has('organisation.updated')
+        ? ' Subscribed, enabled destinations will also receive updates for changed companies.'
         : ''),
     sinks: sinks.rows,
-    eventTopics: alias
-      ? ['organisation.dissolved', 'organisation.updated']
-      : ['organisation.dissolved'],
+    eventTopics: [...topics].sort(),
   };
 }
