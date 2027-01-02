@@ -1,16 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
 import { chartStyle } from '@ocmgr/chart-theme';
-import { filterInstant } from '@ocmgr/core';
+import { filterInstant, postgresMicrosecondBound } from '@ocmgr/core';
 import { TENANT_STATEMENT_TIMEOUT, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ANALYTICS_VIEWS, boundQuery, QueryInput, type QueryResult } from './analytics-guard.js';
 import { ChartStyleOutput } from './charts.js';
-import { isCurrentDefaultReport } from './default-report-sql.js';
+import { currentDefaultReport, isCurrentDefaultReport } from './default-report-sql.js';
 import { maskEmailValues } from './email-masking.js';
 import { AnalyticsQueryError } from './errors.js';
 import { refreshMemberActivityRanks, refreshMemberViewSizes } from './members-list.js';
 import { type MetricInput, metricQuery } from './metrics/query.js';
+import { REPORT_WINDOW_START } from './metrics/reports.js';
 import { getWorkspaceSettings } from './team-state.js';
 
 export const ANALYTICS_COST_CEILING = 100000;
@@ -109,6 +110,18 @@ async function resultColumns(tx: TenantTx, fields: ResultField[]) {
   return namedColumns(fields, await typeNames(tx, fields));
 }
 
+// Both >= start and < end need the first representable tick at or after
+// the cutoff. Only ISO inputs retain sub-microsecond digits in filterInstant.
+// Leave all other spellings (including relative dates) to Postgres.
+function reportBound(value: string) {
+  if (value === '') return null;
+  if (!/\.\d{7}/.test(value)) return value;
+  const instant = filterInstant(value);
+  return instant && /\.\d{7,}Z$/.test(instant.text)
+    ? postgresMicrosecondBound(instant.text, 'ceil')
+    : value;
+}
+
 export async function runQuery(
   db: TenantDb,
   workspaceId: string,
@@ -123,10 +136,18 @@ export async function runQuery(
   const ceiling = compiled
     ? COMPILED_QUERY_COST_CEILING
     : savedReportCostCeiling(input.sql, options.defaultReport);
+  const home = currentDefaultReport(input.sql, options.defaultReport);
+  // Normalize only the parsed copy, keeping the saved dates and caption intact.
+  if (home) {
+    for (const key of ['1', '2']) {
+      const value = input.params[key];
+      if (typeof value === 'string') input.params[key] = reportBound(value);
+    }
+  }
   // Syntax is a separate policy from cost: a pasted copy has neither server
   // provenance nor permission to construct the candidate array.
   const query = boundQuery(input.sql, input.params, {
-    allowArraySelect: compiled || isCurrentDefaultReport(input.sql, options.defaultReport),
+    allowArraySelect: compiled || !!home,
     blankDatesAsNull: options.defaultReport !== undefined,
   });
   const start = performance.now();
@@ -134,9 +155,22 @@ export async function runQuery(
     // Transaction-local; `db.analyst` starts it at off, so standard callers run no extra statement.
     if (options.agentPseudonymous)
       await tx.execute(sql`select set_config('ocmgr.agent_pseudonymous', 'on', true)`);
-    await tx.execute(
-      sql`select set_config('app.analytics_include_non_persons', ${String(input.include_non_persons)}, true)`,
-    );
+    // Resolve rolling and relative dates on the report's own transaction clock.
+    // Check before calendar generation can round a reversed start back into range.
+    const periodCheck = home
+      ? sql`, coalesce(${input.params[1]}::timestamptz, ${sql.raw(REPORT_WINDOW_START[home.window])})
+              < coalesce(${input.params[2]}::timestamptz, now()) as valid_period`
+      : sql.empty();
+    const settings = await tx
+      .execute<{ valid_period?: boolean }>(
+        sql`select set_config('app.analytics_include_non_persons', ${String(input.include_non_persons)}, true)${periodCheck}`,
+      )
+      .catch(rethrowAsAnalyticsError);
+    if (settings.rows[0]?.valid_period === false)
+      throw new AnalyticsQueryError(
+        'Report start must be before the exclusive end.',
+        'Check both dates, including any saved or rolling dates. Report timestamps use microsecond precision.',
+      );
     const plan = await tx
       .execute<{ 'QUERY PLAN': { Plan: { 'Total Cost': number } }[] }>(
         sql`explain (format json) ${query}`,
