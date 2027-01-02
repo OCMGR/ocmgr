@@ -68,6 +68,23 @@ describe.skipIf(databaseUrl() === null)('the largest changes to a community', ()
     ).rows.map((row) => row.id);
     expect(people.length).toBeGreaterThan(2 * MOST);
 
+    // Ids that merges retired, each kept with the account that moved.
+    const retired = (
+      await t.superuser.query<{ id: string }>(
+        `with gone as (select gen_random_uuid() as id, a.member_id, a.id as account
+           from (select distinct on (member_id) member_id, id from identities
+             where member_id = any($2::uuid[]) order by member_id, id) a),
+         made as (insert into members (id, workspace_id, status, merged_into, anchor_identity_id)
+           select id, $1, 'tombstone', member_id, account from gone returning id),
+         told as (insert into audit_events (workspace_id, actor_type, action, subjects)
+           select $1, 'system', 'member.merged', jsonb_build_object('loser', id, 'survivor', member_id,
+             'linkId', gen_random_uuid(), 'moved', jsonb_build_array(account)) from gone)
+         select id from made`,
+        [ws, people.slice(0, MOST)],
+      )
+    ).rows.map((row) => row.id);
+    expect(retired).toHaveLength(MOST);
+
     const limit = Math.round(Math.min(5_000, Math.max(1_000, await pairwise())));
     const slow: string[] = [];
     const run = async (name: string, args: object, check?: (answer: unknown) => void) => {
@@ -117,7 +134,7 @@ describe.skipIf(databaseUrl() === null)('the largest changes to a community', ()
     await run('segment_history', { segment }, history(sweep, 0));
     await run('refresh_segment', { segment });
     await run('remove_from_segment', { segment, member_ids: people.slice(0, 500) });
-    await run('tag_members', { tag: 'everyone', member_ids: people.slice(0, MOST) });
+    await run('tag_members', { tag: 'everyone', member_ids: retired });
     await run('search_members', { filters: { tags: ['everyone'] }, limit: 50 }, search(tagged));
     const filter = { field: 'contact.tags', op: 'any_of', value: ['everyone'] };
     await run('create_segment', { name: 'Everyone', filter });
