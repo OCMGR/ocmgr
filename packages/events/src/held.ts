@@ -906,7 +906,9 @@ async function readSendingEvents(
     const window = options.window;
     if (window && (await latestHold(tx, window.destinationId))[0]?.id !== window.id) return null;
     if (options.signal?.aborted) return null;
-    const rows = await getEventRows(tx, [...new Set(ready.map((r) => r.eventId))], true);
+    const rows = await getEventRows(tx, [...new Set(ready.map((r) => r.eventId))], {
+      lockForDelivery: true,
+    });
     if (options.signal?.aborted) return null;
     // The send clock starts in the same commit that releases the payloads.
     await tx

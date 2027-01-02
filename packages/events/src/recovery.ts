@@ -43,6 +43,7 @@ export async function publishRecordedEvents(
   publicUrl?: string,
   hosted = false,
   availableSince?: () => Promise<Date | string | undefined>,
+  readAvailableSince?: () => Promise<string | undefined>,
 ) {
   const supplied = input.through_position;
   let bound: { position: string; seq: string } | undefined;
@@ -66,6 +67,16 @@ export async function publishRecordedEvents(
     }
     await run((tx) => markBeforeDeliveryUnpublished(tx));
   }
+  // A later workspace can have eligible events before its first worker sweep.
+  // Only read an existing instance registration here. A probe would write it.
+  const previewSince =
+    input.dry_run &&
+    input.since === undefined &&
+    client &&
+    readAvailableSince &&
+    (await run(eventsDeliverySince)) === null
+      ? await readAvailableSince()
+      : undefined;
   const head = bound ?? (await run(newestEventPosition));
   // An empty snapshot admits nothing, even if a writer commits before the count.
   const throughPosition = head?.position ?? null;
@@ -79,6 +90,7 @@ export async function publishRecordedEvents(
             pendingEventIds(tx, input.limit ?? 100, input.since, {
               erasuresFirst: true,
               throughSeq,
+              previewSince,
             }),
           );
   const result = {
@@ -101,7 +113,13 @@ export async function publishRecordedEvents(
   result.paused = await run((tx) => movementPaused(tx, hosted, new Date()));
   for (const eventId of ids) {
     const row = await run((tx) =>
-      getEvent(tx, eventId, input.event_id === undefined ? { throughSeq } : {}),
+      getEvent(
+        tx,
+        eventId,
+        input.event_id === undefined
+          ? { throughSeq }
+          : { defaultRecovery: input.since === undefined, previewSince },
+      ),
     );
     if (row === undefined) continue;
     if (row.unpublishedAt !== null && input.since === undefined) continue;
@@ -141,11 +159,14 @@ export async function publishRecordedEvents(
       ? result.matched
       : throughPosition === null
         ? 0
-        : await run((tx) => countPendingEvents(tx, input.since, throughSeq));
+        : await run((tx) => countPendingEvents(tx, input.since, throughSeq, previewSince));
   result.pendingRemaining = await run(remainingPublications);
   const out: typeof result & { hint?: string } = result.paused
     ? { ...result, hint: EVENTS_PAUSED_HINT }
-    : result.matched === 0 && input.since === undefined && (await run(eventsDeliverySince)) === null
+    : result.matched === 0 &&
+        input.since === undefined &&
+        previewSince === undefined &&
+        (await run(eventsDeliverySince)) === null
       ? {
           ...result,
           hint: 'Automatic event delivery has not started. Events stay pending until delivery is activated; earlier history will then become unpublished. Configure delivery and run `ocmgr events delivery start`. To preview older history, run `ocmgr events publish --since <ISO timestamp> --dry-run`.',

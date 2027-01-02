@@ -14,7 +14,7 @@
  * (`ocmgr events publish --since`), because that is the question a person asks
  * of history: "from the 13th onwards".
  */
-import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { displayInstant, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { ORGANISATION_IDENTITY_KEYS, ORGANISATION_IDENTITY_TOPICS } from './catalogue.js';
 import type { EventsClient } from './outpost.js';
@@ -26,8 +26,13 @@ export const UNPUBLISHED_REASON = 'recorded before delivery was switched on';
 export const UNPUBLISHED_BATCH = 1000;
 
 export async function eventsDeliverySince(tx: TenantTx): Promise<Date | null> {
+  const since = await eventsDeliverySinceIso(tx);
+  return since === null ? null : new Date(since);
+}
+
+export async function eventsDeliverySinceIso(tx: TenantTx): Promise<string | null> {
   const [row] = await tx
-    .select({ since: workspaceSettings.eventsDeliverySince })
+    .select({ since: displayInstant(workspaceSettings.eventsDeliverySince) })
     .from(workspaceSettings)
     .limit(1);
   return row?.since ?? null;
@@ -93,15 +98,7 @@ export async function recordEventsDeliverySince(
   tx: TenantTx,
   availableSince?: Date | string,
 ): Promise<void> {
-  const available =
-    availableSince === undefined
-      ? sql`now()`
-      : sql`${typeof availableSince === 'string' ? availableSince : availableSince.toISOString()}::timestamptz`;
-  const created = sql`(select ${workspaces.createdAt} from ${workspaces} limit 1)`;
-  const since = sql`case
-    when exists (select 1 from ${outboundPublications} where ${outboundPublications.publishedAt} is not null)
-      then ${created}
-    else greatest(${created}, ${available}) end`;
+  const since = initialDeliveryBoundary(availableSince);
   await tx
     .insert(workspaceSettings)
     .values({ eventsDeliverySince: since })
@@ -110,6 +107,19 @@ export async function recordEventsDeliverySince(
       set: { eventsDeliverySince: since },
       setWhere: isNull(workspaceSettings.eventsDeliverySince),
     });
+}
+
+// The first dry run can project this same value without registering delivery.
+function initialDeliveryBoundary(availableSince?: Date | string) {
+  const available =
+    availableSince === undefined
+      ? sql`now()`
+      : sql`${typeof availableSince === 'string' ? availableSince : availableSince.toISOString()}::timestamptz`;
+  const created = sql`(select ${workspaces.createdAt} from ${workspaces} limit 1)`;
+  return sql`case
+    when exists (select 1 from ${outboundPublications} where ${outboundPublications.publishedAt} is not null)
+      then ${created}
+    else greatest(${created}, ${available}) end`;
 }
 
 /** Bounded, idempotent relabelling; never deletes history or spends an attempt. */
@@ -217,12 +227,20 @@ export async function prepareEventsDelivery(
 }
 
 /** Fail closed until availability has been recorded; rechecked under the event row lock. */
-export function automaticDeliveryEligible(tx?: TenantTx, mode: 'range' | 'drain' = 'range') {
+export function automaticDeliveryEligible(
+  tx?: TenantTx,
+  mode: 'range' | 'drain' = 'range',
+  previewSince?: string,
+) {
   // Within one tenant, bind the workspace so PostgreSQL reads the boundary
   // once per statement, even when many pre-delivery rows precede a page.
   // The cross-workspace sweep needs each publication's own boundary.
   const workspace = tx ? sql`${tx.workspaceId}::uuid` : outboundPublications.workspaceId;
-  const boundary = sql`(select events_delivery_since from workspace_settings where workspace_id = ${workspace})`;
+  const stored = sql`(select events_delivery_since from workspace_settings where workspace_id = ${workspace})`;
+  const boundary =
+    previewSince === undefined
+      ? stored
+      : sql`coalesce(${stored}, ${initialDeliveryBoundary(previewSince)})`;
   const eligible = sql`${outboundPublications.createdAt} >= ${boundary}`;
   // For a drain this is a residual eligibility check. A direct time range
   // favours the broader pending index and walks stopped and owned history.
@@ -242,7 +260,7 @@ export class UnpublishedEventRetryError extends Error {
   readonly hint: string;
   constructor(
     readonly eventId: string,
-    occurredAt: Date,
+    occurredAt: Date | string,
     readonly reason: 'history' | 'not_published' = 'history',
   ) {
     const base = eventId.replace(/\.commonroom$/, '');
@@ -254,7 +272,7 @@ export class UnpublishedEventRetryError extends Error {
     this.name = 'UnpublishedEventRetryError';
     this.hint =
       reason === 'history'
-        ? `Send recorded history explicitly: \`ocmgr events publish --since ${occurredAt.toISOString()} --dry-run --json\`, then without --dry-run (REST POST /v1/events/publish with "since"; admin).`
+        ? `Send recorded history explicitly: \`ocmgr events publish --since ${typeof occurredAt === 'string' ? occurredAt : occurredAt.toISOString()} --dry-run --json\`, then without --dry-run (REST POST /v1/events/publish with "since"; admin).`
         : `Publish it first with publish_events and \`event_id: "${base}"\` (CLI: \`ocmgr events publish --id ${base} --json\`), as an admin, then retry a destination's delivery if it still failed.`;
   }
 }
@@ -296,7 +314,7 @@ export async function assertEventRetryable(tx: TenantTx, eventId: string): Promi
   await tx.execute(sql`select id from outbound_events where id = ${id} for share`);
   const [row] = await tx
     .select({
-      occurredAt: outboundPublications.occurredAt,
+      occurredAt: displayInstant(outboundPublications.occurredAt),
       publishedAt: outboundPublications.publishedAt,
       unpublishedAt: outboundPublications.unpublishedAt,
       redactedAt: outboundEvents.redactedAt,

@@ -91,7 +91,7 @@ import {
   assertEventRetryable,
   CATALOGUE,
   eventBacklog,
-  eventsDeliverySince,
+  eventsDeliverySinceIso,
   eventsIncludePersonalData,
   isMcpSubscription,
   listEvents,
@@ -239,7 +239,7 @@ export const start_event_delivery = defineTool({
     return {
       configured: client !== null,
       ...health,
-      eventsDeliverySince: (await ctx.run(eventsDeliverySince))?.toISOString() ?? null,
+      eventsDeliverySince: await ctx.run(eventsDeliverySinceIso),
     };
   },
 });
@@ -274,6 +274,7 @@ export const publish_events = defineTool({
       ctx.publicUrl ?? (process.env.OCMGR_PUBLIC_URL || undefined),
       ctx.managed,
       ctx.eventsAvailableSince,
+      ctx.readEventsAvailableSince,
     );
   },
 });

@@ -116,6 +116,30 @@ describe('MCP event contract and verification', () => {
       }
     },
   );
+  it('uses UUID identity for trigger filters while keeping label spelling exact', () => {
+    const id = 'abcd1234-bcda-4fab-aabc-0000000001f4';
+    const upper = id.toUpperCase();
+    for (const [topic, key] of [
+      ['organisation_set.entered', 'organisation_set_id'],
+      ['member.tagged', 'tag_id'],
+      ['segment.member_left', 'segment_id'],
+    ] as const) {
+      const args = { [key]: upper };
+      expect(mcpEventMatches(topic, args, { [key]: id })).toBe(true);
+      expect(mcpEventMatches(topic, args, { [key]: crypto.randomUUID() })).toBe(false);
+      expect(subscriptionId('ws', 'api:a', url, topic, args)).toBe(
+        subscriptionId('ws', 'api:a', url, topic, { [key]: id }),
+      );
+    }
+    expect(
+      mcpEventMatches(
+        'activity.created',
+        { tag_id: upper, segment_id: upper },
+        { tag_ids: [id], segment_ids: [id] },
+      ),
+    ).toBe(true);
+    expect(mcpEventMatches('member.updated', { tag: upper }, { tags_added: [id] })).toBe(false);
+  });
   it('maps filters onto the nested MCP body, with array membership', () => {
     expect(mcpArgumentsFilter('member.created', { source: 'github' })).toEqual({
       data: { data: { sources: 'github' } },
@@ -534,6 +558,49 @@ describe.skipIf(databaseUrl() === null)('durable MCP subscriptions', () => {
       const result = await service(key).subscribe({ ...input, ttlMs });
       expect(Date.parse(result.refreshBefore) - clock.getTime()).toBe(duration);
     }
+  });
+  it('renews and cancels a legacy mixed-case UUID subscription in place', async () => {
+    const tag = 'abcd1234-bcda-4fab-aabc-0000000001f4';
+    const request = (tag_id: string) => ({
+      ...input,
+      name: 'member.tagged',
+      arguments: { tag_id },
+    });
+    const subscriptions = service(key2);
+    const upper = request(tag.toUpperCase());
+    const lower = request(tag);
+    const first = await subscriptions.subscribe(upper);
+    expect((await subscriptions.subscribe(lower)).id).toBe(first.id);
+    const [stored] = await run((tx) =>
+      tx.select().from(schema.mcpSubscriptions).where(eq(schema.mcpSubscriptions.id, first.id)),
+    );
+    if (!stored) throw new Error('Missing subscription');
+    expect(stored.arguments.tag_id).toBe(tag);
+    await subscriptions.unsubscribe(upper, { requireExisting: true });
+    // A previous version stored the original spelling and keyed the destination on it.
+    const legacyId = `sub_${'a'.repeat(64)}`;
+    await run((tx) =>
+      tx.insert(schema.mcpSubscriptions).values({
+        ...stored,
+        id: legacyId,
+        arguments: { ...stored.arguments, tag_id: tag.toUpperCase() },
+      }),
+    );
+    expect((await subscriptions.subscribe(lower)).id).toBe(legacyId);
+    expect(client.upsertMcpDestination).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        id: legacyId,
+        filter: expect.objectContaining({
+          data: { data: expect.objectContaining({ tag_id: tag }) },
+        }),
+      }),
+    );
+    expect(await run((tx) => listMcpSubscriptions(tx, `api:${key2}`))).toMatchObject([
+      { id: legacyId, arguments: { tag_id: tag } },
+    ]);
+    await subscriptions.unsubscribe(upper, { requireExisting: true });
+    expect(destinations.has(legacyId)).toBe(false);
   });
   it('isolates principals and tenants; unknown unsubscribe returns an empty object', async () => {
     await expect(service(key2).unsubscribe(input)).resolves.toEqual({});
