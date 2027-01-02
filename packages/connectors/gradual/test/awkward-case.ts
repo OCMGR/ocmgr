@@ -12,6 +12,10 @@ import {
 import { createGradualConnector, GradualConfig } from '../src/index.js';
 export default {
   kind: 'gradual',
+  gaps: {
+    refuses: /non-advancing change-feed page/,
+    reason: 'Gradual leaves out the next cursor on an empty page, so nothing says where to go on.',
+  },
   changes: [
     ...(['walk', 'hook'] as const).map(
       (source): PresenceChange => ({
@@ -73,13 +77,13 @@ export default {
       if (u.pathname.endsWith('/token')) return { access_token: 't', expires_in: 900 };
       const n = Number(u.searchParams.get('cursor') ?? 1);
       const results = u.pathname.endsWith('/users') ? page(users, size, n) : [];
-      const hasMore = results.length > 0 && n * size < rows.length;
+      const hasMore = n * size < (u.pathname.endsWith('/users') ? users.length : 0);
       return {
         results,
         size: results.length,
         hasMore,
         serverTimestamp: now,
-        ...(hasMore ? { nextCursor: String(n + 1) } : {}),
+        ...(hasMore && results.length ? { nextCursor: String(n + 1) } : {}),
       };
     });
     return collect(

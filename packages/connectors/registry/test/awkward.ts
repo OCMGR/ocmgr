@@ -71,6 +71,13 @@ export interface Case {
   // Strict pages are an alternative contract of check 2, not a skip.
   stop?: { reason: string; error: RegExp; inputs: string[] };
   newest?: boolean;
+  /** Why the connector trusts the source to serve the page number it asked for. */
+  trustsPage?: string;
+  /**
+   * A source that never serves a short or empty page before its last one
+   * (`full`), or a connector that refuses such a page with an error (`refuses`).
+   */
+  gaps?: { full: string } | { refuses: RegExp; reason: string };
 }
 export const now = '2026-10-01T12:00:00.000Z';
 export const baseUrl = 'https://community.example.com';
@@ -95,11 +102,45 @@ export function request(
   return { method: 'POST', url, headers, rawBody: JSON.stringify(body) };
 }
 export function transport(route: (url: URL, body: string) => unknown): typeof fetch {
-  return async (input, init) => Response.json(route(new URL(String(input)), String(init?.body)));
+  const pages = replay<Response>();
+  return async (input, init) => {
+    const url = new URL(String(input));
+    const body = String(init?.body);
+    const query = Object.fromEntries(url.searchParams);
+    const asked = body.replace(/"(after|cursor)":("[^"]*"|\d+|null)/g, '');
+    const response = pages(url.pathname + asked, query, () => {
+      const answer = route(url, body);
+      return answer instanceof Response ? answer : Response.json(answer);
+    });
+    return response.clone();
+  };
 }
+const PAGE_KEY =
+  /^(page|cursor|after|before|offset|page_?token|next_?page_?token|page\[.*|discussionID)$/i;
+/** Serves a list's first page again for every later one, while {@link walking} says so. */
+export function replay<T>() {
+  const pages = new Map<string, T>();
+  return (path: string, query: Record<string, unknown>, read: () => T): T => {
+    const rest = Object.entries(query).filter(([key]) => !PAGE_KEY.test(key));
+    const list = path + JSON.stringify(rest);
+    const first = walking.ignoresPage ? pages.get(list) : undefined;
+    if (first !== undefined) {
+      walking.replayed = true;
+      return first;
+    }
+    const answer = read();
+    pages.set(list, answer);
+    return answer;
+  };
+}
+/** A row the source counts but does not list: deleted, hidden or filtered out. */
+export const UNLISTED = '999';
+const unlisted = new RegExp(`${UNLISTED}(?!\\d)`);
 export function page<T>(rows: T[], size: number, n: number) {
-  return rows.slice(size * (n - 1), size * n);
+  return rows.slice(size * (n - 1), size * n).filter((row) => !unlisted.test(JSON.stringify(row)));
 }
+/** How {@link collect} walks. Set for one suite, which runs its cases serially. */
+export const walking = { readTwice: false, ignoresPage: false, replayed: false };
 
 // Keep whole pages (including transient bodies, events and state) for the deep checks.
 // A rejected page still has a prefix of successfully emitted pages. Keep that too.
@@ -115,10 +156,21 @@ export async function collect<C, P, D>(
   try {
     do {
       if (out.walk.length >= 100) throw RangeError('walk exceeded 100 pages');
-      const result = await connector.backfill(ctx, cursor);
+      const store = { ...ctx.pieceStore };
+      let result = await connector.backfill(ctx, cursor);
+      if (walking.readTwice) {
+        // The process stopped after reading this page and before saving it, so
+        // the next one starts from the saved cursor and the saved state.
+        ctx.pieceStore = store;
+        result = await connector.backfill({ ...ctx, ingestRunId: 'next-run' }, cursor);
+      }
       out.walk.push(result);
       if (result.pieceStore) ctx.pieceStore = result.pieceStore;
-      cursor = result.nextCursor;
+      // A cursor is stored as JSON and parsed again before the next page.
+      cursor =
+        result.nextCursor === null
+          ? null
+          : connector.cursorSchema.parse(JSON.parse(JSON.stringify(result.nextCursor)));
     } while (cursor !== null);
   } catch (e) {
     if (e instanceof RangeError || e instanceof TypeError) throw e;

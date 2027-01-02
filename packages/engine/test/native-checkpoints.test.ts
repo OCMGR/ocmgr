@@ -675,6 +675,41 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
       expect((await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id))).revision).toBe(1);
     },
   );
+  it('stops an import whose source stays on one page, and lets one with new state go on', async () => {
+    const ws = await seedWorkspace(t.system);
+    let reads = 0;
+    let counts = false;
+    const connector: Connector = {
+      ...fixture(),
+      cursorSchema: z.object({ page: z.number() }),
+      backfill: async (ctx) => {
+        reads++;
+        return {
+          fragments: [],
+          activities: [],
+          nextCursor: reads < 5 ? { page: 2 } : null,
+          stats: {},
+          pieceStore: counts ? { ...ctx.pieceStore, reads } : { ...ctx.pieceStore },
+        };
+      },
+    };
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(tx, { kind: 'gradual', config: {} }, connector),
+    );
+    await expect(runBackfill(t.db, ws, connection.id, connector, {})).rejects.toThrow(
+      'the page it was already on',
+    );
+    expect(reads).toBe(2);
+    // The page that did move on is saved, so the next run starts there.
+    const [current] = await t.db.tenant(ws, (tx) =>
+      tx.select().from(schema.connections).where(eq(schema.connections.id, connection.id)),
+    );
+    expect(current?.backfillCursor).toEqual({ page: 2 });
+    counts = true;
+    const report = await runBackfill(t.db, ws, connection.id, connector, {});
+    expect(report.done).toBe(true);
+    expect(reads).toBe(5);
+  });
   it('preserves pause when an explicit backfill fails', async () => {
     const ws = await seedWorkspace(t.system);
     const connector: Connector = {

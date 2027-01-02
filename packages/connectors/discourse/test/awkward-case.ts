@@ -4,6 +4,9 @@ import { createDiscourseConnector, DiscourseConfig, POSTS_PAGE_SIZE } from '../s
 import { BASE_URL, fakeDiscourse } from './fake-discourse.js';
 export default {
   kind: 'discourse',
+  gaps: {
+    full: 'Discourse 3.3 and later apply permissions in the query, before its limit of 50.',
+  },
   changes: (['walk', 'hook'] as const).flatMap((source) =>
     ['impossible', 'missing', 'blank'].map(
       (input): PresenceChange => ({

@@ -1,4 +1,4 @@
-import { type Case, collect, context, request } from '../../registry/test/awkward.js';
+import { type Case, collect, context, page, request } from '../../registry/test/awkward.js';
 import { createLumaConnector, LumaConfig } from '../src/index.js';
 import { calendarMetadata, eventRow, guestRow } from './fake-luma.js';
 export default {
@@ -31,7 +31,7 @@ export default {
       return (
         calendarMetadata(u, [event]) ??
         Response.json({
-          entries: list.slice(start, start + size),
+          entries: page<unknown>(list, size, start / size + 1),
           has_more: more,
           ...(more ? { next_cursor: String(start + size) } : {}),
         })

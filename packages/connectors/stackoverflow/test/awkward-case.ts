@@ -3,6 +3,11 @@ import { StackoverflowConfig } from '../src/index.js';
 import { fakeConfig, fakeCredentials, pagingConnector } from './fake-stackoverflow.js';
 export default {
   kind: 'stackoverflow',
+  trustsPage: 'Stack Exchange is one public API with documented page numbers.',
+  gaps: {
+    refuses: /empty page with has_more=true/,
+    reason: 'An empty page that promises more looks like a source that is not moving on.',
+  },
   name: true,
   title: true,
   exception: {
@@ -30,7 +35,11 @@ export default {
         items: list
           ? page(questions, size, n)
           : u.pathname.includes('/users/')
-            ? questions.map((q) => q.owner)
+            ? page(
+                questions.map((q) => q.owner),
+                rows.length,
+                1,
+              )
             : [],
         has_more: list && n * size < rows.length,
         quota_remaining: 999,

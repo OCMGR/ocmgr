@@ -11,7 +11,7 @@ export default {
     const runtime = fakeRuntime((url, q) => {
       const people = url.endsWith('/persons/');
       const key = people ? 'offset' : 'after';
-      const n = q[key] ? 2 : 1;
+      const n = Number(q[key] ?? 0) / size + 1;
       return {
         status: 200,
         body: {
@@ -26,7 +26,7 @@ export default {
                   properties: { $current_url: r.url },
                 },
           ),
-          next: n * size < rows.length ? `https://us.posthog.com${url}?${key}=100` : null,
+          next: n * size < rows.length ? `https://us.posthog.com${url}?${key}=${n * size}` : null,
         },
       };
     });

@@ -18,15 +18,16 @@ export default {
     return piece('reddit', { subreddit: 'community' }, (url, q) => {
       if (url.startsWith('/comments/'))
         return { status: 200, body: [{}, { data: { children: [] } }] };
-      const n = q.after ? 2 : 1;
       const listing = url.endsWith('/new');
-      const children = listing ? page(posts, size, n) : [];
+      const from = posts.findIndex((p) => p.data.name === q.after) + 1;
+      const last = posts[from + size - 1];
+      const children = listing ? page(posts.slice(from), size, 1) : [];
       return {
         status: 200,
         body: {
           data: {
             children,
-            after: listing && n * size < rows.length ? children.at(-1)?.data.name : null,
+            after: listing && last && last !== posts.at(-1) ? last.data.name : null,
           },
         },
       };

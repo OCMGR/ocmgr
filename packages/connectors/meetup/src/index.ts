@@ -25,7 +25,8 @@ interface Event {
   description?: string;
   id: string;
   title: string;
-  dateTime: string;
+  /** Not every event has a date. */
+  dateTime: string | null;
   eventUrl: string;
   eventHosts?: { name?: string | null; member: Member | null }[];
 }
@@ -333,12 +334,7 @@ export function createMeetupConnector(
                 after: null,
                 eventAfter,
                 moreEvents: !!eventAfter,
-                events: events.map(({ id, title, dateTime, eventUrl }) => ({
-                  id,
-                  title,
-                  dateTime,
-                  eventUrl,
-                })),
+                events: events.map(({ id }) => ({ id })),
                 eventIndex: 0,
               }
             : eventAfter

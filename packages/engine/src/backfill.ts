@@ -724,6 +724,15 @@ export async function runBackfill(
         page = await connector.backfill(ctx, cursor);
         if (connector.durableState && page.pieceStore === undefined)
           page.pieceStore = { ...ctx.pieceStore };
+        // The same cursor with the same state reads the same page forever.
+        if (
+          cursor !== null &&
+          isDeepStrictEqual(page.nextCursor, cursor) &&
+          isDeepStrictEqual(page.pieceStore ?? ctx.pieceStore, ctx.pieceStore)
+        )
+          throw new Error(
+            'The source returned the page it was already on, so the import stopped. Nothing was lost: the next run reads the page again.',
+          );
       } catch (err) {
         throw new ConnectorError(connector.name, 'backfill', err);
       }

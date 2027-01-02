@@ -1,8 +1,11 @@
-import { type Case, collect, context, page, transport } from '../../registry/test/awkward.js';
+import { type Case, collect, context, transport } from '../../registry/test/awkward.js';
 import { createDiscordConnector, DiscordConfig } from '../src/index.js';
 import { fakeConfig, fakeCredentials } from './fake-discord.js';
 export default {
   kind: 'discord',
+  gaps: {
+    full: 'Discord pages by ID and hides no members. It documents no other sign of the last page.',
+  },
   changes: [
     {
       input: 'impossible',
@@ -23,13 +26,16 @@ export default {
 
   name: true,
   read({ rows, size }) {
-    let n = 0;
     const fetch = transport((u) => {
       if (u.pathname.endsWith('/members'))
-        return page(rows, size, ++n).map((r) => ({
-          user: { id: r.author, global_name: r.name, username: r.fallback },
-          joined_at: r.time,
-        }));
+        // The members after the one it names.
+        return rows
+          .slice(rows.findIndex((r) => r.author === u.searchParams.get('after')) + 1)
+          .slice(0, size)
+          .map((r) => ({
+            user: { id: r.author, global_name: r.name, username: r.fallback },
+            joined_at: r.time,
+          }));
       if (u.pathname.endsWith('/123'))
         return { id: '123', name: 'Guild', roles: [{ id: '123', permissions: '66560' }] };
       if (u.pathname.endsWith('/active')) return { threads: [] };

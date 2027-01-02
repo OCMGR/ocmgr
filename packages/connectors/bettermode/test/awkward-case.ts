@@ -10,6 +10,10 @@ import {
 import { BettermodeConfig, createBettermodeConnector } from '../src/index.js';
 export default {
   kind: 'bettermode',
+  gaps: {
+    refuses: /pagination did not advance/,
+    reason: 'An empty page that promises more looks like a source that is not moving on.',
+  },
   changes: (['walk', 'hook'] as const).map((source) => ({
     input: 'spaces',
     source,
@@ -43,12 +47,12 @@ export default {
         },
       },
     }));
-    let n = 0;
     const fetch = transport((_, body) => {
       if (body.includes('OcmgrToken')) return { data: { limitedToken: { accessToken: 'token' } } };
-      const nodes = body.includes('posts(') ? page(posts, size, ++n) : [];
+      const n = Number(JSON.parse(body).variables?.after ?? 0) + 1;
+      const nodes = body.includes('posts(') ? page(posts, size, n) : [];
       const pageInfo = {
-        hasNextPage: n * size < posts.length && nodes.length > 0,
+        hasNextPage: n * size < posts.length,
         endCursor: String(n),
       };
       return {
