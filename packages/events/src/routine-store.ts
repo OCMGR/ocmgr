@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
 import { checkExpected, RequestRefusedError } from '@ocmgr/core';
-import { schema, type TenantTx } from '@ocmgr/db';
+import { displayInstant, schema, type TenantTx } from '@ocmgr/db';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -31,7 +31,7 @@ import {
   type DestinationView,
   destinationPresentation,
 } from './destinations.js';
-import { deliveryTimestamp, eventCutoff } from './event-cutoff.js';
+import { eventCutoff } from './event-cutoff.js';
 
 const destinations = schema.routineDestinations;
 const deliveries = schema.routineDeliveries;
@@ -530,8 +530,8 @@ async function providersOf(tx: TenantTx, rows: { destinationId: string }[]) {
 }
 const attemptFields = {
   ...getTableColumns(deliveries),
-  attemptTime: deliveryTimestamp(attemptAt),
-  retryTime: deliveryTimestamp(deliveries.nextAttemptAt),
+  attemptTime: displayInstant(attemptAt),
+  retryTime: displayInstant(deliveries.nextAttemptAt),
 };
 function attemptView(
   row: typeof deliveries.$inferSelect & { attemptTime: string; retryTime: string },

@@ -56,7 +56,7 @@ import { addMemberDeltas } from './event-deltas.js';
 import { recordMembersUpdated, recordMembersUpdatedByKind } from './events-hooks.js';
 import { hourlySweepCutoff, SEGMENT_SWEEP_MINUTE } from './hourly-sweep.js';
 import { requireSegmentDefinitionWrite } from './ingest-transaction.js';
-import { parseInstantBound } from './instant.js';
+import { instantKey, parseInstantBound } from './instant.js';
 import { skipOutcomeOutsiders } from './outcome-outsiders.js';
 import { validCursorTimestamp } from './query-helpers.js';
 import { recordClearingDepartures } from './segment-clearing-events.js';
@@ -1979,7 +1979,7 @@ export async function segmentHistory(
         select entered_at, array_agg(size_after order by size_after desc) as of_place
         from imported group by entered_at
       )
-      select t.id, t.member_id, t.kind, t.direction, t.at, to_char(t.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at, t.reason, t.change,
+      select t.id, t.member_id, t.kind, t.direction, t.at, ${instantKey(sql`t.at`)} as cursor_at, t.reason, t.change,
              coalesce(s.of_place[i.place], t.size_after) as size_after,
              ${memberNotErasedSql(sql`t.member_id`)} as not_erased
       from page t

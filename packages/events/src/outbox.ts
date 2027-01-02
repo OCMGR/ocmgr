@@ -5,11 +5,12 @@ import {
   subMillisecondDigits,
 } from '@ocmgr/core';
 import type { Tx } from '@ocmgr/db';
+import { displayInstant, instantKey } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleWorkflowItem } from './attention-visibility.js';
 import { claimProviders, MANUAL_RETRY_DAYS } from './automation-providers.js';
-import { deliveryTimestamp, eventCutoff } from './event-cutoff.js';
+import { eventCutoff } from './event-cutoff.js';
 import { OUTCOME_STARTED_TRIGGER, ROUTINE_OUTCOME_EVENT_PREFIX } from './routine-store.js';
 
 const workflowState = z.enum(['no_update', 'running', 'waiting', 'failed', 'completed', 'skipped']);
@@ -354,9 +355,9 @@ export function outboxStatement(query: Query, scope: Scope) {
  select p.*,p.source='routine' and p.status in ('failed','uncertain')
  and p.created<=now()-make_interval(days => ${MANUAL_RETRY_DAYS})
  and exists(select from routine_destinations where id=p."destinationId" and provider in ${claimProviders}) as retry_expired,
- to_char(p.created at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as stamp,
- ${deliveryTimestamp(sql`p.updated`)} as "updatedAt",
- ${deliveryTimestamp(sql`p.retry`)} as "nextAttemptAt",
+ ${instantKey(sql`p.created`)} as stamp,
+ ${displayInstant(sql`p.updated`)} as "updatedAt",
+ ${displayInstant(sql`p.retry`)} as "nextAttemptAt",
  ${
    scope.memberNames
      ? sql`coalesce(p.member,a.member_id,

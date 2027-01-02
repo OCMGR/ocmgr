@@ -107,7 +107,7 @@ import { redactStandardPush, standardPushAccountKeys } from './inbound-redaction
 import { ingest, type ReceiptIngestResult, threadRefOf } from './ingest.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
 import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
-import { parseInstantBound } from './instant.js';
+import { instantKey, parseInstantBound } from './instant.js';
 import { rebuildKeys, recentExcludedDomains } from './keys.js';
 import {
   linkManualActor,
@@ -329,7 +329,7 @@ const transportMetadata = {
     string | null
   >`case when ${e.redactedAt} is null then coalesce(${e.headers}->>'x-github-event', ${e.headers}->>'x-discourse-event-type', ${e.headers}->>'x-ocmgr-provider-event', ${e.headers}->>'x-vanilla-event') else null end`,
 };
-const receivedInstant = sql<string>`to_char(${e.receivedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+const receivedInstant = sql<string>`${instantKey(e.receivedAt)}`;
 const metadata = {
   id: e.id,
   connectionId: e.connectionId,

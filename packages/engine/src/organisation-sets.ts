@@ -10,10 +10,11 @@ import {
 } from '@ocmgr/core';
 import { lockWorkspace, requireGraphFence, schema, type TenantTx } from '@ocmgr/db';
 import { recordEvents } from '@ocmgr/events';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, isNull, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { notErasedActivitySql } from './erasedGuard.js';
 import { OrganisationSetNotFoundError } from './errors.js';
+import { displayInstant } from './instant.js';
 import {
   communityOrganisationsRelation,
   organisationReadySql,
@@ -161,8 +162,8 @@ export async function listOrganisationSets(
       archivedAt: string | null;
     }>(sql`
     select s.id, s.name, s.description, s.filter,
-      to_char(s.deleted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "archivedAt", s.definition_version as "definitionVersion",
-      to_char(s.evaluated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "evaluatedAt",
+      ${displayInstant(sql`s.deleted_at`)} as "archivedAt", s.definition_version as "definitionVersion",
+      ${displayInstant(sql`s.evaluated_at`)} as "evaluatedAt",
       (select count(*)::int from organisation_set_memberships m where m.set_id = s.id and m.left_at is null and ${organisationReadySql(sql`m.organisation_id`)}) as "organisationCount"
     from organisation_sets s where (${input.include_archived === true} or s.deleted_at is null)
       and (${input.cursor ?? null}::uuid is null or s.id > ${input.cursor ?? null}::uuid)
@@ -175,7 +176,11 @@ export async function listOrganisationSets(
 }
 async function getSet(tx: TenantTx, id: string, includeArchived = false) {
   const [row] = await tx
-    .select()
+    .select({
+      ...getTableColumns(sets),
+      archived: displayInstant(sets.deletedAt) as SQL<string | null>,
+      evaluated: displayInstant(sets.evaluatedAt) as SQL<string | null>,
+    })
     .from(sets)
     .where(and(eq(sets.id, id), includeArchived ? undefined : isNull(sets.deletedAt)));
   if (!row) throw new OrganisationSetNotFoundError(id);
@@ -190,12 +195,12 @@ async function view(tx: TenantTx, id: string, includeArchived = false) {
   ).rows;
   return {
     id: row.id,
-    archivedAt: row.deletedAt?.toISOString() ?? null,
+    archivedAt: row.archived,
     name: row.name,
     description: row.description,
     filter: row.filter,
     definitionVersion: row.definitionVersion,
-    evaluatedAt: row.evaluatedAt?.toISOString() ?? null,
+    evaluatedAt: row.evaluated,
     organisationCount: count?.n ?? 0,
   };
 }
@@ -213,8 +218,8 @@ export async function getOrganisationSet(
       leftAt: string | null;
     }>(sql`
     select distinct on (m.organisation_id) m.organisation_id as "organisationId", o.key, o.name,
-      to_char(m.entered_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "enteredAt",
-      to_char(m.left_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "leftAt"
+      ${displayInstant(sql`m.entered_at`)} as "enteredAt",
+      ${displayInstant(sql`m.left_at`)} as "leftAt"
     from organisation_set_memberships m join organisations o on o.id = m.organisation_id
     where ${organisationReadySql(sql`o.id`)} and m.set_id = ${input.id} and (${set.archivedAt !== null} or m.left_at is null)
       and (${input.cursor ?? null}::uuid is null or m.organisation_id > ${input.cursor ?? null}::uuid)

@@ -1,4 +1,5 @@
 /** Load identities with their observations as `@ocmgr/core` `Identity` values. */
+
 import {
   type EmailTrustPolicy,
   effectiveEmailVerification,
@@ -7,9 +8,10 @@ import {
   type Observation,
 } from '@ocmgr/core';
 import { inSet, schema, type TenantTx } from '@ocmgr/db';
-import { and, asc, getTableColumns, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, getTableColumns, isNotNull } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import { legacyGithubCommitObservations } from './github-commit-profile.js';
+import { displayInstantText, instantKey } from './instant.js';
 import { connectionReadsPerRegistration } from './match-registration.js';
 
 const { connections, identities, observations } = schema;
@@ -119,8 +121,8 @@ export async function loadIdentities(tx: TenantTx, scope: IdentityScope): Promis
         ...getTableColumns(observations),
         // To the microsecond, as text: the order `verifiedSightingSql`
         // compares in, which a `Date` cannot carry.
-        observedUs: sql<string>`to_char(${observations.observedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
-        createdUs: sql<string>`to_char(${observations.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
+        observedUs: instantKey(observations.observedAt),
+        createdUs: instantKey(observations.createdAt),
       })
       .from(observations)
       .where(and(inSet(observations.identityId, slice, 'uuid'), isNotNull(observations.value)))
@@ -135,7 +137,7 @@ export async function loadIdentities(tx: TenantTx, scope: IdentityScope): Promis
         value: o.value,
         valueNorm: o.valueNorm ?? '',
         verified: o.verified,
-        observedAt: o.observedUs.endsWith('000') ? o.observedAt.toISOString() : `${o.observedUs}Z`,
+        observedAt: displayInstantText(o.observedUs),
         ingestRunId: o.ingestRunId,
       };
       identity.observations.push(observation);

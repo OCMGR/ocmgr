@@ -1,3 +1,4 @@
+import { instantKey } from './instant.js';
 import { reopenSeparatedReviews } from './unmerge.js';
 /**
  * Undoing a *run* rather than a merge, and being able to take that back too.
@@ -314,7 +315,7 @@ export async function bulkUnmerge(
   if (options.dryRun && filter.until === undefined) {
     // now() predates the lock wait. Never pass the inclusive bound through JS Date.
     const clock = await tx.execute<{ at: string }>(sql`
-      select to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at`);
+      select ${instantKey(sql`clock_timestamp()`)} as at`);
     const at = clock.rows[0]?.at;
     if (!at) throw new Error('Missing database clock');
     filter.until = at;

@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { carrierConnectionSql } from './carriers.js';
 import { memberNotErasedSql, notErasedIdentitySql } from './erasedGuard.js';
-import { cursorInstant } from './link-sql.js';
+import { instantKey } from './instant.js';
+
 import { memberAliasIds, resolveMemberIds } from './member-resolution.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
 import {
@@ -873,7 +874,7 @@ export const outcomeReportInput = z.strictObject({
 });
 
 // Keep both timestamps at the same microsecond precision used to classify timing.
-const reportTime = (column: SQL) => sql<string | null>`${cursorInstant(column)}`;
+const reportTime = (column: SQL) => sql<string | null>`${instantKey(column)}`;
 const timing = sql`case when action_at is null then 'unreported' when observed_at is null then 'reported' when observed_at>action_at then 'after' when observed_at<action_at then 'before' else 'same' end`;
 const reportCounts = counts.extend({
   afterReport: z.number(),
@@ -946,7 +947,7 @@ export async function outcomeSummary(
     asof: number;
     awaiting: number;
     overdue: number;
-    lastPending: string | null;
+    lastPending: Date | string | null;
   };
   const { rows } = await tx.execute<Bucket>(sql`with cohort as (
  select *, ${recent} as current_period from outcome_cases
@@ -959,7 +960,7 @@ export async function outcomeSummary(
  -- evaluator runs every minute, so only a longer wait counts as overdue.
  count(*) filter(where state='incomplete' and next_check<=deadline+interval '1 day')::int awaiting,
  count(*) filter(where state='pending' and deadline<now()-interval '5 minutes')::int overdue,
- to_char(max(deadline) filter(where state='pending') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "lastPending",
+ max(deadline) filter(where state='pending') as "lastPending",
  ${totals},
  count(*) filter(where state='met' and observed_at>action_at)::int "afterReport",
  count(*) filter(where state='met' and observed_at<action_at)::int "beforeReport",
@@ -986,7 +987,11 @@ export async function outcomeSummary(
     return result;
   };
   const trend = buildTrend(
-    rows.map((row) => ({ ...row, offset: row.bucket })),
+    rows.map((row) => ({
+      ...row,
+      offset: row.bucket,
+      lastPending: row.lastPending && new Date(row.lastPending).toISOString(),
+    })),
     rows[0]?.asof ?? 0,
     step * 1000,
     d.once === true && d.start !== 'question',

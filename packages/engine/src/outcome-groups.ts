@@ -2,6 +2,7 @@ import { OUTCOME_MILESTONES, type OutcomeMilestone } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { instantKey } from './instant.js';
 import { resolveMemberIds } from './member-resolution.js';
 import { difference, interval, wilson } from './outcome-trend.js';
 
@@ -290,11 +291,10 @@ export async function outcomeTests(
     count(*) filter(where not merged and state='incomplete' and bucket='left_out')::int unmeasured,
     count(*) filter(where not merged and workflow_state='success')::int reached,
     count(*) filter(where not merged and workflow_state in ('failed','skipped'))::int failed,
-    to_char(min(started_at) filter(where group_index is not null) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') started,
+    ${instantKey(sql`min(started_at) filter(where group_index is not null)`)} started,
     -- A miss past its deadline still waits for its recheck, so the answer does too.
-    to_char(max(case when state='incomplete' then next_check else deadline end)
-      filter(where bucket='waiting' and pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as last,
-    to_char(max(deadline) filter(where bucket='finished' and pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ended
+    ${instantKey(sql`max(case when state='incomplete' then next_check else deadline end) filter(where bucket='waiting' and pos<=q.people)`)} as last,
+    ${instantKey(sql`max(deadline) filter(where bucket='finished' and pos<=q.people)`)} ended
   from asked q left join ranked r on q.id=r.plan_id group by 1,2,q.revision`);
   for (const t of tests) {
     const mine = rows.filter((r) => r.plan === t.id);
@@ -329,14 +329,16 @@ export async function outcomeTests(
       measured: sum('measured'),
       waiting: sum('waiting'),
       leftOut: { already: sum('already'), merged: sum('merged'), unmeasured: sum('unmeasured') },
-      started,
+      started: started && milliseconds(started),
       ended:
         verdict?.ended ??
         (done
-          ? (mine
-              .map((r) => r.ended ?? '')
-              .sort()
-              .at(-1) ?? null)
+          ? milliseconds(
+              mine
+                .map((r) => r.ended ?? '')
+                .sort()
+                .at(-1) ?? '',
+            )
           : null),
       expected: done
         ? null
@@ -375,6 +377,9 @@ export async function outcomeTests(
   return out;
 }
 
+/** As this report's entries spell their own deadlines. */
+const milliseconds = (at: string) => (at ? new Date(at).toISOString() : null);
+
 function expectedAt(q: {
   missing: number;
   joined: number;
@@ -382,7 +387,7 @@ function expectedAt(q: {
   hours: number;
   last: string | null;
 }) {
-  if (q.missing <= 0) return q.last;
+  if (q.missing <= 0) return q.last && milliseconds(q.last);
   // Too few people to judge the pace.
   if (!q.started || q.joined < 5) return null;
   const now = Date.now();

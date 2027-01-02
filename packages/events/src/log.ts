@@ -19,7 +19,15 @@ import {
   type SegmentDefinition,
   segmentDefinitionTree,
 } from '@ocmgr/core';
-import { inSet, schema, type TenantDb, type TenantTx, type Tx, unnestRows } from '@ocmgr/db';
+import {
+  inSet,
+  instantKey,
+  schema,
+  type TenantDb,
+  type TenantTx,
+  type Tx,
+  unnestRows,
+} from '@ocmgr/db';
 import {
   and,
   asc,
@@ -42,14 +50,14 @@ import { ORGANISATION_IDENTITY_TOPICS, parsePayload, SPEC_VERSION, TOPICS } from
 import { eventCutoff } from './event-cutoff.js';
 import { nextEventId } from './event-id.js';
 import { lockPublicationBodies } from './publication-locks.js';
-import { fixedPublicationTimestamp, publicationTimestamp } from './publish-stamp.js';
+import { fixedPublicationTimestamp } from './publish-stamp.js';
 
 const { outboundEvents, outboundPublications, outboundEventRead, publicationStateColumns } = schema;
 
 /** Delivery adapters needing a Date can still read occurredAt; wire timestamps keep DB precision. */
 export const recordedEventColumns = {
   ...getViewSelectedFields(outboundEventRead),
-  createdAtIso: publicationTimestamp(outboundEventRead.createdAt),
+  createdAtIso: instantKey(outboundEventRead.createdAt),
   occurredAtIso: sql<string>`${outboundEventRead.occurredAt}::text`.mapWith((value: string) =>
     preciseIsoTimestamp(value),
   ),
@@ -57,7 +65,7 @@ export const recordedEventColumns = {
 const attemptEventColumns = {
   ...getTableColumns(outboundEvents),
   ...publicationStateColumns,
-  createdAtIso: publicationTimestamp(outboundEvents.createdAt),
+  createdAtIso: instantKey(outboundEvents.createdAt),
   occurredAtIso: sql<string>`${outboundEvents.occurredAt}::text`.mapWith((value: string) =>
     preciseIsoTimestamp(value),
   ),
@@ -351,8 +359,7 @@ export function decodePosition(cursor: string): Position {
 // commit tokens) forms a single commit numbered zero.
 export async function newestEventPosition(tx: TenantTx) {
   const { rows } = await tx.execute<Position & Record<string, unknown>>(sql`
-    select seq::text, id, to_char(occurred_at at time zone 'UTC',
-      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
+    select seq::text, id, ${instantKey(sql`occurred_at`)} as at from (
       (select c.seq, e.id, e.occurred_at from event_commits c
        cross join lateral (
          select id, occurred_at from outbound_events
@@ -371,7 +378,7 @@ export async function newestEventPosition(tx: TenantTx) {
 export async function eventPosition(tx: TenantTx, id: string): Promise<string | undefined> {
   const result = await tx.execute<{ seq: string; at: string; id: string }>(sql`
     select coalesce(c.seq, 0)::text as seq,
-      to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at, e.id
+      ${instantKey(sql`e.occurred_at`)} as at, e.id
     from outbound_events e left join event_commits c on c.workspace_id = e.workspace_id and c.id = e.commit_id
     where e.id = ${id}`);
   const row = result.rows[0];
@@ -382,7 +389,7 @@ export async function eventPositions(tx: TenantTx, ids: string[]): Promise<Map<s
   if (!ids.length) return new Map();
   const result = await tx.execute<{ seq: string; at: string; id: string }>(sql`
     select coalesce(c.seq, 0)::text as seq,
-      to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at, e.id
+      ${instantKey(sql`e.occurred_at`)} as at, e.id
     from outbound_events e left join event_commits c on c.workspace_id = e.workspace_id and c.id = e.commit_id
     where e.id = any(${sql.param(ids)}::uuid[])`);
   return new Map(result.rows.map((row) => [row.id, encodePosition(row)]));
@@ -478,7 +485,7 @@ export function eventPageTiers(options: ListEventsOptions = {}): ((want: number)
   const late = options.status === undefined;
   const source = late ? outboundEvents : outboundEventRead;
   // Preserve PostgreSQL microseconds for the cursor and occurrence time.
-  const at = sql`to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+  const at = sql`${instantKey(sql`e.occurred_at`)}`;
   const committedPage = (where: SQL, want: number) => sql`
       select e.*, c.seq::text as seq, ${at} as cursor_at
       from event_commits c
@@ -1465,7 +1472,7 @@ export async function attemptPublishChunk(tx: TenantTx, ids: string[], owner: st
     .returning({
       ...lockedColumns,
       ...publicationStateColumns,
-      createdAtIso: publicationTimestamp(locked.createdAt),
+      createdAtIso: instantKey(locked.createdAt),
       occurredAtIso: sql<string>`${locked.occurredAt}::text`.mapWith((value: string) =>
         preciseIsoTimestamp(value),
       ),
