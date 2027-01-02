@@ -1,5 +1,5 @@
 import { isWorkspaceId, schema, type TenantTx } from '@ocmgr/db';
-import { loadSinkCatalogue } from '@ocmgr/pieces-host';
+import { loadSinkCatalogue, sinkFieldTime } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
 import { RECORDED_MILESTONE_SQL } from '../analytics-contribution.js';
 import { notErasedActivitySql } from '../erasedGuard.js';
@@ -28,7 +28,7 @@ export function memberActivityMapping(sink: SinkRow) {
           f.from === `/${source}` &&
           (!sink.fields.length || sink.fields.includes(source) || sink.fields.includes(f.to)),
       )
-      .map((f) => ({ source, target: f.to })),
+      .map((f) => ({ source, target: f.to, precision: f.precision })),
   );
 }
 
@@ -161,10 +161,11 @@ export async function activityRefreshes(
     if (
       !in_flight &&
       !fields.some(
-        ({ source, target }) =>
+        ({ source, target, precision }) =>
           (liveIds.has(eventId) ||
             (source === 'activity_90d' && previous?.[target] !== undefined)) &&
-          values[source] !== (previous?.[target] ?? (source === 'activity_90d' ? 0 : undefined)),
+          sinkFieldTime({ precision }, values[source]) !==
+            (previous?.[target] ?? (source === 'activity_90d' ? 0 : undefined)),
       )
     )
       continue;
