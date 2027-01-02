@@ -1,5 +1,12 @@
 import type { PresenceChange } from '../../registry/test/awkward.js';
-import { type Case, collect, context, page, request } from '../../registry/test/awkward.js';
+import {
+  type Case,
+  collect,
+  context,
+  page,
+  request,
+  transport,
+} from '../../registry/test/awkward.js';
 import { createGitHubConnector, GitHubConfig } from '../src/index.js';
 import { fakeGitHub } from './fake-github.js';
 export default {
@@ -38,18 +45,19 @@ export default {
       html_url: r.url,
       user: { id: Number(r.author), type: 'User', login: `user${r.author}` },
     }));
+    const list = transport((u) => {
+      const n = Number(u.searchParams.get('page') ?? 1);
+      return Response.json(page(issues, size, n), {
+        headers:
+          n * size < issues.length
+            ? { link: `<${u.origin}${u.pathname}?page=${n + 1}>; rel="next"` }
+            : {},
+      });
+    });
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const u = new URL(String(input));
       if (u.pathname.endsWith('/members')) return Response.json([]);
-      if (u.pathname.endsWith('/issues')) {
-        const n = Number(u.searchParams.get('page') ?? 1);
-        return Response.json(page(issues, size, n), {
-          headers:
-            n * size < issues.length
-              ? { link: `<${u.origin}${u.pathname}?page=${n + 1}>; rel="next"` }
-              : {},
-        });
-      }
+      if (u.pathname.endsWith('/issues')) return list(input, init);
       if (u.pathname === '/graphql') {
         const { query } = JSON.parse(String(init?.body));
         if (query.includes('user(login:')) {

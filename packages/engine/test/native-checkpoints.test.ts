@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { discourseConnector } from '@ocmgr/connector-discourse';
-import { type Connector, ConnectorCheckpointError } from '@ocmgr/core';
+import { type Connector, ConnectorCheckpointError, StalledPageError } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   createWorker,
@@ -675,6 +675,156 @@ describe.skipIf(databaseUrl() === null)('native sync checkpoints', () => {
       expect((await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id))).revision).toBe(1);
     },
   );
+  it('stops an import whose source stays on one page, and lets one with new state go on', async () => {
+    const ws = await seedWorkspace(t.system);
+    let reads = 0;
+    let counts = false;
+    const connector: Connector = {
+      ...fixture(),
+      cursorSchema: z.object({ page: z.number() }),
+      backfill: async (ctx) => {
+        reads++;
+        return {
+          fragments: [],
+          activities:
+            reads === 2
+              ? [
+                  {
+                    source: 'gradual',
+                    connectionId: ctx.connectionId,
+                    externalId: 'only-once',
+                    identityExternalId: 'author',
+                    type: 'post',
+                    occurredAt: ctx.now(),
+                    payload: {},
+                  },
+                ]
+              : [],
+          nextCursor: reads < 5 ? { page: 2 } : null,
+          stats: {},
+          pieceStore: counts ? { ...ctx.pieceStore, reads } : { ...ctx.pieceStore },
+        };
+      },
+    };
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(tx, { kind: 'gradual', config: {} }, connector),
+    );
+    await expect(runBackfill(t.db, ws, connection.id, connector, {})).rejects.toThrow(
+      'the page it was already on',
+    );
+    expect(reads).toBe(2);
+    // The retry will not see this post again. The failed run must already have saved it.
+    const [post] = await t.db.tenant(ws, (tx) => tx.select().from(schema.activityEvents));
+    expect(post?.externalId).toBe('only-once');
+    const [current] = await t.db.tenant(ws, (tx) =>
+      tx.select().from(schema.connections).where(eq(schema.connections.id, connection.id)),
+    );
+    expect(current?.backfillCursor).toEqual({ page: 2 });
+    expect(current?.status).toBe('error');
+    counts = true;
+    const report = await runBackfill(t.db, ws, connection.id, connector, {});
+    expect(report.done).toBe(true);
+    expect(reads).toBe(5);
+  });
+  it('rolls back a stalled preview and dispatches a queued page without continuing it', async () => {
+    const ws = await seedWorkspace(t.system);
+    const cursor = { page: 2 };
+    const connector: Connector = {
+      ...fixture(),
+      backfill: async (ctx, at) => {
+        throw new StalledPageError('Repeated cursor', {
+          fragments: [],
+          activities: [
+            {
+              source: 'gradual',
+              connectionId: ctx.connectionId,
+              externalId: 'new-post',
+              identityExternalId: 'author',
+              type: 'post',
+              occurredAt: ctx.now(),
+              payload: {},
+            },
+          ],
+          nextCursor: at,
+          stats: {},
+          pieceStore: { checkedAt: ctx.now() },
+        });
+      },
+    };
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(tx, { kind: 'gradual', config: {} }, connector),
+    );
+    const preview: number[] = [];
+    await expect(
+      runBackfill(
+        t.db,
+        ws,
+        connection.id,
+        connector,
+        {},
+        {
+          dryRun: true,
+          cursor,
+          pages: 1,
+          onPage: (page) => preview.push(page.activityEvents),
+        },
+      ),
+    ).rejects.toThrow('Repeated cursor');
+    expect(preview).toEqual([1]);
+    const read = () =>
+      t.db.tenant(ws, async (tx) => ({
+        source: (await tx.select().from(schema.connections))[0],
+        posts: await tx.select().from(schema.activityEvents),
+        runs: await tx.select().from(schema.ingestRuns),
+        state: await readPieceStore(tx, connection.id),
+      }));
+    expect(await read()).toMatchObject({
+      source: { status: 'active', backfillCursor: null },
+      posts: [],
+      runs: [],
+      state: { revision: 0 },
+    });
+
+    const dispatched: string[] = [];
+    const queued: unknown[] = [];
+    const job = backfillPageJob({
+      connectorFor: () => connector,
+      credentialsFor: () => ({}),
+      onActivityEvents: async (_ctx, _ws, ids) => {
+        dispatched.push(...ids);
+      },
+    });
+    const jobId = randomUUID();
+    const run = () =>
+      job.run(
+        { workspaceId: ws, connectionId: connection.id, cursor, deferrals: 0 },
+        {
+          db: t.db,
+          jobId,
+          jobName: job.name,
+          now: () => new Date(),
+          log: () => {},
+          enqueue: async (_job, child) => {
+            queued.push(child);
+            return randomUUID();
+          },
+        },
+      );
+    await expect(run()).rejects.toMatchObject({ name: 'BackfillJobError' });
+    const saved = await read();
+    expect(saved).toMatchObject({
+      source: { status: 'error', backfillCursor: cursor },
+      posts: [{ externalId: 'new-post' }],
+      runs: [{ status: 'failed', completedIngest: false, counts: { pages: 1, activityEvents: 1 } }],
+      state: { revision: 1 },
+    });
+    expect(dispatched).toEqual([saved.posts[0]?.id]);
+    // A redelivery must not find a success receipt that schedules this cursor again.
+    await expect(run()).rejects.toMatchObject({ name: 'BackfillJobError' });
+    expect(queued).toEqual([]);
+    expect((await read()).posts).toHaveLength(1);
+  });
+
   it('preserves pause when an explicit backfill fails', async () => {
     const ws = await seedWorkspace(t.system);
     const connector: Connector = {

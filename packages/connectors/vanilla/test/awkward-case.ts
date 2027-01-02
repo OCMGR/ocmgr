@@ -47,7 +47,14 @@ export default {
     }));
     const fetch = transport((u) => {
       const n = Number(u.searchParams.get('page') ?? 1);
-      if (u.pathname.endsWith('/discussions')) return page(posts, size, n);
+      if (u.pathname.endsWith('/discussions')) {
+        // A page is the next rows past the ID, before hidden ones are removed.
+        const after = Number(u.searchParams.get('discussionID')?.slice(1));
+        const rest = posts.slice(posts.findIndex((p) => p.discussionID === after) + 1);
+        return Response.json(page(rest, size, n), {
+          headers: n * size < rest.length ? { link: '<https://example.com>; rel="next"' } : {},
+        });
+      }
       const reaction = rows.find((r) => u.pathname.endsWith(`/${r.id}/reactions`));
       if (reaction)
         return n === 1

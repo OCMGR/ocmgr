@@ -887,6 +887,17 @@ export class ConnectorSetupError extends Error {
   }
 }
 
+/** The source repeated its cursor but the page can still contain new records. */
+export class StalledPageError extends Error {
+  constructor(
+    message: string,
+    readonly page: BackfillPage,
+  ) {
+    super(message);
+    this.name = 'StalledPageError';
+  }
+}
+
 /** A saved position cannot be interpreted against the current source settings. */
 export class ConnectorCheckpointError extends Error {
   readonly hint = 'Restart the backfill with run_backfill and cursor: null.';

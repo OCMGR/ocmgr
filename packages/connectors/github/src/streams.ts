@@ -35,6 +35,7 @@ export interface StreamPage {
   /** Raw commit authors for the connector to turn into fragments and activities. */
   commits: RawCommit[];
   nextPage: number | string | null;
+  stalled?: boolean;
   /** The repo cannot serve this stream at all; nothing was read. */
   unavailable?: string;
   /** GitHub refused to page further; what was read so far is kept. */
@@ -160,6 +161,10 @@ async function restList<T>(
 ): Promise<T[]> {
   const res = await client.request<T[]>(route, { ...params, per_page: perPage, page: pageNo });
   const more = hasNextRestPage(res.headers, res.data.length, perPage);
+  // Counting up locally can hide a server sending the same next link forever.
+  const link = String(res.headers.link).match(/<([^>]+)>;\s*rel="next"/)?.[1];
+  const next = link && URL.parse(link)?.searchParams.get('page');
+  if (next && Number(next) === pageNo) page.stalled = true;
   page.nextPage = more ? pageNo + 1 : null;
   return res.data;
 }

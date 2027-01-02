@@ -89,6 +89,51 @@ function harness(ids: string[], botIds = new Set(['UBOT'])) {
 }
 
 describe('Slack actor classification across API entry points', () => {
+  it.each(['users', 'members'] as const)(
+    'keeps the %s page when Slack repeats its cursor despite fresh actor evidence',
+    async (stream) => {
+      const context = ctx();
+      const user = { id: 'UNEW', name: 'ada', is_bot: false, profile: { real_name: 'Ada' } };
+      const connector = createSlackApiConnector({
+        fetch: async (input) => {
+          const method = new URL(String(input)).pathname.split('/').at(-1);
+          if (method === 'auth.test') return Response.json({ ok: true, team_id: 'TA' });
+          if (method === 'conversations.info')
+            return Response.json({
+              ok: true,
+              channel: {
+                id: 'C1',
+                name: 'test',
+                is_channel: true,
+                is_private: false,
+                is_archived: false,
+              },
+            });
+          if (method === 'users.info') return Response.json({ ok: true, user });
+          return Response.json({
+            ok: true,
+            members: stream === 'users' ? [user] : [user.id],
+            response_metadata: { next_cursor: 'again' },
+          });
+        },
+      });
+      const at = { ...cursor(), stream, cursor: 'again' };
+      await expect(connector.backfill(context, at)).rejects.toMatchObject({
+        message: expect.stringContaining('cursor did not advance'),
+        page: {
+          nextCursor: at,
+          pieceStore: { [SLACK_ACTORS]: { entries: { UNEW: { checkedAt: NOW } } } },
+          ...(stream === 'users'
+            ? {
+                fragments: expect.arrayContaining([
+                  expect.objectContaining({ externalId: user.id }),
+                ]),
+              }
+            : { activities: [{ externalId: 'member:C1:UNEW' }] }),
+        },
+      });
+    },
+  );
   it('excludes ID-only bot memberships and persists classification across a new process', async () => {
     const h = harness(['UHUMAN', 'UBOT', 'USLACKBOT']);
     const context = ctx();

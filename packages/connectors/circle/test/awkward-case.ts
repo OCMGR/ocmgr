@@ -3,6 +3,7 @@ import {
   collect,
   context,
   now,
+  page,
   request,
   transport,
 } from '../../registry/test/awkward.js';
@@ -10,6 +11,10 @@ import { CircleConfig, createCircleConnector } from '../src/index.js';
 export default [
   {
     kind: 'circle',
+    gaps: {
+      refuses: /empty non-terminal page/,
+      reason: 'An empty page that promises more looks like a source that is not moving on.',
+    },
     repeatStops: [
       {
         inputs: ['twice', 'pages', 'overlap'],
@@ -72,7 +77,7 @@ export default [
           page: n,
           per_page: size,
           has_next_page: n * size < list.length,
-          records: list.slice((n - 1) * size, n * size),
+          records: page<unknown>(list, size, n),
         };
       });
       let clock = Date.parse(now);
@@ -103,6 +108,10 @@ export default [
   },
   {
     kind: 'circle',
+    gaps: {
+      refuses: /empty non-terminal page/,
+      reason: 'An empty page that promises more looks like a source that is not moving on.',
+    },
     repeatStops: [
       {
         inputs: ['twice', 'pages'],
@@ -145,7 +154,7 @@ export default [
           per_page: size,
           count: list.length,
           has_next_page: n * size < list.length,
-          records: list.slice((n - 1) * size, n * size),
+          records: page<unknown>(list, size, n),
         };
       });
       let clock = Date.parse(now);

@@ -10,6 +10,10 @@ import {
 import { BevyConfig, createBevyConnector } from '../src/index.js';
 export default {
   kind: 'bevy',
+  gaps: {
+    refuses: /empty continuation page/,
+    reason: 'Bevy counts its records, so an empty page before the last contradicts the count.',
+  },
   changes: (['walk', 'hook'] as const).map((source) => ({
     input: 'impossible',
     source,

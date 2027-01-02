@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { z } from 'zod';
 import { createMeetupConnector, MeetupConfig, MeetupCursor } from '../src/index.js';
 
 function fixture(pageInfo: unknown = { hasNextPage: false, endCursor: null }) {
@@ -51,6 +52,57 @@ function fixture(pageInfo: unknown = { hasNextPage: false, endCursor: null }) {
   };
   return { connector, requests, ctx };
 }
+
+it('writes RSVP checkpoints an older worker can read, even after resuming a sparse one', async () => {
+  const oldCursor = MeetupCursor.extend({
+    events: z.array(
+      z.strictObject({
+        id: z.string(),
+        title: z.string(),
+        dateTime: z.string(),
+        eventUrl: z.string(),
+      }),
+    ),
+  });
+  const { ctx, connector } = fixture({ hasNextPage: true, endCursor: 'next' });
+  const scope = JSON.stringify([ctx.config.baseUrl, ctx.config.urlname]);
+  const event = {
+    id: 'old-event',
+    title: 'Old group',
+    dateTime: '2025-01-01T00:00:00Z',
+    eventUrl: 'https://meetup.com/old/events/1',
+  };
+  const sparse = { id: 'other', dateTime: null };
+  const source = createMeetupConnector({
+    fetch: async () =>
+      Response.json({
+        data: {
+          groupByUrlname: {
+            events: {
+              edges: [event, sparse].map((node) => ({ node })),
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          },
+        },
+      }),
+  });
+  const page = await source.backfill(ctx, MeetupCursor.parse({ scope, stream: 'events' }));
+  const saved = oldCursor.parse(JSON.parse(JSON.stringify(page.nextCursor)));
+  expect(saved.events).toEqual([event, { id: 'other', title: '', eventUrl: '', dateTime: '' }]);
+  const resumed = await connector.backfill(
+    ctx,
+    MeetupCursor.parse({
+      ...saved,
+      events: [{ id: event.id }, sparse],
+    }),
+  );
+  expect(oldCursor.parse(resumed.nextCursor).events[0]).toEqual({
+    id: event.id,
+    title: '',
+    eventUrl: '',
+    dateTime: '',
+  });
+});
 
 it.each(['members', 'events', 'rsvps'] as const)(
   'retains the %s checkpoint when a page does not establish whether it is complete',

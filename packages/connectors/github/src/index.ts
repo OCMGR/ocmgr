@@ -18,6 +18,7 @@ import type {
 import {
   ConnectorCheckpointError,
   providerTimestamp,
+  StalledPageError,
   transientBody,
   verificationFailure,
   verificationGuidance,
@@ -827,7 +828,7 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
         page.nextPage !== null
           ? { ...cur, page: page.nextPage, discussion: page.discussion }
           : advance(cur, repos);
-      return {
+      const result = {
         fragments,
         activities,
         nextCursor,
@@ -842,6 +843,12 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
         }),
         ...warningsOf(),
       };
+      if (page.stalled)
+        throw new StalledPageError('GitHub next page did not advance', {
+          ...result,
+          nextCursor: cur,
+        });
+      return result;
     },
   };
 }
