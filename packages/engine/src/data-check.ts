@@ -15,12 +15,12 @@
  * Ids only. No rule returns a value anybody typed.
  */
 import { randomUUID } from 'node:crypto';
-import { BLOCKING_KEY_VERSION, SegmentFilterError } from '@ocmgr/core';
-import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { SegmentFilterError } from '@ocmgr/core';
+import { schema, type TenantDb, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { HELD_UNTIL_ACTIVE } from './connection-status.js';
 import { memberNotErasedSql, notErasureTombstoneSql } from './erasedGuard.js';
+import { keysBehind } from './key-version.js';
 import { derivationSql } from './organisations.js';
 import { buildProfiles } from './profiles.js';
 import { segmentPredicate } from './segment-filter.js';
@@ -30,8 +30,8 @@ import { isBrokenFilterAt } from './segment-membership.js';
 export const DATA_CHECK_LIMIT = 1_000;
 /** Members whose record one pass builds again. A different run of them each time. */
 export const DATA_CHECK_PROFILES = 1_000;
-/** One rule's budget. A rule that needs longer is reported as not finished. */
-export const DATA_CHECK_RULE_TIMEOUT = '120s';
+/** One rule's budget, in seconds. A rule that needs longer is reported as not finished. */
+export const DATA_CHECK_RULE_SECONDS = 120;
 /** Work still owed after this long is stuck rather than busy. */
 const OVERDUE = sql`interval '1 day'`;
 
@@ -49,23 +49,41 @@ export interface DataCheckFinding extends DataCheckRule {
   ids: string[];
 }
 
+/** What to look at again. Absent, everything. */
+type Only = readonly string[] | undefined;
+
 interface Rule {
   name: string;
   says: string;
-  find(tx: TenantTx, only?: readonly string[]): Promise<string[]>;
+  /** `inTime` throws once the rule's budget is spent: for a rule of many statements. */
+  find(tx: TenantTx, only: Only, inTime: () => void): Promise<string[]>;
 }
+
+const among = (id: SQL, only: Only): SQL =>
+  only ? sql`${id} = any(${sql.param([...only])}::text[])` : sql`true`;
 
 const query =
   (select: SQL) =>
-  async (tx: TenantTx): Promise<string[]> =>
+  async (tx: TenantTx, only?: Only): Promise<string[]> =>
     (
       await tx.execute<{ id: string }>(
-        sql`select broken.id::text as id from (${select}) broken order by 1 limit ${DATA_CHECK_LIMIT}`,
+        sql`select broken.id::text as id from (${select}) broken
+          where ${among(sql`broken.id::text`, only)} order by 1 limit ${DATA_CHECK_LIMIT}`,
       )
     ).rows.map((row) => row.id);
 
+/**
+ * Turning off a connection's CRM clears lists the accounts whose members are
+ * to be built again (`crm-clear-jobs.ts`). Until then they are out of date.
+ */
+const notAwaitingRebuild = (member: SQL): SQL => sql`not exists (
+  select 1 from identities w join crm_clear_rebuilds c on c.identity_id = w.id
+  where w.member_id = ${member})`;
+/** Worked out from a picture after the account is stored. They reach the record when it next changes. */
+const LATER_FIELDS = new Set(['avatar_hash', 'avatar_kind']);
+
 /** Accounts on one member that no chain of open links joins. */
-async function unlinkedAccounts(tx: TenantTx): Promise<string[]> {
+async function unlinkedAccounts(tx: TenantTx, only: Only): Promise<string[]> {
   const rows = (
     await tx.execute<{ member: string; id: string; linked: string[] | null }>(sql`
       select i.member_id as member, i.id, l.linked
@@ -75,7 +93,8 @@ async function unlinkedAccounts(tx: TenantTx): Promise<string[]> {
         from links where removed_at is null group by 1
       ) l on l.id = i.id
       where i.member_id in (
-        select member_id from identities group by member_id having count(*) > 1)`)
+        select member_id from identities where ${among(sql`member_id::text`, only)}
+        group by member_id having count(*) > 1)`)
   ).rows;
   const parent = new Map(rows.map((row) => [row.id, row.id]));
   const root = (id: string): string => {
@@ -100,23 +119,33 @@ async function unlinkedAccounts(tx: TenantTx): Promise<string[]> {
 }
 
 /** Members whose stored record is not what their accounts say, in one run of members. */
-async function staleProfiles(tx: TenantTx, only?: readonly string[]): Promise<string[]> {
+async function staleProfiles(tx: TenantTx, only: Only, inTime: () => void): Promise<string[]> {
   const from = randomUUID();
   const rows = await tx.execute<{ id: string }>(sql`
     select m.id from members m
     where m.status = 'active' and m.derived_dirty_at is null and ${notErasureTombstoneSql(sql`m.id`)}
-      ${only ? sql`and m.id = any(${sql.param([...only])}::uuid[])` : sql``}
+      and ${notAwaitingRebuild(sql`m.id`)} and ${among(sql`m.id::text`, only)}
     order by m.id < ${from}::uuid, m.id limit ${DATA_CHECK_PROFILES}`);
-  const ids = rows.rows.map((row) => row.id);
-  const stale: string[] = [];
-  for (let at = 0; at < ids.length; at += 100)
-    for (const { memberId, fields } of await buildProfiles(tx, ids.slice(at, at + 100)))
-      if (fields.length) stale.push(memberId);
-  return stale;
+  const stale = async (ids: readonly string[]): Promise<string[]> => {
+    const out: string[] = [];
+    for (let at = 0; at < ids.length; at += 100) {
+      inTime();
+      for (const { memberId, fields } of await buildProfiles(tx, ids.slice(at, at + 100)))
+        if (fields.some((field) => !LATER_FIELDS.has(field))) out.push(memberId);
+    }
+    return out;
+  };
+  // Twice, because one that changed between two reads looks out of date once.
+  return stale(await stale(rows.rows.map((row) => row.id)));
 }
 
-/** Everybody a saved filter and its stored membership disagree about, as `segment:member`. */
-async function segmentDifferences(tx: TenantTx): Promise<string[]> {
+/**
+ * Everybody a saved filter and its stored membership disagree about, as
+ * `segment:missing:member` or `segment:extra:member`. A filter such as "active
+ * in the last day" runs ahead of its hourly refresh, so somebody can rightly be
+ * missing at one look and extra at the next: that is two findings, not one.
+ */
+async function segmentDifferences(tx: TenantTx, only: Only, inTime: () => void): Promise<string[]> {
   const segments = await tx
     .select({
       id: schema.segments.id,
@@ -124,11 +153,18 @@ async function segmentDifferences(tx: TenantTx): Promise<string[]> {
       evaluatedAt: schema.segments.evaluatedAt,
     })
     .from(schema.segments)
-    .where(sql`deleted_at is null and evaluated_at is not null and announce_left_at is null`)
+    .where(
+      sql`deleted_at is null and evaluated_at is not null and announce_left_at is null
+        and ${among(
+          sql`id::text`,
+          only?.map((id) => id.slice(0, id.indexOf(':'))),
+        )}`,
+    )
     .orderBy(schema.segments.id);
   const out: string[] = [];
   for (const segment of segments) {
     if (isBrokenFilterAt(segment.evaluatedAt)) continue;
+    inTime();
     const predicate = await segmentPredicate(
       tx,
       segment.definition as Parameters<typeof segmentPredicate>[1],
@@ -148,11 +184,12 @@ async function segmentDifferences(tx: TenantTx): Promise<string[]> {
         select member_id from segment_memberships
         where segment_id = ${segment.id}::uuid and left_at is null
       )
-      select coalesce(w.member_id, s.member_id) as id
+      select ${segment.id}::text || case when s.member_id is null then ':missing:' else ':extra:' end
+        || coalesce(w.member_id, s.member_id)::text as id
       from wanted w full join stored s on s.member_id = w.member_id
-      where w.member_id is null or s.member_id is null`)(tx);
-    for (const member of found) {
-      out.push(`${segment.id}:${member}`);
+      where w.member_id is null or s.member_id is null`)(tx, only);
+    for (const id of found) {
+      out.push(id);
       if (out.length === DATA_CHECK_LIMIT) return out;
     }
   }
@@ -215,15 +252,20 @@ const RULES: readonly Rule[] = [
   {
     name: 'organisations_have_the_right_people',
     says: 'Organisations list the members whose addresses and groups name them.',
-    find: query(sql`select distinct coalesce(d.member_id, s.member_id) as id
-      from (${derivationSql(null)}) d
-      full join (
-        select om.member_id, o.key from organisation_members om
-        join organisations o on o.id = om.organisation_id where not om.erasure_pending
-      ) s on s.member_id = d.member_id and s.key = d.key
-      join members m on m.id = coalesce(d.member_id, s.member_id)
-      where (d.member_id is null or s.member_id is null)
-        and m.status = 'active' and m.derived_dirty_at is null`),
+    // The whole workspace is read, so joining row by row is never the quick way,
+    // whatever statistics a large import has left behind.
+    find: (tx, only) =>
+      withPlanRecovery(tx, 'joins', () =>
+        query(sql`select distinct coalesce(d.member_id, s.member_id) as id
+          from (${derivationSql(null)}) d
+          full join (
+            select om.member_id, o.key from organisation_members om
+            join organisations o on o.id = om.organisation_id where not om.erasure_pending
+          ) s on s.member_id = d.member_id and s.key = d.key
+          join members m on m.id = coalesce(d.member_id, s.member_id)
+          where (d.member_id is null or s.member_id is null) and m.derived_dirty_at is null
+            and ${notAwaitingRebuild(sql`m.id`)}`)(tx, only),
+      ),
   },
   {
     name: 'organisation_counts_add_up',
@@ -245,19 +287,18 @@ const RULES: readonly Rule[] = [
       where s.left_at is null and m.status <> 'active'`),
   },
   {
-    name: 'accounts_can_be_matched',
-    says: 'Every account’s matching keys are in the form this version uses.',
-    find: query(sql`select distinct identity_id as id from identity_keys
-      where key_version is distinct from ${BLOCKING_KEY_VERSION}::int`),
-  },
-  {
     name: 'key_counts_add_up',
     says: 'The counts matching relies on are the number of keys there are.',
-    find: query(sql`select coalesce(k.kind, c.kind) || ':' || md5(coalesce(k.value, c.value)) as id
-      from (select kind::text, value, count(*) as n from identity_keys group by 1, 2) k
-      full join (select kind::text, value, n from identity_key_counts where n <> 0) c
-        on c.kind = k.kind and c.value = k.value
-      where k.n is distinct from c.n`),
+    // The kinds only: a key is made from a name or an address. While keys are
+    // being rebuilt after an upgrade (`keys.behind`) the counts come last.
+    find: async (tx, only) =>
+      (await keysBehind(tx))
+        ? []
+        : query(sql`select distinct coalesce(k.kind, c.kind) as id
+            from (select kind::text, value, count(*) as n from identity_keys group by 1, 2) k
+            full join (select kind::text, value, n from identity_key_counts where n <> 0) c
+              on c.kind = k.kind and c.value = k.value
+            where k.n is distinct from c.n`)(tx, only),
   },
   {
     name: 'changes_reach_lists',
@@ -266,21 +307,21 @@ const RULES: readonly Rule[] = [
   },
   {
     name: 'deliveries_are_finished',
-    says: 'Every delivery to an active source is read within a day.',
+    says: 'Every delivery to an active source is read within a day of when it may be.',
     find: query(sql`select e.id from inbound_events e join connections c on c.id = e.connection_id
-      where e.status = 'received' and e.received_at < now() - ${OVERDUE} and c.status = 'active'
-        and e.next_attempt_at is distinct from ${HELD_UNTIL_ACTIVE.toISOString()}::timestamptz`),
+      where e.status = 'received' and c.status = 'active'
+        and greatest(e.received_at, e.next_attempt_at) < now() - ${OVERDUE}`),
   },
   {
     name: 'erased_people_stay_erased',
-    says: 'Nothing is kept about somebody who was erased.',
+    says: 'No facts, labels or field values are kept about somebody who was erased.',
+    // Not notes: one about two other people stays where it is (ADR 0016).
     find: query(sql`with erased as (
         select distinct (subjects->>'memberId')::uuid as id from audit_events
         where action = 'member.redacted' and subjects->>'memberId' is not null)
       select e.id from erased e where
         exists (select 1 from identities i join observations o on o.identity_id = i.id
           where i.member_id = e.id and o.value is not null)
-        or exists (select 1 from notes n where n.member_id = e.id and n.body <> '')
         or exists (select 1 from member_custom_values v where v.member_id = e.id and v.value is not null)
         or exists (select 1 from member_tags t where t.member_id = e.id)`),
   },
@@ -288,34 +329,44 @@ const RULES: readonly Rule[] = [
 
 export const DATA_CHECK_RULES: readonly string[] = RULES.map((rule) => rule.name);
 
-/** `statement_timeout`, or the transaction's own budget. */
+class OutOfTime extends Error {}
+
+/** `statement_timeout`, or the rule's own budget. */
 const ranOut = (error: unknown): boolean => {
   for (let at = error; at instanceof Error; at = at.cause)
-    if ((at as { code?: unknown }).code === '57014') return true;
+    if (at instanceof OutOfTime || (at as { code?: unknown }).code === '57014') return true;
   return false;
 };
+
+/** What an earlier pass found, by rule. Null: that rule did not finish. */
+export type DataCheckEarlier = Readonly<Record<string, readonly string[] | null>>;
 
 /** One pass over every rule, each in a transaction of its own. */
 export async function checkData(
   db: Pick<TenantDb, 'tenant'>,
   workspaceId: string,
-  only?: Readonly<Record<string, readonly string[]>>,
+  earlier?: DataCheckEarlier,
 ): Promise<DataCheckFinding[]> {
   const out: DataCheckFinding[] = [];
   for (const { name, says, find } of RULES) {
-    const first = only?.[name];
-    if (only && !first?.length) {
+    const first = earlier?.[name];
+    if (earlier && (first === undefined || first?.length === 0)) {
       out.push({ rule: name, says, broken: 0, ids: [] });
       continue;
     }
+    const until = Date.now() + DATA_CHECK_RULE_SECONDS * 1_000;
+    const inTime = () => {
+      if (Date.now() > until) throw new OutOfTime();
+    };
     try {
-      const found = await db.tenant(workspaceId, async (tx) => {
+      const ids = await db.tenant(workspaceId, async (tx) => {
         await tx.execute(sql`set transaction read only`);
-        await tx.execute(sql.raw(`set local statement_timeout = '${DATA_CHECK_RULE_TIMEOUT}'`));
-        return find(tx, first);
+        await tx.execute(sql.raw(`set local statement_timeout = '${DATA_CHECK_RULE_SECONDS}s'`));
+        return find(tx, first ?? undefined, inTime);
       });
-      const ids = first ? found.filter((id) => first.includes(id)) : found;
-      out.push({ rule: name, says, broken: ids.length, ids });
+      // Found once only, by a rule that did not finish before: nothing confirms it.
+      if (first === null && ids.length) out.push({ rule: name, says, broken: null, ids: [] });
+      else out.push({ rule: name, says, broken: ids.length, ids });
     } catch (error) {
       if (!ranOut(error)) throw error;
       out.push({ rule: name, says, broken: null, ids: [] });

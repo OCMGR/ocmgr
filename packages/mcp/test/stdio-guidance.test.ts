@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('pg', () => ({
   default: {
+    Client: class {},
     Pool: class {
       end = vi.fn(async () => {});
       constructor(readonly options: Record<string, unknown>) {

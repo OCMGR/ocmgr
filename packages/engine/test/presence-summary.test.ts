@@ -211,6 +211,28 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
       expect(previousOnly).toMatchObject({ people: 0, stickiness: null, stickinessPrevious: 1 });
     });
   });
+  it('names the five who visited most when there are more', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      await configurePresence(tx, { connectionId, enabled: true });
+      const days = [14, 11, 16, 12, 15, 13];
+      for (const n of days) await seedIdentity(tx, connectionId, { externalId: `visitor-${n}` });
+      await pushPresence(tx, {
+        connectionId,
+        records: days.flatMap((n) =>
+          Array.from({ length: n }, (_, back) => ({
+            externalId: `visitor-${n}`,
+            day: ago(back),
+            basis: 'daily_active' as const,
+          })),
+        ),
+      });
+      const { regulars } = (await getPresenceSummary(tx, {})).cohorts;
+      expect(regulars.count).toBe(6);
+      expect(regulars.sample.map((person) => person.visitedDays30d)).toEqual([16, 15, 14, 13, 12]);
+    });
+  });
   it('pages whole strips with all sorts, stable ties, and query-bound cursors', async () => {
     const { ws, a, alice, bob } = await setup();
     await t.db.tenant(ws, async (tx) => {

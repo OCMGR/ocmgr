@@ -15,6 +15,7 @@ const source = [
   // biome-ignore lint/suspicious/noTemplateCurlyInString: source text
   '  where y >= ${from >= 1 ? sql`z desc` : 0}',
   '    and w is null',
+  '    -- at the top, then desc',
   '    and (v = 1',
   '      or v = 2)`;',
 ].join('\n');

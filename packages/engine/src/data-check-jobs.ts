@@ -27,22 +27,34 @@ export const DATA_CHECK_AGAIN_SECONDS = 2 * 60 * 60;
 
 const DataCheckPayload = z.object({
   workspaceId: z.uuid(),
-  /** What the first pass found, by rule. Absent on a first pass. */
-  found: z.record(z.string(), z.array(z.string())).optional(),
+  /** The first pass: when it was, and what it found by rule. Absent on a first pass. */
+  first: z
+    .object({
+      at: z.iso.datetime(),
+      /** Null: the rule did not finish. */
+      found: z.record(z.string(), z.array(z.string()).nullable()),
+    })
+    .optional(),
 });
 type DataCheckPayload = z.infer<typeof DataCheckPayload>;
 
-/** Replace the workspace's saved result. */
+/** Replace the workspace's saved result, unless it is of a later check. Says whether it did. */
 export async function saveDataCheck(
   tx: TenantTx,
   findings: readonly DataCheckFinding[],
   at: Date,
-): Promise<void> {
+): Promise<boolean> {
   const broken = Object.fromEntries(findings.map(({ rule, broken }) => [rule, broken]));
-  await tx
+  const saved = await tx
     .insert(dataChecks)
     .values({ workspaceId: tx.workspaceId, checkedAt: at, broken })
-    .onConflictDoUpdate({ target: dataChecks.workspaceId, set: { checkedAt: at, broken } });
+    .onConflictDoUpdate({
+      target: dataChecks.workspaceId,
+      set: { checkedAt: at, broken },
+      setWhere: sql`${dataChecks.checkedAt} <= excluded.checked_at`,
+    })
+    .returning({ at: dataChecks.checkedAt });
+  return saved.length > 0;
 }
 
 /** The last saved result, for the rules this version has. Null before the first. */
@@ -73,29 +85,31 @@ export function dataCheckJobs(db: TenantDb, hosted = false) {
       expireInSeconds: (DATA_CHECK_RULES.length + 3) * 120,
     },
     work: { localConcurrency: 1 },
-    sendOptions: ({ workspaceId, found }) => ({
-      singletonKey: found ? `${workspaceId}:again` : workspaceId,
+    sendOptions: ({ workspaceId, first }) => ({
+      singletonKey: first ? `${workspaceId}:${first.at}` : workspaceId,
     }),
-    run: async ({ workspaceId, found }, ctx) => {
+    run: async ({ workspaceId, first }, ctx) => {
       // Deliveries and segments stand still while a subscription is paused.
       if (await workspacePaused(ctx, workspaceId, hosted)) return;
-      const findings = await checkData(db, workspaceId, found);
-      const suspects = Object.fromEntries(
-        findings.filter((f) => f.ids.length).map((f) => [f.rule, f.ids]),
-      );
-      if (!found && Object.keys(suspects).length) {
+      const at = first?.at ?? ctx.now().toISOString();
+      const findings = await checkData(db, workspaceId, first?.found);
+      const open = findings.filter((f) => f.broken !== 0);
+      if (!first && open.length) {
+        const found = Object.fromEntries(
+          open.map((f) => [f.rule, f.broken === null ? null : f.ids]),
+        );
         await ctx.enqueue(
           run,
-          { workspaceId, found: suspects },
+          { workspaceId, first: { at, found } },
           { startAfter: DATA_CHECK_AGAIN_SECONDS },
         );
         return;
       }
-      await db.tenant(workspaceId, (tx) => saveDataCheck(tx, findings, ctx.now()));
+      const saved = await db.tenant(workspaceId, (tx) => saveDataCheck(tx, findings, new Date(at)));
       const broken = Object.fromEntries(
-        findings.filter((f) => f.broken !== 0).map((f) => [f.rule, f.broken]),
+        open.filter((f) => f.broken !== null).map((f) => [f.rule, f.broken]),
       );
-      if (Object.keys(broken).length)
+      if (saved && Object.keys(broken).length)
         ctx.log('data check: stored data breaks a rule', { workspace_id: workspaceId, broken });
     },
   });

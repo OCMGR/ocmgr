@@ -9,7 +9,7 @@ import type { JobContext } from '@ocmgr/jobs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
-import { checkData, DATA_CHECK_RULES } from '../src/data-check.js';
+import { checkData, DATA_CHECK_LIMIT, DATA_CHECK_RULES } from '../src/data-check.js';
 import {
   DATA_CHECK_AGAIN_SECONDS,
   dataCheckJobs,
@@ -47,7 +47,6 @@ const BREAKS: Record<string, string> = {
     (select id from members where workspace_id = $1 and status = 'tombstone' limit 1)
     where (segment_id, member_id, entered_at) = (select segment_id, member_id, entered_at
       from segment_memberships where workspace_id = $1 and left_at is null limit 1)`,
-  accounts_can_be_matched: `update identity_keys set key_version = null where workspace_id = $1`,
   key_counts_add_up: `update identity_key_counts set n = n + 1 where workspace_id = $1`,
   changes_reach_lists: `update members set derived_dirty_at = now() - interval '2 days' where id = ${ONE}`,
   deliveries_are_finished: `insert into inbound_events (workspace_id, connection_id, provider_event_id, verified, received_at)
@@ -120,13 +119,95 @@ describe.skipIf(databaseUrl() === null)('the daily check of stored data', () => 
     expect(found?.ids.length).toBe(found?.broken);
   });
 
+  it('also finds somebody merged away who is still listed in an organisation', async () => {
+    const ws = await community();
+    await breakIt(
+      ws,
+      `insert into organisation_members (workspace_id, organisation_id, member_id)
+        select o.workspace_id, o.organisation_id, m.id
+        from organisation_members o join members m on m.workspace_id = o.workspace_id
+        where o.workspace_id = $1 and m.status = 'tombstone' limit 1`,
+    );
+    expect(broken(await checkData(t.db, ws))).toContain('organisations_have_the_right_people');
+  });
+
+  /** What is right although it looks wrong: none of it may be reported. */
+  const FINE: Record<string, string> = {
+    'a picture hashed after the record was built': `insert into observations
+      (workspace_id, identity_id, field, value, value_norm, verified, observed_at, ingest_run_id)
+      select o.workspace_id, o.identity_id, v.field::observation_field, v.value, v.value, false, now(), o.ingest_run_id
+      from (select * from observations where workspace_id = $1 and redacted_at is null limit 1) o,
+        (values ('avatar_hash', '0123456789abcdef'), ('avatar_kind', 'photo')) v(field, value)`,
+    'a delivery its source asked to wait for': `insert into inbound_events
+      (workspace_id, connection_id, provider_event_id, verified, received_at, next_attempt_at)
+      select workspace_id, id, 'later', true, now() - interval '2 days', now() + interval '6 hours'
+      from connections where workspace_id = $1 and status = 'active' limit 1`,
+    'keys and counts in the middle of a rebuild': `with old as (
+        update identity_keys set key_version = null where workspace_id = $1)
+      update identity_key_counts set n = n + 1 where workspace_id = $1`,
+    'members who wait for a rebuild after CRM clears are turned off': `with waiting as (
+        insert into crm_clear_rebuilds (workspace_id, identity_id, connection_id)
+        select workspace_id, id, connection_id from identities where workspace_id = $1)
+      update member_profiles set attrs = attrs || '{"name": "Somebody else"}' where workspace_id = $1`,
+  };
+  it.each(Object.entries(FINE))('says nothing about %s', async (_what, statement) => {
+    const ws = await community();
+    await breakIt(ws, statement);
+    expect(broken(await checkData(t.db, ws))).toEqual([]);
+  });
+
+  it('names the kind of a wrong key count, and nothing made from its value', async () => {
+    const ws = await community();
+    await breakIt(ws, BREAKS.key_counts_add_up as string);
+    const found = (await checkData(t.db, ws)).find((f) => f.rule === 'key_counts_add_up');
+    expect(found?.ids.length).toBeGreaterThan(0);
+    for (const id of found?.ids ?? []) expect(id).toMatch(/^[a-z_]+$/);
+  });
+
+  it('tells missing from a segment and extra in it apart', async () => {
+    const ws = await community();
+    await breakIt(ws, BREAKS.segments_match_their_filters as string);
+    const rule = 'segments_match_their_filters';
+    const ids = (await checkData(t.db, ws)).find((f) => f.rule === rule)?.ids ?? [];
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) expect(id).toContain(':missing:');
+    const again = async (earlier: string[]) =>
+      (await checkData(t.db, ws, { [rule]: earlier })).find((f) => f.rule === rule)?.broken;
+    expect(await again(ids)).toBe(ids.length);
+    expect(await again(ids.map((id) => id.replace('missing', 'extra')))).toBe(0);
+  });
+
+  it('looks for what it was asked about, however much else is broken', async () => {
+    const ws = await community();
+    await breakIt(
+      ws,
+      `insert into inbound_events (workspace_id, connection_id, provider_event_id, verified, received_at)
+        select c.workspace_id, c.id, 'stuck-' || n, true, now() - interval '2 days'
+        from (select * from connections where workspace_id = $1 and status = 'active' limit 1) c,
+          generate_series(0, ${DATA_CHECK_LIMIT}) n`,
+    );
+    const last = await t.superuser.query(
+      'select id from inbound_events where workspace_id = $1 order by id::text desc limit 1',
+      [ws],
+    );
+    const rule = 'deliveries_are_finished';
+    const all = (await checkData(t.db, ws)).find((f) => f.rule === rule);
+    expect(all?.broken).toBe(DATA_CHECK_LIMIT);
+    const id = last.rows[0].id as string;
+    expect(all?.ids).not.toContain(id);
+    expect((await checkData(t.db, ws, { [rule]: [id] })).find((f) => f.rule === rule)?.ids).toEqual(
+      [id],
+    );
+  });
+
+  const NOW = new Date('2027-01-02T04:37:00Z');
   /** A worker that runs one job and keeps what it would send. */
   function worker(hosted = false) {
     const sent: { payload: unknown; options: unknown }[] = [];
     const logged: unknown[] = [];
     const ctx = {
       db: t.db,
-      now: () => new Date('2027-01-02T04:37:00Z'),
+      now: () => NOW,
       log: (message: string, fields: unknown) => logged.push({ message, fields }),
       enqueue: async (_job: unknown, payload: unknown, options: unknown) => {
         sent.push({ payload, options });
@@ -168,6 +249,48 @@ describe.skipIf(databaseUrl() === null)('the daily check of stored data', () => 
         fields: { workspace_id: ws, broken: expected },
       },
     ]);
+  });
+
+  it('does not call a rule that ran out of time fine', async () => {
+    const ws = await community();
+    await breakIt(ws, BREAKS.organisation_counts_add_up as string);
+    await breakIt(ws, BREAKS.last_seen_is_the_latest as string);
+    const { logged, run } = worker();
+    const at = NOW.toISOString();
+    // Neither finished the first time. One finds something now, and nothing confirms it.
+    const found = { organisation_counts_add_up: null, key_counts_add_up: null };
+    await run({ workspaceId: ws, first: { at, found } } as never);
+    expect(await t.db.tenant(ws, lastDataCheck)).toEqual({
+      checkedAt: at,
+      broken: {},
+      unfinished: ['organisation_counts_add_up'],
+    });
+    expect(logged).toEqual([]);
+  });
+
+  it('keeps the later check when an older one finishes after it', async () => {
+    const ws = await community();
+    await breakIt(ws, BREAKS.last_seen_is_the_latest as string);
+    const { sent, logged, run } = worker();
+    await run({ workspaceId: ws } as never);
+    const later = new Date('2027-01-03T04:37:00Z');
+    await t.db.tenant(ws, (tx) => saveDataCheck(tx, [], later));
+    await run(sent[0]?.payload as never);
+    expect(await t.db.tenant(ws, lastDataCheck)).toMatchObject({
+      checkedAt: later.toISOString(),
+      broken: {},
+    });
+    expect(logged).toEqual([]);
+  });
+
+  it('asks for a second look of each day’s check, whether or not the last one still waits', async () => {
+    const { run } = dataCheckJobs(t.db);
+    const key = (day: string) =>
+      run.sendOptions?.({
+        workspaceId: '00000000-0000-4000-8000-000000000000',
+        first: { at: `2027-01-0${day}T04:37:00.000Z`, found: {} },
+      }).singletonKey;
+    expect(key('2')).not.toBe(key('3'));
   });
 
   it('saves a clean result over an older one, for its own workspace only', async () => {

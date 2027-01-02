@@ -131,9 +131,11 @@ $COMPOSE exec -T app ocmgr db check --workspace <id> --json
 ```
 
 **Check**: `dataCheck.broken` is `{}`. It is `null` until the first daily check.
-Anything else is a fault in Datum, not in a source: run `db check` for the ids, run
-it again a few minutes later, and report what both runs list at
-<https://github.com/OCMGR/ocmgr/issues>. Ids only: do not add names or addresses.
+If only `records_match_accounts` is listed and Datum was upgraded since the last
+check, run `ocmgr profiles rebuild` and `db check` again: a release can change how a
+member's record is built. Anything else is a fault in Datum, not in a source: run
+`db check` for the ids, run it again a few minutes later, and report what both runs
+list at <https://github.com/OCMGR/ocmgr/issues>. Ids only: do not add names or addresses.
 
 ## Enrichment usage
 

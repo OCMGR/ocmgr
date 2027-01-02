@@ -33,7 +33,7 @@ export function registerDb(program: Command): void {
             );
           if (broken.length)
             out.note(
-              'Work that is still in progress can break a rule for a moment. Run this again in a few minutes: what is still listed is a fault.',
+              'Work that is still in progress can break a rule for a moment. Run this again in a few minutes: what is still listed is a fault. After an upgrade, run `ocmgr profiles rebuild` first if records_match_accounts is listed: a release can change how a record is built.',
             );
         } finally {
           await h.close();

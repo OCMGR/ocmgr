@@ -59,6 +59,8 @@ export function mistakesIn(source) {
       for (const match of text.matchAll(pattern)) {
         // Half a condition would only be a syntax error.
         if (kind === 'condition dropped' && !balanced(match[0])) continue;
+        const before = text.slice(text.lastIndexOf('\n', match.index) + 1, match.index);
+        if (before.includes('--') || /^\n\s*and [^\n]*--/.test(match[0])) continue;
         const from = start + match.index;
         const to = from + match[0].length;
         const line = source.slice(0, from).split('\n').length + (match[0].startsWith('\n') ? 1 : 0);

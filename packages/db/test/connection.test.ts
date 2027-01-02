@@ -62,6 +62,7 @@ describe.skipIf(databaseUrl() === null)('a server that writes dates its own way'
       expect((await pool.query(READ)).rows).toEqual([RIGHT]);
     } finally {
       await pool.end();
+      await t.superuser.query(`alter role ocmgr_migrator in database ${t.name} reset DateStyle`);
     }
   });
 });

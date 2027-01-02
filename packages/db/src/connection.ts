@@ -10,7 +10,8 @@
  * round trip. Connection poolers accept these two there (libpq sends them for
  * PGDATESTYLE and PGTZ).
  *
- * `ISO` alone leaves the server's day and month order as it was.
+ * `ISO` alone names no order for the day and month of a date typed as text, so
+ * that is the server's. One set on the database or the role is not used.
  */
 import pg from 'pg';
 
