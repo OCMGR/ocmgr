@@ -400,7 +400,7 @@ export async function enqueueWarehouseActivity(
           lastError: null,
           nextAttemptAt: null,
           leasedUntil: null,
-          updatedAt: new Date(),
+          updatedAt: sql`clock_timestamp()`,
         })
         .where(
           and(

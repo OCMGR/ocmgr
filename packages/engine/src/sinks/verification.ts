@@ -211,7 +211,7 @@ export async function verifySink(
       if (patch.verifiedAt !== null) {
         await tx
           .update(sinkDeliveries)
-          .set({ nextAttemptAt: null, lastError: null, updatedAt: now() })
+          .set({ nextAttemptAt: null, lastError: null, updatedAt: sql`clock_timestamp()` })
           .where(
             and(
               eq(sinkDeliveries.sinkId, sinkId),

@@ -38,7 +38,7 @@
  * link, and it is listed in History with everything else.
  */
 import { type Actor, DEFAULT_SCORING } from '@ocmgr/core';
-import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { clockNow, lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { accountCountSql } from './carriers.js';
 import { erasedGuard } from './erasedGuard.js';
@@ -205,7 +205,7 @@ async function mergeOnce(
   const reason = input.reason?.trim() || null;
   await lockWorkspace(tx, 'exclusive', 'members.merge');
   const actor: Actor = input.actor ?? { type: 'user' };
-  const now = input.now ?? new Date();
+  const now = input.now ?? (await clockNow(tx));
   const named = [input.memberId.toLowerCase(), input.otherMemberId.toLowerCase()] as const;
   // Validate both ids through the tenant-scoped resolver before looking up
   // anchors, retaining NOT_FOUND and erasure behavior on every surface.

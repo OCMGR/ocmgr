@@ -56,6 +56,7 @@ import {
   attributedLabels,
   type CarriedMove,
   clearMemberLabels,
+  clockNow,
   closeScopeAt,
   closeWindowsAt,
   type ErasureScope,
@@ -609,7 +610,6 @@ export async function redactMember(
   input: RedactMemberInput,
 ): Promise<RedactMemberResult> {
   const actor: Actor = input.actor ?? { type: 'user' };
-  const now = input.now ?? new Date();
   // The activity-ref surrogate's key: this erasure's alone, never stored.
   const refKey = randomBytes(32);
   const rawAccounts = new Map<string, readonly string[]>();
@@ -619,6 +619,7 @@ export async function redactMember(
     // Vault fence exclusive: erases all personal data in the workspace (ADR 0053).
     await lockWorkspace(tx, 'exclusive', 'redact');
     await lockGraph(tx, 'exclusive', 'redact');
+    const now = input.now ?? (await clockNow(tx));
     // Resolve under the same graph fence as merges and profile rebuilds.
     // Resolving before this transaction can erase an empty tombstone after
     // a concurrent merge has moved the person's identities to its survivor.
@@ -1238,7 +1239,7 @@ export async function redactMember(
           where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,
     );
 
-    const decidedAt = new Date();
+    const decidedAt = input.now ?? (await clockNow(tx));
     // The audit row records the erasure; it carries counts, never values.
     const [audit] = await tx
       .insert(auditEvents)
@@ -1321,6 +1322,8 @@ export async function redactMember(
     const twinMembers = [...new Set([...twins.map((t) => t.memberId), ...factHolders])];
     return {
       result,
+      now,
+      alreadyErased: plan.alreadyErased,
       identityIds,
       scope,
       labels,
@@ -1361,6 +1364,7 @@ export async function redactMember(
   // they belong to the workspace, not to this member.
   const finish = async (tx: TenantTx, result: Redacted) => {
     const ids = result.identityIds;
+    const { now } = result;
     const memberId = result.result.memberId;
     const erasedIds = [memberId, ...result.tombstoned.map((h) => h.memberId)];
     const erasedList = sql`select unnest(${sql.param(erasedIds)}::uuid[])`;
@@ -1372,6 +1376,32 @@ export async function redactMember(
     await tx
       .delete(schema.crmClearRebuilds)
       .where(sql`${schema.crmClearRebuilds.identityId} = any(${sql.param(ids)}::uuid[])`);
+    // A completed erasure closed the duplicate holders too. Look up their
+    // accounts for routing only, without reopening any membership windows.
+    const recipients = [...ids];
+    if (result.alreadyErased) {
+      const sources = await tx.execute<{ connection_id: string }>(sql`
+        select distinct connection_id from identities where member_id = ${memberId}::uuid`);
+      for (const { connection_id } of sources.rows) {
+        const connections = await scopeConnectionIds(tx, connection_id);
+        if (connections.length < 2) continue;
+        const copies = await tx.execute<{ id: string }>(sql`
+          select i.id from identities own join identities i on i.external_id = own.external_id
+          where own.member_id = ${memberId}::uuid and own.connection_id = ${connection_id}::uuid
+            and i.connection_id = any(${sql.param(connections)}::uuid[])`);
+        for (const copy of copies.rows) recipients.push(copy.id);
+      }
+    }
+    // The web copies the picker label into an unnamed rule. Compare the
+    // whole suffix literally while the old label is still available.
+    const suffix = sql`' → DM · ' || r.destination_user_name`;
+    await tx.execute(sql`update routing_rules r set destination_user_name = null,
+        name = case when right(r.name, length(${suffix})) = ${suffix}
+          then left(r.name, -length(r.destination_user_name)) || 'Saved colleague'
+          else r.name end
+      from identities i where i.id = any(${sql.param(recipients)}::uuid[])
+        and i.connection_id = r.destination_connection_id
+        and i.external_id = r.destination_user_id and r.destination_user_name is not null`);
     // Capture keys before profile/organisation recomputes remove memberships.
     // Include other holders whose derived profiles this erasure rebuilds.
     const logoKeys = await tx.execute<{ key: string }>(sql`
@@ -1381,13 +1411,13 @@ export async function redactMember(
     `);
     /*
      * The restoration is a write onto the member it gives rows back to, and
-     * is dated like one: by a clock read here, under the graph lock, not by
-     * `now`, read before this erasure queued for its locks. A merge onto that
-     * member can commit while it waits, and a carry or a status dated before
-     * that merge's window would survive an erasure of the merged-in person.
-     * `now` stays the erasure's own time.
+     * is dated like one: by a clock read here, under the graph lock, and not
+     * by a `now` that a caller read before this erasure queued for its locks. A
+     * merge onto that member can commit while it waits, and a carry or a status
+     * dated before that merge's window would survive an erasure of the
+     * merged-in person. `now` stays the erasure's own time.
      */
-    const restoredAt = new Date();
+    const restoredAt = await clockNow(tx);
     // Before the counts: what goes back to somebody else is not removed.
     // The redactor has already cleared the journal. Do not reconstruct a
     // legacy tag interval while deleting the corresponding live label.

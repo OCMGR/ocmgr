@@ -344,7 +344,11 @@ export async function verifyConnection(
       const [recorded] = await run((tx) =>
         tx
           .update(schema.connections)
-          .set({ lastVerifyAt: new Date(), lastVerifyOk: false, lastVerifyDetail: result })
+          .set({
+            lastVerifyAt: sql`clock_timestamp()`,
+            lastVerifyOk: false,
+            lastVerifyDetail: result,
+          })
           .where(and(eq(schema.connections.id, id), sql`xmin::text = ${row.revision}`))
           .returning({ id: schema.connections.id }),
       );
@@ -488,7 +492,8 @@ export async function verifyConnection(
         .update(schema.connections)
         .set({
           ...(recover ? { status: 'active' as const, updatedAt: new Date() } : {}),
-          lastVerifyAt: new Date(),
+          // Cards posted since then count as proof, and they use this clock.
+          lastVerifyAt: sql`clock_timestamp()`,
           lastVerifyOk: result.ok,
           lastVerifyDetail: result,
           ...(current.kind === 'slack' || current.config.connector === 'teams'

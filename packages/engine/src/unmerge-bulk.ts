@@ -40,6 +40,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
 import {
   bulkUnlink,
+  clockNow,
   link as createLink,
   lockWorkspace,
   type MergedSegmentChange,
@@ -281,7 +282,7 @@ export async function bulkUnmerge(
   // First, as every cluster mutation requires: the reads below are of rows this
   // transaction is about to write.
   await lockWorkspace(tx, 'exclusive', 'members.bulk.unmerge');
-  const now = options.now ?? new Date();
+  const now = options.now ?? (await clockNow(tx));
 
   const filter = { ...options.filter };
   if (options.dryRun && filter.until === undefined) {
@@ -407,7 +408,7 @@ export async function bulkUnmerge(
     return a !== undefined && b !== undefined && a !== b;
   });
   if (options.allowRelink === true)
-    await reopenSeparatedReviews(tx, separatedPairs, options.by, splitBefore);
+    await reopenSeparatedReviews(tx, separatedPairs, options.by, now, splitBefore);
   if (options.allowRelink !== true && separatedPairs.length > 0) {
     await assertPairsNotSame(tx, separatedPairs, { by: options.by, reason, groupId, now });
   }
@@ -420,13 +421,14 @@ export async function bulkUnmerge(
    * intermediate states the graph was never in is what `recordMembersMerged`
    * exists to avoid on the other side of the same operation.
    */
-  await recordFinalSplits(tx, splitBefore, options.allowRelink !== true);
+  await recordFinalSplits(tx, splitBefore, options.allowRelink !== true, now);
 
   const members = [...new Set([...before.values(), ...after.values()])];
   if (separatedPairs.length > 0)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
       mergeFollowUps: returned.followUps,
+      now,
     });
   await returned.announce();
   return {
@@ -576,7 +578,7 @@ export async function undoGroup(
   meta: { by: Actor; reason?: string; allowRelink?: boolean; now?: Date },
 ): Promise<UndoGroupResult> {
   await lockWorkspace(tx, 'exclusive', 'members.bulk.undo');
-  const now = meta.now ?? new Date();
+  const now = meta.now ?? (await clockNow(tx));
   const rows = (await tx
     .select({ id: auditEvents.id, action: auditEvents.action, subjects: auditEvents.subjects })
     .from(auditEvents)
@@ -851,7 +853,7 @@ export async function undoGroup(
       return a !== undefined && b !== undefined && a !== b;
     });
     if (meta.allowRelink === true)
-      await reopenSeparatedReviews(tx, separated, meta.by, splitBefore);
+      await reopenSeparatedReviews(tx, separated, meta.by, now, splitBefore);
     if (meta.allowRelink !== true && separated.length > 0) {
       await assertPairsNotSame(tx, separated, {
         by: meta.by,
@@ -862,7 +864,7 @@ export async function undoGroup(
     }
     // `member.split` once per member the reversal broke up, as `bulkUnmerge`
     // does on the other side of the same operation.
-    await recordFinalSplits(tx, splitBefore, meta.allowRelink !== true);
+    await recordFinalSplits(tx, splitBefore, meta.allowRelink !== true, now);
   }
 
   await recordMergedSegmentChanges(tx, segmentChanges);
@@ -871,6 +873,7 @@ export async function undoGroup(
     await recomputeProfiles(tx, [...touched], {
       membershipChanged: true,
       mergeFollowUps: joinFollowUps(returned.followUps, mergeFollowUps(segmentChanges, merged)),
+      now,
     });
   await returned.announce();
   await recordMembersMerged(tx, merged, now);
