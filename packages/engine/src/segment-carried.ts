@@ -69,34 +69,45 @@ export function carriedBy(
 
 /**
  * The accounts have moved. Find each returning person's last stay, even
- * across several changes of member id. A real departure breaks it. If they
- * came back, the open row supplies the later date when we read the mark.
+ * across several changes of member id. Take the latest close per account.
+ * A hand-set stay follows its returned label. An unversioned filter close
+ * cannot establish continuity. Check intervening holders at evaluation.
  */
 export async function splitMemberships(tx: TenantTx, source: ReadonlyMap<string, string>) {
   await tx.execute(sql`
     with stays as materialized (
-      select distinct on (i.member_id, p.segment_id)
-        i.member_id as holder, i.id as account, split.survivor, p.id, p.segment_id, p.left_at
+      select distinct on (i.id, p.segment_id)
+        i.member_id as holder, i.id as account, split.survivor, p.id, p.segment_id, p.left_at,
+        (p.left_reason->>'into')::uuid as destination,
+        p.left_reason->>'definition_version' = g.definition_version::text
+          or (p.kind <> 'filter' and exists (select from segment_members em
+            where em.member_id = i.member_id and em.segment_id = p.segment_id
+              and em.origin_identity_id = i.id)) as eligible
       from unnest(${sql.param([...source.keys()])}::uuid[], ${sql.param([...source.values()])}::uuid[])
         as split(holder, survivor)
       join identities i on i.member_id = split.holder
       join members t on t.anchor_identity_id = i.id and t.status = 'tombstone'
-      join segment_memberships p on p.member_id = t.id and p.left_reason->>'by' = 'merged'
+      join lateral (
+        select id, segment_id, kind, entered_reason, left_reason, left_at from segment_memberships
+        where member_id = t.id and left_reason->>'by' = 'merged' offset 0
+      ) p on true
       left join members origin on origin.id = (p.entered_reason->>'from')::uuid
       join segments g on g.id = p.segment_id and g.deleted_at is null
       where p.entered_reason->>'from' is null or origin.anchor_identity_id = i.id
-      order by i.member_id, p.segment_id, p.left_at desc, p.id
+      order by i.id, p.segment_id, p.left_at desc, p.id
     ), moves as (
       select s.id, s.holder, q.id as open_id, s.survivor,
-        origin.anchor_identity_id = s.account as borrowed
+        -- An earlier undo can take the original contributor away. The
+        -- same open stay also covers a second account merged into it.
+        origin.anchor_identity_id = s.account or
+          (s.destination = s.survivor and q.entered_at <= s.left_at
+            and original.member_id <> s.survivor) as borrowed
       from stays s
       left join segment_memberships q on q.member_id = s.survivor
         and q.segment_id = s.segment_id and q.left_at is null
       left join members origin on origin.id = (q.entered_reason->>'from')::uuid
-      where q.id is not null or not exists (
-        select from segment_memberships prior where prior.member_id = s.survivor
-          and prior.segment_id = s.segment_id and prior.left_at >= s.left_at
-          and not ${carriedSql.left('prior')})
+      left join identities original on original.id = origin.anchor_identity_id
+      where s.eligible
     )
     update segment_memberships p set pending_for = m.holder
     from (select id, holder from moves union all
@@ -117,31 +128,112 @@ export async function carriedMoves(
     id: string;
     segment_id: string;
     holder: string;
-    since: string;
+    since: string | null;
+    continuous: boolean;
     source: string;
     leaving: boolean;
     undone: boolean;
     dirty: boolean;
   }>(sql`
-    select p.id, p.segment_id, p.pending_for as holder, p.left_at is null as leaving,
-      ${instantKey(sql`coalesce(back.entered_at, ${enteredSinceSql('p')})`)} as since,
-      coalesce(p.entered_reason->>'from',p.member_id::text) as source,
-      h.created_at >= p.left_at as undone, h.derived_dirty_at is not null as dirty
-    from segment_memberships p
-    join lateral (select created_at, derived_dirty_at from members where id = p.pending_for offset 0) h on true
-    left join lateral (
-      select q.entered_at from segment_memberships q
-      where h.created_at >= p.left_at and q.segment_id = p.segment_id
-        and q.member_id = (p.left_reason->>'into')::uuid and q.left_at is null
-        and q.entered_at > p.left_at and not ${carriedSql.entered('q')}
-        and exists (select from segment_memberships prior
-          where prior.member_id = q.member_id and prior.segment_id = q.segment_id
-            and prior.left_at >= p.left_at and not ${carriedSql.left('prior')})
-      limit 1
-    ) back on true
-    where p.pending_for is not null and p.pending_for = any(${sql.param(memberIds)}::uuid[])
-      and p.segment_id = any(${sql.param(segments)}::uuid[])
-    order by p.left_at, p.id for update of p
+    with recursive pending as materialized (
+      select p.id, p.segment_id, p.pending_for as holder, p.left_at,
+        (p.left_reason->>'into')::uuid as destination,
+        ${enteredSinceSql('p')} as since,
+        coalesce(p.entered_reason->>'from',p.member_id::text) as source,
+        -- An older worker can leave an unversioned incoming filter mark.
+        -- Keep it in the locked set for cleanup, never as proof of a stay.
+        (p.left_reason ? 'definition_version' or (p.kind <> 'filter' and exists (
+          select from segment_members em where em.member_id = p.pending_for
+            and em.segment_id = p.segment_id))) as eligible,
+        h.created_at as split_at, h.derived_dirty_at is not null as dirty
+      from segment_memberships p
+      join lateral (select created_at, derived_dirty_at from members where id = p.pending_for offset 0) h on true
+      where p.pending_for is not null and p.pending_for = any(${sql.param(memberIds)}::uuid[])
+        and p.segment_id = any(${sql.param(segments)}::uuid[])
+      order by p.left_at, p.id for update of p
+    ), returning_accounts as materialized (
+      select p.*, m.anchor_identity_id::text as account
+      from pending p
+      join lateral (select anchor_identity_id from members where id = p.source::uuid offset 0) m on true
+      where p.eligible and p.split_at >= p.left_at and p.destination <> p.holder
+    ), changes as materialized (
+      -- A redirect is permanent, even if the account left before the
+      -- merge. Only splits and repairs can divert it. Read those once
+      -- per batch, never the workspace's member.merged audit history.
+      select created_at, subjects from audit_events
+      where exists (select from returning_accounts)
+        and action in ('member.split','identity.split','cache.rebuilt')
+        and created_at between (select min(left_at) from returning_accounts)
+          and (select max(split_at) from returning_accounts)
+    ), legacy as materialized (
+      -- A split without account groups could have diverted the account
+      -- before a later merge. A repair names only who was repointed.
+      select created_at, subjects from changes
+      where jsonb_typeof(subjects->'moves') is distinct from 'array'
+    ), divisions as materialized (
+      -- Give each exit a disjoint arrival range. The recursive join can
+      -- hash by account and holder instead of sorting all exits per step.
+      select *, lag(at) over (partition by previous, account order by at) as prior,
+        count(*) over (partition by previous, account, at) as exits
+      from (
+        select coalesce(move->>'from', a.subjects->>'from') as previous,
+          move->>'to' as next_holder, a.created_at as at, account
+        from changes a
+        cross join lateral jsonb_array_elements(case when jsonb_typeof(a.subjects->'moves') = 'array'
+          then a.subjects->'moves' end) move
+        cross join lateral jsonb_array_elements_text(case when jsonb_typeof(move->'identities') = 'array'
+          then move->'identities' end) i(account)
+        where account in (select account from returning_accounts)
+      ) relevant
+    ), walk as (
+      select id, account, holder, segment_id, split_at, destination as member,
+        left_at as arrived, true as dated, 0 as depth,
+        null::timestamptz as departed, null::timestamptz as returned
+      from returning_accounts
+      union all
+      select w.id, w.account, w.holder, w.segment_id, w.split_at,
+        case when d.at is null then m.merged_into
+          when pg_input_is_valid(d.next_holder, 'uuid') then d.next_holder::uuid end,
+        coalesce(d.at, q.merged, w.arrived),
+        d.at is not null or q.merged is not null, w.depth + 1,
+        greatest(w.departed, q.departed, q.added), greatest(w.returned, q.returned)
+      from walk w
+      join lateral (select merged_into from members where id = w.member offset 0) m on true
+      left join divisions d on d.previous = w.member::text and d.account = w.account
+        and d.at between w.arrived and w.split_at and (d.prior is null or d.prior < w.arrived)
+      -- A merge while outside the segment has no closing time here.
+      -- Keep the earlier bound for departures, but never infer a return
+      -- on the next holder without knowing when the account got there.
+      cross join lateral (
+        select max(left_at) filter (where left_reason->>'by' = 'merged'
+            and left_at <= w.split_at) as merged,
+          max(left_at) filter (where left_at <= coalesce(d.at, w.split_at)
+            and not ${carriedSql.left('sm')}
+            and coalesce(left_reason->>'by','') <> 'promoted-to-explicit') as departed,
+          -- A hand add belongs to the holder. Only a later filter match
+          -- can establish a new shared stay after a departure.
+          max(entered_at) filter (where entered_at >= w.arrived
+            and sm.change->>'cause' = 'explicit' and not ${carriedSql.entered('sm')}) as added,
+          max(entered_at) filter (where w.dated and entered_at > w.arrived
+            and sm.change->>'cause' is distinct from 'explicit' and not ${carriedSql.entered('sm')}) as returned
+        from segment_memberships sm
+        where sm.member_id = w.member and sm.segment_id = w.segment_id
+          and (left_at is null or left_at >= w.arrived)
+          and entered_at <= coalesce(d.at, w.split_at)
+      ) q
+      where w.member <> w.holder and w.depth < 64 and coalesce(d.exits, 1) = 1
+        and not exists (select from legacy l
+          where l.created_at between w.arrived and coalesce(d.at, w.split_at)
+            and (l.subjects->>'from' = w.member::text or l.subjects->'repointed' ? w.account))
+    )
+    select p.id, p.segment_id, p.holder, p.left_at is null as leaving,
+      ${instantKey(sql`coalesce(h.returned, p.since)`)} as since,
+      p.source, p.dirty, r.id is not null as undone,
+      p.eligible and p.destination is not null and
+        (r.id is null or (h.id is not null and (h.departed is null or h.returned > h.departed))) as continuous
+    from pending p left join returning_accounts r on r.id = p.id
+    left join walk h on h.id = p.id and h.member = h.holder
+    order by p.left_at, p.id
   `);
   for (const row of rows) {
     const moves: CarriedMoves = out.get(row.segment_id) ?? {
@@ -152,7 +244,7 @@ export async function carriedMoves(
     };
     moves.pending.push(row);
     if (row.leaving) moves.leaving.push(row.holder);
-    else {
+    else if (row.continuous && row.since !== null) {
       moves.entering[row.holder] = { since: row.since, from: row.source };
       if (row.undone) moves.undone.push(row.holder);
     }

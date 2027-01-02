@@ -175,7 +175,7 @@ async function segmentDifferences(tx: TenantTx, only: Only, inTime: () => void):
     })
     .from(schema.segments)
     .where(
-      sql`deleted_at is null and evaluated_at is not null and announce_left_at is null
+      sql`deleted_at is null and evaluated_at is not null and refresh_queued_at is null and announce_left_at is null
         and ${among(
           sql`id::text`,
           only?.map((id) => id.slice(0, id.indexOf(':'))),

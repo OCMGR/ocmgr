@@ -89,7 +89,7 @@ const watch = async (tx: TenantTx, segment: string, event = 'segment.entered') =
       }),
     );
 };
-const checkEntry = async (tx: TenantTx, id: string, who: string) => {
+const checkEntry = async (tx: TenantTx, id: string, who: string, tie = false) => {
   expect((await getSegmentMemberStatus(tx, { segment: id, memberId: who })).member).toBe(true);
   const rows =
     await tx.execute(sql`select entered_reason ? 'since' as carried from segment_memberships
@@ -97,7 +97,9 @@ const checkEntry = async (tx: TenantTx, id: string, who: string) => {
   expect.soft(rows.rows).toEqual([{ carried: false }]);
   expect.soft((await segmentHistoryFor(tx, id)).totals.entered).toBe(2);
   expect.soft(await tx.select().from(schema.outcomeCases)).toMatchObject([{ memberId: who }]);
-  expect(await sweepSegmentRoutes(tx, {})).toHaveLength(1);
+  const cards = await sweepSegmentRoutes(tx, {});
+  // At sweep time both events have an ambiguous endpoint. Neither can be dropped.
+  expect(cards).toHaveLength(tie ? 2 : 1);
 };
 const pending = async (tx: TenantTx, member: string) =>
   (await tx.execute(sql`select id from segment_memberships where pending_for=${member}`)).rows;
@@ -200,7 +202,7 @@ describe.skipIf(databaseUrl() === null)('real segment changes around merges', ()
       await merge(tx, a.memberId, b.memberId, now);
       for (const remove of [true, false])
         await tagMembers(tx, { memberIds: [b.memberId], tag: 'red', remove, now });
-      await checkEntry(tx, id, b.memberId);
+      await checkEntry(tx, id, b.memberId, true);
     }));
 
   it('an override using another representative does not leave the pair labelled different', async () => {
@@ -308,5 +310,11 @@ describe.skipIf(databaseUrl() === null)('real segment changes around merges', ()
       await tx.execute(sql`update segments set deleted_at=clock_timestamp() where id=${id}`);
       await link(tx, a.id, b.id, linkMeta());
       expect(await pending(tx, b.memberId)).toEqual([]);
+      expect(
+        (
+          await tx.execute(sql`select left_at is not null as closed, left_reason as reason
+        from segment_memberships where segment_id=${id} and member_id=${a.memberId}`)
+        ).rows,
+      ).toEqual([{ closed: true, reason: { by: 'merged', into: b.memberId } }]);
     }));
 });

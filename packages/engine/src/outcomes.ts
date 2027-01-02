@@ -780,7 +780,7 @@ function decisionsSql(tx: TenantTx, evidence: SQL) {
  select c.id,x.ref,x.at_time,case
  when c.deadline>now() then 'pending'
  when x.ref is not null then 'met'
- when c.goal='segment' then case when exists(select from segments where id=(c.definition->>'goalSegment')::uuid and deleted_at is null and evaluated_at>=c.deadline and definition_version=(c.definition->>'segmentVersion')::int) then 'missed' else 'incomplete' end
+ when c.goal='segment' then case when exists(select from segments where id=(c.definition->>'goalSegment')::uuid and deleted_at is null and refresh_queued_at is null and evaluated_at <> '9999-01-01T00:00:00Z'::timestamptz and evaluated_at>=c.deadline and definition_version=(c.definition->>'segmentVersion')::int) then 'missed' else 'incomplete' end
  when c.goal='team_reply' then case when exists(select from sources k where k.id=c.connection_id and ${checkedSql(sql`k`)}) then 'missed' else 'incomplete' end
  when (select coalesce(
  -- Tightknit can close a walk successfully after skipping the journeys API.

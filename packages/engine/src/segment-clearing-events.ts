@@ -35,12 +35,13 @@ function clearingEventId(workspaceId: string, membershipId: string, topic: strin
 export const clearingVersion = (segmentId: string, at: Date): SQL =>
   sql`select (left_reason->>'definition_version')::int as version from segment_memberships
     where segment_id = ${segmentId}::uuid and left_at = ${at}::timestamptz and kind = 'filter'
+      and left_reason->>'by' is distinct from 'merged'
     order by (left_reason->>'definition_version')::int desc nulls last limit 1`;
 
 export const clearedSql = (version: number | null): SQL =>
-  version === null
-    ? sql`(${segmentMemberships.leftReason}->>'definition_version')::int is null`
-    : sql`(${segmentMemberships.leftReason}->>'definition_version')::int = ${version}::int`;
+  sql`${segmentMemberships.leftReason}->>'by' is distinct from 'merged' and
+    (${segmentMemberships.leftReason}->>'definition_version')::int
+      ${version === null ? sql`is null` : sql`= ${version}::int`}`;
 
 /**
  * Shared by the targeted merge path and the clearing sweep. Both callers hold

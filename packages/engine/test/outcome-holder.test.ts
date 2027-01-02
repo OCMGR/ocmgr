@@ -167,6 +167,21 @@ describe.skipIf(databaseUrl() === null)('who an outcome entry is about', () => {
     });
   });
 
+  it.each(['broken', 'running'])('does not certify a miss on a %s goal filter', (kind) =>
+    inWorkspace(async (tx) => {
+      const who = await person(tx, 'github');
+      const { rows } = await tx.execute<{ id: string }>(
+        sql`insert into segments(name) values('Champions') returning id`,
+      );
+      const goalSegment = rows[0]?.id as string;
+      const plan = await entry(tx, who, null, { goal: 'segment', goalSegment, manual: true });
+      await tx.execute(sql`update segments set
+        evaluated_at=case when ${kind}='broken' then '9999-01-01T00:00:00Z'::timestamptz else now() end,
+        refresh_queued_at=case when ${kind}='running' then now() end where id=${goalSegment}`);
+      expect(await state(tx, plan)).toBe('incomplete');
+    }),
+  );
+
   it('keeps a segment reached before the merge', () =>
     inWorkspace(async (tx) => {
       const known = await person(tx, 'github');

@@ -42,10 +42,10 @@ export function segmentRefreshState(row: {
   statuses: { filter?: unknown }[] | null;
 }): SegmentRefreshState {
   const inProgress =
-    row.evaluated_at == null &&
-    (row.refresh_queued_at != null ||
-      Object.keys(row.definition ?? {}).length > 0 ||
-      (row.statuses ?? []).some((s) => s.filter !== undefined));
+    row.refresh_queued_at != null ||
+    (row.evaluated_at == null &&
+      (Object.keys(row.definition ?? {}).length > 0 ||
+        (row.statuses ?? []).some((s) => s.filter !== undefined)));
   return {
     ...(inProgress && row.refresh_queued_at != null
       ? {

@@ -478,7 +478,11 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
                 left_at: expect.any(String),
                 ...(name === memberships
                   ? {
-                      left_reason: { by: 'merged', into: merged.memberId },
+                      left_reason: {
+                        by: 'merged',
+                        into: merged.memberId,
+                        ...(row.kind === 'explicit' ? {} : { definition_version: 1 }),
+                      },
                       left_change: { cause: 'link', summary: 'linked accounts' },
                       left_size_after: expect.any(Number),
                     }
