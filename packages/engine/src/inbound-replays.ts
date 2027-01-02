@@ -15,6 +15,9 @@ export const replayBase = (providerId: SQL, id: SQL) => sql<string>`case
   else ${providerId} end`;
 
 const failedBase = sql`split_part(e.provider_event_id, '#replay-', 1)`;
+// Under 512 UTF-16 units, which neither the bytes nor twice the characters can
+// be fewer than. No replay key cut such a base, so one key range is its family.
+const uncut = sql`(octet_length(${failedBase}) < 512 or length(${failedBase}) < 256)`;
 
 // Older replay keys only kept the first 512 UTF-16 units. On a possible
 // collision, follow the retained links, including replays of replays. Once
@@ -49,10 +52,10 @@ export const replayedAfterFailure: SQL = sql`(
   and coalesce(r.processed_at, r.received_at) >= ${failedAt}
   and r.provider_event_id like '%#replay-%'
   and (
-    (octet_length(${failedBase}) < 512
+    (${uncut}
       and r.provider_event_id collate "C" >= ${failedBase} || '#replay-'
       and r.provider_event_id collate "C" < ${failedBase} || '#replay.')
-    or (octet_length(${failedBase}) >= 512
+    or (not ${uncut}
       and left(r.provider_event_id, 256) = left(${failedBase}, 256)
       and ${root(sql`e`)} = ${root(sql`r`)})
   ))`;

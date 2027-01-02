@@ -753,6 +753,8 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
       const long = await failed(prefix + 'a'.repeat(128));
       const other = await failed(`${prefix}b`);
       const unicode = await failed('x'.repeat(511) + '🌐'.repeat(64));
+      // Over 512 bytes, but too few characters for any replay key to cut.
+      const wide = await failed('会'.repeat(200));
       const replay = async (id: string) => (await replayInbound(tx, id)).inbound_event_id;
       const succeed = async (id: string) => {
         await tx
@@ -789,6 +791,8 @@ describe.skipIf(databaseUrl() === null)('durable inbound transport', () => {
       expect(await recovered()).toEqual([legacy, long, child, unicode, short].sort());
       await succeed(await replay(other));
       expect(await recovered()).toEqual([legacy, long, child, unicode, short, other].sort());
+      await succeed(await replay(wide));
+      expect(await recovered()).toEqual([legacy, long, child, unicode, short, other, wide].sort());
     });
   });
   it('keeps microsecond receipt times in both log views and connection health', async () => {
