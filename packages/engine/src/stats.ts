@@ -2,7 +2,13 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { accountLinkSql, carrierConnectionSql, isCarrierConnection } from './carriers.js';
+import {
+  accountLinkSql,
+  carrierConnectionSql,
+  carrierIdentitySql,
+  isCarrierConnection,
+  provenanceConnectionSql,
+} from './carriers.js';
 import { chunk } from './chunk.js';
 import { notErasureTombstoneSql } from './erasedGuard.js';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
@@ -288,7 +294,12 @@ export async function stats(
 
   return {
     ...(options.pulse === true ? { pulse: await communityPulse(tx, options.source) } : {}),
-    connections: await count(tx.select({ n }).from(connections)),
+    connections: await count(
+      tx
+        .select({ n })
+        .from(connections)
+        .where(sql`not ${provenanceConnectionSql(sql`${connections}`)}`),
+    ),
     organisations: orgs?.n ?? 0,
     identities: {
       total: sum(byConnection),
@@ -334,7 +345,7 @@ export interface ExportMembersOptions {
   memberIds?: readonly string[];
 }
 
-/** Every active member (or the named ones) with its golden record and identities. */
+/** Every active member (or the named ones) with its golden record and linked accounts. */
 export async function exportMembers(
   tx: TenantTx,
   options: ExportMembersOptions = {},
@@ -396,7 +407,12 @@ export async function exportMembers(
         externalId: identities.externalId,
       })
       .from(identities)
-      .where(inArray(identities.memberId, slice))
+      .where(
+        and(
+          inArray(identities.memberId, slice),
+          sql`not ${carrierIdentitySql(sql`${identities}`)}`,
+        ),
+      )
       .orderBy(identities.sourceKind, identities.externalId);
     for (const i of ids) {
       out.get(i.memberId)?.identities.push({

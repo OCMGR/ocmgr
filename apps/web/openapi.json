@@ -42397,7 +42397,7 @@
                               },
                               "memberSize": {
                                 "type": "integer",
-                                "description": "How many identities that member already holds."
+                                "description": "How many accounts that member already holds. Facts added by hand are not accounts."
                               },
                               "name": {
                                 "type": "string",
@@ -42517,7 +42517,7 @@
                               },
                               "memberSize": {
                                 "type": "integer",
-                                "description": "How many identities that member already holds."
+                                "description": "How many accounts that member already holds. Facts added by hand are not accounts."
                               },
                               "name": {
                                 "type": "string",

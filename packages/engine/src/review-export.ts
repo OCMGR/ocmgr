@@ -22,6 +22,7 @@ import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { and, asc, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import { activityWindow } from './activity-window.js';
 import { RECORDED_MILESTONE_SQL } from './analytics-contribution.js';
+import { carrierIdentitySql } from './carriers.js';
 import { chunk } from './chunk.js';
 import { maskEmail, maskEmailsIn, maskEmailValues } from './email-masking.js';
 import { currentAvatarSql } from './entity-images.js';
@@ -286,15 +287,14 @@ export function describeActions(
   const merged = a.memberSize + b.memberSize;
   const merge = sameMember
     ? `Nothing to merge: ${a.label} and ${b.label} are already in member ${short(a.memberId)}.`
-    : `Insert one link ${a.label} ↔ ${b.label} (method review, created_by user, confidence ${score.toFixed(2)}). Members ${short(a.memberId)} (${a.memberSize} ${plural(a.memberSize, 'identity', 'identities')}) and ${short(b.memberId)} (${b.memberSize} ${plural(b.memberSize, 'identity', 'identities')}) merge into one member of ${merged}: ${
+    : `Insert one link ${a.label} ↔ ${b.label} (method review, created_by user, confidence ${score.toFixed(2)}). Members ${short(a.memberId)} (${a.memberSize} ${plural(a.memberSize, 'account', 'accounts')}) and ${short(b.memberId)} (${b.memberSize} ${plural(b.memberSize, 'account', 'accounts')}) merge into one member of ${merged}: ${
         survivor === undefined
           ? 'the older member survives (equal activity)'
           : `${short(survivor.memberId)} survives (${survivor.memberActivity} events vs ${(survivor === a ? b : a).memberActivity})`
       }, the other is tombstoned with merged_into, its identities repoint, the profile is rebuilt, audit records member.merged. Reversible: undo removes the link and splits again.`;
-  const pairs = a.memberSize * b.memberSize;
   const notSame = sameMember
     ? `Would need a split first: both identities are already in member ${short(a.memberId)}.`
-    : `Write ${pairs} negative ${plural(pairs, 'assertion', 'assertions')} — every identity of ${short(a.memberId)} × every identity of ${short(b.memberId)} — under one group id. The pair leaves candidate generation, the database trigger refuses any future link between the two members, and the item becomes rejected. Revocable by group.`;
+    : `Write a negative assertion for every identity of ${short(a.memberId)} × every identity of ${short(b.memberId)}, under one group id. The pair leaves candidate generation, the database trigger refuses any future link between the two members, and the item becomes rejected. Revocable by group.`;
   // Four decimals for a person to read. The threshold rounds up, so a score at
   // the number shown always reopens the item.
   const threshold = Math.min(1, Math.ceil((score + reopenDelta) * 1e4 - 1e-8) / 1e4);
@@ -309,6 +309,7 @@ function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
 }
 
+/** Linked accounts per member: added facts are not accounts (`carriers.ts`). */
 async function memberSizes(
   tx: TenantTx,
   memberIds: readonly string[],
@@ -318,7 +319,12 @@ async function memberSizes(
     const rows = await tx
       .select({ memberId: identities.memberId, n: sql<number>`count(*)::int` })
       .from(identities)
-      .where(inArray(identities.memberId, slice))
+      .where(
+        and(
+          inArray(identities.memberId, slice),
+          sql`not ${carrierIdentitySql(sql`${identities}`)}`,
+        ),
+      )
       .groupBy(identities.memberId);
     for (const r of rows) out.set(r.memberId, r.n);
   }
@@ -687,7 +693,7 @@ function card(c: ReviewCard, side: 'A' | 'B'): string {
     ${refs}
     ${avatar}
     ${attrRow('seen', `${fmtDate(c.firstSeen)} → ${fmtDate(c.lastSeen)}`)}
-    ${attrRow('member', `${short(c.memberId)} · ${c.memberSize} ${plural(c.memberSize, 'identity', 'identities')} · ${c.activity90d} events / 90d (${c.memberActivity} all time)`)}
+    ${attrRow('member', `${short(c.memberId)} · ${c.memberSize} ${plural(c.memberSize, 'account', 'accounts')} · ${c.activity90d} events / 90d (${c.memberActivity} all time)`)}
   </dl>
 </section>`;
 }

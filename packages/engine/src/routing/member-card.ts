@@ -4,6 +4,7 @@ import type { TenantTx } from '@ocmgr/db';
 
 import { and, eq, inArray, sql } from 'drizzle-orm';
 
+import { carrierIdentitySql } from '../carriers.js';
 import { idScopeWhere, notErasedIdentitySql } from '../erasedGuard.js';
 import { legacyGithubCommitLoginSql } from '../github-commit-profile.js';
 import { activityRefUrl } from '../query.js';
@@ -96,7 +97,13 @@ export async function memberCardOf(
       firstSeen: identities.firstSeen,
     })
     .from(identities)
-    .where(and(eq(identities.memberId, memberId), notErasedIdentitySql(sql`${identities.id}`)))
+    .where(
+      and(
+        eq(identities.memberId, memberId),
+        notErasedIdentitySql(sql`${identities.id}`),
+        sql`not ${carrierIdentitySql(sql`${identities}`)}`,
+      ),
+    )
     .orderBy(identities.sourceKind, identities.externalId);
 
   // One account read by two connections (a Slack export beside the Slack API) is

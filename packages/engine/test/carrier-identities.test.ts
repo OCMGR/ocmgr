@@ -25,9 +25,11 @@ import { processInbound, pushSourceData } from '../src/inbound.js';
 import {
   createConnection,
   explainMember,
+  exportMembers,
   getMember,
   getOrganisation,
   listLinks,
+  loadMemberCard,
   matchIdentities,
   prepareConnectionUpdate,
   rebuildKeys,
@@ -395,7 +397,14 @@ describe.skipIf(databaseUrl() === null)('carrier identities are not linked accou
       expect(member.identities).toHaveLength(2);
       expect(member.linkCount).toBe(1);
       expect((await explainMember(tx, memberId)).links).toHaveLength(1);
+      const card = (await loadMemberCard(tx, memberId)).member;
+      expect(card.identities.map((chip) => chip.source)).toEqual(['github', 'slack']);
+      expect(card.moreIdentities).toBeUndefined();
+      const [exported] = await exportMembers(tx, { memberIds: [memberId] });
+      expect(exported?.identities.map((row) => row.source).sort()).toEqual(['github', 'slack']);
       const totals = await stats(tx);
+      // Manual is a source with activity of its own; the correction's row is not.
+      expect(totals.connections).toBe(3);
       expect(totals.links.open).toBe(1);
       expect(totals.members.bySource).toEqual({ github: 1, slack: 1 });
       expect(totals.members.community).toBe(1);

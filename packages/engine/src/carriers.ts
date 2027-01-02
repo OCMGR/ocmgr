@@ -49,17 +49,18 @@ export function isCarrierConnection(row: {
 }
 
 /**
- * The SQL twin of `isCarrierConnection`, over a `connections` row alias. Kept
- * beside it so the two cannot drift: `isProvenanceConnection` is "no connector
- * selector and a provenance name".
+ * The SQL twins of the two tests above, over a `connections` row alias. Kept
+ * beside them so they cannot drift. A list or a count of sources leaves out
+ * provenance connections: they hold added facts and never any activity.
  */
+export function provenanceConnectionSql(alias: SQL): SQL<boolean> {
+  return sql<boolean>`(${alias}.config->>'connector' is null and (
+    ${alias}.name = 'manual' or ${alias}.name like 'enrichment:%' or ${alias}.name like 'api:%'
+  ))`;
+}
 export function carrierConnectionSql(alias: SQL): SQL<boolean> {
-  return sql<boolean>`(
-    (${alias}.config->>'connector' is null and (
-      ${alias}.name = 'manual' or ${alias}.name like 'enrichment:%' or ${alias}.name like 'api:%'
-    ))
-    or ${alias}.config->>'manual' = 'true'
-  )`;
+  return sql<boolean>`(${provenanceConnectionSql(alias)}
+    or ${alias}.config->>'manual' = 'true')`;
 }
 
 /**
