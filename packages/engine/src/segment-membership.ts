@@ -1040,31 +1040,35 @@ async function announceClearing(tx: TenantTx, segmentId: string): Promise<number
   // `tx.execute` is the driver's own answer rather than drizzle's, so a
   // `timestamptz` arrives as whatever the pool's parser makes of it.
   const at = row.at instanceof Date ? row.at : new Date(row.at);
-  let after = '00000000-0000-0000-0000-000000000000';
   const [clearing] = (await tx.execute<{ version: number | null }>(clearingVersion(segmentId, at)))
     .rows;
   let announced = 0;
-  while (clearing) {
-    const page = (
-      await tx.execute<{ id: string; member_id: string }>(sql`
-        select id, member_id from ${segmentMemberships}
-        where segment_id = ${segmentId}::uuid
-          and left_at = ${at}::timestamptz
-          and kind = 'filter'
-          and ${clearedSql(clearing.version)}
-          and id > ${after}::uuid
-        order by id
-        limit ${ANNOUNCE_CHUNK}
-      `)
-    ).rows;
-    if (page.length === 0) break;
-    announced += await recordClearingDepartures(
-      tx,
-      { id: segmentId, name: row.name },
-      page.map((r) => ({ id: r.id, memberId: r.member_id })),
-      at,
-    );
-    after = page[page.length - 1]?.id as string;
+  if (clearing) {
+    // Read the departures once. A query per batch reads and sorts all those
+    // still left, so its cost grows with the square of a large segment.
+    await tx.execute(sql`declare cleared_departures no scroll cursor for
+      select id, member_id from ${segmentMemberships}
+      where segment_id = ${segmentId}::uuid
+        and left_at = ${at}::timestamptz
+        and kind = 'filter'
+        and ${clearedSql(clearing.version)}
+      order by id`);
+    for (;;) {
+      const page = (
+        await tx.execute<{ id: string; member_id: string }>(
+          sql`fetch forward ${sql.raw(String(ANNOUNCE_CHUNK))} from cleared_departures`,
+        )
+      ).rows;
+      if (page.length === 0) break;
+      announced += await recordClearingDepartures(
+        tx,
+        { id: segmentId, name: row.name },
+        page.map((r) => ({ id: r.id, memberId: r.member_id })),
+        at,
+      );
+      if (page.length < ANNOUNCE_CHUNK) break;
+    }
+    await tx.execute(sql`close cleared_departures`);
   }
   await tx.update(segments).set({ announceLeftAt: null }).where(eq(segments.id, segmentId));
   return announced;

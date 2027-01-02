@@ -64,11 +64,13 @@ export async function resolveMemberIds(
       // There is a workspace index for merges, no index by loser. Keep the
       // array visible to the planner so a large ANY can use a hash lookup.
       // Only the first loss can shortcut memberAnchor's chronological walk.
+      // Cast its id here: beside the row policy, a cast in the lookup would
+      // stop it using the primary key and read every merged person per id.
       const proven = await tx.execute<{ id: string; holder: string }>(
         withFreshPlan(sql`
         with losses as materialized (
           select distinct on (a.subjects->>'loser')
-            a.subjects->>'loser' as id, a.subjects->'moved' as moved from audit_events a
+            (a.subjects->>'loser')::uuid as id, a.subjects->'moved' as moved from audit_events a
           where a.action = 'member.merged'
             and a.subjects->>'loser' = any(${sql.param(aliases)}::text[])
             and jsonb_typeof(a.subjects->'linkId') = 'string'
@@ -80,7 +82,7 @@ export async function resolveMemberIds(
           select i.member_id as holder from members m
           join identities i on i.id = m.anchor_identity_id
           join members h on h.id = i.member_id and h.status = 'active'
-          where m.id = l.id::uuid and m.status = 'tombstone' and l.moved ? i.id::text
+          where m.id = l.id and m.status = 'tombstone' and l.moved ? m.anchor_identity_id::text
           offset 0
         ) anchor`),
       );
