@@ -426,17 +426,17 @@ export async function memberListExtras(
 
 /**
  * Whether the status `m` has in one segment answers `condition`, by the
- * precedence of `segmentStatusSql`. One hashed set rather than a lookup per
- * member: until a large change reaches the statistics, a planner can make each
- * of those lookups read the whole segment.
+ * precedence of `segmentStatusSql`. Inside `coalesce` Postgres may hash the
+ * segment once instead of looking each member up. Until a large change reaches
+ * the statistics, each lookup could read the whole segment.
  */
 function statusInSegmentSql(segmentId: string, condition: SQL): SQL {
-  const explicit = sql`from segment_members where segment_id = ${segmentId}::uuid`;
-  return sql`coalesce(m.id in (
-    select member_id ${explicit} and ${condition}
-    union all
-    select member_id from segment_memberships where segment_id = ${segmentId}::uuid and left_at is null
-      and ${condition} and not coalesce(member_id in (select member_id ${explicit}), false)
+  const explicit = (member: SQL) => sql`select from segment_members e
+    where e.segment_id = ${segmentId}::uuid and e.member_id = ${member}`;
+  return sql`coalesce(exists (${explicit(sql`m.id`)} and ${condition}) or exists (
+    select from segment_memberships f
+    where f.segment_id = ${segmentId}::uuid and f.member_id = m.id and f.left_at is null
+      and ${condition} and not coalesce(exists (${explicit(sql`f.member_id`)}), false)
   ), false)`;
 }
 
