@@ -732,6 +732,7 @@ export async function undoGroup(
        * audit trail describing a removal of a link that is not removed.
        */
       const applied = await createLink(tx, original.aIdentityId, original.bIdentityId, {
+        rebuildInline: true,
         confidence: original.confidence,
         method: original.method as 'manual',
         evidence: {

@@ -37,7 +37,7 @@ import {
   pairQuestion,
   pairStateHash,
 } from '@ocmgr/judgment';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { chunk } from './chunk.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
@@ -113,7 +113,11 @@ async function labelledDecisions(
   const rows = await db.tenant(workspaceId, (tx) =>
     tx
       .select({
-        decision: schema.matchDecisions.decision,
+        // A manual override revokes the assertion but leaves the rejection on the item.
+        relinked: sql<boolean>`exists (select 1 from links l
+          where l.a_identity_id = ${schema.reviewItems.aIdentityId}
+            and l.b_identity_id = ${schema.reviewItems.bIdentityId}
+            and l.removed_at is null and l.pinned and l.method = 'manual')`,
         status: schema.reviewItems.status,
         breakdown: schema.matchDecisions.breakdown,
         a: schema.reviewItems.aIdentityId,
@@ -142,7 +146,7 @@ async function labelledDecisions(
            * pairs as requested.
            */
           // Undone with leave to match again: nobody's answer stands.
-          ne(schema.reviewItems.status, 'open'),
+          inArray(schema.reviewItems.status, ['accepted', 'linked', 'rejected']),
           notErasedIdentitySql(sql`${schema.reviewItems.aIdentityId}`),
           notErasedIdentitySql(sql`${schema.reviewItems.bIdentityId}`),
         ),
@@ -157,10 +161,7 @@ async function labelledDecisions(
     b: r.b,
     // The item holds the answer that stands now. Undoing or making a merge by
     // hand moves it without a decision of its own, since nobody weighed the pair.
-    same:
-      r.status === 'rejected'
-        ? false
-        : r.status === 'accepted' || r.status === 'linked' || r.decision === 'accept',
+    same: r.status !== 'rejected' || r.relinked,
     breakdown: r.breakdown as unknown as ScoreBreakdown,
   }));
   const ids = [...new Set(pairs.flatMap((p) => [p.a, p.b]))];

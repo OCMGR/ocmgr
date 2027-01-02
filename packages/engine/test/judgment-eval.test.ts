@@ -11,10 +11,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  memberOf,
   seedConnection,
   seedIngestRun,
   seedWorkspace,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import { fakeJudgmentServer } from '../../judgment/test/server.js';
 import {
@@ -22,6 +24,7 @@ import {
   ingest,
   JudgmentProviderUnavailableError,
   matchIdentities,
+  mergeMembers,
   pairSubject,
   rebuildKeys,
   redactMember,
@@ -648,6 +651,48 @@ describe.skipIf(databaseUrl() === null)('evaluate_judgment', () => {
     // Undone with leave to match again, the pair is undecided.
     await undo(true);
     expect(await evaluate()).toEqual({ same: 0, different: 1 });
+  });
+
+  it.each(['override', 'skip', 'stale'])('uses the answer after undo and %s', async (action) => {
+    const workspace = await seedWorkspace(t.system);
+    await twoDecidedPairs(workspace);
+    await t.db.tenant(workspace, async (tx) => {
+      const [link] = await tx
+        .select()
+        .from(schema.links)
+        .where(isNull(schema.links.removedAt))
+        .limit(1);
+      if (!link) throw new Error('Expected a link');
+      await unmergeLink(tx, link.id, {
+        by: userActor,
+        reason: 'undo',
+        allowPinned: true,
+        allowRelink: action !== 'override',
+      });
+      const [item] = await tx
+        .select()
+        .from(schema.reviewItems)
+        .where(eq(schema.reviewItems.aIdentityId, link.aIdentityId));
+      if (!item) throw new Error('Expected a review');
+      if (action === 'override') {
+        const merged = await mergeMembers(tx, {
+          memberId: await memberOf(tx, item.aIdentityId),
+          otherMemberId: await memberOf(tx, item.bIdentityId),
+          overrideAssertion: true,
+          reason: 'verified',
+          actor: userActor,
+        });
+        expect(merged.assertionsRevoked).toBeGreaterThan(0);
+      } else if (action === 'skip') {
+        await resolveReviewItem(tx, { reviewItemId: item.id, decision: 'skip', actor: userActor });
+      } else
+        await tx
+          .update(schema.reviewItems)
+          .set({ status: 'stale' })
+          .where(eq(schema.reviewItems.id, item.id));
+    });
+    const report = await evaluateJudgment(t.db, workspace, { provider: 'fake' }, { env: FAKE });
+    expect(report.labels).toEqual({ same: action === 'override' ? 2 : 1, different: 0 });
   });
 
   /**

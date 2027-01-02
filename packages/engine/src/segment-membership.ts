@@ -67,8 +67,13 @@ import {
   carriedMoves,
   carriedSql,
   enteredSinceSql,
+  finishMoves,
 } from './segment-carried.js';
-import { clearedSql, recordClearingDepartures } from './segment-clearing-events.js';
+import {
+  clearedSql,
+  clearingVersion,
+  recordClearingDepartures,
+} from './segment-clearing-events.js';
 import { segmentPredicate } from './segment-filter.js';
 import { type SegmentRefreshState, segmentRefreshState } from './segment-refresh-state.js';
 import {
@@ -136,6 +141,8 @@ export interface EvaluateSegmentsResult {
 }
 
 export interface EvaluateSegmentsOptions {
+  /** A shared profile pass still owes its organisation refresh. */
+  rebuilt?: boolean | 'profileOnly';
   mergeFollowUps?: MergeFollowUps;
   accountChange?: AccountCountChange;
   groupId?: string;
@@ -614,11 +621,15 @@ async function markBroken(tx: TenantTx, ids: readonly string[]): Promise<string[
 async function diff(
   tx: TenantTx,
   segment: LiveSegment,
-  scope: SQL,
+  ids: readonly string[],
   now: Date,
   by: string,
   carried: CarriedMoves,
-  options: Pick<EvaluateSegmentsOptions, 'accountChange' | 'groupId' | 'mergeFollowUps'> = {},
+  options: Pick<
+    EvaluateSegmentsOptions,
+    'accountChange' | 'groupId' | 'mergeFollowUps' | 'rebuilt'
+  > = {},
+  scope = idScope(ids),
 ): Promise<{ entered: string[]; left: string[] }> {
   const enteredReason = { by, definition_version: segment.definitionVersion };
   const leftReason = { by, definition_version: segment.definitionVersion };
@@ -703,6 +714,9 @@ async function diff(
       select id, 'left' as direction, member_id from departed
     `)
   ).rows;
+  const rebuilt =
+    options.rebuilt === 'profileOnly' ? !segment.readsOwnOrganisation : options.rebuilt;
+  await finishMoves(tx, carried, ids, rows, rebuilt);
   await recordMembershipDetails(
     tx,
     segment.id,
@@ -853,10 +867,19 @@ export async function evaluateMatchedFollowUps(tx: TenantTx, followUps: MergeFol
         where not exists (select 1 from segment_memberships sm
           where sm.member_id = candidate.member_id and sm.segment_id = ${segment.id}::uuid
             and sm.left_at is null)`;
-      const carried = await carriedMoves(tx, slice, now);
-      const moved = await diff(tx, segment, scope, now, 'merged', carriedIn(carried, segment.id), {
-        mergeFollowUps: followUps,
-      });
+      const carried = await carriedMoves(tx, slice, [segment.id]);
+      const moved = await diff(
+        tx,
+        segment,
+        slice,
+        now,
+        'merged',
+        carriedIn(carried, segment.id),
+        {
+          mergeFollowUps: followUps,
+        },
+        scope,
+      );
       const entered = moved.entered.map((memberId) => ({ segmentId: segment.id, memberId }));
       await announce(tx, new Map([[segment.id, segment.name]]), entered, [], now);
     }
@@ -940,12 +963,16 @@ async function evaluateSegments(
     ...unevaluable,
   ];
   const names = new Map(live.map((s) => [s.id, s.name]));
-  const carried = await carriedMoves(tx, ids, now);
+  const carried = await carriedMoves(
+    tx,
+    ids,
+    live.filter((s) => !s.pendingClearing).map((s) => s.id),
+  );
   for (const segment of live) {
     if (segment.pendingClearing) continue;
     for (const slice of chunk(ids, REFRESH_CHUNK)) {
       const moves = carriedIn(carried, segment.id);
-      const moved = await diff(tx, segment, idScope(slice), now, by, moves, options);
+      const moved = await diff(tx, segment, slice, now, by, moves, options);
       for (const memberId of moved.entered) {
         result.entered.push({ segmentId: segment.id, memberId });
       }
@@ -1009,15 +1036,17 @@ async function announceClearing(tx: TenantTx, segmentId: string): Promise<number
   // `timestamptz` arrives as whatever the pool's parser makes of it.
   const at = row.at instanceof Date ? row.at : new Date(row.at);
   let after = '00000000-0000-0000-0000-000000000000';
+  const [clearing] = (await tx.execute<{ version: number | null }>(clearingVersion(segmentId, at)))
+    .rows;
   let announced = 0;
-  for (;;) {
+  while (clearing) {
     const page = (
       await tx.execute<{ id: string; member_id: string }>(sql`
         select id, member_id from ${segmentMemberships}
         where segment_id = ${segmentId}::uuid
           and left_at = ${at}::timestamptz
           and kind = 'filter'
-          and ${clearedSql(segmentId, at)}
+          and ${clearedSql(clearing.version)}
           and id > ${after}::uuid
         order by id
         limit ${ANNOUNCE_CHUNK}
@@ -1053,13 +1082,12 @@ async function refreshPage(
   ).rows;
   const page = rows.slice(0, REFRESH_CHUNK);
   const ids = page.map((r) => r.id);
-  const carried = carriedIn(await carriedMoves(tx, ids, now), live.id);
+  const carried = carriedIn(await carriedMoves(tx, ids, [live.id]), live.id);
   const moved =
-    page.length === 0
-      ? { entered: [], left: [] }
-      : await diff(tx, live, idScope(ids), now, by, carried);
+    page.length === 0 ? { entered: [], left: [] } : await diff(tx, live, ids, now, by, carried);
   return {
     ...moved,
+    carried,
     next: rows.length > REFRESH_CHUNK ? page.at(-1)?.id : undefined,
     scanned: page.length,
   };
@@ -1292,10 +1320,13 @@ export async function refreshSegment(
     evaluatedAt: now.toISOString(),
     announced,
   };
+  const carried = new Set<string>();
   let after: string | null = null;
   let pagesDone = 0;
   for (;;) {
     const moved = await refreshPage(tx, live, after, now, by);
+    for (const id of moved.entered) if (id in moved.carried.entering) carried.add(id);
+    for (const id of moved.left) if (moved.carried.leaving.includes(id)) carried.add(id);
     for (const memberId of moved.entered) result.entered.push({ segmentId, memberId });
     for (const memberId of moved.left) result.left.push({ segmentId, memberId });
     if (moved.scanned > 0) pagesDone++;
@@ -1304,6 +1335,11 @@ export async function refreshSegment(
   }
   await tx.update(segments).set({ refreshPagesDone: pagesDone }).where(eq(segments.id, segmentId));
   await announce(tx, new Map([[live.id, live.name]]), result.entered, result.left, now);
+  // Subscribers see both ends. Only the person asking for a count omits moves.
+  if (carried.size) {
+    result.entered = result.entered.filter((t) => !carried.has(t.memberId));
+    result.left = result.left.filter((t) => !carried.has(t.memberId));
+  }
   result.memberCount = await stamp(tx, segmentId, now);
   return result;
 }
@@ -1678,6 +1714,7 @@ export async function openExplicitMemberships(
       where segment_id = ${segmentId}::uuid and left_at is null and kind = 'filter'
         and member_id in (${idScope(slice)})
     `);
+    const moves = carriedIn(await carriedMoves(tx, slice, [segmentId]), segmentId);
     const opened = await tx
       .insert(segmentMemberships)
       .values(
@@ -1686,15 +1723,20 @@ export async function openExplicitMemberships(
           memberId,
           kind: 'explicit',
           enteredAt: now,
-          enteredReason: { by },
+          enteredReason: { by, ...moves.entering[memberId] },
         })),
       )
       .onConflictDoNothing()
       .returning({ id: segmentMemberships.id, member_id: segmentMemberships.memberId });
+    await finishMoves(tx, moves, slice, opened);
     await recordMembershipDetails(
       tx,
       segmentId,
-      opened.map((m) => ({ ...m, direction: 'entered' })),
+      opened.map((m) => ({
+        ...m,
+        direction: 'entered',
+        carried: carriedBy(moves, { ...m, direction: 'entered' }),
+      })),
       by,
       'explicit',
     );
@@ -1730,7 +1772,13 @@ export async function closeMemberships(
     if (slice.length === 0) continue;
     const closed = await tx
       .update(segmentMemberships)
-      .set({ leftAt: now, leftReason: { by } })
+      .set({
+        leftAt: now,
+        leftReason: sql`case when pending_for = member_id
+          then jsonb_build_object('by', ${by}::text, 'moved', true)
+          else jsonb_build_object('by', ${by}::text) end`,
+        pendingFor: null,
+      })
       .where(
         and(
           eq(segmentMemberships.segmentId, segmentId),
@@ -1738,11 +1786,20 @@ export async function closeMemberships(
           inArray(segmentMemberships.memberId, slice),
         ),
       )
-      .returning({ id: segmentMemberships.id, member_id: segmentMemberships.memberId });
+      .returning({
+        id: segmentMemberships.id,
+        member_id: segmentMemberships.memberId,
+        moved: sql<boolean>`left_reason ? 'moved'`,
+      });
     await recordMembershipDetails(
       tx,
       segmentId,
-      closed.map((m) => ({ ...m, direction: 'left' })),
+      closed.map(({ id, member_id, moved }) => ({
+        id,
+        member_id,
+        direction: 'left',
+        carried: moved ? 'unmerged' : undefined,
+      })),
       by,
       'explicit',
     );

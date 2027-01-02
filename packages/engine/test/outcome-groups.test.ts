@@ -20,6 +20,7 @@ import {
   seedWorkspace,
   setHosting,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import { automationCallback } from '../src/automation-callback.js';
 import { recordMergedSegmentChanges } from '../src/events-hooks.js';
@@ -38,6 +39,7 @@ import {
   saveOutcomeInput,
 } from '../src/outcomes.js';
 import { redactMember } from '../src/redact.js';
+import { refreshSegment } from '../src/segment-membership.js';
 import { addToSegment, createSegment, updateSegment } from '../src/segments.js';
 import { changeSignalWebhook, drainSignals } from '../src/signal-webhooks.js';
 import { unmergeLink } from '../src/unmerge.js';
@@ -947,6 +949,105 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       expect((await tx.execute(sql`select member_id from routine_deliveries`)).rows).toEqual([]);
     });
   });
+
+  async function startAndGoal(tx: TenantTx) {
+    const connection = await seedConnection(tx);
+    const a = await seedIdentity(tx, connection);
+    const b = await seedIdentity(tx, connection, { activity: 1 });
+    const goal = await createSegment(tx, { name: 'Goal' });
+    const start = await createSegment(tx, { name: 'Start' });
+    const mergeAndUndo = async () => {
+      const result = await mergeMembers(tx, {
+        memberId: b.memberId,
+        otherMemberId: a.memberId,
+        actor: userActor,
+      });
+      expect(result.memberId).toBe(b.memberId);
+      await unmergeLink(tx, result.linkId as string, {
+        by: userActor,
+        allowPinned: true,
+        reason: 'separate people',
+      });
+    };
+    return { a, b, goal, start, mergeAndUndo };
+  }
+
+  it('keeps the already-in-goal exclusion after undo', async () =>
+    t.db.tenant(await workspace(), async (tx) => {
+      const { a, goal, start, mergeAndUndo } = await startAndGoal(tx);
+      for (const segment of [goal.id, start.id])
+        await addToSegment(tx, { segment, memberIds: [a.memberId] });
+      const definition = outcomeDefinition.parse({
+        start: 'segment',
+        startSegment: start.id,
+        goal: 'segment',
+        goalSegment: goal.id,
+        manual: true,
+        hours: 24,
+      });
+      expect(await previewOutcome(tx, { definition })).toMatchObject({
+        candidates: 1,
+        eligible: 0,
+      });
+      await mergeAndUndo();
+      expect(await previewOutcome(tx, { definition })).toMatchObject({
+        candidates: 1,
+        eligible: 0,
+      });
+    }));
+
+  it('does not borrow the other person’s audience before the merge', async () =>
+    t.db.tenant(await workspace(), async (tx) => {
+      const { a, b, goal, start, mergeAndUndo } = await startAndGoal(tx);
+      await addToSegment(tx, { segment: goal.id, memberIds: [a.memberId] });
+      await addToSegment(tx, { segment: start.id, memberIds: [b.memberId] });
+      const definition = outcomeDefinition.parse({
+        start: 'segment',
+        startSegment: start.id,
+        goal: 'contribution',
+        audience: [{ type: 'segment', id: goal.id }],
+        hours: 24,
+      });
+      expect(await previewOutcome(tx, { definition })).toMatchObject({
+        candidates: 1,
+        eligible: 0,
+      });
+      await mergeAndUndo();
+      expect(await previewOutcome(tx, { definition })).toMatchObject({
+        candidates: 1,
+        eligible: 0,
+      });
+    }));
+
+  it('cannot meet a closed window with another person’s membership brought over later', async () =>
+    t.db.tenant(await workspace(), async (tx) => {
+      const { a, b, goal, start, mergeAndUndo } = await startAndGoal(tx);
+      const definition = outcomeDefinition.parse({
+        start: 'segment',
+        startSegment: start.id,
+        goal: 'segment',
+        goalSegment: goal.id,
+        manual: true,
+        hours: 48,
+      });
+      await tx.execute(sql`with plan as (
+      insert into outcome_plans(name,definition,state,since,request_key)
+      values('Trial',${JSON.stringify(definition)}::jsonb,'active',now()-interval '5 days','trial-merge') returning *)
+      insert into outcome_cases(plan_id,revision,definition,member_id,anchor_id,started_at,deadline,next_check)
+      select id,revision,definition||'{"segmentVersion":1}'::jsonb,${b.memberId},gen_random_uuid(),
+        now()-interval '3 days',now()-interval '1 day',now()-interval '1 day' from plan`);
+      // A had the explicit goal two days ago. B never did. Both graph changes are today.
+      await tx.execute(sql`insert into segment_members(segment_id,member_id,created_by_type,created_at)
+      values(${goal.id},${a.memberId},'system',now()-interval '2 days')`);
+      await tx.execute(sql`insert into segment_memberships(segment_id,member_id,kind,entered_at,entered_reason)
+      values(${goal.id},${a.memberId},'explicit',now()-interval '2 days','{"by":"segment.added"}')`);
+      await mergeAndUndo();
+      await refreshSegment(tx, goal.id);
+      expect(await evaluateOutcomes(tx)).toBe(1);
+      expect(await tx.select().from(schema.outcomeCases)).toMatchObject([
+        { state: 'missed', observedAt: null },
+      ]);
+    }));
 
   async function joinBothGroups(tx: TenantTx, plan: string) {
     for (let i = 0; i < 10; i++) {

@@ -247,6 +247,7 @@ export async function recomputeProfiles(
     if (memberIds.length)
       await evaluateSegmentsFor(tx, memberIds, {
         by: 'profile.recompute',
+        rebuilt: deferred ? 'profileOnly' : true,
         ...(options.now ? { now: options.now } : {}),
         ...(options.mergeFollowUps ? { mergeFollowUps: options.mergeFollowUps } : {}),
         ...(options.accountChange ? { accountChange: options.accountChange } : {}),

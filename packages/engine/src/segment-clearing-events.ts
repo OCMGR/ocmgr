@@ -32,10 +32,15 @@ function clearingEventId(workspaceId: string, membershipId: string, topic: strin
  * One that the old filter ended in the same transaction is announced already,
  * and names an earlier version of the definition.
  */
-export const clearedSql = (segmentId: string, at: Date): SQL =>
-  sql`(${segmentMemberships.leftReason}->>'definition_version')::int is not distinct from (
-    select max((c.left_reason->>'definition_version')::int) from ${segmentMemberships} c
-    where c.segment_id = ${segmentId}::uuid and c.left_at = ${at}::timestamptz and c.kind = 'filter')`;
+export const clearingVersion = (segmentId: string, at: Date): SQL =>
+  sql`select (left_reason->>'definition_version')::int as version from segment_memberships
+    where segment_id = ${segmentId}::uuid and left_at = ${at}::timestamptz and kind = 'filter'
+    order by (left_reason->>'definition_version')::int desc nulls last limit 1`;
+
+export const clearedSql = (version: number | null): SQL =>
+  version === null
+    ? sql`(${segmentMemberships.leftReason}->>'definition_version')::int is null`
+    : sql`(${segmentMemberships.leftReason}->>'definition_version')::int = ${version}::int`;
 
 /**
  * Shared by the targeted merge path and the clearing sweep. Both callers hold
@@ -147,6 +152,10 @@ export async function recordPendingMergeDepartures(
     ).rows;
     if (!segment) continue;
     const at = segment.at instanceof Date ? segment.at : new Date(segment.at);
+    const [clearing] = (
+      await tx.execute<{ version: number | null }>(clearingVersion(segmentId, at))
+    ).rows;
+    if (!clearing) continue;
     for (const ids of chunk([...(bySegment.get(segmentId) ?? [])])) {
       let after = '00000000-0000-0000-0000-000000000000';
       for (;;) {
@@ -158,7 +167,7 @@ export async function recordPendingMergeDepartures(
               eq(segmentMemberships.segmentId, segmentId),
               eq(segmentMemberships.leftAt, at),
               eq(segmentMemberships.kind, 'filter'),
-              clearedSql(segmentId, at),
+              clearedSql(clearing.version),
               inArray(segmentMemberships.memberId, ids),
               gt(segmentMemberships.id, after),
             ),

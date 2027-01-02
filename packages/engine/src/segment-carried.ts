@@ -15,12 +15,14 @@
  * leave all of them out (`carriedSql`), and the date that somebody entered is
  * the first one (`enteredSinceSql`). `analytics.segment_memberships` follows
  * the same marks.
+ *
+ * Only pending_for says a move still awaits evaluation. A closed row can
+ * supply an entry, an open one a departure. We never rewrite an entry.
+ * If two people merge into one survivor and just one leaves, the survivor
+ * can therefore keep the first person's date instead of the other's.
  */
-import { instantKey, schema, type TenantTx } from '@ocmgr/db';
+import { instantKey, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
-import { chunk } from './chunk.js';
-
-const { identities, members, segmentMemberships } = schema;
 
 const MOVED_BY = sql.raw(`('merged', 'unmerged')`);
 
@@ -47,8 +49,9 @@ export interface CarriedMoves {
   undone: string[];
   /** Members whose open row goes with the accounts that were taken from them. */
   leaving: string[];
+  pending: { id: string; holder: string; dirty: boolean }[];
 }
-const NONE: CarriedMoves = { entering: {}, undone: [], leaving: [] };
+const NONE: CarriedMoves = { entering: {}, undone: [], leaving: [], pending: [] };
 export const carriedIn = (
   carried: ReadonlyMap<string, CarriedMoves>,
   segmentId: string,
@@ -65,83 +68,115 @@ export function carriedBy(
 }
 
 /**
- * For members about to be evaluated: where an entry would continue a membership
- * that a merge closed, and where a departure would only end what a merge
- * brought. A profile is rebuilt, and its filters asked again, up to some time
- * after the accounts moved, so a day is allowed for it.
+ * The accounts have moved. Find each returning person's last stay, even
+ * across several changes of member id. A real departure breaks it. If they
+ * came back, the open row supplies the later date when we read the mark.
  */
+export async function splitMemberships(tx: TenantTx, source: ReadonlyMap<string, string>) {
+  await tx.execute(sql`
+    with stays as materialized (
+      select distinct on (i.member_id, p.segment_id)
+        i.member_id as holder, i.id as account, split.survivor, p.id, p.segment_id, p.left_at
+      from unnest(${sql.param([...source.keys()])}::uuid[], ${sql.param([...source.values()])}::uuid[])
+        as split(holder, survivor)
+      join identities i on i.member_id = split.holder
+      join members t on t.anchor_identity_id = i.id and t.status = 'tombstone'
+      join segment_memberships p on p.member_id = t.id and p.left_reason->>'by' = 'merged'
+      left join members origin on origin.id = (p.entered_reason->>'from')::uuid
+      join segments g on g.id = p.segment_id and g.deleted_at is null
+      where p.entered_reason->>'from' is null or origin.anchor_identity_id = i.id
+      order by i.member_id, p.segment_id, p.left_at desc, p.id
+    ), moves as (
+      select s.id, s.holder, q.id as open_id, s.survivor,
+        origin.anchor_identity_id = s.account as borrowed
+      from stays s
+      left join segment_memberships q on q.member_id = s.survivor
+        and q.segment_id = s.segment_id and q.left_at is null
+      left join members origin on origin.id = (q.entered_reason->>'from')::uuid
+      where q.id is not null or not exists (
+        select from segment_memberships prior where prior.member_id = s.survivor
+          and prior.segment_id = s.segment_id and prior.left_at >= s.left_at
+          and not ${carriedSql.left('prior')})
+    )
+    update segment_memberships p set pending_for = m.holder
+    from (select id, holder from moves union all
+          select open_id, survivor from moves where borrowed) m
+    where p.id = m.id
+  `);
+}
+
+/** One pending-index lookup for the members and filters actually evaluated. */
 export async function carriedMoves(
   tx: TenantTx,
   memberIds: readonly string[],
-  now: Date,
+  segments: readonly string[],
 ): Promise<Map<string, CarriedMoves>> {
   const out = new Map<string, CarriedMoves>();
-  for (const ids of chunk([...new Set(memberIds)])) {
-    const list = sql`${sql.param(ids)}::uuid[]`;
-    const { rows } = await tx.execute<{
-      segment_id: string;
-      member_id: string;
-      since: string | null;
-      source: string;
-      undone: boolean;
-    }>(sql`
-      with retired as materialized (
-        -- A member that a merge ended, and who holds its account now.
-        select t.id, t.merged_into, i.member_id as holder
-        from ${identities} i join ${members} t on t.anchor_identity_id = i.id
-        where i.member_id = any(${list}) and t.status = 'tombstone'
-        union
-        select t.id, t.merged_into, i.member_id
-        from ${members} t join ${identities} i on i.id = t.anchor_identity_id
-        where t.merged_into = any(${list}) and t.status = 'tombstone'
-      ), closed as materialized (
-        select distinct on (p.segment_id, r.holder) p.segment_id, r.id, r.holder, p.left_at,
-          ${enteredSinceSql('p')} as since,
-          -- The holder of an undone merge is newer than the merge.
-          h.created_at > p.left_at as undone, h.created_at as split_at,
-          coalesce(further.merged_into, r.merged_into) as survivor
-        from retired r
-        join ${segmentMemberships} p on p.member_id = r.id
-          and p.left_at is not null and p.left_reason->>'by' = 'merged'
-        join ${members} h on h.id = r.holder
-        left join ${members} further on further.id = r.merged_into
-        where r.holder = any(${list})
-        order by p.segment_id, r.holder, p.left_at desc, p.id
-      )
-      select c.segment_id, c.holder as member_id, c.id as source,
-        ${instantKey(sql`case when c.undone and kept.since > c.left_at then kept.since else c.since end`)} as since,
-        c.undone
-      from closed c
-      left join lateral (
-        select ${enteredSinceSql('q')} as since, q.left_at is null or ${carriedSql.left('q')} as stayed
-        from ${segmentMemberships} q
-        where c.undone and q.segment_id = c.segment_id and q.member_id = c.survivor
-        order by q.entered_at desc limit 1
-      ) kept on true
-      where ${now}::timestamptz <= case when c.undone then c.split_at else c.left_at end + interval '1 day'
-        and kept.stayed is not false
-        -- In it already at the merge, or entered since: this is another time.
-        and not exists (select 1 from ${segmentMemberships} again
-          where again.segment_id = c.segment_id and again.member_id = c.holder
-            and (c.undone or again.left_at is null or again.left_at >= c.left_at))
-      union all
-      select q.segment_id, q.member_id, r.id, null, true
-      from retired r
-      join ${segmentMemberships} q on q.member_id = r.merged_into and q.left_at is null
-        and q.entered_reason->>'from' = r.id::text and q.entered_reason ? 'since'
-      join ${members} h on h.id = r.holder
-      where q.member_id = any(${list}) and r.holder <> q.member_id
-        and ${now}::timestamptz <= h.created_at + interval '1 day'
-    `);
-    for (const row of rows) {
-      const moves = out.get(row.segment_id) ?? { entering: {}, undone: [], leaving: [] };
-      if (row.since === null) moves.leaving.push(row.member_id);
-      else {
-        moves.entering[row.member_id] = { since: row.since, from: row.source };
-        if (row.undone) moves.undone.push(row.member_id);
-      }
-      out.set(row.segment_id, moves);
+  if (!memberIds.length || !segments.length) return out;
+  const { rows } = await tx.execute<{
+    id: string;
+    segment_id: string;
+    holder: string;
+    since: string;
+    source: string;
+    leaving: boolean;
+    undone: boolean;
+    dirty: boolean;
+  }>(sql`
+    select p.id, p.segment_id, p.pending_for as holder, p.left_at is null as leaving,
+      ${instantKey(sql`coalesce(back.entered_at, ${enteredSinceSql('p')})`)} as since,
+      coalesce(p.entered_reason->>'from',p.member_id::text) as source,
+      h.created_at >= p.left_at as undone, h.derived_dirty_at is not null as dirty
+    from segment_memberships p
+    join lateral (select created_at, derived_dirty_at from members where id = p.pending_for offset 0) h on true
+    left join lateral (
+      select q.entered_at from segment_memberships q
+      where h.created_at >= p.left_at and q.segment_id = p.segment_id
+        and q.member_id = (p.left_reason->>'into')::uuid and q.left_at is null
+        and q.entered_at > p.left_at and not ${carriedSql.entered('q')}
+        and exists (select from segment_memberships prior
+          where prior.member_id = q.member_id and prior.segment_id = q.segment_id
+            and prior.left_at >= p.left_at and not ${carriedSql.left('prior')})
+      limit 1
+    ) back on true
+    where p.pending_for is not null and p.pending_for = any(${sql.param(memberIds)}::uuid[])
+      and p.segment_id = any(${sql.param(segments)}::uuid[])
+    order by p.left_at, p.id for update of p
+  `);
+  for (const row of rows) {
+    const moves: CarriedMoves = out.get(row.segment_id) ?? {
+      entering: {},
+      undone: [],
+      leaving: [],
+      pending: [],
+    };
+    moves.pending.push(row);
+    if (row.leaving) moves.leaving.push(row.holder);
+    else {
+      moves.entering[row.holder] = { since: row.since, from: row.source };
+      if (row.undone) moves.undone.push(row.holder);
     }
+    out.set(row.segment_id, moves);
   }
   return out;
+}
+
+/** Rebuilds evaluate before clearing derived_dirty_at. Other misses on a
+ * dirty profile leave the mark for the rebuild. */
+export async function finishMoves(
+  tx: TenantTx,
+  moves: CarriedMoves,
+  evaluated: readonly string[],
+  changed: readonly { member_id: string }[],
+  rebuilt = false,
+) {
+  if (!moves.pending.length) return;
+  const scope = new Set(evaluated);
+  const used = new Set(changed.map((r) => r.member_id));
+  const ids = moves.pending
+    .filter((r) => scope.has(r.holder) && (rebuilt || !r.dirty || used.has(r.holder)))
+    .map((r) => r.id);
+  if (ids.length)
+    await tx.execute(sql`update segment_memberships set pending_for = null
+    where id = any(${sql.param(ids)}::uuid[])`);
 }

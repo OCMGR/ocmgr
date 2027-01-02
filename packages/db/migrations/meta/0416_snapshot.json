@@ -27993,6 +27993,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "pending_for": {
+          "name": "pending_for",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -28123,6 +28129,96 @@
           ],
           "isUnique": false,
           "where": "follow_up is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "segment_memberships_pending_idx": {
+          "name": "segment_memberships_pending_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "pending_for",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "segment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "pending_for is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "segment_memberships_pending_segment_idx": {
+          "name": "segment_memberships_pending_segment_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "segment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "pending_for is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "segment_memberships_clear_version_idx": {
+          "name": "segment_memberships_clear_version_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "segment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "left_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "((\"left_reason\"->>'definition_version')::int) desc nulls last",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "kind = 'filter' and left_at is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

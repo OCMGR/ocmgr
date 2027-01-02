@@ -83,13 +83,18 @@ it.skipIf(databaseUrl() === null)(
           const replay = await evaluateSegmentsFor(tx, [...fixture.ids, fixture.ids[0] as string]);
           const statements = capture.mock.calls.map(([q]) => q);
           capture.mockRestore();
+          const pending = statements.filter((q) => text(q).includes('p.pending_for is not null'));
+          expect(pending).toHaveLength(1);
           expect(replay).toMatchObject({ entered: [], left: [], deferred: [] });
           expect(
             await tx.select({ id: schema.outboundEvents.id }).from(schema.outboundEvents),
           ).toHaveLength(beforeEvents.length);
           if (benchmark)
             for (const query of statements.filter(
-              (q) => text(q).includes('open_now') || text(q).includes('explicit_updates'),
+              (q) =>
+                pending.includes(q) ||
+                text(q).includes('open_now') ||
+                text(q).includes('explicit_updates'),
             )) {
               if (typeof query === 'string') throw new Error('expected SQL statement');
               const plan = await tx.execute<{ 'QUERY PLAN': { Plan: Plan }[] }>(
@@ -97,6 +102,8 @@ it.skipIf(databaseUrl() === null)(
               );
               const root = plan.rows[0]?.['QUERY PLAN'][0]?.Plan;
               if (!root) throw new Error('missing plan');
+              if (pending.includes(query))
+                expect(JSON.stringify(root)).toContain('segment_memberships_pending_idx');
               expect(work(root)).toBeLessThan(size * 5 + INLINE_MEMBER_LIMIT * 30);
             }
           const resolveCapture = vi.spyOn(tx, 'execute');

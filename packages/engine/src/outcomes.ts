@@ -35,7 +35,7 @@ import {
 import { buildTrend, outcomeTrend } from './outcome-trend.js';
 import { firstContributionSql } from './query.js';
 import { FULL_READ, piecePollFailedSql } from './runs.js';
-import { carriedSql, enteredSinceSql } from './segment-carried.js';
+import { carriedSql } from './segment-carried.js';
 import { deterministicId } from './sinks/shared.js';
 import { getWorkspaceSettings, isOutsideCommunitySql, isTeamMemberSql } from './team-state.js';
 import { conversationTypeSql, threadReplyContributionSql } from './thread-activity.js';
@@ -504,8 +504,12 @@ export async function previewOutcome(
         left join agent_member_sends ms on ms.id=${triggerId} and ms.subscription_id=w.destination_id
         where w.destination_id=${d.workflow} and ${memberNotErasedSql(workflowSubject)}`
       : d.start === 'segment'
-        ? sql`select member_id,${enteredSinceSql('s')} at_time,null::uuid activity_id from segment_memberships s where segment_id=${d.startSegment}
-            and not ${carriedSql.left('s')} and exists (select 1 from members m where m.id=s.member_id and m.merged_into is null)`
+        ? sql`select coalesce(i.member_id,s.member_id) member_id,s.member_id holder,
+            s.entered_at at_time,null::uuid activity_id from segment_memberships s
+            join members m on m.id=s.member_id
+            left join identities i on i.id=m.anchor_identity_id
+            where s.segment_id=${d.startSegment} and not ${carriedSql.entered('s')}
+              and (m.merged_into is null or i.member_id is not null)`
         : d.start === 'question'
           ? sql`select i.member_id,r.created_at at_time,a.id activity_id from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule} and ${notErasedIdentitySql(sql`i.id`)}`
           : sql`select i.member_id,i.id identity_id,a.id activity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days'
@@ -534,7 +538,7 @@ export async function previewOutcome(
   const window = sql`make_interval(hours=>${d.hours}::int)`;
   const decisions = test
     ? sql`, due as materialized (
-      select n id,null::uuid anchor_id,member_id entrant,member_id,at_time started_at,at_time+${window} deadline,activity_id,null::uuid connection_id,
+      select n id,null::uuid anchor_id,${d.start === 'segment' ? sql`holder` : sql`member_id`} entrant,member_id,at_time started_at,at_time+${window} deadline,activity_id,null::uuid connection_id,
         ${tx.workspaceId}::uuid workspace_id,${d.goal}::text goal,${d.source ?? null}::text source,
         ${JSON.stringify({ ...d, segmentVersion: segment?.version })}::jsonb definition
       from classified where reason='included' and at_time+${window}<=now()
@@ -549,7 +553,7 @@ export async function previewOutcome(
       uncertain: number;
       breakdown: { reason: string; count: number }[];
       examples: { reason: string; name: string }[];
-    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and ${memberNotErasedSql(sql`q.member_id`)} and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders((d.audience.length > 0 || d.goal === 'segment') && ['activity', 'first', 'milestone'].includes(d.start))},
+    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and ${memberNotErasedSql(sql`q.member_id`)} and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${d.start === 'segment' ? sql`matches as materialized (select * from raw_matches)` : holders((d.audience.length > 0 || d.goal === 'segment') && ['activity', 'first', 'milestone'].includes(d.start))},
     -- Bound the fallback for installations with pre-journal tag changes.
     -- A truncated set cannot prove the latest transition, so ignore it all.
     prior as materialized (
@@ -574,7 +578,7 @@ export async function previewOutcome(
         where t.member_id in (select holder from audience) and t.tag_id in (select id from conditions where type='tag')
         and not exists(select from outcome_tag_periods p where p.member_id=t.member_id and p.tag_id=t.tag_id and p.left_at is null)
       union all
-      select member_id,segment_id,'segment',${enteredSinceSql('segment_memberships')},left_at from segment_memberships
+      select member_id,segment_id,'segment',entered_at,left_at from segment_memberships
         where member_id in (select holder from audience) and segment_id in (select id from conditions where type='segment')
     ), periods_by_member as materialized (
       select holder,id,kind,range_agg(tstzrange(entered_at,left_at,'[)')) spans from intervals group by holder,id,kind
@@ -590,13 +594,13 @@ export async function previewOutcome(
         and p.occurred_at<=m.at_time and (p.until_at is null or p.until_at>m.at_time)
       where (select count(*) from matches)<=5000
     ), checked as materialized (
-      select m.member_id,m.at_time,m.activity_id,m.n,min(ord) filter(where not ok) failed,case when ${d.match === 'any'} then
+      select m.member_id,m.holder,m.at_time,m.activity_id,m.n,min(ord) filter(where not ok) failed,case when ${d.match === 'any'} then
         case when bool_or(ok) then true when count(ok)=count(*) then false end
         else case when not bool_and(ok) then false when count(ok)=count(*) then true end end as audience_ok,
        ${d.goal === 'segment' ? sql`not exists(select from segment_memberships s where s.segment_id=${d.goalSegment} and s.member_id=m.holder and s.entered_at<=m.at_time and (s.left_at is null or s.left_at>m.at_time))` : sql`true`} goal_ok
       from tests m group by m.n,m.member_id,m.holder,m.at_time,m.activity_id
     ), classified as (
-      select member_id,at_time,activity_id,n,case
+      select member_id,holder,at_time,activity_id,n,case
       -- With "any", an excluded match failed every condition, so naming the
       -- first one would misattribute it.
       when not audience_ok then case when ${d.match === 'any' && d.audience.length > 1} then 'unmatched' else 'condition:'||(failed-1)::text end
@@ -701,10 +705,28 @@ async function evidenceSql(
   );
   const sameThread = scope(sql`a.connection_id`, sql`root.connection_id`);
   return sql`select * from (
- select m.id ref,${enteredSinceSql('m')} at_time from segment_memberships m join segments s on s.id=m.segment_id
- where c.goal='segment' and m.member_id in (c.member_id,c.entrant) and m.segment_id=(c.definition->>'goalSegment')::uuid
+ -- A real entry can belong to the current holder even with a different
+ -- anchor. Keep earlier ids of the entrant too, probing each id only once.
+ select m.id ref,m.entered_at at_time from members entrant
+ cross join lateral (
+   select entrant.id
+   union
+   select c.member_id
+   union
+   select t.id from members t where t.status='tombstone'
+     and t.anchor_identity_id=entrant.anchor_identity_id
+   union
+   select h.id from identities i join members h on h.id=i.member_id
+     where i.id=entrant.anchor_identity_id and h.anchor_identity_id=i.id
+ ) own
+ cross join lateral (
+   select id,segment_id,entered_at,entered_reason,kind,xmin from segment_memberships
+   where workspace_id=c.workspace_id and member_id=own.id
+     and segment_id=(c.definition->>'goalSegment')::uuid offset 0
+ ) m join segments s on s.id=m.segment_id
+ where c.goal='segment' and entrant.id=c.entrant and not ${carriedSql.entered('m')}
  and s.deleted_at is null and s.definition_version=(c.definition->>'segmentVersion')::int
- and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and ${enteredSinceSql('m')}>c.started_at and ${enteredSinceSql('m')}<=least(c.deadline,now())
+ and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and m.entered_at>c.started_at and m.entered_at<=least(c.deadline,now())
  and (m.kind='filter' and coalesce(m.entered_reason->>'by','') not like 'segment.%' or m.kind='explicit' and (c.definition->>'manual')::boolean)
  union all
  select a.id,a.occurred_at from identities i join activity_events a on a.identity_id=i.id and a.workspace_id=c.workspace_id

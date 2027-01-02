@@ -1449,6 +1449,8 @@ export const segmentMemberships = pgTable(
      * of the member that they have to come apart from.
      */
     waitsBehind: uuid('waits_behind'),
+    /** Which member's next evaluation can continue or end this stay. */
+    pendingFor: uuid('pending_for'),
   },
   (t) => [
     unique('segment_memberships_workspace_id_id_key').on(t.workspaceId, t.id),
@@ -1486,6 +1488,21 @@ export const segmentMemberships = pgTable(
     index('segment_memberships_follow_up_idx')
       .on(t.workspaceId, t.memberId)
       .where(sql`follow_up is not null`),
+    index('segment_memberships_pending_idx')
+      .on(t.workspaceId, t.pendingFor, t.segmentId)
+      .where(sql`pending_for is not null`),
+    index('segment_memberships_pending_segment_idx')
+      .on(t.workspaceId, t.segmentId)
+      .where(sql`pending_for is not null`),
+    index('segment_memberships_clear_version_idx')
+      .on(
+        t.workspaceId,
+        t.segmentId,
+        t.leftAt,
+        sql`((${t.leftReason}->>'definition_version')::int) desc nulls last`,
+        t.id,
+      )
+      .where(sql`kind = 'filter' and left_at is not null`),
     check('segment_memberships_kind', sql`kind in ('filter', 'explicit', 'both')`),
     tenantPolicy(),
   ],

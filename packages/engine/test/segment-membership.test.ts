@@ -1238,6 +1238,40 @@ describe.skipIf(databaseUrl() === null)('materialised segment membership', () =>
     });
   });
 
+  it('finds the last clearing version without reading the backlog', async () => {
+    const own = await seedWorkspace(t.system);
+    const at = new Date('2026-09-13T12:00:00Z');
+    const id = await t.db.tenant(own, async (tx) => {
+      const { id } = await createSegment(tx, { name: 'Cleared' });
+      await tx.execute(sql`with made as (
+        insert into members select from generate_series(1,20000) returning id
+      ) insert into segment_memberships(segment_id,member_id,kind,entered_at,left_at,left_reason)
+        select ${id},id,'filter',${at}::timestamptz-interval '1 day',${at},
+          jsonb_build_object('definition_version',case when row_number() over()=1 then 3 else 2 end)
+        from made`);
+      return id;
+    });
+    await t.superuser.query('analyze segment_memberships');
+    await t.db.tenant(own, async (tx) => {
+      const query = clearingLog.clearingVersion(id, at);
+      expect((await tx.execute(query)).rows).toEqual([{ version: 3 }]);
+      if (benchmark) {
+        const result = await tx.execute(sql`explain (analyze, format json) ${query}`);
+        expect(JSON.stringify(result.rows)).toContain('segment_memberships_clear_version_idx');
+        const target = await tx.execute(sql`select member_id from segment_memberships
+          where segment_id = ${id} and ${clearingLog.clearedSql(3)} limit 1`);
+        const page = await tx.execute(sql`explain (analyze, format json)
+          select id,member_id from segment_memberships where segment_id=${id} and left_at=${at}
+          and kind='filter' and ${clearingLog.clearedSql(3)}
+          and member_id=${target.rows[0]?.member_id}
+          and id>'00000000-0000-0000-0000-000000000000' order by id limit 500`);
+        expect(page.rows[0]?.['QUERY PLAN']).toMatchObject([{ Plan: { 'Actual Rows': 1 } }]);
+        expect(JSON.stringify(page.rows)).toContain('segment_memberships_member_idx');
+        expect(JSON.stringify(page.rows)).not.toContain('Aggregate');
+      }
+    });
+  });
+
   it('announces somebody once who left at the same instant that the filter was cleared', async () => {
     const own = await seedWorkspace(t.system);
     await t.db.tenant(own, async (tx) => {

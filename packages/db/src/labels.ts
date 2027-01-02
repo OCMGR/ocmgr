@@ -247,15 +247,20 @@ export async function adoptMemberLabels(
     // existing locks and reread per move: an earlier move can populate either
     // endpoint, and ownership must never be cached across savepoint rollbacks.
     const [presence] = (
-      await tx.execute<{ present: boolean }>(sql`
+      await tx.execute<{ present: boolean; pending: boolean }>(sql`
         ${further}
         select exists(select 1 from ${notes} where member_id in (${from}::uuid, ${to}::uuid))
           or exists(select 1 from ${memberTags} where member_id in (${from}::uuid, ${to}::uuid))
           or exists(select 1 from ${segmentMembers} where member_id in (${from}::uuid, ${to}::uuid))
           or exists(select 1 from ${segmentMemberships} where member_id in (${from}::uuid, ${to}::uuid) and left_at is null)
-          or exists(select 1 from ${memberCustomValues} where member_id in (${from}::uuid, ${to}::uuid)) as present
+          or exists(select 1 from ${memberCustomValues} where member_id in (${from}::uuid, ${to}::uuid)) as present,
+          exists(select 1 from ${segmentMemberships} where pending_for = ${from}::uuid and left_at is not null) as pending
       `)
     ).rows;
+    // A second link can arrive before the first profile job runs.
+    if (only === undefined && presence?.pending)
+      await tx.execute(sql`update ${segmentMemberships} set pending_for = ${to}::uuid
+        where pending_for = ${from}::uuid and left_at is not null`);
     if (presence?.present === false) continue;
     /** Every row of a kind, or only the listed ids of it. */
     const among = (column: SQL, kind: keyof NonNullable<LabelMove['only']>): SQL => {
@@ -370,7 +375,8 @@ export async function adoptMemberLabels(
     const left = await tx.execute<MembershipRow & { follow_up: boolean }>(sql`
       update ${segmentMemberships} sm
       set left_at = ${now}::timestamptz,
-          left_reason = jsonb_build_object('by', 'merged', 'into', ${to}::text)
+          left_reason = jsonb_build_object('by', 'merged', 'into', ${to}::text),
+          pending_for = case when sm.kind in ('filter','both') and ${only === undefined} then ${to}::uuid end
           ${
             waits === null
               ? sql``
@@ -409,13 +415,16 @@ export async function adoptMemberLabels(
       insert into ${segmentMemberships}
         (segment_id, member_id, kind, entered_at, entered_reason)
       select s.segment_id, ${to}::uuid, 'explicit', ${now}::timestamptz,
-             jsonb_strip_nulls(jsonb_build_object('by', 'merged', 'from', ${from}::text,
-               -- The person has been in the segment since then (segment-carried.ts).
-               'since', (select ${instantKey(sql`coalesce((c.entered_reason->>'since')::timestamptz, c.entered_at)`)}
-                 from ${segmentMemberships} c where c.segment_id = s.segment_id
-                   and c.member_id = ${from}::uuid and c.left_at = ${now}::timestamptz
-                 order by c.entered_at desc limit 1)))
+             jsonb_strip_nulls(jsonb_build_object('by', 'merged',
+               'from', coalesce(c.entered_reason->>'from', ${from}::text),
+               'since', ${instantKey(sql`coalesce((c.entered_reason->>'since')::timestamptz, c.entered_at)`)}))
       from ${segmentMembers} s
+      left join lateral (
+        select entered_reason, entered_at from ${segmentMemberships}
+        where segment_id = s.segment_id and member_id = ${from}::uuid
+          and left_at = ${now}::timestamptz and left_reason->>'by' = 'merged'
+        order by entered_at desc limit 1
+      ) c on true
       where s.member_id = ${to}::uuid and ${among(sql`s.segment_id`, 'segments')}
       on conflict do nothing
       returning id, segment_id, member_id, kind

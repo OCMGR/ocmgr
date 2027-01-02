@@ -809,6 +809,13 @@ async function invalidateSegmentReferrers(tx: TenantTx, segmentId: string): Prom
     if ([...refs].some((id) => affected.has(id))) invalidated.add(referrer);
   }
   invalidated.delete(segmentId); // The edited segment is reset by its own save.
+  // The trigger sees only the edited segment's version. Inlining its new
+  // filter also invalidates transfers in dependent membership filters,
+  // including paused ones. A status-only dependency leaves membership alone.
+  affected.delete(segmentId);
+  if (affected.size)
+    await tx.execute(sql`update segment_memberships set pending_for = null
+      where pending_for is not null and segment_id = any(${sql.param([...affected])}::uuid[])`);
   // A save's recoverBrokenSegments pass requeues only filters that compile
   // again. Keep the broken sentinel for those still broken after this edit.
   for (const row of rows) if (isBrokenFilterAt(row.evaluatedAt)) invalidated.delete(row.id);

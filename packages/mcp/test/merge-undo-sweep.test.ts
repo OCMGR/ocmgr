@@ -21,7 +21,6 @@ import { sweepTools } from './tool-sweep-fixture.js';
 const LEFT_BEHIND: Record<string, RegExp> = {
   // The merge and its undoing are both in the history.
   'the two changes are on record': /^(list_audit|list_events|get_ops_status|list_links)\b/,
-  'both changes are in the history of a segment': /^segment_history\.transitions/,
   // Undoing says that the two accounts are not the same person.
   'the pair is decided': /^(explain_link|get_review_queue|list_member_review)\b/,
   'one fewer pair to review':
@@ -34,29 +33,7 @@ const LEFT_BEHIND: Record<string, RegExp> = {
   'the same reads again, in one call': /^explore\./,
 };
 
-/** Tables whose rows are not the same after an undone merge, and why. */
-const TABLES: Record<string, string> = {
-  'public.audit_events': 'the history',
-  'public.event_commits': 'the history',
-  'public.outbound_events': 'the history',
-  'public.outbound_publications': 'the history',
-  'public.links': 'the merge, removed',
-  'public.negative_assertions': 'not the same person',
-  'public.review_items': 'decided',
-  'public.members': 'the separated person has a new member',
-  'public.member_profiles': 'built again',
-  'public.member_custom_values': 'who set it stays, when it moved is new',
-  'public.member_tags': 'who set it stays, when it moved is new',
-  'public.segment_members': 'who set it stays, when it moved is new',
-  'public.segment_memberships': 'the rows of both changes, marked as such',
-  'public.outcome_tag_periods': 'a tag period for each member',
-  'public.notes': 'names the member it is on now',
-  'public.community_action_evidence': 'names the member of that time',
-  'public.community_action_subjects': 'names the member of that time',
-  'public.sink_deliveries': 'names the member of that time',
-  'public.organisations': 'counted again',
-  'analytics_private.member_view_sizes': 'counted again',
-};
+type Row = Record<string, unknown>;
 
 interface Made {
   id: string;
@@ -195,9 +172,10 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
         },
       });
       const list0 = (await act('list_segments', {})).segments;
+      let outcome = '';
       for (const name of ['Own b', 'Filter b', 'Own a', 'Filter a']) {
         const id = list0.find((x) => x.name === name)?.id as string;
-        await act('save_outcome', {
+        const plan = await act('save_outcome', {
           name: `O ${name}`,
           state: 'active',
           request_key: `k_${name.replace(' ', '_')}`,
@@ -209,6 +187,7 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
             once: true,
           },
         });
+        outcome = plan.id;
         await t.superuser.query(
           `insert into routing_rules (workspace_id, name, event_types, destination_connection_id, destination_channel_id, segment_id)
         select $1, $2, array['segment.entered','segment.left'], id, 'C1', $3 from connections where workspace_id=$1 limit 1`,
@@ -238,6 +217,7 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
         );
       };
       const segs = (await act('list_segments', {})).segments;
+      const lost = people[survivor === 'first' ? 'b' : 'a'];
       const snapshot = async () => {
         await t.db.tenant(ws, (tx) => refreshAnalytics(tx));
         const now = await holder();
@@ -247,6 +227,7 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
           return JSON.parse(text);
         };
         const out: Record<string, unknown> = {};
+        const histories = new Map<string, Row[]>();
         const reads = ['a', 'b', 'c'].flatMap((k) =>
           readsOf({
             ...ids,
@@ -270,9 +251,24 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
         for (const s of segs)
           for (const name of ['segment_status', 'segment_history'])
             reads.push([`${name} of ${s.name}`, [name, { segment: s.id }]] as never);
-        for (const [key, r] of reads)
-          out[key] = ordered(label(readable(await readOne(call, ws, r))));
-        const tables: Record<string, string[]> = {};
+        for (const [key, r] of reads) {
+          const value =
+            r[0] === 'get_outcome_report'
+              ? await readOne(call, ws, [r[0], { id: outcome }], {})
+              : await readOne(call, ws, r);
+          // History keeps the original ids. Compare every earlier transition,
+          // and check the new endpoints against the physical rows below.
+          if (r[0] === 'segment_history') {
+            const history = value as { segmentId: string; transitions: Row[] };
+            const moved = (t: Row) => {
+              const cause = (t.change as Row | undefined)?.cause;
+              return cause === 'link' || cause === 'unmerge';
+            };
+            histories.set(history.segmentId, history.transitions.filter(moved));
+            out[key] = { ...history, transitions: history.transitions.filter((t) => !moved(t)) };
+          } else out[key] = ordered(label(readable(value)));
+        }
+        const tables: Record<string, Row[]> = {};
         const { rows } = await t.superuser.query(`select c.table_schema||'.'||c.table_name as t
         from information_schema.columns c join information_schema.tables b using (table_schema, table_name)
         where b.table_type='BASE TABLE' and c.column_name='workspace_id' and c.table_schema in ('public','analytics_private')`);
@@ -281,9 +277,9 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
             `select to_jsonb(x) - 'workspace_id' as r from ${name} x where workspace_id=$1`,
             [ws],
           );
-          tables[name] = r.rows.map((x) => JSON.stringify(label(x.r))).sort();
+          tables[name] = r.rows.map((x) => x.r);
         }
-        return { out, tables };
+        return { out, tables, now, histories };
       };
       await snapshot();
       const first = await snapshot();
@@ -314,10 +310,263 @@ describe.skipIf(databaseUrl() === null)('an undone merge', () => {
         }
       }
       expect(left).toEqual([]);
-      const tables = Object.keys(before.tables).filter(
-        (name) => JSON.stringify(before.tables[name]) !== JSON.stringify(after.tables[name]),
+      const fresh = after.now.get(survivor === 'first' ? 'b' : 'a') as string;
+      expect(fresh).not.toBe(lost.member);
+      const added = (name: string) => {
+        const was = before.tables[name] ?? [];
+        const rows = after.tables[name] ?? [];
+        const existing = new Set(was.map((r) => r.id));
+        return rows.filter((r) => !existing.has(r.id));
+      };
+      const memberships = 'public.segment_memberships';
+      const original = before.tables[memberships] ?? [];
+      const closed = original.filter((r) => r.member_id === lost.member);
+      const extra = added(memberships);
+      const temporary = closed.filter(
+        (r) =>
+          !original.some(
+            (other) => other.segment_id === r.segment_id && other.member_id === merged.memberId,
+          ),
       );
-      expect(tables.filter((name) => !(name in TABLES))).toEqual([]);
+      expect(extra).toHaveLength(closed.length + temporary.length);
+      for (const row of extra) {
+        const back = row.member_id === fresh;
+        const prior = (back ? closed : temporary).find((r) => r.segment_id === row.segment_id);
+        if (!prior) throw new Error('Unexpected membership');
+        expect(row).toMatchObject({
+          member_id: back ? fresh : merged.memberId,
+          kind: prior.kind,
+          pending_for: null,
+          entered_reason: { from: lost.member },
+          change: { cause: back ? 'unmerge' : 'link' },
+          status: prior.status,
+          set_by_type: prior.set_by_type,
+          set_by_id: prior.set_by_id,
+          snoozed_until: prior.snoozed_until,
+          follow_up: prior.follow_up,
+        });
+        expect(Date.parse(String((row.entered_reason as Row).since))).toBe(
+          Date.parse(String(prior.entered_at)),
+        );
+        if (back) expect(row).toMatchObject({ left_at: null, left_reason: null });
+        else
+          expect(row).toMatchObject({
+            left_change: { cause: 'unmerge' },
+            left_reason: row.kind === 'filter' ? { moved: true } : { by: 'unmerged' },
+          });
+      }
+      expect(after.histories.size).toBe(segs.length);
+      for (const [id, actual] of after.histories) {
+        const expected: Row[] = [];
+        for (const r of [...closed, ...extra]) {
+          if (r.segment_id !== id) continue;
+          const profile = after.tables['public.member_profiles']?.find(
+            (p) => p.member_id === r.member_id,
+          );
+          const name = (profile?.attrs as Row | undefined)?.name;
+          const person = { memberId: r.member_id, kind: r.kind, ...(name ? { name } : {}) };
+          if (extra.includes(r))
+            expected.push({
+              ...person,
+              direction: 'entered',
+              at: new Date(String(r.entered_at)).toISOString(),
+              reason: r.entered_reason,
+              change: r.change,
+              sizeAfter: r.size_after,
+            });
+          if (r.member_id !== fresh) {
+            // The pre-merge snapshot still has the old open row.
+            const end = after.tables[memberships]?.find((x) => x.id === r.id);
+            if (!end) throw new Error('Missing departure');
+            expected.push({
+              ...person,
+              direction: 'left',
+              at: new Date(String(end.left_at)).toISOString(),
+              reason: end.left_reason,
+              change: end.left_change,
+              sizeAfter: end.left_size_after,
+            });
+          }
+        }
+        expect(ordered(actual), id).toEqual(ordered(expected));
+      }
+      const events = added('public.outbound_events');
+      const transitions = events.filter((e) => String(e.topic).startsWith('segment.member_'));
+      const endpoint = (r: Row, direction: 'entered' | 'left') => [
+        r.segment_id,
+        r.member_id,
+        `segment.member_${direction}`,
+        Date.parse(String(r[`${direction}_at`])),
+      ];
+      const endpoints = [
+        ...closed.map((r) => {
+          const end = after.tables[memberships]?.find((x) => x.id === r.id);
+          if (!end) throw new Error('Missing closed membership');
+          return endpoint(end, 'left');
+        }),
+        ...extra.map((r) => endpoint(r, 'entered')),
+        ...extra.filter((r) => r.member_id !== fresh).map((r) => endpoint(r, 'left')),
+      ];
+      expect(
+        ordered(
+          transitions.map((e) => {
+            const payload = e.payload as Row;
+            expect(payload).not.toHaveProperty('membership_id');
+            return [
+              payload.segment_id,
+              payload.member_id,
+              e.topic,
+              Date.parse(String(e.occurred_at)),
+            ];
+          }),
+        ),
+      ).toEqual(ordered(endpoints));
+      expect(ordered(added('public.outbound_publications').map((e) => e.id))).toEqual(
+        ordered(events.map((e) => e.id)),
+      );
+      expect(added('public.links')).toMatchObject([
+        { id: merged.linkId, removed_at: expect.any(String) },
+      ]);
+      const [a, b] = [people.a.identity, people.b.identity].sort();
+      expect(added('public.negative_assertions')).toMatchObject([
+        { a_identity_id: a, b_identity_id: b, revoked_at: null },
+      ]);
+      const periods = 'public.outcome_tag_periods';
+      const oldTags = (before.tables[periods] ?? []).filter((r) => r.member_id === lost.member);
+      const restored = added(periods).filter((r) => r.left_at === null);
+      expect(ordered(restored.map((r) => [r.member_id, r.tag_id]))).toEqual(
+        ordered(oldTags.map((r) => [fresh, r.tag_id])),
+      );
+      const borrowed = oldTags.filter(
+        (r) =>
+          !before.tables[periods]?.some(
+            (o) => o.member_id === merged.memberId && o.tag_id === r.tag_id,
+          ),
+      );
+      expect(
+        ordered(
+          added(periods)
+            .filter((r) => r.left_at !== null)
+            .map((r) => [r.member_id, r.tag_id]),
+        ),
+      ).toEqual(ordered(borrowed.map((r) => [merged.memberId, r.tag_id])));
+
+      for (const [name, was] of Object.entries(before.tables)) {
+        const rows = after.tables[name] ?? [];
+        // Ledger rows are appended. No existing evidence may change.
+        if (
+          [
+            'public.audit_events',
+            'public.event_commits',
+            'public.outbound_events',
+            'public.outbound_publications',
+            'public.links',
+            'public.negative_assertions',
+          ].includes(name)
+        ) {
+          expect(rows, name).toEqual(expect.arrayContaining(was));
+          continue;
+        }
+        if (name === memberships || name === periods) {
+          for (const row of was) {
+            const current = rows.find((r) => r.id === row.id);
+            if (row.member_id !== lost.member) expect(current, name).toEqual(row);
+            else {
+              // The merge closed this interval and stamped its closing detail.
+              expect(current, name).toEqual({
+                ...row,
+                left_at: expect.any(String),
+                ...(name === memberships
+                  ? {
+                      left_reason: { by: 'merged', into: merged.memberId },
+                      left_change: { cause: 'link', summary: 'linked accounts' },
+                      left_size_after: expect.any(Number),
+                    }
+                  : {}),
+              });
+            }
+          }
+          continue;
+        }
+        if (name === 'public.review_items') {
+          // Only the pair that was undone gets a decision and a new write time.
+          expect(ordered(rows)).toEqual(
+            ordered(
+              was.map((r) =>
+                r.id === ids.review
+                  ? {
+                      ...r,
+                      status: 'rejected',
+                      updated_at: rows.find((x) => x.id === r.id)?.updated_at,
+                    }
+                  : r,
+              ),
+            ),
+          );
+          continue;
+        }
+        // The person gets a fresh member. The retired profile and member stay.
+        if (name === 'public.members')
+          expect(rows.find((r) => r.id === lost.member)).toMatchObject({
+            status: 'tombstone',
+            merged_into: merged.memberId,
+            anchor_identity_id: lost.identity,
+          });
+        if (name === 'public.member_profiles')
+          expect(rows.find((r) => r.member_id === lost.member)).toEqual(
+            was.find((r) => r.member_id === lost.member),
+          );
+        const current = rows.filter(
+          (r) =>
+            !(name === 'public.members' && r.id === lost.member) &&
+            !(name === 'public.member_profiles' && r.member_id === lost.member),
+        );
+        const comparable = (row: Row) => {
+          const r = { ...row };
+          if (name === 'public.members') {
+            // A first merge records anchors and creates the separated member.
+            if (r.id === lost.member || r.id === fresh) delete r.created_at;
+            if (r.id === lost.member || r.id === fresh || r.id === merged.memberId)
+              delete r.anchor_identity_id;
+          }
+          if (name === 'public.member_profiles') {
+            // Recomputed profiles have a new version and clock.
+            delete r.updated_at;
+            delete r.version;
+          }
+          if (name === 'public.organisations') delete r.rebuilt_at; // Recounted after both changes.
+          if (name === 'analytics_private.member_view_sizes') delete r.computed_at; // Same counts, new snapshot.
+          if (
+            [
+              'public.member_tags',
+              'public.segment_members',
+              'public.member_custom_values',
+              'public.notes',
+            ].includes(name) &&
+            r.member_id === fresh
+          ) {
+            // A moved label records which original account and member wrote it.
+            expect(r).toMatchObject({
+              origin_member_id: lost.member,
+              origin_identity_id: lost.identity,
+            });
+            r.origin_member_id = null;
+            r.origin_identity_id = null;
+          }
+          // Receipts keep the id used at the time of the action.
+          if (
+            [
+              'public.community_action_subjects',
+              'public.community_action_evidence',
+              'public.sink_deliveries',
+            ].includes(name)
+          )
+            return r;
+          return JSON.parse(JSON.stringify(r).replaceAll(fresh, lost.member));
+        };
+        const sorted = (records: Row[]) => records.map((r) => JSON.stringify(comparable(r))).sort();
+        expect(sorted(current), name).toEqual(sorted(was));
+      }
     },
     200_000,
   );
