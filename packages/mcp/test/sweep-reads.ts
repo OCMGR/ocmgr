@@ -11,22 +11,15 @@ import { type Ids, sweep, type sweepTools } from './tool-sweep-fixture.js';
 export type Read = readonly [name: string, args: Record<string, unknown>];
 
 // The privacy fixture also exercises missing ids and features unavailable to this caller.
-export const REFUSALS: Record<string, string> = {
+export const SHARED_REFUSALS: Record<string, string> = {
   list_gateway_actions: 'NOT_FOUND',
   get_gateway_request: 'NOT_FOUND',
   get_workflow_run: 'NOT_FOUND',
   get_outcome_report: 'NOT_FOUND',
-  get_community_action: 'NOT_FOUND',
   get_attention_item: 'NOT_FOUND',
   get_delivery_attempt: 'NOT_FOUND',
-  get_inbound_event: 'NOT_FOUND',
   get_organisation_set: 'NOT_FOUND',
-  get_routing_rule: 'NOT_FOUND',
-  get_sink: 'NOT_FOUND',
-  get_migration_report: 'NOT_FOUND',
-  get_migration_status: 'NOT_FOUND',
   inspect_migration: 'NOT_FOUND',
-  list_migration_records: 'NOT_FOUND',
   list_run_link_addresses: 'FORBIDDEN',
   get_attention_preferences: 'FORBIDDEN',
   get_db_statements: 'FORBIDDEN',
@@ -38,6 +31,17 @@ export const REFUSALS: Record<string, string> = {
   test_sso_provider: 'CONFIG',
   list_enterprise_clients: 'CONFIG',
   list_trusted_issuers: 'CONFIG',
+};
+
+export const REFUSALS: Record<string, string> = {
+  ...SHARED_REFUSALS,
+  get_community_action: 'NOT_FOUND',
+  get_inbound_event: 'NOT_FOUND',
+  get_routing_rule: 'NOT_FOUND',
+  get_sink: 'NOT_FOUND',
+  get_migration_report: 'NOT_FOUND',
+  get_migration_status: 'NOT_FOUND',
+  list_migration_records: 'NOT_FOUND',
   check_link_slug: 'CONFIG',
   explain_attribution: 'CONFIG',
   get_attribution_report: 'CONFIG',
@@ -106,7 +110,11 @@ export async function readOne(
     return message;
   }
   expect(refusal, name).toBeUndefined();
-  expect(result, name).not.toHaveProperty('error');
+  // These reads return the stored failure of the delivery or run as data.
+  if (['get_inbound_event', 'get_migration_report', 'get_migration_status'].includes(name)) {
+    expect(result, name).toMatchObject({ id: args.id });
+    TOOLS_BY_NAME.get(name)?.output.parse(result);
+  } else expect(result, name).not.toHaveProperty('error');
   // Explore returns each nested read's error as data.
   if (name === 'explore') {
     for (const read of (result as { value: unknown[] }).value)
