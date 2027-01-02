@@ -21,7 +21,12 @@ export function registerDb(program: Command): void {
         const workspaceId = requireWorkspace(opts.workspace);
         const h = openHandles();
         try {
-          const rules = await checkData(h.db, workspaceId);
+          // Row versions correlate the two daily passes. Only key kinds belong in CLI output.
+          const rules = (await checkData(h.db, workspaceId)).map((finding) =>
+            finding.rule === 'key_counts_add_up'
+              ? { ...finding, ids: [...new Set(finding.ids.map((id) => id.split(':')[0]))] }
+              : finding,
+          );
           const broken = rules.filter((rule) => rule.broken !== 0);
           out.result({ ok: broken.length === 0, rules });
           if (out.json) return;
