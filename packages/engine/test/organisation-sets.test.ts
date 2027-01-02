@@ -200,6 +200,26 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
       leftAt: expect.any(String),
     });
   });
+  it('gives one set the same times on its own page and in the list', async () => {
+    const ws = await seedWorkspace(db.system);
+    await db.db.tenant(ws, async (tx) => {
+      const { id } = await createOrganisationSet(tx, { name: 'Timed', filter });
+      for (const digits of ['123456', '123000']) {
+        await tx.execute(sql`update organisation_sets
+          set evaluated_at = ${`2026-12-01T10:00:00.${digits}Z`}::timestamptz,
+            deleted_at = ${`2026-12-02T10:00:00.${digits}Z`}::timestamptz where id = ${id}`);
+        const shown = digits === '123000' ? '123' : digits;
+        const times = {
+          evaluatedAt: `2026-12-01T10:00:00.${shown}Z`,
+          archivedAt: `2026-12-02T10:00:00.${shown}Z`,
+        };
+        expect((await getOrganisationSet(tx, { id, limit: 1 })).set).toMatchObject(times);
+        expect(
+          (await listOrganisationSets(tx, { limit: 5, include_archived: true })).sets,
+        ).toMatchObject([times]);
+      }
+    });
+  });
   it('closes memberships during the hourly orphan dissolution', async () => {
     const ws = await seedWorkspace(db.system);
     await db.db.tenant(ws, async (tx) => {
@@ -728,6 +748,34 @@ describe.skipIf(databaseUrl() === null)('organisation sets', () => {
         .where(eq(schema.organisations.id, org.id));
       expect(await refreshOrganisationSet(tx, set.id)).toMatchObject({ entered: 0, left: 1 });
       expect(await refreshOrganisationSet(tx, set.id)).toMatchObject({ entered: 0, left: 0 });
+    });
+  });
+
+  it('shows when an organisation last joined and left an archived set, not the first time', async () => {
+    const ws = await seedWorkspace(db.system);
+    await db.db.tenant(ws, async (tx) => {
+      const set = await createOrganisationSet(tx, { name: 'Twice', filter });
+      const [organisation] = await tx
+        .insert(schema.organisations)
+        .values({ key: 'domain:twice.test', name: 'Twice', kind: 'email_domain' })
+        .returning();
+      if (!organisation) throw new Error('missing organisation');
+      const connection = await seedConnection(tx);
+      const { memberId } = await seedIdentity(tx, connection);
+      await tx
+        .insert(schema.organisationMembers)
+        .values({ organisationId: organisation.id, memberId });
+      for (const month of ['03', '01'])
+        await tx.insert(schema.organisationSetMemberships).values({
+          setId: set.id,
+          organisationId: organisation.id,
+          enteredAt: new Date(`2024-${month}-01T00:00:00Z`),
+          leftAt: new Date(`2024-${month}-20T00:00:00Z`),
+        });
+      await deleteOrganisationSet(tx, set.id);
+      expect((await getOrganisationSet(tx, { id: set.id, limit: 50 })).organisations).toMatchObject(
+        [{ enteredAt: '2024-03-01T00:00:00.000Z', leftAt: '2024-03-20T00:00:00.000Z' }],
+      );
     });
   });
 });

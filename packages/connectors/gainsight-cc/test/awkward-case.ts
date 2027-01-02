@@ -10,6 +10,9 @@ import {
 import { createGainsightCcConnector, GainsightCcConfig } from '../src/index.js';
 export default {
   kind: 'gainsight-cc',
+  gaps: {
+    full: 'Gainsight documents a page size and a result list, and no other sign of the last page.',
+  },
   changes: [
     {
       input: 'twice',

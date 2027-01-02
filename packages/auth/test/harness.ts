@@ -79,10 +79,12 @@ export async function authHarness(
     github?: boolean;
     slack?: boolean;
     rateLimit?: boolean;
+    /** Settings of the database, for a server somebody set up differently. */
+    settings?: Readonly<Record<string, string>>;
     log?: (message: string, fields?: Record<string, unknown>) => void;
   } = {},
 ): Promise<AuthHarness> {
-  const t = await freshDatabase();
+  const t = await freshDatabase(options.settings ? { settings: options.settings } : {});
   const pool = createAuthPool(t.url);
   const links: MagicLink[] = [];
   const createdWorkspaces: { id: string; name: string; slug: string }[] = [];

@@ -1,7 +1,8 @@
 import { OUTCOME_MILESTONES, type OutcomeMilestone } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { instantKey } from './instant.js';
 import { resolveMemberIds } from './member-resolution.js';
 import { difference, interval, wilson } from './outcome-trend.js';
 
@@ -255,6 +256,11 @@ export const testEntries = (scope: ReturnType<typeof sql>) => sql`entries as mat
     from held h left join settled s using(plan_id)
   )`;
 
+// Keep the report's three fractional digits. A deadline can fall in year
+// 10000, which Date cannot read in PostgreSQL's spelling.
+export const outcomeMilliseconds = (at: SQL) =>
+  sql<string | null>`regexp_replace(${instantKey(at)}, '[0-9]{3}Z$', 'Z')`;
+
 /**
  * Results of each test, over its whole life. The verdict reads the first
  * `people` who finished and nothing after them, so it is looked at once and
@@ -290,11 +296,10 @@ export async function outcomeTests(
     count(*) filter(where not merged and state='incomplete' and bucket='left_out')::int unmeasured,
     count(*) filter(where not merged and workflow_state='success')::int reached,
     count(*) filter(where not merged and workflow_state in ('failed','skipped'))::int failed,
-    to_char(min(started_at) filter(where group_index is not null) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') started,
+    ${outcomeMilliseconds(sql`min(started_at) filter(where group_index is not null)`)} started,
     -- A miss past its deadline still waits for its recheck, so the answer does too.
-    to_char(max(case when state='incomplete' then next_check else deadline end)
-      filter(where bucket='waiting' and pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as last,
-    to_char(max(deadline) filter(where bucket='finished' and pos<=q.people) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ended
+    ${outcomeMilliseconds(sql`max(case when state='incomplete' then next_check else deadline end) filter(where bucket='waiting' and pos<=q.people)`)} as last,
+    ${outcomeMilliseconds(sql`max(deadline) filter(where bucket='finished' and pos<=q.people)`)} ended
   from asked q left join ranked r on q.id=r.plan_id group by 1,2,q.revision`);
   for (const t of tests) {
     const mine = rows.filter((r) => r.plan === t.id);

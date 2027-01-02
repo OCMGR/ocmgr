@@ -23,7 +23,12 @@ export interface FreshDatabaseOptions {
   migrationsFolder?: string;
   /** Ordering tests can request a different collation from the cluster default. */
   locale?: 'C';
+  /** Settings of the database itself, as on a server somebody set up differently. */
+  settings?: Readonly<Record<string, string>>;
 }
+
+/** Dates written day first and not as ISO, in a time zone with an odd offset. */
+export const UNUSUAL_SETTINGS = { DateStyle: 'SQL, DMY', TimeZone: 'Asia/Kathmandu' } as const;
 
 // This name is used only inside a disposable container owned by one Vitest run.
 const TEMPLATE = 'cf_fixture_template';
@@ -59,6 +64,25 @@ async function migrateEmptyDatabase(
 }
 
 export async function createFixtureDatabase(
+  url: string,
+  options: FreshDatabaseOptions,
+  cloneFixtures: boolean,
+): Promise<string> {
+  const name = await createDatabase(url, options, cloneFixtures);
+  if (options.settings) {
+    const admin = new pg.Client({ connectionString: url });
+    await admin.connect();
+    try {
+      for (const [setting, value] of Object.entries(options.settings))
+        await admin.query(`alter database ${name} set ${setting} to '${value}'`);
+    } finally {
+      await admin.end();
+    }
+  }
+  return name;
+}
+
+async function createDatabase(
   url: string,
   options: FreshDatabaseOptions,
   cloneFixtures: boolean,

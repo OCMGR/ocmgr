@@ -25,7 +25,7 @@ import { automationCallback } from '../src/automation-callback.js';
 import { recordMergedSegmentChanges } from '../src/events-hooks.js';
 import { mergeMembers } from '../src/merge-members.js';
 import type { OperationsAccess } from '../src/operations-access.js';
-import { outcomeStarts } from '../src/outcome-groups.js';
+import { outcomeMilliseconds, outcomeStarts } from '../src/outcome-groups.js';
 import {
   enrolActivities,
   evaluateOutcomes,
@@ -168,6 +168,8 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       const started = new Set(again.filter((e) => e.workflow_state).map((e) => e.member_id));
       expect(started.size).toBe(200 - b.length);
       expect(b.some((e) => started.has(e.member_id))).toBe(false);
+      // What the first definition found can still be chosen.
+      expect((await report(tx, plan.id)).revisions).toEqual([2, 1]);
     });
   });
 
@@ -407,6 +409,32 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
         waiting: 3,
         expected: new Date(rows[0]?.recheck ?? 0).toISOString(),
       });
+    });
+  });
+
+  it('keeps a five-digit deadline in the list, report and forecast', async () => {
+    await t.db.tenant(await workspace(), async (tx) => {
+      const { id } = await save(tx, definition([{}, { workflow: await routine(tx) }]));
+      await results(tx, id, [[20, 39]]);
+      // One more person fills the sample, but the source dated their post in 9999.
+      await tx.execute(sql`with person as (insert into members default values returning id)
+        select enrol_outcome_for_holder(p,m.id,gen_random_uuid(),null,null,
+          '9999-12-31 00:00:00.123987+00'::timestamptz,m.id)
+        from outcome_plans p,person m where p.id=${id}`);
+      const expected = '10000-01-01T00:00:00.123Z';
+      expect((await listOutcomePlans(tx, true)).tests[0]?.expected).toBe(expected);
+      const { test, trend } = await report(tx, id);
+      expect(test?.expected).toBe(expected);
+      expect(trend.end).toBe(expected);
+    });
+  });
+
+  it('keeps PostgreSQL’s null for an infinite pending deadline', async () => {
+    await t.db.tenant(await workspace(), async (tx) => {
+      const { rows } = await tx.execute(sql`select
+        ${outcomeMilliseconds(sql`max(deadline)`)} as "lastPending"
+        from (values (now()), ('infinity'::timestamptz)) pending(deadline)`);
+      expect(rows).toEqual([{ lastPending: null }]);
     });
   });
 
@@ -1283,6 +1311,43 @@ describe.skipIf(databaseUrl() === null)('outcomes that compare groups', () => {
       );
       expect(rows).toMatchObject([{ data: { state: 'excluded', outcome_name: 'Welcome' } }]);
       expect(Object.keys(rows[0]?.data ?? {}).join()).not.toMatch(/experiment|variation/);
+    });
+  });
+
+  it('asks who an account was on when it posted, for every post read together', async () => {
+    const ws = await workspace();
+    const post = (tx: TenantTx, by: { id: string; connectionId: string }) =>
+      tx
+        .execute<{ id: string }>(sql`with a as (
+          insert into activity_events(identity_id,connection_id,type,occurred_at,external_id)
+          values(${by.id},${by.connectionId},'post',clock_timestamp(),${randomUUID()}) returning id,occurred_at)
+          insert into outbound_events(topic,occurred_at,payload,activity_id)
+          select 'activity.created',occurred_at,jsonb_build_object('activity_id',id),id from a
+          returning activity_id as id`)
+        .then(({ rows }) => rows[0]?.id as string);
+    const f = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx, 'github');
+      const [invited, other, third] = [
+        await seedIdentity(tx, connection),
+        await seedIdentity(tx, connection, { activity: 3 }),
+        await seedIdentity(tx, connection),
+      ];
+      const segment = await createSegment(tx, { name: 'Invited' });
+      await addToSegment(tx, { segment: segment.id, memberIds: [invited.memberId] });
+      const plan = await save(
+        tx,
+        definition([{}], { groups: undefined, audience: [{ type: 'segment', id: segment.id }] }),
+      );
+      return { invited, other, third, plan };
+    });
+    const first = await t.db.tenant(ws, (tx) => post(tx, f.invited));
+    await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, { memberId: f.other.memberId, otherMemberId: f.invited.memberId }),
+    );
+    await t.db.tenant(ws, async (tx) => {
+      // Somebody else's, after the merge.
+      await enrolActivities(tx, [first, await post(tx, f.third)]);
+      expect(await entries(tx, f.plan.id)).toMatchObject([{ member_id: f.other.memberId }]);
     });
   });
 });

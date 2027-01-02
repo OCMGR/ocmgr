@@ -822,7 +822,7 @@ async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof
  select a.occurred_at at_time,'action'::text as type,a.id,'member_event'::text as record_type,case a.type when 'quiz' then 'quiz_taken' else 'event_attended' end as kind,null::text as source,null::text as title,a.state,'confirmed'::text as evidence,case a.type when 'attendance' then 'received' end as dated_by,false as limited
  from (select id,identity_id,type,occurred_at,state from ${attendanceSql} union all select id,identity_id,type,occurred_at,state from ${quizSql}) a join identities i on i.id=a.identity_id where ${where}
  )
- select *,to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
+ select *,${instantKey(sql`at_time`)} as at from (
  (select * from contributions where ${filter} order by at_time desc,id desc limit ${take})
  union all
  (select * from outreach where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})

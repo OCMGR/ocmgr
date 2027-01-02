@@ -8,6 +8,8 @@ export const JOB_QUEUES = [
   'avatars.hash',
   'crm_clears.rebuild',
   'crm_clears.sweep',
+  'data_check.run',
+  'data_check.sweep',
   'enrich.member',
   'enrichment.sweep',
   'events.held',
@@ -57,6 +59,7 @@ export const JOB_QUEUES = [
   'sync.sweep',
   'system.backup',
   'system.canary',
+  'statistics.refresh',
   'usage.rollup',
   'usage.sync',
 ] as const;

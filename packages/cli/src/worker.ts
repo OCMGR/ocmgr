@@ -47,6 +47,8 @@ import {
   configureEgress,
   connectionForRouting,
   crmClearJobs,
+  DATA_CHECK_CRON,
+  dataCheckJobs,
   deferredSegments,
   ENRICHMENT_SWEEP_CRON,
   enqueueBehindKeyRebuilds,
@@ -126,6 +128,7 @@ import { eventsClientFromEnv, eventsJobsFromEnv } from './events.js';
 import { Output } from './output.js';
 import { withResources } from './resources.js';
 import { isHosted } from './runtime-env.js';
+import { STATISTICS_REFRESH_CRON, statisticsRefreshJob } from './statistics.js';
 import { USAGE_ROLLUP_CRON, usageRollupJob } from './usage.js';
 
 export interface JobHandles {
@@ -459,6 +462,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
       options.db.sweeper((tx) => workspacesWithLinks(tx, limit, after)),
   });
   const crmClears = crmClearJobs(options.db);
+  const dataChecks = dataCheckJobs(options.db, hosted);
   const organisationImages = organisationImageJob(options.db);
   /*
    * Tracked-link favicons (ADR 0046): the target host's own icon, fetched here
@@ -514,8 +518,10 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   });
   const outbox = outboxJob(() => eventsClientFromEnv(env));
   const usageRollup = usageRollupJob({ ...options, env });
+  const statisticsRefresh = statisticsRefreshJob(options);
   const catalogue: JobDefinition<never>[] = [
     usageRollup,
+    statisticsRefresh,
     oauthSweep,
     linkCompact,
     pieceBackfill,
@@ -570,6 +576,8 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     attribution.sweep,
     crmClears.rebuild,
     crmClears.sweep,
+    dataChecks.run,
+    dataChecks.sweep,
     sinks.deliver,
     sinks.backfillPage,
     sinks.retry,
@@ -617,6 +625,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     consume,
     schedules: [
       { job: usageRollup as unknown as JobDefinition<never>, cron: USAGE_ROLLUP_CRON },
+      { job: statisticsRefresh as unknown as JobDefinition<never>, cron: STATISTICS_REFRESH_CRON },
       { job: oauthSweep as unknown as JobDefinition<never>, cron: OAUTH_SWEEP_CRON },
       { job: linkCompact as unknown as JobDefinition<never>, cron: LINK_COMPACT_CRON },
       { job: presence.sweep as unknown as JobDefinition<never>, cron: '* * * * *' },
@@ -705,6 +714,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
           ]
         : []),
       { job: crmClears.sweep as unknown as JobDefinition<never>, cron: '* * * * *' },
+      { job: dataChecks.sweep as unknown as JobDefinition<never>, cron: DATA_CHECK_CRON },
       {
         job: analyticsRefresh as unknown as JobDefinition<never>,
         cron: ANALYTICS_REFRESH_CRON,

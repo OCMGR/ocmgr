@@ -2,7 +2,7 @@
 
 import { memberLabel, memberRef, textPrefix } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
-import { and, gt, gte, inArray, isNull } from 'drizzle-orm';
+import { and, between, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CATALOGUE } from './catalogue.js';
 import {
@@ -353,7 +353,11 @@ export async function routineVolume(tx: TenantTx, raw: z.infer<typeof RoutineSel
       .from(schema.outboundEventRead)
       .where(
         and(
-          gte(schema.outboundEventRead.occurredAt, new Date(Date.now() - 7 * 86400_000)),
+          between(
+            schema.outboundEventRead.occurredAt,
+            new Date(Date.now() - 7 * 86400_000),
+            sql`now()`,
+          ),
           isNull(schema.outboundEventRead.redactedAt),
           inArray(schema.outboundEventRead.topic, topics),
           after ? gt(schema.outboundEventRead.id, after) : undefined,

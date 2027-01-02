@@ -186,6 +186,74 @@ describe('Vanilla', () => {
       'pagination overlapped',
     );
   });
+  it('stops at 1,000 hidden pages unless the last one advances the ID', async () => {
+    const ctx = context();
+    let visible = false;
+    const connector = createVanillaConnector({
+      fetch: mock(() =>
+        Response.json(visible ? [{ userID: 8, name: 'Ada' }] : [], {
+          headers: { 'Paging-Next': '1001' },
+        }),
+      ),
+    });
+    const first = await connector.backfill(ctx, null);
+    const before = VanillaCursor.parse({ ...first.nextCursor, after: 7, page: 999 });
+    const last = await connector.backfill(ctx, before);
+    expect(last.nextCursor).toEqual({ ...before, page: 1000 });
+    expect(last.pieceStore).toBeUndefined();
+    await expect(connector.backfill(ctx, last.nextCursor)).rejects.toThrow(
+      '1000 users pages without advancing userID',
+    );
+    visible = true;
+    const resumed = await connector.backfill(ctx, last.nextCursor);
+    expect(resumed.nextCursor?.after).toBe(8);
+    expect(resumed.nextCursor?.page).toBeUndefined();
+  });
+  it('reads on past a short or empty page while Vanilla says there is another', async () => {
+    const ctx = context({ pageSize: 2, reactions: true });
+    // Vanilla cuts each page first, then removes the rows the token may not see.
+    const lists: Record<string, unknown[][]> = {
+      categories: [[], [{ categoryID: 2, name: 'Seen' }]],
+      users: [[{ userID: 3, name: 'ada' }], [], [], [{ userID: 9, name: 'grace' }]],
+      discussions: [[{ discussionID: 1, insertUserID: 3, dateInserted: now }]],
+      comments: [[]],
+      'discussions/1/reactions': [
+        [],
+        [{ recordID: 1, recordType: 'Discussion', userID: 9, tagID: 2, dateInserted: now }],
+      ],
+    };
+    const connector = createVanillaConnector({
+      fetch: mock((url) => {
+        const path = url.pathname.replace('/api/v2/', '');
+        const number = Number(url.searchParams.get('page') ?? 1);
+        // User 3 is on the first page, so a walk past that ID starts on the second.
+        const skip = url.searchParams.get('userID') === '>3' ? 1 : 0;
+        const pages = (lists[path] ?? []).slice(skip);
+        return Response.json(pages[number - 1] ?? [], {
+          headers:
+            number < pages.length
+              ? {
+                  link: `<${url.origin}/?page=1>; rel="first", <${url.origin}/?page=9>; rel="next"`,
+                }
+              : {},
+        });
+      }),
+    });
+    expect(await connector.discover(ctx)).toEqual({
+      targets: [{ id: '2', name: 'Seen', kind: 'category' }],
+    });
+    const activities: string[] = [];
+    const people = new Set<string>();
+    let cursor: VanillaCursor | null = null;
+    do {
+      const page = await connector.backfill(ctx, cursor);
+      activities.push(...page.activities.map((a) => a.identityExternalId));
+      for (const f of page.fragments) people.add(f.externalId);
+      cursor = page.nextCursor && VanillaCursor.parse(JSON.parse(JSON.stringify(page.nextCursor)));
+    } while (cursor);
+    expect([...people].sort()).toEqual(['3', '9']);
+    expect(activities).toEqual(['3', '9']);
+  });
   it('walks past reaction pages shifted by a reaction added during the walk', async () => {
     // Vanilla pages a record's reactions by `DateInserted desc`. A reaction
     // added between page 1 and page 2 pushes page 1's last row onto page 2;

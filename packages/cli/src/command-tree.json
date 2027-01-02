@@ -327,6 +327,11 @@
     "description": "Instance database diagnostics",
     "commands": [
       {
+        "name": "check",
+        "description": "Does what this workspace stores still add up? Every rule, read only",
+        "registration": "registerDb"
+      },
+      {
         "name": "statements",
         "description": "Query statistics for this database (admin operator)",
         "options": [

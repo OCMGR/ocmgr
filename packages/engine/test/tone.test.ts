@@ -436,6 +436,65 @@ describe.skipIf(databaseUrl() === null)('thread tone after commit', () => {
     });
   });
 
+  it('lists negative conversations by their latest reply, under their latest title', async () => {
+    const { ws } = await page();
+    await t.db.tenant(ws, async (tx) => {
+      const [author] = await tx.select().from(schema.identities);
+      if (!author) throw new Error('missing test author');
+      const { connectionId } = author;
+      const segment = await createSegment(tx, { name: 'Support' });
+      await addToSegment(tx, { segment: segment.id, memberIds: [author.memberId] });
+      const hours = (n: number) => new Date(Date.parse(at) - n * 3_600_000);
+      // The first conversation began first and was written in last.
+      for (const [channel, n, title] of [
+        ['C7', 9, 'Old title'],
+        ['C7', 1, 'New title'],
+        ['C8', 5, 'Middle'],
+        ['C9', 3, 'Later'],
+        // One more than the list holds: the oldest is the one to leave out.
+        ...Array.from({ length: 98 }, (_, older) => [`D${older}`, 10 + older, `Older ${older}`]),
+      ] as [string, number, string][]) {
+        const threadRef = `slack:${channel}:1`;
+        const [event] = await tx
+          .insert(schema.activityEvents)
+          .values({
+            connectionId,
+            identityId: author.id,
+            type: 'message',
+            threadRef,
+            externalId: `msg:${channel}:${n}`,
+            occurredAt: hours(n),
+            payload: { title },
+          })
+          .returning();
+        if (!event) throw new Error('missing event');
+        await tx.insert(schema.activityTone).values({
+          activityEventId: event.id,
+          threadRef,
+          label: 'negative',
+          probability: 0.95,
+          confidence: 0.95,
+          provider: 'fake',
+          model: 'fixture',
+          requestedModel: 'fixture',
+          textHash: event.id,
+        });
+      }
+      const report = await toneSummary(tx, { segment: segment.id }, new Date(at));
+      const shown = report.negative_threads.map((thread) => [
+        thread.title,
+        Date.parse(thread.last_seen),
+      ]);
+      expect(shown).toHaveLength(100);
+      expect(shown.slice(0, 3)).toEqual([
+        ['New title', hours(1).getTime()],
+        ['Later', hours(3).getTime()],
+        ['Middle', hours(5).getTime()],
+      ]);
+      expect(shown.at(-1)?.[0]).toBe('Older 96');
+    });
+  });
+
   it('summarises only surviving conversations in exactly one scope', async () => {
     const { ws, events } = await page();
     await runTonePass(t.db, ws, events, { provider: fake() });

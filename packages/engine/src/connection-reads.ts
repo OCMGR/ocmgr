@@ -8,7 +8,7 @@ import { boundPage } from './bound-cursor.js';
 import { carrierConnectionSql } from './carriers.js';
 import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { ConnectionNotFoundError, InvalidCursorError } from './errors.js';
-import { displayInstant } from './instant.js';
+import { displayInstant, instantKey } from './instant.js';
 import {
   IMPORT_PATH_OUTSIDE_IMPORT_DIR,
   IMPORT_PATH_OUTSIDE_STORED_PATTERN,
@@ -141,7 +141,7 @@ export async function getConnectionStats(
         where ${hasHistory} and a.connection_id = ${id}::uuid
           and a.type not in ${NON_CONTRIBUTION_SQL}
           and ${activityWindow(sql`interval '30 days'`).includes(sql`a.occurred_at`)}) contributions,
-      to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') computed_at from accounts
+      ${displayInstant(sql`now()`)} computed_at from accounts
   `);
   const row = result.rows[0];
   if (!row) throw new Error('Connection counts returned no row');
@@ -245,8 +245,8 @@ export async function listConnectionRuns(
       )
       select jsonb_strip_nulls(jsonb_build_object(
         'id', id, 'kind', kind, 'status', status,
-        'startedAt', to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-        'finishedAt', to_char(finished_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'startedAt', ${instantKey(sql`started_at`)},
+        'finishedAt', ${instantKey(sql`finished_at`)},
         'error', error, 'pages', pages, 'counts', counts
       )) run from entries
       ${position ? sql`where (started_at, id) < (${position.at}::timestamptz, ${position.id}::uuid)` : sql``}

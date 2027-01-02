@@ -1,7 +1,18 @@
-import { baseUrl, type Case, collect, context, transport } from '../../registry/test/awkward.js';
+import {
+  baseUrl,
+  type Case,
+  collect,
+  context,
+  page,
+  transport,
+} from '../../registry/test/awkward.js';
 import { createFlarumConnector, FlarumConfig } from '../src/index.js';
 export default {
   kind: 'flarum',
+  gaps: {
+    refuses: /pagination did not advance/,
+    reason: 'An empty page that promises more looks like a source that is not moving on.',
+  },
   repeatStops: [
     {
       inputs: ['twice'],
@@ -42,7 +53,7 @@ export default {
         const list = u.pathname.endsWith('/users') ? users : discussions;
         const start = Number(u.searchParams.get('page[offset]'));
         return {
-          data: list.slice(start, start + size),
+          data: page<unknown>(list, size, start / size + 1),
           links:
             start + size < list.length ? { next: `?page[offset]=${String(start + size)}` } : {},
         };

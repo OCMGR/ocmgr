@@ -44,6 +44,7 @@ import type {
 import {
   ConnectorRateLimitError,
   providerTimestamp,
+  StalledPageError,
   transientBody,
   verificationFailure,
   verificationGuidance,
@@ -1157,7 +1158,10 @@ export function createDiscourseConnector(
       }
       const next =
         page.next !== null ? { ...cur, before: page.next, categories: [...categories] } : step();
-      return done(page.fragments, page.activities, page.stats, next);
+      const result = done(page.fragments, page.activities, page.stats, next);
+      if (page.next !== null && page.next === cur.before)
+        throw new StalledPageError('Discourse post cursor did not advance', result);
+      return result;
     },
 
     verifyWebhook(ctx, req): void {

@@ -381,6 +381,24 @@ export const GetOpsStatusOutput = z.object({
   usage: z.object({
     lastRollupAt: z.string().nullable(),
   }),
+  dataCheck: z
+    .object({
+      checkedAt: z.iso.datetime(),
+      broken: z
+        .record(z.string(), z.int())
+        .describe(
+          'Rules the stored data breaks, each with how many rows break it. Empty, with `unfinished` empty too, is the good answer. Anything else is a fault in Datum, not in a source: run `ocmgr db check` for the ids and report it.',
+        ),
+      unfinished: z
+        .array(z.string())
+        .describe(
+          'Rules with no answer: they ran out of time, or matching keys were being rebuilt.',
+        ),
+    })
+    .nullable()
+    .describe(
+      'The last daily check that what this workspace stores still adds up: accounts on live members, records that match their accounts, lists that match their filters. Null before the first one.',
+    ),
   queue: QueueStatusView.nullable().describe(
     'The instance’s queue. Null on hosted surfaces and when this process has no queue handle.',
   ),

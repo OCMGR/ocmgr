@@ -21,8 +21,11 @@
  * The reaction is either a query-shape change the caller makes on that answer,
  * or {@link withPlanRecovery}: `enable_nestloop` and/or `jit` off with
  * `set_config(…, true)` around the statements that need it, restored in
- * `finally`. Nothing here is a server- or role-level setting, a planner-hint
- * extension or an ANALYZE.
+ * `finally`. Nothing here is a server- or role-level setting or a planner-hint
+ * extension.
+ *
+ * `statistics.refresh` (`./statistics.ts`) closes the window this covers about a
+ * minute after an import. Inside that minute a read can still be slow.
  */
 import { jobApplicationName } from '@ocmgr/telemetry';
 import { type SQL, sql } from 'drizzle-orm';

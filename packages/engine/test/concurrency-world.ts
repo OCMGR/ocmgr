@@ -2148,6 +2148,9 @@ export class World {
         });
     }
     if (await this.tenant((tx) => this.dirty(tx))) bad('DV-3 dirty mark left', null);
+    // What an instance asks of its own data every day agrees that nothing is wrong.
+    for (const { rule, broken, ids } of await E.checkData(this.t.db, this.ws))
+      if (broken !== 0) bad(`data check: ${rule}`, ids);
     if (await this.tenant((tx) => E.keysNeedRebuild(tx))) bad('DV-4 keys missing', null);
 
     // DV-1: a full rebuild changes nothing. A full match that was stopped before

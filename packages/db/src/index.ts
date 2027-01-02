@@ -5,6 +5,7 @@
 export * from './api-keys.js';
 export * from './cluster.js';
 export { afterTransactionCommit } from './commit-hooks.js';
+export { DatabaseClient, databaseClient, databasePool } from './connection.js';
 export {
   DatabaseDeadlineError,
   withDatabaseDeadline,
@@ -23,6 +24,7 @@ export {
 } from './follow-ups.js';
 export * from './hosting.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
+export { displayInstant, displayInstantText, INSTANT_FORMAT, instantKey } from './instant.js';
 export * from './job-attempt.js';
 export * from './label-origins.js';
 export * from './labels.js';
@@ -50,6 +52,7 @@ export {
 export { ORGANISATION_ROLES, type OrganisationRole } from './schema/auth.js';
 export * as schema from './schema/index.js';
 export type { FollowUp, FollowUpPart } from './schema/tables.js';
+export { refreshStatistics, STATISTICS_REFRESH_ROWS } from './statistics.js';
 export * from './tenant.js';
 export { withAuditActorVia } from './tenant.js';
 export { unnestRows } from './unnest.js';

@@ -12,9 +12,11 @@ import {
 import { anyEstimateDisproved, schema, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { contextScopes } from './activity-contexts.js';
+import { provenanceConnectionSql } from './carriers.js';
 import { notErasedActivitySql } from './erasedGuard.js';
 import { InvalidCursorError, MemberNotFoundError, RequestRefusedError } from './errors.js';
-import { cursorInstant } from './link-sql.js';
+import { instantKey } from './instant.js';
+
 import { resolveMemberIds } from './member-resolution.js';
 import { networkSourceCoverage } from './network-coverage.js';
 import { safeNetworkRef } from './network-ref.js';
@@ -214,7 +216,9 @@ export async function communityNetwork(
       left join missing m on m.connection_id = c.id
       left join lateral (
         select r.status from ingest_runs r where r.connection_id = c.id order by r.started_at desc, r.id desc limit 1
-      ) latest on true ${input.connectionIds ? sql`where c.id = any(${sql.param(input.connectionIds)}::uuid[])` : sql``} order by c.id
+      ) latest on true
+      where not ${provenanceConnectionSql(sql`c`)}
+        ${input.connectionIds ? sql`and c.id = any(${sql.param(input.connectionIds)}::uuid[])` : sql``} order by c.id
     ) select (select row_to_json(c) from counts c) as counts,
       coalesce((select json_agg(n) from nodes n), '[]'::json) as nodes,
       coalesce((select json_agg(e) from admitted e), '[]'::json) as edges,
@@ -341,7 +345,7 @@ export async function networkEvidence(
         occurredAt: string;
         ref: string | null;
       }>(sql`${relation}
-    select e.id as "activityId", coalesce(nullif(c.config->>'connector', ''), c.kind::text) as source, e.author as "authorMemberId", e.recipient as "targetMemberId", e.kind, ${cursorInstant(sql`e.occurred_at`)} as "occurredAt", e.ref
+    select e.id as "activityId", coalesce(nullif(c.config->>'connector', ''), c.kind::text) as source, e.author as "authorMemberId", e.recipient as "targetMemberId", e.kind, ${instantKey(sql`e.occurred_at`)} as "occurredAt", e.ref
     from evidence e join connections c on c.id = e.connection_id
     where ${
       peerId === undefined

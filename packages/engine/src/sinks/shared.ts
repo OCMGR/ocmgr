@@ -25,29 +25,25 @@
  */
 
 import { createHash } from 'node:crypto';
-
 import { HELD_ERASURE_PREFIXES } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
-
 import {
   ANALYTICS_TOPICS,
   SEGMENT_NO_DELETION_TOKEN,
   type SinkOutcome,
   type SinkSubjectKind,
 } from '@ocmgr/pieces-host';
-import { getTableColumns, sql } from 'drizzle-orm';
-
+import { getTableColumns, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
-
 import { SINK_ORGANISATION_TOPICS, SINK_TOPICS } from '../constants.js';
+import { displayInstant } from '../instant.js';
 
 export const { auditEvents, connections, members, organisations, segments, sinkDeliveries, sinks } =
   schema;
 
 // Existing queued jobs and deterministic delivery ids use three fractional
 // digits for millisecond starts. New starts keep all six when they need them.
-export const backfillRunSql = sql<string | null>`regexp_replace(
-  to_char(${sinks.backfillStartedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '000Z$', 'Z')`;
+export const backfillRunSql = displayInstant(sinks.backfillStartedAt) as SQL<string | null>;
 export const sinkReadColumns = { ...getTableColumns(sinks), backfillRun: backfillRunSql };
 
 export type SinkTopic = (typeof SINK_TOPICS)[number];

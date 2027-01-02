@@ -1,6 +1,8 @@
 /** Operator-only provider probe. Never opens an application table or runs migrations. */
+
 import { randomUUID } from 'node:crypto';
-import pg from 'pg';
+import type pg from 'pg';
+import { databaseClient } from './connection.js';
 
 export interface DrillCheck {
   check: string;
@@ -26,7 +28,7 @@ function failure(error: unknown): string {
 }
 
 function client(url: string): pg.Client {
-  const c = new pg.Client({
+  const c = databaseClient({
     connectionString: url,
     connectionTimeoutMillis: 5_000,
     statement_timeout: 10_000,

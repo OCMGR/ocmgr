@@ -10,8 +10,34 @@ import { tolerateLostConnections } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
+import {
+  databaseUrl,
+  freshDatabase,
+  type TestDatabase,
+  UNUSUAL_SETTINGS,
+} from '../../db/test/harness.js';
 import { createAuth, createAuthPool } from '../src/config.js';
+import { resolveSession } from '../src/index.js';
+import { authHarness, jar } from './harness.js';
+
+it.skipIf(databaseUrl() === null)(
+  'signs somebody in on a server that writes dates its own way',
+  async () => {
+    const h = await authHarness({ settings: UNUSUAL_SETTINGS });
+    try {
+      const body = { email: 'day-first@example.test', callbackURL: '/' };
+      await h.call('/auth/sign-in/magic-link', { body });
+      const followed = await h.call(h.links[0]?.url as string);
+      const session = await resolveSession(
+        h.auth,
+        new Headers({ cookie: jar([], followed.cookies).join('; ') }),
+      );
+      expect(session).toMatchObject({ email: body.email });
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 describe.skipIf(databaseUrl() === null)('the auth pool', () => {
   let t: TestDatabase;

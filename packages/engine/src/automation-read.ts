@@ -10,7 +10,7 @@ import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { attentionVisibility } from './attention.js';
 import { subjectHolders } from './community-action-holders.js';
-import { parseInstantBound } from './instant.js';
+import { instantKey, parseInstantBound } from './instant.js';
 import { JOURNEY_KIND, journeyState } from './journey-progress.js';
 import { resolveMemberIds } from './member-resolution.js';
 import { checkOperations, type OperationsAccess, pageInput } from './operations-access.js';
@@ -124,7 +124,7 @@ export async function listAutomations(
  select 1 from mcp_subscriptions s where s.id=d.destination_id and s.principal=f.principal and coalesce(s.client_id,'')=f.client_id and s.expires_at>now() and mcp_subscription_authorized(s.id))`;
     const common = sql`'datum'::text origin,encode(sha256(convert_to(f.workspace_id::text||':datum:'||f.subscription_id,'UTF8')),'hex') workflow_id,f.plan->>'name' as name,coalesce(f.plan->>'agent',case when d.tenant='routine' then 'Claude' else 'Agent' end) executor,
  d.id dispatch,d.event_key,d.destination_id,d.tenant,c.member_id direct,b.topic,coalesce(b.state,c.status) delivery,
- to_char(coalesce(b.last_at,c.consumed_at,case when c.status='success' then c.finished_at end) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') received_at,
+ ${instantKey(sql`coalesce(b.last_at,c.consumed_at,case when c.status='success' then c.finished_at end)`)} received_at,
  f.revision,case when not (${shared}) then coalesce(b.id::text,c.id) end receipt,${a.human || a.operator ? sql`case when ${shared} then null when c.session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$' then c.session_url when c.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then c.session_url end` : sql`null::text`} session_url`;
     const tables = sql`join workflow_definitions f on f.id=d.definition_id
  left join outbox_deliveries b on b.workspace_id=d.workspace_id and b.tenant=d.tenant and b.destination_id=d.destination_id and b.event_key=d.event_key
@@ -202,7 +202,7 @@ export async function listAutomations(
 } as "storedMember",
  (select jsonb_build_object('id',id,'kind',kind) from attention_items where ${attentionVisibility(a)} and closed_at is null and id in (select item_id from issue_occurrences o where o.dispatch_id=p.dispatch and o.run_id=p.id and o.state='open') order by created_at desc limit 1) attention,
  (select s.detail->'steps'->-1->>'reason' from workflow_steps s where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) reason,
- case p.type when 'provider_execution' then 'provider' when 'pending_dispatch' then 'delivery' else case when exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='provider') and not exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='reported') then 'provider' else 'agent_report' end end evidence,to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
+ case p.type when 'provider_execution' then 'provider' when 'pending_dispatch' then 'delivery' else case when exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='provider') and not exists(select 1 from workflow_steps s where s.run_id=p.id and s.source='reported') then 'provider' else 'agent_report' end end evidence,${instantKey(sql`stamp`)} as at,
  case when type='run' then (select coalesce((select x->>'label' from jsonb_array_elements(f.plan->'steps') x where f.plan->>'agent' in ('ChatGPT','Zapier','n8n','Discourse') and x->>'key'=s.detail->'steps'->-1->>'key' limit 1),s.detail->'steps'->-1->>'key') from workflow_steps s join workflow_runs r on r.id=s.run_id join workflow_dispatches w on w.id=r.dispatch_id join workflow_definitions f on f.id=w.definition_id where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1)
  when p.origin='tightknit' then (select left(x->>'name',256) from community_action_evidence e join community_actions r on r.id=e.action_id join provider_workflows w on w.id=r.provider_workflow_id cross join lateral jsonb_array_elements(w.steps) x
  where e.action_id=p.id and e.source='milestone_completed' and x->>'id'=e.evidence_key order by e.created_at desc,e.id desc limit 1) end step,

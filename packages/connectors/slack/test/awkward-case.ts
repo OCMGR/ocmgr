@@ -4,6 +4,7 @@ import {
   context,
   page,
   type Row,
+  replay,
   request,
 } from '../../registry/test/awkward.js';
 import {
@@ -35,11 +36,25 @@ export default [
     fallback: true,
     read({ rows, size }) {
       const fake = fakeSlack();
+      const history = replay<Response>();
       fake.history[channel.id] = messages(rows);
       const fetch: typeof globalThis.fetch = async (input, init) => {
         const method = new URL(String(input)).pathname.split('/').at(-1);
         const params = new URLSearchParams(String(init?.body));
-        if (method === 'users.list') return Response.json({ ok: true, members: users(rows) });
+        if (method === 'users.list')
+          return Response.json({ ok: true, members: page(users(rows), rows.length, 1) });
+        if (method === 'conversations.history' && !params.get('oldest')) {
+          const n = Number(params.get('cursor') || 1);
+          const more = n * size < rows.length;
+          return history(method, Object.fromEntries(params), () =>
+            Response.json({
+              ok: true,
+              messages: page(messages(rows), size, n),
+              has_more: more,
+              response_metadata: { next_cursor: more ? String(n + 1) : '' },
+            }),
+          ).clone();
+        }
         if (method === 'users.info')
           return Response.json({
             ok: true,
@@ -71,6 +86,8 @@ export default [
   },
   {
     kind: 'slack-export',
+    trustsPage: 'The connector reads files from a fixed archive, with no remote list to replay.',
+    gaps: { full: 'A file has every row.' },
     name: true,
     title: true,
     fallback: true,

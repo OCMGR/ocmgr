@@ -1,6 +1,6 @@
 /** Process-level wiring: the pool from `DATABASE_URL`, the workspace from a flag or env. */
-import { createDb, type TenantDb } from '@ocmgr/db';
-import pg from 'pg';
+import { createDb, databasePool, type TenantDb } from '@ocmgr/db';
+import type pg from 'pg';
 import { WORKSPACE_ENV } from './constants.js';
 import { CliError } from './errors.js';
 import { DbPoolSize } from './runtime-env.js';
@@ -71,7 +71,7 @@ export function openHandles(
   if (!size.success) {
     throw new CliError('CONFIG', 'OCMGR_DB_POOL_SIZE must be an integer of at least 2');
   }
-  const pool = new pg.Pool({
+  const pool = databasePool({
     connectionString: databaseUrl(env),
     max: size.data,
     // Bound both waiting for a free slot and a new connection’s startup handshake.

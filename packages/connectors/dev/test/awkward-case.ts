@@ -3,6 +3,10 @@ import { createDevConnector, DevConfig } from '../src/index.js';
 import { fakeConfig, fakeCredentials, publishedArticle } from './fake-dev.js';
 export default {
   kind: 'dev',
+  trustsPage: 'DEV is one public API with documented page numbers.',
+  gaps: {
+    full: 'Forem pages the published articles in its query, so only the last page is short.',
+  },
   changes: ['impossible', 'missing', 'blank'].map((input) => ({
     input,
     source: 'walk',

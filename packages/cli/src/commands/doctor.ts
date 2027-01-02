@@ -13,9 +13,8 @@
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createDb } from '@ocmgr/db';
+import { createDb, databasePool } from '@ocmgr/db';
 import type { Command } from 'commander';
-import pg from 'pg';
 import { parseJsonFlag } from '../context.js';
 import {
   agentAuthCheck,
@@ -74,7 +73,7 @@ interface DoctorOptions extends GlobalOptions {
  * matters. They are reported as failures with the reason named once instead.
  */
 async function databaseChecks(url: string, env: NodeJS.ProcessEnv): Promise<CheckResult[]> {
-  const pool = new pg.Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000 });
+  const pool = databasePool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000 });
   try {
     const postgres = await postgresCheck(pool);
     if (!postgres.ok) {

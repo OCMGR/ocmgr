@@ -1,17 +1,18 @@
-import { type Case, collect, page } from '../../../../connectors/registry/test/awkward.js';
+import { type Case, collect, page, replay } from '../../../../connectors/registry/test/awkward.js';
 import { pieceMapping } from '../../src/catalogue.js';
 import { createPieceConnector, runRecipe } from '../../src/connector.js';
-import { context, fakeRuntime } from '../breadth-fakes.js';
+import { context, fakeRuntime, type Route } from '../breadth-fakes.js';
 
 export default {
   kind: 'piece:posthog',
   name: true,
   async read({ rows, size }) {
     const mapping = pieceMapping('posthog');
-    const runtime = fakeRuntime((url, q) => {
+    const pages = replay<ReturnType<Route>>();
+    const route: Route = (url, q) => {
       const people = url.endsWith('/persons/');
       const key = people ? 'offset' : 'after';
-      const n = q[key] ? 2 : 1;
+      const n = Number(q[key] ?? 0) / size + 1;
       return {
         status: 200,
         body: {
@@ -26,10 +27,11 @@ export default {
                   properties: { $current_url: r.url },
                 },
           ),
-          next: n * size < rows.length ? `https://us.posthog.com${url}?${key}=100` : null,
+          next: n * size < rows.length ? `https://us.posthog.com${url}?${key}=${n * size}` : null,
         },
       };
-    });
+    };
+    const runtime = fakeRuntime((url, q, call) => pages(url, q, () => route(url, q, call)));
     const connector = createPieceConnector(mapping, runtime);
     const ctx = context(connector.configSchema.parse({ projectId: '42', region: 'us' }));
     const out = await collect(connector, ctx);

@@ -4,6 +4,9 @@ import { context } from '../breadth-fakes.js';
 import { piece } from './piece.js';
 export default {
   kind: 'piece:typeform',
+  gaps: {
+    full: 'Typeform fills each page up to the page size.',
+  },
   title: true,
   async read({ rows, size }) {
     const form = { id: 'FormAA', title: rows[0]?.title };

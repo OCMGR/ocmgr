@@ -121,6 +121,24 @@ charged, capped or paused from these numbers.
 Replay retained intake with `ocmgr inbound replay <id> --json`, then check it with
 `ocmgr inbound show <id> --json`.
 
+## Does the stored data add up?
+
+The worker checks each workspace once a day and repairs nothing.
+
+```sh
+$COMPOSE exec -T app ocmgr jobs status --json | jq .dataCheck
+$COMPOSE exec -T app ocmgr db check --workspace <id> --json
+```
+
+**Check**: `dataCheck.broken` is `{}` and `dataCheck.unfinished` is `[]`. `dataCheck` is
+`null` until the first daily check. A rule in `unfinished` ran out of time, or matching
+keys were being rebuilt (`keys.behind`): run `db check` later. If only
+`records_match_accounts` or `organisations_have_the_right_people` is broken, and Datum
+was upgraded or `ocmgr match` was run since the last rebuild, run `ocmgr profiles rebuild`
+and `db check` again. Anything else is a fault in Datum, not in a source: run `db check`
+for the ids, run it again a few minutes later, and report what both runs list at
+<https://github.com/OCMGR/ocmgr/issues>. Ids only: do not add names or addresses.
+
 ## Enrichment usage
 
 ```sh

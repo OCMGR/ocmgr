@@ -353,6 +353,44 @@ describe.skipIf(databaseUrl() === null)('database invariants', () => {
       expect(new Set(m).size).toBe(1);
     });
 
+    it.each([
+      ['few accounts on one side', 1, 210],
+      ['many accounts on both', 210, 210],
+    ])('blocks a link between members with %s', async (_name, left, right) => {
+      const ws = await seedWorkspace(t.system);
+      const { a, b, stranger } = await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        const member = async (accounts: number) => {
+          const first = await seedIdentity(tx, connection);
+          await tx.execute(sql`insert into identities(connection_id,source_kind,external_id,member_id)
+            select ${connection}::uuid,'github',gen_random_uuid()::text,${first.memberId}::uuid
+            from generate_series(2,${accounts})`);
+          const rows = await tx.execute<{ id: string }>(
+            sql`select id from identities where member_id=${first.memberId}::uuid order by id`,
+          );
+          return rows.rows.map((row) => row.id);
+        };
+        const a = await member(left);
+        const b = await member(right);
+        const stranger = await seedIdentity(tx, connection);
+        // Said about two other accounts of the same two members.
+        const [x, y] = [a.at(-1) as string, b.at(-1) as string].sort() as [string, string];
+        await tx
+          .insert(schema.negativeAssertions)
+          .values([
+            { aIdentityId: x, bIdentityId: y, authorType: 'user', groupId: crypto.randomUUID() },
+          ]);
+        return { a: a[0] as string, b: b[0] as string, stranger: stranger.id };
+      });
+      const add = (x: string, y: string) =>
+        t.db.tenant(ws, (tx) =>
+          tx.execute(sql`insert into links(a_identity_id,b_identity_id,confidence,method,created_by_type)
+            values(least(${x}::uuid,${y}::uuid),greatest(${x}::uuid,${y}::uuid),1,'manual','user')`),
+        );
+      await expectDbError(add(a, b), /negative assertion/);
+      await add(a, stranger);
+    });
+
     it('splitIdentity with negatives keeps the identity out until revoked', async () => {
       const { a, b, c } = await t.db.tenant(ws, async (tx) => {
         const a = await seedIdentity(tx, connectionId, { activity: 3 });

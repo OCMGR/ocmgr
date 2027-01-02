@@ -243,7 +243,7 @@ export async function organisationEvidenceMembers(tx: TenantTx, key: string): Pr
 }
 
 /** Resolve links before grouping: a person on two aliases still counts once. */
-function derivationSql(scope: readonly string[] | null, before?: string) {
+export function derivationSql(scope: readonly string[] | null, before?: string) {
   return sql`select distinct d.member_id, k.key,
     case when k.key like 'domain:%' then 'email_domain' else 'github_org' end as kind,
     case when k.key like 'domain:%' then substring(k.key from 8) end as domain,
@@ -1555,8 +1555,9 @@ async function listOrganisationsPage(
   tx: TenantTx,
   options: ListOrganisationsOptions = {},
   settingsIn?: WorkspaceSettingsView,
+  pageSize?: number,
 ): Promise<ListOrganisationsResult> {
-  const limit = clampLimit(options.limit);
+  const limit = pageSize ?? clampLimit(options.limit);
   const sort: OrganisationSort = options.sort ?? 'members';
   const after = sort === 'warming' ? warmingCursor(options.cursor) : undefined;
   const offset = sort === 'warming' ? 0 : decodeCursor(options.cursor);
@@ -2303,6 +2304,20 @@ export async function tagOrganisations(
     unchanged: ids.size - changed.length,
     auditId: audit?.id as string,
   };
+}
+
+/**
+ * The list's own pages for a reader that walks all of them. Every page recounts
+ * every matching organisation, so an export takes far fewer, larger ones than a
+ * screen does.
+ */
+export const ORGANISATION_EXPORT_PAGE = 5_000;
+export function listOrganisationsForExport(
+  tx: TenantTx,
+  options: ListOrganisationsOptions,
+  pageSize: number,
+) {
+  return listOrganisationsPage(tx, options, undefined, pageSize);
 }
 
 export function listOrganisations(

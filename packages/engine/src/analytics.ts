@@ -131,7 +131,7 @@ export async function runQuery(
   });
   const start = performance.now();
   return db.analyst(workspaceId, async (tx) => {
-    // Transaction-local, so unset (not 'on') everywhere else; standard callers run no extra statement.
+    // Transaction-local; `db.analyst` starts it at off, so standard callers run no extra statement.
     if (options.agentPseudonymous)
       await tx.execute(sql`select set_config('ocmgr.agent_pseudonymous', 'on', true)`);
     await tx.execute(

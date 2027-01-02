@@ -5,6 +5,8 @@ import { type Case, collect, context } from '../../registry/test/awkward.js';
 import { CsvConfig, createCsvConnector } from '../src/index.js';
 export default {
   kind: 'csv',
+  trustsPage: 'The connector reads a local file by row, with no remote list to replay.',
+  gaps: { full: 'A file has every row.' },
   changes: [
     { input: 'pages', account: 'contact_token:701' },
     { input: 'overlap', account: 'contact_token:702' },
