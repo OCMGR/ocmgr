@@ -67,7 +67,7 @@ import {
   renderOrganisationSubjects,
   renderSinkSubject,
 } from '../src/sinks-render.js';
-import { exportMembers, stats } from '../src/stats.js';
+import { exportMembers, membersToCsv, stats } from '../src/stats.js';
 import { unmergeLink } from '../src/unmerge.js';
 import { halfErased } from './helpers/erasure.js';
 
@@ -404,6 +404,38 @@ describe.skipIf(databaseUrl() === null)('erasure of an erased person’s twin ac
       expect(await announcements()).toEqual(before);
     },
   );
+
+  it('exports only the surviving account and its profile after erasing an email-keyed twin', async () => {
+    const ws = await seedWorkspace(t.system);
+    const email = 'author@example.test';
+    const externalId = `email:${email}`;
+    const { original, holder } = await t.db.tenant(ws, async (tx) => {
+      const original = await seedIdentity(tx, await configured(tx, 'github'), { externalId });
+      const second = await configured(tx, 'github');
+      await push(tx, second, 'github', externalId, { email, name: 'Erased author' });
+      const twin = await identityOn(tx, second, externalId);
+      const slack = await configured(tx, 'slack');
+      await push(tx, slack, 'slack', 'U1', { name: 'Bea Bystander' });
+      const live = await identityOn(tx, slack, 'U1');
+      const holder = await mergeMembers(tx, {
+        memberId: live.memberId,
+        otherMemberId: twin.memberId,
+        reason: 'The holder has a separate Slack account',
+      });
+      return { original, holder };
+    });
+    await redactMember(t.db, ws, { memberId: original.memberId, reason: 'Erase the author' });
+    const members = await t.db.tenant(ws, (tx) =>
+      exportMembers(tx, { memberIds: [holder.memberId] }),
+    );
+    expect(members).toMatchObject([
+      { attrs: { name: 'Bea Bystander' }, identities: [{ source: 'slack', externalId: 'U1' }] },
+    ]);
+    expect(JSON.stringify(members)).not.toContain(email);
+    const csv = membersToCsv(members);
+    expect(csv).not.toContain(email);
+    expect(csv).toContain(',1,slack:U1');
+  });
 
   it('withholds the dissolved employer of a twin on a surviving holder', async () => {
     const f = await globalScenario(true);

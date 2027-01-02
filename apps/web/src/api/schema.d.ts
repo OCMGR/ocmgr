@@ -20537,7 +20537,7 @@ export interface operations {
                 connectionName?: string;
                 /** @description The member this side belongs to today. */
                 memberId: string;
-                /** @description How many identities that member already holds. */
+                /** @description How many accounts that member already holds. Facts added by hand are not accounts. */
                 memberSize: number;
                 /** @description Name as this source has it. */
                 name?: string;
@@ -20605,7 +20605,7 @@ export interface operations {
                 connectionName?: string;
                 /** @description The member this side belongs to today. */
                 memberId: string;
-                /** @description How many identities that member already holds. */
+                /** @description How many accounts that member already holds. Facts added by hand are not accounts. */
                 memberSize: number;
                 /** @description Name as this source has it. */
                 name?: string;

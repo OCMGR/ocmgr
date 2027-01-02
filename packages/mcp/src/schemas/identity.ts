@@ -26,7 +26,9 @@ export const ReviewCard = z.object({
   source: sourceKind.describe('Which source this side comes from.'),
   connectionName: z.string().optional().describe('That connection’s display name.'),
   memberId: z.string().describe('The member this side belongs to today.'),
-  memberSize: z.int().describe('How many identities that member already holds.'),
+  memberSize: z
+    .int()
+    .describe('How many accounts that member already holds. Facts added by hand are not accounts.'),
   name: z.string().optional().describe('Name as this source has it.'),
   handle: z.string().optional().describe('Handle as this source has it.'),
   emails: z
