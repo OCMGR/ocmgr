@@ -9,7 +9,11 @@ import { sql } from 'drizzle-orm';
 import { needsBoundedMemberLookup } from './member-plan-estimate.js';
 import { type ListMembersOptions, memberListExtras, memberListFilters } from './members-list.js';
 import { memberFilterRecovery } from './membership-filter.js';
-import { type ListOrganisationsOptions, listOrganisations } from './organisations.js';
+import {
+  type ListOrganisationsOptions,
+  listOrganisationsForExport,
+  ORGANISATION_EXPORT_PAGE,
+} from './organisations.js';
 import { exportMembers } from './stats.js';
 import { getWorkspaceSettings } from './team-state.js';
 
@@ -72,16 +76,17 @@ export async function* exportMemberPages(run: ExportRun, options: ListMembersOpt
 export async function* exportOrganisationPages(
   run: ExportRun,
   options: ListOrganisationsOptions = {},
+  pageSize = ORGANISATION_EXPORT_PAGE,
 ) {
   // Preserve the organisation surface's existing selectable sort semantics.
   let cursor: string | undefined;
   for (;;) {
     const page = await run((tx) =>
-      listOrganisations(tx, {
-        ...options,
-        limit: 200,
-        ...(cursor === undefined ? {} : { cursor }),
-      }),
+      listOrganisationsForExport(
+        tx,
+        { ...options, ...(cursor === undefined ? {} : { cursor }) },
+        pageSize,
+      ),
     );
     if (page.organisations.length) yield page.organisations;
     if (!page.nextCursor) return;
