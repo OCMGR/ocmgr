@@ -7,6 +7,7 @@ import { activeWorkspace, useSession, useWorkspaceMembers } from '../../api/sess
 import { dayMonthYear } from '../../lib/language.js';
 import { mentionLabel, selectedMentionIds } from '../../lib/mention-label.js';
 import { useEditForm } from '../../lib/use-edit-form.js';
+import { useNoteAnchor } from '../../lib/use-note-anchor.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { EditConflicts } from '../../ui/EditConflicts.js';
 import { Field, Select, Textarea } from '../../ui/Field.js';
@@ -53,6 +54,7 @@ export function MemberNotes({
       ),
     getNextPageParam: (page) => page.nextCursor,
   });
+  useNoteAnchor(notes);
   const entries = notes.data?.pages.flatMap((page) => page.notes);
   const session = useSession();
   const workspace = activeWorkspace(session.data);
