@@ -612,11 +612,14 @@ function scopedDb(pool: Pool, leased?: PoolClient): TenantDb {
     analyst: (workspaceId, fn) =>
       scoped('ocmgr_analyst', '5s', workspaceId, async (tx) => {
         // Static SET statements use the simple protocol and run in order in
-        // one round trip; no user input is interpolated into this batch.
+        // one round trip; no user input is interpolated into this batch. The
+        // privacy setting needs a value: unset it is null, and the views then
+        // count every organisation's people to decide whether to hide its name.
         await tx.execute(sql`set local transaction read only;
           set local default_transaction_read_only = on;
           set local work_mem = '16MB';
           set local search_path = analytics;
+          set local ocmgr.agent_pseudonymous = 'off';
           set local timezone = 'UTC'`);
         return fn(tx);
       }),
