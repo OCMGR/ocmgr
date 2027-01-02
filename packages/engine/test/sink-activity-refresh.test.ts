@@ -335,6 +335,34 @@ it.skipIf(databaseUrl() === null)(
           first_seen: first,
           last_seen: last,
         });
+        // Salesforce times have three decimal places, so the same millisecond is no news there.
+        const [crm] = await tx
+          .insert(schema.sinks)
+          .values({
+            connectionId,
+            name: 'CRM times',
+            kind: 'crm',
+            mapping: 'salesforce',
+            fields: ['last_seen'],
+            enabled: true,
+            verifiedAt: new Date(),
+            topics: ['member.updated'],
+          })
+          .returning();
+        if (!crm) throw Error('Missing sink');
+        await tx.insert(schema.sinkDeliveries).values({
+          sinkId: crm.id,
+          eventId: crypto.randomUUID(),
+          subjectKind: 'member',
+          memberId,
+          action: 'upsert',
+          status: 'sent',
+          sentAt: new Date(),
+          sentFields: { OCMGR_Last_Seen__c: '2025-03-01T12:00:00.123Z' },
+        });
+        expect(await activityRefreshes(tx, crm, [await add(last)], [])).toHaveLength(0);
+        const later = await add('2025-03-01T12:00:00.124001Z');
+        expect(await activityRefreshes(tx, crm, [later], [])).toHaveLength(1);
       });
     } finally {
       await t.close();

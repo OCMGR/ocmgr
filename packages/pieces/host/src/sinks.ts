@@ -92,6 +92,7 @@ export {
   SinkSubjectKind,
   SinkTransport,
   sampleProperties,
+  sinkFieldTime,
   sinkKeyField,
   sinkMappingById,
   sinkSubjectFields,
