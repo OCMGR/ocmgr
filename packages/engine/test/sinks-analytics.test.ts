@@ -2277,6 +2277,184 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     });
   });
 
+  /*
+   * The user ID of a delivery is settled before its first call, and a wait for
+   * the rate limit gives the attempt back. During a wrong merge that ID is the
+   * address of the other person.
+   */
+  it('does not send somebody else under the address of an erased person after a wait', async () => {
+    const f = await fixture();
+    const by = { type: 'user' as const, id: 'tester' };
+    const tick = () => new Promise((r) => setTimeout(r, 150));
+    const bea = await member(f.ws, f.connection.id);
+    const theirs = { ...f, ...bea };
+    await activity(theirs, '2020-01-02T00:00:00Z');
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, true);
+      await updateSink(tx, f.sink.id, { config: { user_key: 'verified_email' } });
+      const [run] = await tx
+        .insert(schema.ingestRuns)
+        .values({ connectionId: f.connection.id, kind: 'poll' })
+        .returning();
+      await tx.insert(schema.observations).values({
+        identityId: f.identityId,
+        ingestRunId: run?.id as string,
+        field: 'email',
+        value: 'ada@example.com',
+        valueNorm: 'ada@example.com',
+        verified: true,
+        observedAt: new Date(),
+      });
+    });
+    await tick();
+    const merged = await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, {
+        memberId: f.memberId,
+        otherMemberId: bea.memberId,
+        reason: 'looked the same',
+        actor: by,
+      }),
+    );
+    expect(merged.memberId).toBe(bea.memberId);
+    await tick();
+    const { amplitudeFetch } = f.runtime;
+    if (!amplitudeFetch) throw new Error('Missing vendor');
+    const now = new Date();
+    f.runtime.now = () => now;
+    let refused = '';
+    f.runtime.amplitudeFetch = async (_input, init) => {
+      refused = decodeURIComponent(String(init?.body));
+      return Response.json({}, { status: 429 });
+    };
+    const [waiting] = await enqueue(theirs, 'member.updated');
+    expect(await deliverSink(t.db, f.ws, waiting?.deliveryId as string, f.runtime)).toMatchObject({
+      status: 'retry_after',
+    });
+    expect(refused).toContain('ada@example.com');
+    f.runtime.amplitudeFetch = amplitudeFetch;
+    await t.db.tenant(f.ws, (tx) =>
+      unmergeLink(tx, merged.linkId as string, { by, reason: 'two people', allowPinned: true }),
+    );
+    await tick();
+    const ada = await t.db.tenant(f.ws, async (tx) => {
+      const [row] = await tx
+        .select({ memberId: schema.identities.memberId })
+        .from(schema.identities)
+        .where(eq(schema.identities.id, f.identityId));
+      return row?.memberId as string;
+    });
+    expect(ada).not.toBe(bea.memberId);
+    await redactMember(t.db, f.ws, { memberId: ada, reason: 'erasure request' });
+    const cleanups = await enqueue(
+      { ...f, memberId: ada as typeof f.memberId },
+      'member.redacted',
+      {
+        identity_ids: [f.identityId],
+      },
+    );
+    f.runtime.now = () => new Date(now.getTime() + 60_000);
+    expect(cleanups).toEqual([]);
+    await t.db.tenant(f.ws, (tx) =>
+      updateSink(tx, f.sink.id, { config: { user_key: 'member_id' } }),
+    );
+    expect(await deliverSink(t.db, f.ws, waiting?.deliveryId as string, f.runtime)).toMatchObject({
+      status: 'sent',
+      farId: bea.memberId,
+    });
+    expect(JSON.stringify(f.calls)).not.toContain('ada@example.com');
+    const kept = await t.db.tenant(f.ws, (tx) =>
+      tx.select({ farId: schema.sinkDeliveries.farId }).from(schema.sinkDeliveries),
+    );
+    expect(kept).toEqual([{ farId: bea.memberId }]);
+  });
+
+  it('frees a delivery that an older version left under the address of an erased person', async () => {
+    const { f, theirs } = await bystander();
+    const [waiting] = await enqueue(theirs, 'member.updated');
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ farId: 'ada@example.com' })
+        .where(eq(schema.sinkDeliveries.id, waiting?.deliveryId as string)),
+    );
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'erasure request' });
+    await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    const ids = await t.db.tenant(f.ws, (tx) =>
+      tx.select({ farId: schema.sinkDeliveries.farId }).from(schema.sinkDeliveries),
+    );
+    expect(ids.map((row) => row.farId)).not.toContain('ada@example.com');
+    // The ID that did go out is still theirs.
+    expect(ids.map((row) => row.farId)).toContain(theirs.memberId);
+  });
+
+  it('keeps the user ID of an attempt that may have gone out', async () => {
+    const f = await fixture();
+    f.runtime.amplitudeFetch = async () => Response.json({}, { status: 500 });
+    const [row] = await enqueue(f, 'member.updated');
+    await deliverSink(t.db, f.ws, row?.deliveryId as string, f.runtime);
+    const [kept] = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.sinkDeliveries));
+    expect(kept).toMatchObject({ farId: f.memberId, attempts: 1 });
+  });
+
+  it.each([true, false])(
+    'clears an erased person’s tag from somebody else’s user, never deleting it (sink on: %s)',
+    async (enabled) => {
+      const f = await fixture();
+      const by = { type: 'user' as const, id: 'tester' };
+      const tick = () => new Promise((r) => setTimeout(r, 150));
+      const bea = await member(f.ws, f.connection.id);
+      const theirs = { ...f, ...bea };
+      await activity(theirs, '2020-01-02T00:00:00Z');
+      await tick();
+      const merged = await t.db.tenant(f.ws, (tx) =>
+        mergeMembers(tx, {
+          memberId: f.memberId,
+          otherMemberId: bea.memberId,
+          reason: 'looked the same',
+          actor: by,
+        }),
+      );
+      expect(merged.memberId).toBe(bea.memberId);
+      await tick();
+      await t.db.tenant(f.ws, async (tx) => {
+        await setEventsIncludePersonalData(tx, true);
+        await createTag(tx, { name: 'about Ada' });
+        await tagMember(tx, { memberId: bea.memberId, tag: 'about Ada', actor: by });
+      });
+      await tick();
+      await t.db.tenant(f.ws, (tx) =>
+        unmergeLink(tx, merged.linkId as string, { by, reason: 'two people', allowPinned: true }),
+      );
+      await tick();
+      await identify(theirs);
+      expect(JSON.stringify(f.calls.at(-1)?.body)).toContain('about Ada');
+      // A product's own ID can look like an address that Datum does not know.
+      await sentAs(f.ws, bea.memberId, 'bea@customer');
+      const [ada] = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select({ memberId: schema.identities.memberId })
+          .from(schema.identities)
+          .where(eq(schema.identities.id, f.identityId)),
+      );
+      const erased = { ...f, memberId: ada?.memberId as typeof f.memberId };
+      await redactMember(t.db, f.ws, { memberId: erased.memberId, reason: 'erasure request' });
+      if (!enabled) await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: false }));
+      const before = f.calls.length;
+      const rows = await enqueue(erased, 'member.redacted', { identity_ids: [f.identityId] });
+      expect(rows).toHaveLength(enabled ? 2 : 1);
+      for (const row of rows)
+        expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+          status: 'sent',
+        });
+      const after = f.calls.slice(before);
+      expect(after.every((call) => call.path === '/identify')).toBe(true);
+      expect(after[0]?.body.identification).toMatchObject([
+        { user_id: 'bea@customer', user_properties: { $set: { ocmgr_tags: [] } } },
+      ]);
+      expect(JSON.stringify(after)).not.toContain('about Ada');
+    },
+  );
+
   it('re-arms skipped activity rows on backfill without duplicating sent or superseded events', async () => {
     const f = await fixture();
     const refused = await activity(f, '2020-01-01T00:00:00Z');

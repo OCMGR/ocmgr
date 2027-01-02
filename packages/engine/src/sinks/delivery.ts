@@ -280,6 +280,20 @@ export async function claimSinkAttempt(
   return claimed.length > 0;
 }
 
+/**
+ * What giving back an attempt that sent nothing puts back. An analytics user ID
+ * is settled before the call and then never changes. Kept without a call, it
+ * would be the address of whoever shared this member in a wrong merge, on a row
+ * that an erasure does not count as a copy.
+ */
+function unspentAttempt(row: DeliveryRow) {
+  return {
+    attempts: row.attempts,
+    organisationHeadcount: row.organisationHeadcount,
+    ...(row.action === 'redact' ? {} : { farId: row.farId }),
+  };
+}
+
 /** Final: the mapping or the far account is wrong, and another try will not help. */
 export async function skipSinkDelivery(
   tx: TenantTx,
@@ -1425,8 +1439,7 @@ export async function deliverSink(
         await tx
           .update(sinkDeliveries)
           .set({
-            attempts: row.attempts,
-            organisationHeadcount: row.organisationHeadcount,
+            ...unspentAttempt(row),
             leasedUntil: null,
             nextAttemptAt: new Date(now().getTime() + wait * 1000),
             updatedAt: sql`clock_timestamp()`,
@@ -1731,8 +1744,7 @@ export async function deliverSink(
           .update(sinkDeliveries)
           .set({
             status: 'pending',
-            attempts: row.attempts,
-            organisationHeadcount: row.organisationHeadcount,
+            ...unspentAttempt(row),
             leasedUntil: null,
             nextAttemptAt: new Date(at.getTime() + SINK_UNVERIFIED_FIRST_WAIT_SECONDS * 1000),
             lastError: SINK_UNVERIFIED_ERROR,
@@ -1782,8 +1794,7 @@ export async function deliverSink(
           .update(sinkDeliveries)
           .set({
             status: 'pending',
-            attempts: row.attempts,
-            organisationHeadcount: row.organisationHeadcount,
+            ...unspentAttempt(row),
             leasedUntil: null,
             nextAttemptAt: held
               ? HELD_UNTIL_ACTIVE
@@ -2337,13 +2348,12 @@ async function releasePacedSinkDelivery(
       .update(sinkDeliveries)
       .set({
         status: 'pending',
-        attempts: row.attempts,
+        ...(outcome.mayHaveWritten ? { attempts: row.attempts } : unspentAttempt(row)),
         // Missing the local deadline tells us nothing about an existing hold.
         lastError:
           outcome.waitReason === 'admission_deadline' && !outcome.mayHaveWritten
             ? sql`case when ${heldDeliverySql} then ${sinkDeliveries.lastError} else ${outcome.reason} end`
             : outcome.reason,
-        ...(outcome.mayHaveWritten ? {} : { organisationHeadcount: row.organisationHeadcount }),
         ...(outcome.deletionReceipt
           ? {
               deletion: {

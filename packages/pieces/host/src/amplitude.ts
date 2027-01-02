@@ -220,7 +220,10 @@ async function sendEvents(
       const good = events.filter((_, index) => !invalid.has(index));
       // A rejected request is not an ingestion receipt. Resend only the valid
       // subset with the same insert_ids; ambiguous acceptances deduplicate.
-      const remaining = await resend(good);
+      // One that is then held back says that nothing was sent, which is not sure.
+      const remaining = (await resend(good)).map((outcome) =>
+        outcome.status === 'retry' ? { ...outcome, mayHaveWritten: true as const } : outcome,
+      );
       let next = 0;
       return events.map((_, index) =>
         invalid.has(index)

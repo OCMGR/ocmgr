@@ -114,7 +114,8 @@ describe('reviewed Amplitude transport', () => {
       expect(
         await amplitudeTrack({ ...ctx(fetch), admissionDeadline: deadline }, [event(), event(1)]),
       ).toMatchObject([
-        { status: 'retry', paced: true, waitReason: 'admission_deadline' },
+        // Part of the batch had reached Amplitude, so this is not "nothing was sent".
+        { status: 'retry', paced: true, waitReason: 'admission_deadline', mayHaveWritten: true },
         { status: 'skipped' },
       ]);
       expect(fetch).toHaveBeenCalledTimes(1);

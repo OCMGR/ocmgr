@@ -34,11 +34,13 @@ const { members } = schema;
  * run after a later merge has changed what the erased id holds.
  *
  * `own` is that. `all` adds the members that only ever carried a fact somebody
- * typed about the person, which the erasure emptied: their record quotes the
- * person, and nothing else over there is about them.
+ * typed about the person, which the erasure emptied, or a tag or a segment that
+ * it took: their record quotes the person, and nothing else over there is about
+ * them. `facts` leaves out the ones with no more than such a tag or segment.
  */
 export interface MemberCopies {
   own: ErasureScope;
+  facts: ErasureScope;
   all: ErasureScope;
 }
 
@@ -54,9 +56,10 @@ export async function memberCopyIds(
   // worked out again: the graph can have moved since, and an earlier erasure's
   // facts are nothing to do with this one: once that one was announced, the
   // copies it named were cleared, and what is there now is the holder's own.
-  const erasures = await tx.execute<{ windows: StoredFactWindow[] }>(sql`
-    select e.after->'factWindows' as windows from ${schema.auditEvents} e
-    where e.action = 'member.redacted' and jsonb_typeof(e.after->'factWindows') = 'array'
+  const erasures = await tx.execute<{ labels: boolean; windows: StoredFactWindow[] }>(sql`
+    select w.labels, w.windows from ${schema.auditEvents} e
+    cross join lateral (values (false, e.after->'factWindows'), (true, e.after->'labelWindows')) w(labels, windows)
+    where e.action = 'member.redacted' and jsonb_typeof(w.windows) = 'array'
       and e.subjects->>'memberId' in (select jsonb_array_elements_text(${JSON.stringify([...ids])}::jsonb))
       and not exists (
         select 1 from outbound_events this join outbound_events earlier
@@ -64,13 +67,12 @@ export async function memberCopyIds(
             and earlier.payload->>'member_id' = e.subjects->>'memberId'
         where this.id = ${eventId ?? null}::uuid and earlier.created_at >= e.created_at)
   `);
-  return {
-    own,
-    all: widenScope(
-      own,
-      erasures.rows.flatMap((row) => readFactWindows(row.windows)),
-    ),
-  };
+  const windows = (labels: boolean) =>
+    erasures.rows
+      .filter((row) => row.labels === labels)
+      .flatMap((row) => readFactWindows(row.windows));
+  const facts = widenScope(own, windows(false));
+  return { own, facts, all: widenScope(facts, windows(true)) };
 }
 
 /** The event id of the upsert that rewrites a windowed id's record after a redact. */

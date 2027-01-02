@@ -1275,6 +1275,9 @@ export async function redactMember(
           ...(newFactWindows.length > 0
             ? { factWindows: storedFactWindows(closeWindowsAt(newFactWindows, decidedAt)) }
             : {}),
+          ...(labels.shown.length > 0
+            ? { labelWindows: storedFactWindows(closeWindowsAt(labels.shown, decidedAt)) }
+            : {}),
           notes: erasedNotes.length,
           observations: result.observations,
           activityEvents: result.activityEvents,
