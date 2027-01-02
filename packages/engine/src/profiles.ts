@@ -201,8 +201,9 @@ export async function recomputeProfiles(
     // A follow-up job refreshes organisations within seconds after shared ingest.
     // The durable dirty set closes enqueue/dedupe gaps; this is not a nightly
     // rebuild. Exclusive admin and cluster writers retain inline refresh.
+    // Dated when it is written: after the merge or undo that changed the record.
     if (!options.historical)
-      await recordMembersUpdated(tx, changed, ['profile'], options.now, deltas);
+      await recordMembersUpdated(tx, changed, ['profile'], undefined, deltas);
     if (scope !== 'all' && !options.historical && !deferred)
       await refreshOrganisationsFor(tx, slice, {
         evaluateSegments: false,

@@ -2103,7 +2103,7 @@ export const segmentMoveSql = {
 
 /** Seven days before `now`, or before the database's clock, which dates the moves. */
 export const weekBefore = (now?: Date): SQL =>
-  sql`(${now ? sql`${now}::timestamptz` : sql`now()`} - interval '168 hours')`;
+  sql`(${now ? sql`${now}::timestamptz` : sql`statement_timestamp()`} - interval '168 hours')`;
 
 /** The numbers `segmentStatus` puts beside a segment, from the materialised table. */
 export async function segmentMembershipCounts(

@@ -881,7 +881,7 @@ export async function updateConnection(
     await invalidateConnectionDestinations(tx, row.id);
     // Organisation rows held for a shared table are looked at again: this may
     // be the `organisations_table` that splits it (and if not, they hold again).
-    await releaseSharedTableHolds(tx, row.id, now?.() ?? new Date());
+    await releaseSharedTableHolds(tx, row.id);
   }
 
   // Resuming releases what the stop held back (connection-activation.ts).

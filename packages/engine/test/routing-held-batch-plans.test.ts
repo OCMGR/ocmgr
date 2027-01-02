@@ -131,7 +131,6 @@ describe.skipIf(databaseUrl() === null)('held routing settlement batches', () =>
             channelId: 'C1',
           },
         })),
-        now,
       );
     });
     const emitted = meter.statements
@@ -150,7 +149,7 @@ describe.skipIf(databaseUrl() === null)('held routing settlement batches', () =>
     expect(emitted).toEqual(ordered.map((r) => r.id));
     const events = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.outboundEvents));
     expect(new Set(events.map((e) => e.commitId)).size).toBe(1);
-    expect(events.every((e) => e.occurredAt.toISOString() === now.toISOString())).toBe(true);
+    expect(new Set(events.map((e) => e.occurredAt.getTime())).size).toBe(1);
   });
 
   it('keeps original segment authors, drops erased owners/survivors/twins, and preserves terminal rows', async () => {

@@ -582,7 +582,9 @@ export async function setSegmentMemberStatus(
   if (changes.length)
     await tx.insert(schema.auditEvents).values(
       changes.map((r) => ({
-        createdAt: now,
+        // Not `now`, which is cut to the millisecond: a rule's own entry, written
+        // just before this one, would come after it.
+        createdAt: sql`clock_timestamp()`,
         action: 'segment.member_status_changed',
         actorType: actor.type,
         actorId: actor.id ?? null,

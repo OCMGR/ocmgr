@@ -5,7 +5,7 @@ import {
   type Expected,
   SourceKind,
 } from '@ocmgr/core';
-import { lockWorkspace, type TenantTx } from '@ocmgr/db';
+import { clockNow, lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { auditDecision } from '../decision-audit.js';
 import { deliveryStats } from '../delivery-stats.js';
@@ -595,7 +595,8 @@ export async function updateRoutingRule(
   if (enabled && (switchedOn || destinationMoved)) {
     await assertCanPost(tx, connectionId, input.checkDestination, kind);
   }
-  const now = input.now ?? new Date();
+  // Compared with the events that it waits for, which use the database's clock.
+  const now = input.now ?? (await clockNow(tx));
   /*
    * A rule keeps its kind (ADR 0036): the event types and filter may change
    * within it, and the segment it watches may be pointed elsewhere, but a
