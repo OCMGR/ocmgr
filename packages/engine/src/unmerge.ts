@@ -33,7 +33,15 @@ import { captureAccountCounts } from './segment-transition-details.js';
 import { randomUUID } from 'node:crypto';
 import { usesOAuthInstanceApp } from '@ocmgr/connector-oauth';
 import { type Actor, type ConnectionHealth, preciseIsoTimestamp, VerifyResult } from '@ocmgr/core';
-import { inSet, lockWorkspace, schema, splitIdentity, type TenantTx, unlink } from '@ocmgr/db';
+import {
+  clockNow,
+  inSet,
+  lockWorkspace,
+  schema,
+  splitIdentity,
+  type TenantTx,
+  unlink,
+} from '@ocmgr/db';
 import { ProviderId } from '@ocmgr/enrichment-core';
 import { enrichmentMapping } from '@ocmgr/enrichment-mcp';
 import {
@@ -469,8 +477,10 @@ export async function unmergeLink(
   const splitBefore =
     row.removedAt === null ? await captureSplitMembership(tx, [before]) : new Map<string, string>();
   const accountCounts = await captureAccountCounts(tx, [before]);
+  const now = await clockNow(tx);
   const result = await unlink(tx, linkId, {
     by: meta.by,
+    now,
     labelsLater: true,
     ...(meta.reason === undefined ? {} : { reason: meta.reason }),
   });
@@ -511,7 +521,6 @@ export async function unmergeLink(
         ...(negativeGroupId === undefined ? {} : { negativeGroupId }),
       },
     );
-  const now = new Date();
   const returned = await returnLabels(tx, splitBefore, { now });
   if (separated)
     await recomputeProfiles(tx, members, {
@@ -711,8 +720,10 @@ export async function splitMemberIdentity(
     ? await captureSplitMembership(tx, [identity.memberId])
     : new Map<string, string>();
   const accountCounts = await captureAccountCounts(tx, [identity.memberId]);
+  const now = await clockNow(tx);
   const result = await splitIdentity(tx, identityId, {
     by: meta.by,
+    now,
     labelsLater: true,
     ...(meta.reason === undefined ? {} : { reason: meta.reason }),
     ...(meta.neverAgain === true ? { withNegatives: true } : {}),
@@ -732,7 +743,6 @@ export async function splitMemberIdentity(
     ...new Set(result.events.flatMap((event) => (event.type === 'member.split' ? event.to : []))),
   ];
   const members = [identity.memberId, ...newMemberIds];
-  const now = new Date();
   const returned = await returnLabels(tx, splitBefore, { now });
   if (newMemberIds.length > 0)
     await recomputeProfiles(tx, members, {

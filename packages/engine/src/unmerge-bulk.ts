@@ -40,6 +40,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Actor } from '@ocmgr/core';
 import {
   bulkUnlink,
+  clockNow,
   link as createLink,
   lockWorkspace,
   type MergedSegmentChange,
@@ -281,7 +282,7 @@ export async function bulkUnmerge(
   // First, as every cluster mutation requires: the reads below are of rows this
   // transaction is about to write.
   await lockWorkspace(tx, 'exclusive', 'members.bulk.unmerge');
-  const now = options.now ?? new Date();
+  const now = options.now ?? (await clockNow(tx));
 
   const filter = { ...options.filter };
   if (options.dryRun && filter.until === undefined) {
@@ -577,7 +578,7 @@ export async function undoGroup(
   meta: { by: Actor; reason?: string; allowRelink?: boolean; now?: Date },
 ): Promise<UndoGroupResult> {
   await lockWorkspace(tx, 'exclusive', 'members.bulk.undo');
-  const now = meta.now ?? new Date();
+  const now = meta.now ?? (await clockNow(tx));
   const rows = (await tx
     .select({ id: auditEvents.id, action: auditEvents.action, subjects: auditEvents.subjects })
     .from(auditEvents)

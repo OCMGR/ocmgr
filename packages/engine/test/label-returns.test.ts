@@ -1963,9 +1963,14 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
   });
 
   // The app and the database are two machines, and their clocks are never equal.
-  it.each([0, -3_000, 3_000])(
-    'gives back the status and the snooze when only the snooze was changed between two merges (app clock %i ms off)',
-    async (off) => {
+  it.each(
+    [0, -3_000, 3_000].flatMap((off) => [
+      { off, stays: false },
+      { off, stays: true },
+    ]),
+  )(
+    'gives back the status and the snooze when only the snooze was changed between two merges (app clock $off ms off, the one in the middle has the tag: $stays)',
+    async ({ off, stays }) => {
       const RealDate = Date;
       vi.stubGlobal(
         'Date',
@@ -1983,20 +1988,19 @@ describe.skipIf(databaseUrl() === null)('labels after an undone merge', () => {
       for (const first of [0, 0, 0, 0, 0, 0, 1, 1]) {
         const p = await matched(3);
         await p.run((tx) => untagMember(tx, { memberId: p.id(0), tag: 'attended' }));
-        await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
+        if (!stays) await p.run((tx) => untagMember(tx, { memberId: p.id(1), tag: 'attended' }));
         const theirs = await seen(p, 2);
         const inner = await mergeNow(p, 1, 2);
         const snooze_until = new Date(Date.now() + 9 * 86_400_000).toISOString();
         await p.run((tx) =>
           setSegmentMemberStatus(tx, { segment: 'Beta', memberId: p.id(1), snooze_until }, by),
         );
+        const between = await seen(p, 1);
+        expect(between).toMatchObject({ snoozedUntil: snooze_until });
+        if (!stays) expect(between).toMatchObject({ status: 'person 2' });
         const outer = await mergeNow(p, 0, 1);
         await undoPinned(p, first ? inner : outer);
-        if (!first)
-          expect(await seen(p, 1)).toMatchObject({
-            status: 'person 2',
-            snoozedUntil: snooze_until,
-          });
+        if (!first) expect(await seen(p, 1), 'after the outer undo').toEqual(between);
         await undoPinned(p, first ? outer : inner);
         expect(await seen(p, 2), `first ${first}`).toEqual(theirs);
       }

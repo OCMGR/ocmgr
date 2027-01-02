@@ -33,7 +33,7 @@ import { captureAccountCounts } from './segment-transition-details.js';
 
 import { randomUUID } from 'node:crypto';
 import { type Actor, type ReviewItem, type ReviewStatus, skipReviewItem } from '@ocmgr/core';
-import { fenceSavepoint, link, lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { clockNow, fenceSavepoint, link, lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import {
@@ -408,7 +408,7 @@ async function decideReviewItem(
     .where(eq(reviewItems.id, input.reviewItemId))
     .limit(1);
   if (item === undefined) throw new ReviewItemNotFoundError(input.reviewItemId);
-  const at = input.now ?? new Date();
+  const at = input.now ?? (await clockNow(tx));
   const now = input.decision === 'skip' ? nextSkipTime(at, item.updatedAt) : at;
 
   const aMember = await memberOf(tx, item.aIdentityId);
