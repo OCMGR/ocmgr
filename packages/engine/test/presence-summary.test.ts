@@ -311,4 +311,40 @@ describe.skipIf(databaseUrl() === null)('presence summaries and person pages', (
       await unlink(result.path);
     }
   });
+
+  it('counts a teammate once however often they came, and lists the most present first', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      await configurePresence(tx, { connectionId, enabled: true });
+      const person = async (externalId: string, days: number[]) => {
+        const { memberId } = await seedIdentity(tx, connectionId, { externalId });
+        await pushPresence(tx, {
+          connectionId,
+          records: days.map((n) => ({ externalId, day: ago(n), basis: 'daily_active' as const })),
+        });
+        return memberId;
+      };
+      const run = (from: number, length: number) => Array.from({ length }, (_, n) => from + n);
+      const staff = await person('staff', [0, 1, 2]);
+      await tagMember(tx, { memberId: staff, tag: 'team' });
+      // Made in an order that no list should be in.
+      const often = [
+        await person('often-11', run(1, 11)),
+        await person('often-13', run(1, 13)),
+        await person('often-12', run(1, 12)),
+      ];
+      const gone = [
+        await person('gone-30', [30]),
+        await person('gone-20', [20]),
+        await person('gone-40', [40]),
+      ];
+      const summary = await getPresenceSummary(tx, { from: ago(2), to: ago(0) });
+      expect(summary.teamExcluded).toBe(1);
+      const ids = (cohort: 'regulars' | 'notObservedLately') =>
+        summary.cohorts[cohort].sample.map((m) => m.memberId);
+      expect(ids('regulars')).toEqual([often[1], often[2], often[0]]);
+      expect(ids('notObservedLately')).toEqual([gone[1], gone[0], gone[2]]);
+    });
+  });
 });
