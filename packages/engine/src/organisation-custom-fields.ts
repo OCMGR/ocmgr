@@ -1,6 +1,6 @@
 import type { Actor, Expected } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, sql } from 'drizzle-orm';
 import { CustomFieldSubjectError, OrganisationNotFoundError } from './errors.js';
 import {
   assertCustomFieldWrite,
@@ -10,6 +10,7 @@ import {
 } from './labels.js';
 import { resolveOrganisationKey } from './organisation-alias-resolution.js';
 import { organisationReadySql } from './organisation-erasure.js';
+import { listedOrganisationSql } from './organisation-exclusion-state.js';
 import { recordOrganisationEvents } from './organisation-privacy.js';
 
 export async function organisationCustomFields(tx: TenantTx, organisationId: string) {
@@ -45,7 +46,10 @@ export async function setOrganisationCustomField(
   await lockWorkspace(tx, 'exclusive', 'organisation.fields');
   const key = await resolveOrganisationKey(tx, input.organisation);
   const [org] = await tx
-    .select()
+    .select({
+      ...getTableColumns(schema.organisations),
+      listed: listedOrganisationSql(sql`organisations.key`),
+    })
     .from(schema.organisations)
     .where(
       and(eq(schema.organisations.key, key), organisationReadySql(sql`${schema.organisations.id}`)),
@@ -95,22 +99,23 @@ export async function setOrganisationCustomField(
       before: { value: previous?.value ?? null },
       after: { value: input.value },
     });
-    await recordOrganisationEvents(tx, [
-      {
-        topic: 'organisation.updated',
-        data: {
-          organisation_id: org.id,
-          key: org.key,
-          kind: org.kind,
-          name: org.name,
-          domain: org.domain,
-          github_login: org.githubLogin,
-          members: org.memberCount,
-          employees: org.employees,
-          changed: [`custom.${field.key}`],
+    if (org.listed)
+      await recordOrganisationEvents(tx, [
+        {
+          topic: 'organisation.updated',
+          data: {
+            organisation_id: org.id,
+            key: org.key,
+            kind: org.kind,
+            name: org.name,
+            domain: org.domain,
+            github_login: org.githubLogin,
+            members: org.memberCount,
+            employees: org.employees,
+            changed: [`custom.${field.key}`],
+          },
         },
-      },
-    ]);
+      ]);
   }
   return {
     organisationId: org.id,
