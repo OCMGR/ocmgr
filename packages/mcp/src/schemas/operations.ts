@@ -387,9 +387,13 @@ export const GetOpsStatusOutput = z.object({
       broken: z
         .record(z.string(), z.int())
         .describe(
-          'Rules the stored data breaks, each with how many rows break it. Empty is the good answer. Anything else is a fault in Datum, not in a source: run `ocmgr db check` for the ids and report it.',
+          'Rules the stored data breaks, each with how many rows break it. Empty, with `unfinished` empty too, is the good answer. Anything else is a fault in Datum, not in a source: run `ocmgr db check` for the ids and report it.',
         ),
-      unfinished: z.array(z.string()).describe('Rules that ran out of time.'),
+      unfinished: z
+        .array(z.string())
+        .describe(
+          'Rules with no answer: they ran out of time, or matching keys were being rebuilt.',
+        ),
     })
     .nullable()
     .describe(

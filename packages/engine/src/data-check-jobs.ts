@@ -38,7 +38,7 @@ const DataCheckPayload = z.object({
 });
 type DataCheckPayload = z.infer<typeof DataCheckPayload>;
 
-/** Replace the workspace's saved result, unless it is of a later check. Says whether it did. */
+/** Replace the workspace's saved result, unless that is of this check or a later one. Says whether it did. */
 export async function saveDataCheck(
   tx: TenantTx,
   findings: readonly DataCheckFinding[],
@@ -51,7 +51,7 @@ export async function saveDataCheck(
     .onConflictDoUpdate({
       target: dataChecks.workspaceId,
       set: { checkedAt: at, broken },
-      setWhere: sql`${dataChecks.checkedAt} <= excluded.checked_at`,
+      setWhere: sql`${dataChecks.checkedAt} < excluded.checked_at`,
     })
     .returning({ at: dataChecks.checkedAt });
   return saved.length > 0;
@@ -86,7 +86,8 @@ export function dataCheckJobs(db: TenantDb, hosted = false) {
     },
     work: { localConcurrency: 1 },
     sendOptions: ({ workspaceId, first }) => ({
-      singletonKey: first ? `${workspaceId}:${first.at}` : workspaceId,
+      // One second look for each day's check, also when a first look is retried.
+      singletonKey: first ? `${workspaceId}:${first.at.slice(0, 10)}` : workspaceId,
     }),
     run: async ({ workspaceId, first }, ctx) => {
       // Deliveries and segments stand still while a subscription is paused.
@@ -105,6 +106,8 @@ export function dataCheckJobs(db: TenantDb, hosted = false) {
         );
         return;
       }
+      // It outlived its expiry, and its retry is running.
+      ctx.signal?.throwIfAborted();
       const saved = await db.tenant(workspaceId, (tx) => saveDataCheck(tx, findings, new Date(at)));
       const broken = Object.fromEntries(
         open.filter((f) => f.broken !== null).map((f) => [f.rule, f.broken]),

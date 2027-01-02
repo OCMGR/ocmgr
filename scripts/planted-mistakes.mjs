@@ -19,7 +19,8 @@
  * the runs, which is quicker than a container for each.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, globSync, readFileSync } from 'node:fs';
+import { appendFileSync, globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -97,10 +98,20 @@ function testsFor(file) {
 const INVALID =
   /syntax error at|(?:column|relation|operator|function) .{1,120} does not exist|missing FROM-clause|must appear in the GROUP BY|could not determine data type/;
 
-/** Which test fails with this planted, null when none does. `null` plants nothing. */
+const reports = mkdtempSync(join(tmpdir(), 'planted-'));
+process.on('exit', () => rmSync(reports, { recursive: true, force: true }));
+let runs = 0;
+
+/**
+ * Which test fails with this planted, null when none does. `null` plants
+ * nothing. A run that fails without naming a test, such as one that finds no
+ * Docker, says nothing about the mistake and ends everything.
+ */
 function fails(file, mistake, run) {
-  return new Promise((done) => {
-    const child = spawn('pnpm', ['exec', 'vitest', 'run', '--bail', '1', ...run], {
+  const report = join(reports, `${++runs}.json`);
+  return new Promise((done, stop) => {
+    const reporter = ['--reporter=json', `--outputFile=${report}`];
+    const child = spawn('pnpm', ['exec', 'vitest', 'run', '--bail', '1', ...reporter, ...run], {
       cwd: ROOT,
       env: {
         ...process.env,
@@ -117,16 +128,24 @@ function fails(file, mistake, run) {
       stream.on('data', (chunk) => {
         output += chunk;
       });
-    child.on('close', (code) =>
-      done(
-        code === 0
-          ? null
-          : {
-              test: /FAIL +(.*)/.exec(output)?.[1] ?? output.slice(-400),
-              invalid: INVALID.test(output),
-            },
-      ),
-    );
+    child.on('close', (code) => {
+      if (code === 0) return done(null);
+      let failed;
+      try {
+        const { testResults } = JSON.parse(readFileSync(report, 'utf8'));
+        failed = testResults.find((result) => result.status === 'failed');
+      } catch {
+        // No report: the run never started.
+      }
+      if (!failed) return stop(new Error(`The tests did not run:\n${output.slice(-2000)}`));
+      const test = failed.assertionResults.find((result) => result.status === 'failed');
+      const message = [failed.message, ...(test?.failureMessages ?? [])].join('\n');
+      done({
+        file: relative(ROOT, failed.name),
+        test: `${relative(ROOT, failed.name)} > ${test?.fullName ?? 'the file does not load'}`,
+        invalid: INVALID.test(message),
+      });
+    });
   });
 }
 
@@ -150,7 +169,9 @@ console.log(`${plan.length} mistakes in ${stages.size} files`);
 
 // Once and before anything is planted, rather than by every run at once.
 const BUILD = "import('./packages/db/test/cli-build.ts').then((build) => build.buildCli())";
-if (spawnSync('node', ['--import', 'tsx', '-e', BUILD], { cwd: ROOT, stdio: 'inherit' }).status)
+if (
+  spawnSync('node', ['--import', 'tsx', '-e', BUILD], { cwd: ROOT, stdio: 'inherit' }).status !== 0
+)
   throw new Error('The CLI could not be built');
 
 // A test that fails anyway would seem to notice everything, so the first time
@@ -165,10 +186,9 @@ async function noticedBy(file, mistake, run) {
   const left = new Set(run);
   while (left.size) {
     const by = await fails(file, mistake, [...left]);
-    const test = by && [...left].find((name) => by.test.includes(name));
-    if (!test || !(await failsAnyway(file, test))) return by;
-    console.log(`left out ${test}: it fails with nothing planted`);
-    left.delete(test);
+    if (!by || !(await failsAnyway(file, by.file))) return by;
+    console.log(`left out ${by.file}: it fails with nothing planted`);
+    if (!left.delete(by.file)) throw new Error(`${by.file} was not asked for`);
   }
   return null;
 }

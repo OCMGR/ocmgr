@@ -19,6 +19,7 @@ import { SegmentFilterError } from '@ocmgr/core';
 import { schema, type TenantDb, type TenantTx, withPlanRecovery } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { STOPPED_DELIVERY } from './constants.js';
 import { memberNotErasedSql, notErasureTombstoneSql } from './erasedGuard.js';
 import { keysBehind } from './key-version.js';
 import { derivationSql } from './organisations.js';
@@ -39,7 +40,7 @@ export const DataCheckRule = z.object({
   rule: z.string(),
   /** What should be true. */
   says: z.string(),
-  /** How many rows break it, up to {@link DATA_CHECK_LIMIT}. Null: the rule did not finish. */
+  /** How many rows break it, up to {@link DATA_CHECK_LIMIT}. Null: not known, such as when it ran out of time. */
   broken: z.number().int().nullable(),
 });
 export type DataCheckRule = z.infer<typeof DataCheckRule>;
@@ -55,8 +56,11 @@ type Only = readonly string[] | undefined;
 interface Rule {
   name: string;
   says: string;
-  /** `inTime` throws once the rule's budget is spent: for a rule of many statements. */
-  find(tx: TenantTx, only: Only, inTime: () => void): Promise<string[]>;
+  /**
+   * Null when this cannot be told at the moment. `inTime` throws once the
+   * rule's budget is spent: a rule of many statements asks between them.
+   */
+  find(tx: TenantTx, only: Only, inTime: () => void): Promise<string[] | null>;
 }
 
 const among = (id: SQL, only: Only): SQL =>
@@ -141,9 +145,10 @@ async function staleProfiles(tx: TenantTx, only: Only, inTime: () => void): Prom
 
 /**
  * Everybody a saved filter and its stored membership disagree about, as
- * `segment:missing:member` or `segment:extra:member`. A filter such as "active
- * in the last day" runs ahead of its hourly refresh, so somebody can rightly be
- * missing at one look and extra at the next: that is two findings, not one.
+ * `segment:extra:member:since` or `segment:missing:member:since`, where since is
+ * when they last entered or left. A filter such as "active in the last day" runs
+ * ahead of its hourly refresh, so somebody near its limit can be rightly out of
+ * step at two looks. If a refresh moved them in between, that is two findings.
  */
 async function segmentDifferences(tx: TenantTx, only: Only, inTime: () => void): Promise<string[]> {
   const segments = await tx
@@ -181,11 +186,14 @@ async function segmentDifferences(tx: TenantTx, only: Only, inTime: () => void):
         where m.status = 'active' and ${memberNotErasedSql(sql`m.id`)} and ${predicate}
         union select member_id from segment_members where segment_id = ${segment.id}::uuid
       ), stored as (
-        select member_id from segment_memberships
+        select member_id, entered_at from segment_memberships
         where segment_id = ${segment.id}::uuid and left_at is null
       )
-      select ${segment.id}::text || case when s.member_id is null then ':missing:' else ':extra:' end
-        || coalesce(w.member_id, s.member_id)::text as id
+      select ${segment.id}::text || case when s.member_id is null
+          then ':missing:' || w.member_id || ':' || coalesce((select extract(epoch from max(p.left_at))
+            from segment_memberships p
+            where p.segment_id = ${segment.id}::uuid and p.member_id = w.member_id)::text, 'never')
+          else ':extra:' || s.member_id || ':' || extract(epoch from s.entered_at)::text end as id
       from wanted w full join stored s on s.member_id = w.member_id
       where w.member_id is null or s.member_id is null`)(tx, only);
     for (const id of found) {
@@ -264,6 +272,8 @@ const RULES: readonly Rule[] = [
           ) s on s.member_id = d.member_id and s.key = d.key
           join members m on m.id = coalesce(d.member_id, s.member_id)
           where (d.member_id is null or s.member_id is null) and m.derived_dirty_at is null
+            and not exists (select 1 from members survivor where survivor.id = m.merged_into
+              and survivor.derived_dirty_at is not null)
             and ${notAwaitingRebuild(sql`m.id`)}`)(tx, only),
       ),
   },
@@ -293,7 +303,7 @@ const RULES: readonly Rule[] = [
     // being rebuilt after an upgrade (`keys.behind`) the counts come last.
     find: async (tx, only) =>
       (await keysBehind(tx))
-        ? []
+        ? null
         : query(sql`select distinct coalesce(k.kind, c.kind) as id
             from (select kind::text, value, count(*) as n from identity_keys group by 1, 2) k
             full join (select kind::text, value, n from identity_key_counts where n <> 0) c
@@ -303,14 +313,19 @@ const RULES: readonly Rule[] = [
   {
     name: 'changes_reach_lists',
     says: 'A changed member reaches organisations and segments within a day.',
-    find: query(sql`select id from members where derived_dirty_at < now() - ${OVERDUE}`),
+    find: query(sql`select id from members where derived_dirty_at < now() - ${OVERDUE}
+      union select i.member_id from crm_clear_rebuilds c join identities i on i.id = c.identity_id
+      where c.requested_at < now() - ${OVERDUE}`),
   },
   {
     name: 'deliveries_are_finished',
     says: 'Every delivery to an active source is read within a day of when it may be.',
+    // One kept while its source was paused counts from when the source was
+    // resumed, which is no earlier than the connection's last change.
     find: query(sql`select e.id from inbound_events e join connections c on c.id = e.connection_id
       where e.status = 'received' and c.status = 'active'
-        and greatest(e.received_at, e.next_attempt_at) < now() - ${OVERDUE}`),
+        and greatest(e.received_at, e.next_attempt_at,
+          case when e.error = ${STOPPED_DELIVERY} then c.updated_at end) < now() - ${OVERDUE}`),
   },
   {
     name: 'erased_people_stay_erased',
@@ -365,7 +380,8 @@ export async function checkData(
         return find(tx, first ?? undefined, inTime);
       });
       // Found once only, by a rule that did not finish before: nothing confirms it.
-      if (first === null && ids.length) out.push({ rule: name, says, broken: null, ids: [] });
+      if (ids === null || (first === null && ids.length))
+        out.push({ rule: name, says, broken: null, ids: [] });
       else out.push({ rule: name, says, broken: ids.length, ids });
     } catch (error) {
       if (!ranOut(error)) throw error;

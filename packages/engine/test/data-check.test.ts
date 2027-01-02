@@ -9,6 +9,7 @@ import type { JobContext } from '@ocmgr/jobs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/harness.js';
 import { Interleaver, seededRandom } from '../../db/test/interleave.js';
+import { STOPPED_DELIVERY } from '../src/constants.js';
 import { checkData, DATA_CHECK_LIMIT, DATA_CHECK_RULES } from '../src/data-check.js';
 import {
   DATA_CHECK_AGAIN_SECONDS,
@@ -142,9 +143,10 @@ describe.skipIf(databaseUrl() === null)('the daily check of stored data', () => 
       (workspace_id, connection_id, provider_event_id, verified, received_at, next_attempt_at)
       select workspace_id, id, 'later', true, now() - interval '2 days', now() + interval '6 hours'
       from connections where workspace_id = $1 and status = 'active' limit 1`,
-    'keys and counts in the middle of a rebuild': `with old as (
-        update identity_keys set key_version = null where workspace_id = $1)
-      update identity_key_counts set n = n + 1 where workspace_id = $1`,
+    'a delivery kept while its source was paused, now resumed': `insert into inbound_events
+      (workspace_id, connection_id, provider_event_id, verified, received_at, error)
+      select workspace_id, id, 'kept', true, now() - interval '2 days', '${STOPPED_DELIVERY}'
+      from connections where workspace_id = $1 and status = 'active' limit 1`,
     'members who wait for a rebuild after CRM clears are turned off': `with waiting as (
         insert into crm_clear_rebuilds (workspace_id, identity_id, connection_id)
         select workspace_id, id, connection_id from identities where workspace_id = $1)
@@ -154,6 +156,26 @@ describe.skipIf(databaseUrl() === null)('the daily check of stored data', () => 
     const ws = await community();
     await breakIt(ws, statement);
     expect(broken(await checkData(t.db, ws))).toEqual([]);
+  });
+
+  it('gives no answer about key counts in the middle of a rebuild', async () => {
+    const ws = await community();
+    await breakIt(ws, BREAKS.key_counts_add_up as string);
+    await breakIt(ws, 'update identity_keys set key_version = null where workspace_id = $1');
+    expect((await checkData(t.db, ws)).filter((f) => f.broken !== 0)).toMatchObject([
+      { rule: 'key_counts_add_up', broken: null, ids: [] },
+    ]);
+  });
+
+  it('finds members whose rebuild after a CRM change never came', async () => {
+    const ws = await community();
+    await breakIt(
+      ws,
+      `insert into crm_clear_rebuilds (workspace_id, identity_id, connection_id, requested_at)
+        select workspace_id, id, connection_id, now() - interval '2 days'
+        from identities where workspace_id = $1 limit 1`,
+    );
+    expect(broken(await checkData(t.db, ws))).toEqual(['changes_reach_lists']);
   });
 
   it('names the kind of a wrong key count, and nothing made from its value', async () => {
@@ -175,6 +197,15 @@ describe.skipIf(databaseUrl() === null)('the daily check of stored data', () => 
       (await checkData(t.db, ws, { [rule]: earlier })).find((f) => f.rule === rule)?.broken;
     expect(await again(ids)).toBe(ids.length);
     expect(await again(ids.map((id) => id.replace('missing', 'extra')))).toBe(0);
+    // A refresh put them in and they left again since: work in between, not one fault.
+    await breakIt(
+      ws,
+      `insert into segment_memberships (workspace_id, segment_id, member_id, entered_at, left_at)
+        select distinct on (segment_id, member_id) workspace_id, segment_id, member_id,
+          now() + interval '1 minute', now() + interval '2 minutes'
+        from segment_memberships where workspace_id = $1`,
+    );
+    expect(await again(ids)).toBe(0);
   });
 
   it('looks for what it was asked about, however much else is broken', async () => {
@@ -266,6 +297,16 @@ describe.skipIf(databaseUrl() === null)('the daily check of stored data', () => 
       unfinished: ['organisation_counts_add_up'],
     });
     expect(logged).toEqual([]);
+  });
+
+  it('keeps and logs its first answer when a second look runs twice', async () => {
+    const ws = await community();
+    await breakIt(ws, BREAKS.last_seen_is_the_latest as string);
+    const { sent, logged, run } = worker();
+    await run({ workspaceId: ws } as never);
+    await run(sent[0]?.payload as never);
+    await run(sent[0]?.payload as never);
+    expect(logged).toHaveLength(1);
   });
 
   it('keeps the later check when an older one finishes after it', async () => {

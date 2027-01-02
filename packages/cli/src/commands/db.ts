@@ -28,12 +28,12 @@ export function registerDb(program: Command): void {
           for (const { rule, says, broken: count, ids } of broken)
             out.note(
               count === null
-                ? `${rule}: did not finish in time.`
+                ? `${rule}: not known, because it ran out of time or matching keys are being rebuilt.`
                 : `${rule}: ${count} break it. ${says} ${ids.slice(0, 10).join(', ')}`,
             );
-          if (broken.length)
+          if (broken.some((rule) => rule.broken !== null))
             out.note(
-              'Work that is still in progress can break a rule for a moment. Run this again in a few minutes: what is still listed is a fault. After an upgrade, run `ocmgr profiles rebuild` first if records_match_accounts is listed: a release can change how a record is built.',
+              'Work that is still in progress can break a rule for a moment. Run this again in a few minutes: what is still listed is a fault. After an upgrade or `ocmgr match`, run `ocmgr profiles rebuild` first if records_match_accounts or organisations_have_the_right_people is listed.',
             );
         } finally {
           await h.close();
